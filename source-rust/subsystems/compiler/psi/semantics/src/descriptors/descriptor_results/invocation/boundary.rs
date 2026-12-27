@@ -86,6 +86,73 @@ pub fn boundary_call_preserves_descriptor_storage(
     )
 }
 
+pub(crate) fn boundary_call_preserves_descriptor_storage_indexed(
+    module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    operation: &Operation,
+    check_completion_receipts: bool,
+    place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> bool {
+    let OperationKind::BoundaryCall {
+        boundary,
+        structural_arguments,
+        completion_receipts,
+        ..
+    } = &operation.kind
+    else {
+        return false;
+    };
+    let Some(declaration) = module.boundary_machine(*boundary) else {
+        return false;
+    };
+    if declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|checked_declaration| {
+            matches!(
+                checked_declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    language_core::sealed_intrinsics::ActivationOperation::Park
+                        | language_core::sealed_intrinsics::ActivationOperation::ParkShared
+                )
+            )
+        })
+    {
+        return checked_park_anchor(module, machine, operation, declaration).is_some();
+    }
+    if declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|checked_declaration| {
+            matches!(
+                checked_declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                        | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                )
+            )
+        })
+    {
+        return true;
+    }
+    let result = match &operation.result {
+        OperationResult::Unit => BoundaryCompletionResult::Unit,
+        OperationResult::Scalar(result) => BoundaryCompletionResult::Scalar(result.scalar_type),
+        OperationResult::Structural(result) => {
+            BoundaryCompletionResult::Structural(result.structural_type)
+        }
+    };
+    boundary_completion_preserves_descriptor_storage(
+        types,
+        declaration,
+        result,
+        check_completion_receipts && !completion_receipts.is_empty(),
+        structural_arguments,
+        place_type,
+    )
+}
+
 /// Classify whether a `BoundaryCall` can mutate caller Omega storage.
 ///
 /// Mirrors Stage 06's write log (`log.rs`):
@@ -121,10 +188,53 @@ pub(crate) fn boundary_call_write_effect_for_row(
     operation: &Operation,
     allow_checked_provider: bool,
 ) -> ProviderWriteEffect {
-    use semantic_vocabulary::dependency_reach::UnsafeAtom::{
-        BorrowMutabilityUpgrade, RawMemoryWrite,
-    };
+    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let unsafe_write_services = crate::module_analyses::resolve_unsafe_write_services(module);
+    boundary_call_write_effect_for_row_indexed(
+        module,
+        &types,
+        unsafe_write_services,
+        machine,
+        operation,
+        allow_checked_provider,
+        |place| machine.structural_place_type(place),
+    )
+}
 
+pub(crate) fn boundary_call_write_effect_for_row_indexed(
+    module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    unsafe_write_services: [Option<semantic_vocabulary::ServiceId>; 2],
+    machine: &TerminalMachine,
+    operation: &Operation,
+    allow_checked_provider: bool,
+    place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> ProviderWriteEffect {
+    boundary_call_write_effect_for_row_indexed_with_providers(
+        module,
+        types,
+        unsafe_write_services,
+        None,
+        machine,
+        operation,
+        allow_checked_provider,
+        place_type,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn boundary_call_write_effect_for_row_indexed_with_providers(
+    module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    unsafe_write_services: [Option<semantic_vocabulary::ServiceId>; 2],
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
+    machine: &TerminalMachine,
+    operation: &Operation,
+    allow_checked_provider: bool,
+    place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> ProviderWriteEffect {
     let OperationKind::BoundaryCall {
         boundary,
         structural_arguments,
@@ -184,84 +294,97 @@ pub(crate) fn boundary_call_write_effect_for_row(
     // value (`argument_index == 1`) into external/resident storage. Check them
     // before the general `!completion_receipts.is_empty()` cutoff while keeping
     // service-reach and plain-carrier checks intact.
-    let types = &module.types.structural_types;
-    let mut matching_accessors = module.access.access_view_plans.iter().flat_map(|plan| {
-        plan.fields.iter().flat_map(move |field| {
-            field
-                .operations
-                .iter()
-                .filter(move |entry| entry.boundary == *boundary)
-                .map(move |entry| (plan, entry.kind))
-        })
-    });
-    if let (Some((plan, kind)), None) = (matching_accessors.next(), matching_accessors.next())
-        && declaration.published_service_ceiling.is_empty()
-    {
-        match kind {
-            terminal_psi::TerminalAccessorKind::Read => {
-                let shared_only = completion_receipts.is_empty()
-                    && structural_arguments
-                        .iter()
-                        .zip(&declaration.structural_parameters)
-                        .all(|(argument, parameter)| {
-                            argument.access == StructuralAccess::SharedBorrow
-                                && parameter.access == StructuralAccess::SharedBorrow
-                        });
-                if shared_only {
-                    return ProviderWriteEffect::None;
+    if !module.access.access_view_plans.is_empty() {
+        let matched_accessor = match boundary_providers {
+            Some(index) => index
+                .unique_access_view_accessor(*boundary)
+                .map(|(plan_index, kind)| (&module.access.access_view_plans[plan_index], kind)),
+            None => {
+                let mut matching_accessors =
+                    module.access.access_view_plans.iter().flat_map(|plan| {
+                        plan.fields.iter().flat_map(move |field| {
+                            field
+                                .operations
+                                .iter()
+                                .filter(move |entry| entry.boundary == *boundary)
+                                .map(move |entry| (plan, entry.kind))
+                        })
+                    });
+                match (matching_accessors.next(), matching_accessors.next()) {
+                    (Some(entry), None) => Some(entry),
+                    _ => None,
                 }
             }
-            terminal_psi::TerminalAccessorKind::Write
-            | terminal_psi::TerminalAccessorKind::Swap
-            | terminal_psi::TerminalAccessorKind::Take => {
-                let receipts_ok = match kind {
-                    terminal_psi::TerminalAccessorKind::Take => completion_receipts.is_empty(),
-                    terminal_psi::TerminalAccessorKind::Write
-                    | terminal_psi::TerminalAccessorKind::Swap => completion_receipts
-                        .iter()
-                        .all(|receipt| receipt.argument_index == 1 && receipt.path.is_empty()),
-                    terminal_psi::TerminalAccessorKind::Read => false,
-                };
-                let value_arg_is_plain = match structural_arguments.as_slice() {
-                    [_] => true,
-                    [_, value] => {
-                        value.access == StructuralAccess::Owned
-                            && machine
-                                .structural_place_type(value.place)
-                                .and_then(|root| {
-                                    crate::runtime_structural_path_tip(
-                                        types.iter(),
-                                        root,
-                                        &value.path,
+        };
+        if let Some((plan, kind)) = matched_accessor
+            && declaration.published_service_ceiling.is_empty()
+        {
+            match kind {
+                terminal_psi::TerminalAccessorKind::Read => {
+                    let shared_only = completion_receipts.is_empty()
+                        && structural_arguments
+                            .iter()
+                            .zip(&declaration.structural_parameters)
+                            .all(|(argument, parameter)| {
+                                argument.access == StructuralAccess::SharedBorrow
+                                    && parameter.access == StructuralAccess::SharedBorrow
+                            });
+                    if shared_only {
+                        return ProviderWriteEffect::None;
+                    }
+                }
+                terminal_psi::TerminalAccessorKind::Write
+                | terminal_psi::TerminalAccessorKind::Swap
+                | terminal_psi::TerminalAccessorKind::Take => {
+                    let receipts_ok = match kind {
+                        terminal_psi::TerminalAccessorKind::Take => completion_receipts.is_empty(),
+                        terminal_psi::TerminalAccessorKind::Write
+                        | terminal_psi::TerminalAccessorKind::Swap => completion_receipts
+                            .iter()
+                            .all(|receipt| receipt.argument_index == 1 && receipt.path.is_empty()),
+                        terminal_psi::TerminalAccessorKind::Read => false,
+                    };
+                    let value_arg_is_plain = match structural_arguments.as_slice() {
+                        [_] => true,
+                        [_, value] => {
+                            value.access == StructuralAccess::Owned
+                                && place_type(value.place)
+                                    .and_then(|root| {
+                                        crate::runtime_structural_path_tip(types, root, &value.path)
+                                    })
+                                    .is_some_and(|tip| {
+                                        super::plain_owned_shape_indexed(types, tip.id)
+                                    })
+                        }
+                        _ => false,
+                    };
+                    if receipts_ok
+                        && let (Some(argument), Some(parameter)) = (
+                            structural_arguments.first(),
+                            declaration.structural_parameters.first(),
+                        )
+                        && argument.access == StructuralAccess::MutableBorrow
+                        && parameter.access == StructuralAccess::MutableBorrow
+                        && value_arg_is_plain
+                        && match &declaration.result {
+                            BoundaryMachineResult::Unit => {
+                                kind == terminal_psi::TerminalAccessorKind::Write
+                            }
+                            BoundaryMachineResult::Scalar(_) => {
+                                kind != terminal_psi::TerminalAccessorKind::Write
+                            }
+                            BoundaryMachineResult::Structural(result) => {
+                                kind != terminal_psi::TerminalAccessorKind::Write
+                                    && super::plain_owned_shape_indexed(
+                                        types,
+                                        result.structural_type,
                                     )
-                                })
-                                .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id))
+                            }
+                        }
+                        && super::plain_owned_shape_indexed(types, plan.carrier)
+                    {
+                        return ProviderWriteEffect::AccessViewWrite;
                     }
-                    _ => false,
-                };
-                if receipts_ok
-                    && let (Some(argument), Some(parameter)) = (
-                        structural_arguments.first(),
-                        declaration.structural_parameters.first(),
-                    )
-                    && argument.access == StructuralAccess::MutableBorrow
-                    && parameter.access == StructuralAccess::MutableBorrow
-                    && value_arg_is_plain
-                    && match &declaration.result {
-                        BoundaryMachineResult::Unit => {
-                            kind == terminal_psi::TerminalAccessorKind::Write
-                        }
-                        BoundaryMachineResult::Scalar(_) => {
-                            kind != terminal_psi::TerminalAccessorKind::Write
-                        }
-                        BoundaryMachineResult::Structural(result) => {
-                            kind != terminal_psi::TerminalAccessorKind::Write
-                                && plain_owned_shape(types.iter(), result.structural_type)
-                        }
-                    }
-                    && plain_owned_shape(types.iter(), plan.carrier)
-                {
-                    return ProviderWriteEffect::AccessViewWrite;
                 }
             }
         }
@@ -294,25 +417,23 @@ pub(crate) fn boundary_call_write_effect_for_row(
                     actual.access == StructuralAccess::Owned
                         && formal.access == StructuralAccess::Owned
                 })
-            && let Some(callee) = selected_checked_provider_body(module, declaration)
+            && let Some(callee) = match boundary_providers {
+                Some(index) => index.checked_provider_body(declaration.id),
+                None => selected_checked_provider_body(module, declaration),
+            }
         {
             return ProviderWriteEffect::CheckedProvider(callee);
         }
         return ProviderWriteEffect::Opaque;
     }
     let reach = declaration.published_service_ceiling.as_slice();
-    if !reach.is_empty() {
-        let has_native_write = [BorrowMutabilityUpgrade, RawMemoryWrite]
-            .iter()
-            .any(|atom| {
-                module
-                    .core_unsafe_service(*atom)
-                    .ok()
-                    .is_some_and(|row| reach.binary_search(&row.id).is_ok())
-            });
-        if has_native_write {
-            return ProviderWriteEffect::Opaque;
-        }
+    if !reach.is_empty()
+        && unsafe_write_services
+            .into_iter()
+            .flatten()
+            .any(|service_id| reach.binary_search(&service_id).is_ok())
+    {
+        return ProviderWriteEffect::Opaque;
     }
     if declaration.declaration.as_ref().is_some_and(|decl| {
         matches!(
@@ -356,21 +477,24 @@ pub(crate) fn boundary_call_write_effect_for_row(
                 }
                 match argument.access {
                     StructuralAccess::SharedBorrow => true,
-                    StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => machine
-                        .structural_place_type(argument.place)
+                    StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
+                        place_type(argument.place)
+                            .and_then(|root| {
+                                crate::runtime_structural_path_tip(types, root, &argument.path)
+                            })
+                            .is_some_and(|tip| {
+                                let ident = module.identities.text(tip.declaration_identity);
+                                matches!(
+                                    ident,
+                                    Some("toolchain::Extent" | "toolchain::BackedRange")
+                                )
+                            })
+                    }
+                    StructuralAccess::Owned => place_type(argument.place)
                         .and_then(|root| {
-                            crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
+                            crate::runtime_structural_path_tip(types, root, &argument.path)
                         })
-                        .is_some_and(|tip| {
-                            let ident = module.identities.text(tip.declaration_identity);
-                            matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
-                        }),
-                    StructuralAccess::Owned => machine
-                        .structural_place_type(argument.place)
-                        .and_then(|root| {
-                            crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
-                        })
-                        .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id)),
+                        .is_some_and(|tip| super::plain_owned_shape_indexed(types, tip.id)),
                 }
             });
         return if preserves_all {
@@ -416,7 +540,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
             }
             (BoundaryMachineResult::Structural(expected), OperationResult::Structural(actual)) => {
                 expected.structural_type == actual.structural_type
-                    && plain_owned_shape(types.iter(), actual.structural_type)
+                    && super::plain_owned_shape_indexed(types, actual.structural_type)
             }
             _ => false,
         }
@@ -426,19 +550,23 @@ pub(crate) fn boundary_call_write_effect_for_row(
             .all(
                 |(argument, parameter)| match (argument.access, parameter.access) {
                     (StructuralAccess::SharedBorrow, StructuralAccess::SharedBorrow) => true,
-                    (StructuralAccess::Owned, StructuralAccess::Owned) => machine
-                        .structural_place_type(argument.place)
-                        .and_then(|root| {
-                            crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
-                        })
-                        .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id)),
+                    (StructuralAccess::Owned, StructuralAccess::Owned) => {
+                        place_type(argument.place)
+                            .and_then(|root| {
+                                crate::runtime_structural_path_tip(types, root, &argument.path)
+                            })
+                            .is_some_and(|tip| super::plain_owned_shape_indexed(types, tip.id))
+                    }
                     _ => false,
                 },
             );
     if inputs_read_only {
         ProviderWriteEffect::None
     } else if allow_checked_provider
-        && let Some(callee) = selected_checked_provider_body(module, declaration)
+        && let Some(callee) = match boundary_providers {
+            Some(index) => index.checked_provider_body(declaration.id),
+            None => selected_checked_provider_body(module, declaration),
+        }
     {
         ProviderWriteEffect::CheckedProvider(callee)
     } else {

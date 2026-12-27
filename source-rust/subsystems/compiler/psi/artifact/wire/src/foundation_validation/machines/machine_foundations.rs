@@ -4,25 +4,229 @@
 use super::super::{
     has_structural_type, is_owned_cleanup_operation_result, require_known_services,
     structural_place_type, validate_operation_foundation, validate_provider_attachment_foundation,
-    validate_structural_parameters, validate_structural_path,
+    validate_structural_parameters,
 };
 use crate::codec_error::{CodecError, malformed};
 use crate::semantic_module::structural_result_wire;
 use semantic_vocabulary::StructuralPlaceKind;
 use terminal_psi::Block;
+#[cfg(test)]
+use terminal_psi::TerminalModule;
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
-    StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
+    StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine, Terminator,
     call_structural_argument_variants,
 };
-use terminal_semantics::{
-    canonical_static_projection, runtime_structural_path_tip, structural_claim_paths_may_overlap,
-};
+use terminal_semantics::{StructuralDeclarations, runtime_structural_path_tip};
+
+pub(crate) fn machine_transfer_query_count(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+) -> usize {
+    machine
+        .operations()
+        .filter(|operation| {
+            terminal_semantics::descriptor_results::transfer_needs_payload_history(
+                analyses, machine, operation,
+            )
+        })
+        .count()
+}
+
+pub(crate) fn machine_needs_view_membership_analysis(machine: &TerminalMachine) -> bool {
+    machine.operations().any(|operation| {
+        matches!(
+            &operation.kind,
+            terminal_psi::OperationKind::EstablishElementView { .. }
+                | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                | terminal_psi::OperationKind::ElementViewSubslice { .. }
+        ) && operation
+            .result
+            .structural()
+            .is_some_and(|result| !result.projected_qualifications.is_empty())
+    })
+}
+
+fn flush_deferred_membership_tests(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    deferred_entries: &mut Vec<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        terminal_semantics::MembershipTest,
+    )>,
+    storage: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+) -> Result<(), CodecError> {
+    if deferred_entries.is_empty() {
+        return Ok(());
+    }
+    let module = analyses.module();
+    let entries = std::mem::take(deferred_entries);
+    let (positions, tests): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+    let outcome = match storage {
+        Some((rows, analysis)) => terminal_semantics::test_memberships_in_storage(
+            analyses, machine.id, &tests, rows, analysis,
+        ),
+        None => terminal_semantics::test_memberships_in(analyses, machine.id, &tests),
+    };
+    let fail_at = |position: terminal_semantics::descriptor_lifetimes::DescriptorPosition| {
+        let block = position.0;
+        let operation = machine
+            .blocks
+            .iter()
+            .find(|candidate| candidate.id == block)
+            .and_then(|candidate| candidate.operations.get(position.1 as usize))
+            .expect("deferred transfer position exists");
+        super::super::operation_foundation_error(
+            module,
+            machine,
+            block,
+            operation,
+            CodecError::MalformedStructuralFoundation(
+                "value transfer cannot establish unsupplied routed prerequisites",
+            ),
+        )
+    };
+    let proved = match outcome {
+        Ok(proved) => proved,
+        Err(_) => return Err(fail_at(positions[0])),
+    };
+    for (position, ok) in positions.into_iter().zip(proved) {
+        if !ok {
+            return Err(fail_at(position));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_machine_operations(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    op_claims: &std::cell::OnceCell<Vec<semantic_vocabulary::ClaimId>>,
+    canonical_ids: bool,
+    transfer_query_count: usize,
+    mut transfer: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    mut views: Option<&mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>>,
+    reference_memberships: &terminal_semantics::ReferenceResultMemberships<'_, '_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let mut history = if transfer_query_count > 0 {
+        transfer.as_ref().map(|(rows, _)| {
+            let mut history =
+                terminal_semantics::descriptor_results::PayloadMembershipHistory::new_with_analyses(
+                    analyses,
+                    rows.view(),
+                    machine,
+                    canonical_ids,
+                );
+            history.set_prefer_whole_machine(transfer_query_count >= 2);
+            if transfer_query_count >= 2 {
+                let mut query_positions = Vec::with_capacity(transfer_query_count);
+                for block in &machine.blocks {
+                    for (op_index, operation) in block.operations.iter().enumerate() {
+                        if let Ok(ordinal) = u32::try_from(op_index)
+                            && terminal_semantics::descriptor_results::transfer_needs_payload_history(
+                                analyses, machine, operation,
+                            )
+                        {
+                            query_positions.push((block.id, ordinal));
+                        }
+                    }
+                }
+                history.set_query_positions(query_positions);
+            }
+            history
+        })
+    } else {
+        None
+    };
+    let mut deferred_routed: Vec<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        terminal_semantics::MembershipTest,
+    )> = Vec::new();
+    let mut op_routed_scratch: Vec<terminal_semantics::MembershipTest> = Vec::new();
+    for block in &machine.blocks {
+        let mut previous = None;
+        for (op_index, operation) in block.operations.iter().enumerate() {
+            let position = u32::try_from(op_index)
+                .ok()
+                .map(|ordinal| (block.id, ordinal));
+            op_routed_scratch.clear();
+            let view_ctx = position.zip(views.as_deref_mut());
+            let transfer_ctx = match (position, transfer.as_mut(), history.as_mut()) {
+                (Some(pos), Some((_, analysis)), Some(history)) => {
+                    Some((pos, &mut **analysis, history))
+                }
+                _ => None,
+            };
+            let result = validate_operation_foundation(
+                analyses,
+                machine,
+                operation,
+                previous,
+                scalar_index,
+                op_claims,
+                canonical_ids,
+                transfer_ctx,
+                view_ctx,
+                reference_memberships,
+                Some(&mut op_routed_scratch),
+            );
+            if let Some(pos) = position {
+                for test in op_routed_scratch.drain(..) {
+                    deferred_routed.push((pos, test));
+                }
+            }
+            if let Err(error) = result {
+                if !deferred_routed.is_empty() {
+                    let storage = transfer
+                        .as_mut()
+                        .map(|(rows, analysis)| (*rows, &mut **analysis));
+                    flush_deferred_membership_tests(
+                        analyses,
+                        machine,
+                        &mut deferred_routed,
+                        storage,
+                    )?;
+                }
+                return Err(super::super::operation_foundation_error(
+                    module, machine, block.id, operation, error,
+                ));
+            }
+            previous = Some(operation);
+        }
+    }
+    drop(history);
+    if !deferred_routed.is_empty() {
+        let storage = transfer
+            .as_mut()
+            .map(|(rows, analysis)| (*rows, &mut **analysis));
+        flush_deferred_membership_tests(analyses, machine, &mut deferred_routed, storage)?;
+    }
+    Ok(())
+}
 
 pub(crate) fn validate_machine(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
+    transfer_query_count: usize,
+    shared_transfer: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    shared_views: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    reference_memberships: &terminal_semantics::ReferenceResultMemberships<'_, '_>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     if let Err(reason) = machine.validate_parameter_order() {
@@ -51,53 +255,177 @@ pub(crate) fn validate_machine(
     {
         return malformed("machine has an unknown attachment type");
     }
-    validate_structural_parameters(module, &machine.structural_parameters)?;
-    super::super::call_foundations::validate_outcome_subjects(module, machine)?;
-    super::super::scalar_observations::machine(analyses, machine)?;
+    let scalar_index = terminal_semantics::MachineScalarIndex::new(machine);
+    let op_claims = std::cell::OnceCell::new();
+    validate_structural_parameters(analyses, &machine.structural_parameters)?;
+    super::super::call_foundations::validate_outcome_subjects(analyses, machine)?;
+    super::super::scalar_observations::machine(analyses, machine, &scalar_index)?;
     structural_result_wire::validate_reference_sources(analyses, machine)?;
     for block in &machine.blocks {
-        validate_block_parameters(module, machine, block)?;
+        validate_block_parameters(analyses, machine, block)?;
     }
     validate_block_parameter_places(machine)?;
     validate_provider_attachment_foundation(module, machine)?;
     require_known_services(module, &machine.published_service_ceiling)?;
     require_known_services(module, &machine.published_synchronous_entries)?;
     validate_parameter_places(machine)?;
-    validate_entry_claims(module, machine)?;
-    validate_loan_completions(module, machine)?;
-    let scalar_index = terminal_semantics::MachineScalarIndex::new(machine);
-    for block in &machine.blocks {
-        let mut previous = None;
-        for operation in &block.operations {
-            validate_operation_foundation(analyses, machine, operation, previous, &scalar_index)
-                .map_err(|error| {
-                    super::super::operation_foundation_error(
-                        module, machine, block.id, operation, error,
+    let canonical_ids = machine_has_canonical_ids(machine);
+    validate_entry_claims(analyses, machine)?;
+    validate_loan_completions(analyses, machine)?;
+    let needs_transfer_analysis = transfer_query_count > 0;
+    let needs_view_analysis = machine_needs_view_membership_analysis(machine);
+    match (shared_transfer, shared_views) {
+        (Some((t_rows, t_analysis)), Some((_, v_analysis))) => {
+            validate_machine_operations(
+                analyses,
+                machine,
+                &scalar_index,
+                &op_claims,
+                canonical_ids,
+                transfer_query_count,
+                Some((t_rows, &mut *t_analysis)),
+                Some(&mut *v_analysis),
+                reference_memberships,
+            )?;
+            if needs_transfer_analysis {
+                t_analysis.release_storage_snapshots_if_over(65_536);
+            }
+            if needs_view_analysis {
+                v_analysis.release_storage_snapshots_if_over(65_536);
+            }
+        }
+        (Some((t_rows, t_analysis)), None) => {
+            let owned_v_rows = needs_view_analysis.then(|| {
+                analyses
+                    .descriptor_closure(
+                        terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                        [machine.id],
                     )
-                })?;
-            previous = Some(operation);
+                    .unwrap_or(terminal_semantics::DescriptorRows::Owned(Vec::new()))
+            });
+            let mut owned_v_analysis = owned_v_rows.as_ref().map(|rows| {
+                analyses.analysis(
+                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                    rows,
+                )
+            });
+            validate_machine_operations(
+                analyses,
+                machine,
+                &scalar_index,
+                &op_claims,
+                canonical_ids,
+                transfer_query_count,
+                Some((t_rows, &mut *t_analysis)),
+                owned_v_analysis.as_mut(),
+                reference_memberships,
+            )?;
+            if needs_transfer_analysis {
+                t_analysis.release_storage_snapshots_if_over(65_536);
+            }
+        }
+        (None, Some((_, v_analysis))) => {
+            let owned_t_rows = if needs_transfer_analysis {
+                analyses
+                    .descriptor_closure(
+                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        [machine.id],
+                    )
+                    .ok()
+            } else {
+                None
+            };
+            let mut owned_t_analysis = owned_t_rows.as_ref().map(|rows| {
+                analyses.analysis(
+                    terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    rows,
+                )
+            });
+            let transfer = owned_t_rows.as_ref().zip(owned_t_analysis.as_mut());
+            validate_machine_operations(
+                analyses,
+                machine,
+                &scalar_index,
+                &op_claims,
+                canonical_ids,
+                transfer_query_count,
+                transfer,
+                Some(&mut *v_analysis),
+                reference_memberships,
+            )?;
+            if needs_view_analysis {
+                v_analysis.release_storage_snapshots_if_over(65_536);
+            }
+        }
+        (None, None) => {
+            let owned_t_rows = if needs_transfer_analysis {
+                analyses
+                    .descriptor_closure(
+                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        [machine.id],
+                    )
+                    .ok()
+            } else {
+                None
+            };
+            let mut owned_t_analysis = owned_t_rows.as_ref().map(|rows| {
+                analyses.analysis(
+                    terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    rows,
+                )
+            });
+            let owned_v_rows = needs_view_analysis.then(|| {
+                analyses
+                    .descriptor_closure(
+                        terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                        [machine.id],
+                    )
+                    .unwrap_or(terminal_semantics::DescriptorRows::Owned(Vec::new()))
+            });
+            let mut owned_v_analysis = owned_v_rows.as_ref().map(|rows| {
+                analyses.analysis(
+                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                    rows,
+                )
+            });
+            let transfer = owned_t_rows.as_ref().zip(owned_t_analysis.as_mut());
+            validate_machine_operations(
+                analyses,
+                machine,
+                &scalar_index,
+                &op_claims,
+                canonical_ids,
+                transfer_query_count,
+                transfer,
+                owned_v_analysis.as_mut(),
+                reference_memberships,
+            )?;
         }
     }
     for invocation in machine.module_invocations() {
         super::super::call_foundations::validate_module_invocation_entry(
-            module,
+            analyses,
             machine,
             invocation.inputs,
+            &scalar_index,
+            &op_claims,
+            canonical_ids,
         )?;
     }
     validate_operation_result_places(machine)?;
 
     let return_sources = validate_normal_return_shapes(machine, inhabitation)?;
     return_sources
-        .validate_whole_discards(|ty| module.structural_type(ty))
+        .validate_whole_discards(|ty| analyses.types().find_declaration(ty))
         .map_err(CodecError::MalformedStructuralFoundation)?;
     for block in &machine.blocks {
         crate::block_wire::assembly_exit::validate(module, machine, block, &scalar_index)?;
         super::super::call_foundations::validate_external_completion(
-            module,
+            analyses,
             &scalar_index,
             block,
             inhabitation,
+            canonical_ids,
         )?;
         super::super::call_foundations::validate_no_normal_invocation(
             module,
@@ -106,18 +434,20 @@ pub(crate) fn validate_machine(
             &scalar_index,
             &return_sources,
         )?;
-        validate_privilege_exit(module, machine, &scalar_index, block)?;
-        validate_partial_affine_discards(module, machine, block)?;
+        validate_privilege_exit(analyses, machine, &scalar_index, block, canonical_ids)?;
+        validate_partial_affine_discards(analyses, machine, block, canonical_ids)?;
     }
     Ok(())
 }
 
 fn validate_privilege_exit(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     scalar_index: &terminal_semantics::MachineScalarIndex,
     block: &terminal_psi::Block,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     use terminal_semantics::ValueTypes;
     let Terminator::PrivilegeExit {
         machine_control,
@@ -162,7 +492,13 @@ fn validate_privilege_exit(
                 );
             }
             super::storage_foundations::validate_hardware_array_loan(
-                module, machine, source, false, 64, 15,
+                analyses,
+                machine,
+                source,
+                false,
+                64,
+                15,
+                canonical_ids,
             )?;
         }
         (true, None) => {
@@ -194,14 +530,14 @@ fn validate_normal_return_shapes<'machine>(
 }
 
 fn validate_block_parameters(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     block: &Block,
 ) -> Result<(), CodecError> {
     if block.structural_parameters.is_empty() {
         return Ok(());
     }
-    validate_structural_parameters(module, &block.structural_parameters)?;
+    validate_structural_parameters(analyses, &block.structural_parameters)?;
     if block.id == machine.entry {
         return malformed("entry block cannot declare structural parameters");
     }
@@ -254,9 +590,10 @@ fn validate_parameter_places(machine: &TerminalMachine) -> Result<(), CodecError
 }
 
 fn validate_entry_claims(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     for claim in &machine.entry_claims {
         let Some(parameter) = machine.signature_structural_parameter(claim.input) else {
             return malformed("entry claim is not bound to a structural parameter");
@@ -264,7 +601,11 @@ fn validate_entry_claims(
         if parameter.multiplicity == StructuralMultiplicity::Unrestricted {
             return malformed("entry claim cannot bind an unrestricted parameter");
         }
-        validate_structural_path(module, parameter.structural_type, &claim.path)?;
+        super::super::validate_structural_path_in(
+            analyses,
+            parameter.structural_type,
+            &claim.path,
+        )?;
     }
     for (index, claim) in machine.block_entry_claims.iter().enumerate() {
         let Some(parameter) = machine
@@ -278,38 +619,49 @@ fn validate_entry_claims(
         {
             return malformed("block entry claim requires an owned affine or linear parameter");
         }
-        validate_structural_path(module, parameter.structural_type, &claim.path)?;
-        canonical_static_projection(
-            module.types.structural_types.iter(),
+        super::super::validate_structural_path_in(
+            analyses,
             parameter.structural_type,
             &claim.path,
-        )
-        .ok_or(CodecError::MalformedStructuralFoundation(
-            "block entry claim path is not static owned storage",
-        ))?;
-        for previous in &machine.block_entry_claims[..index] {
-            if previous.input != claim.input {
-                continue;
-            }
-            let overlap = structural_claim_paths_may_overlap(
-                module.types.structural_types.iter(),
-                parameter.structural_type,
-                &previous.path,
-                &claim.path,
-            )
+        )?;
+        terminal_semantics::static_projection_tip(types, parameter.structural_type, &claim.path)
             .ok_or(CodecError::MalformedStructuralFoundation(
                 "block entry claim path is not static owned storage",
             ))?;
-            if overlap {
-                return malformed("block entry claims overlap a parameter path");
+        if machine.block_entry_claims.len() <= 16 {
+            for previous in &machine.block_entry_claims[..index] {
+                if previous.input != claim.input {
+                    continue;
+                }
+                if previous.path.starts_with(&claim.path) || claim.path.starts_with(&previous.path)
+                {
+                    return malformed("block entry claims overlap a parameter path");
+                }
             }
+        }
+    }
+    if machine.block_entry_claims.len() > 16 {
+        let mut entries: Vec<(
+            semantic_vocabulary::PlaceId,
+            &[terminal_psi::StructuralPathSegment],
+        )> = machine
+            .block_entry_claims
+            .iter()
+            .map(|claim| (claim.input, claim.path.as_slice()))
+            .collect();
+        entries.sort_unstable();
+        if entries
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[1].1.starts_with(pair[0].1))
+        {
+            return malformed("block entry claims overlap a parameter path");
         }
     }
     Ok(())
 }
 
 fn validate_loan_completions(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
 ) -> Result<(), CodecError> {
     for completion in &machine.loan_completions {
@@ -331,19 +683,19 @@ fn validate_loan_completions(
         {
             return malformed("loan completion cannot own borrowed ingress");
         }
-        validate_owned_completion_path(module, root, &completion.path)?;
+        validate_owned_completion_path(analyses, root, &completion.path)?;
         for claim in &completion.claims {
             if !claim.path.starts_with(&completion.path) {
                 return malformed("loan completion claim lies outside its returned region");
             }
-            validate_owned_completion_path(module, root, &claim.path)?;
+            validate_owned_completion_path(analyses, root, &claim.path)?;
         }
     }
     Ok(())
 }
 
 fn validate_owned_completion_path(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<(), CodecError> {
@@ -366,11 +718,7 @@ fn validate_owned_completion_path(
             if !matches!(segment, StructuralPathSegment::FixedIndex(_)) {
                 continue;
             }
-            let parent = runtime_structural_path_tip(
-                module.types.structural_types.iter(),
-                root,
-                &path[..position],
-            );
+            let parent = runtime_structural_path_tip(analyses.types(), root, &path[..position]);
             if !parent.is_some_and(|declaration| {
                 matches!(
                     declaration.shape,
@@ -384,7 +732,7 @@ fn validate_owned_completion_path(
             }
         }
     }
-    validate_structural_path(module, root, path)?;
+    super::super::validate_structural_path_in(analyses, root, path)?;
     Ok(())
 }
 
@@ -459,10 +807,35 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
     Ok(())
 }
 
+fn machine_has_canonical_ids(machine: &TerminalMachine) -> bool {
+    if !machine
+        .structural_places
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id)
+        || !machine
+            .blocks
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id)
+    {
+        return false;
+    }
+    let mut previous_operation: Option<semantic_vocabulary::OperationId> = None;
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if previous_operation.is_some_and(|previous| previous >= operation.id) {
+                return false;
+            }
+            previous_operation = Some(operation.id);
+        }
+    }
+    true
+}
+
 fn validate_partial_affine_discard_actions(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     actions: &[TerminalAffineCleanupAction],
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     if actions.is_empty() {
         return Ok(());
@@ -481,7 +854,7 @@ fn validate_partial_affine_discard_actions(
                     return malformed("affine region cleanup does not name an owned custody root");
                 }
                 Some(parameter.structural_type)
-            } else if is_owned_cleanup_operation_result(machine, discard.place) {
+            } else if is_owned_cleanup_operation_result(machine, discard.place, canonical_ids) {
                 structural_place_type(machine, discard.place)
             } else {
                 let block_parameter = machine.structural_place(discard.place).and_then(
@@ -521,7 +894,9 @@ fn validate_partial_affine_discard_actions(
         let Some(root_type) = root_type else {
             return malformed("partial affine cleanup has no exact structural root type");
         };
-        if validate_structural_path(module, root_type, &discard.path)? != discard.structural_type {
+        if super::super::validate_structural_path_in(analyses, root_type, &discard.path)?
+            != discard.structural_type
+        {
             return malformed("partial affine cleanup leaf type does not match its path");
         }
     }
@@ -529,9 +904,10 @@ fn validate_partial_affine_discard_actions(
 }
 
 fn validate_partial_affine_discards(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     block: &Block,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     match &block.terminator {
         Terminator::Jump {
@@ -545,18 +921,38 @@ fn validate_partial_affine_discards(
         }
         | Terminator::ReturnStructural {
             cleanup_actions, ..
-        } => validate_partial_affine_discard_actions(module, machine, cleanup_actions),
+        } => validate_partial_affine_discard_actions(
+            analyses,
+            machine,
+            cleanup_actions,
+            canonical_ids,
+        ),
         Terminator::Conditional {
             when_true,
             when_false,
             ..
         } => {
-            validate_partial_affine_discard_actions(module, machine, &when_true.cleanup_actions)?;
-            validate_partial_affine_discard_actions(module, machine, &when_false.cleanup_actions)
+            validate_partial_affine_discard_actions(
+                analyses,
+                machine,
+                &when_true.cleanup_actions,
+                canonical_ids,
+            )?;
+            validate_partial_affine_discard_actions(
+                analyses,
+                machine,
+                &when_false.cleanup_actions,
+                canonical_ids,
+            )
         }
         Terminator::StructuralCase { cases, .. } => {
             for edge in cases {
-                validate_partial_affine_discard_actions(module, machine, &edge.cleanup_actions)?;
+                validate_partial_affine_discard_actions(
+                    analyses,
+                    machine,
+                    &edge.cleanup_actions,
+                    canonical_ids,
+                )?;
             }
             Ok(())
         }
@@ -755,6 +1151,7 @@ mod normal_return_shape_tests {
                 projected_qualifications: Vec::new(),
                 additional_input_qualifications: Vec::new(),
             });
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
         for terminator in [
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
@@ -774,7 +1171,7 @@ mod normal_return_shape_tests {
         ] {
             machine.blocks[0].terminator = terminator;
             assert_eq!(
-                validate_partial_affine_discards(&module, &machine, &machine.blocks[0]),
+                validate_partial_affine_discards(&analyses, &machine, &machine.blocks[0], false),
                 malformed("affine region cleanup does not name an owned custody root")
             );
         }

@@ -222,5 +222,13 @@ pub fn validate_declared_entry_contents(
     Ok(())
 }
 
+/// Fast path for callers that already hold `has_content_projection_domains`
+/// computed once over `module.types.structural_domains`.
+pub fn has_content_projection_domains(domains: &[StructuralDomainDeclaration]) -> bool {
+    domains
+        .iter()
+        .any(|domain| domain.content_projection.is_some())
+}
+
 #[cfg(test)]
 mod tests;

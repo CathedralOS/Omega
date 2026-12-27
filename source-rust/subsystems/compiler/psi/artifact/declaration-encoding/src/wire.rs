@@ -268,6 +268,7 @@ impl Writer {
         self.bytes(&id.get().to_le_bytes());
     }
 
+    #[inline(always)]
     pub fn len(&mut self, label: &'static str, len: usize) -> Result<(), CodecError> {
         self.u32(u32::try_from(len).map_err(|_| CodecError::CollectionTooLong(label))?);
         Ok(())
@@ -335,82 +336,141 @@ impl Writer {
 
 pub struct Reader<'bytes> {
     bytes: &'bytes [u8],
-    offset: usize, // Cursor into `bytes`; always `<= bytes.len()`.
+    rest: &'bytes [u8], // Unread tail slice of `bytes`; `offset() = bytes.len() - rest.len()`.
     closed_types: crate::EncodedIntegerTypes, // Fixed integer widths observed while decoding.
+    track_integer_types: bool, // False for companion decoders that validate widths without building the catalog.
 }
 
 impl<'bytes> Reader<'bytes> {
+    #[inline(always)]
     pub fn new(bytes: &'bytes [u8]) -> Self {
         Self {
             bytes,
-            offset: 0,
+            rest: bytes,
             closed_types: crate::EncodedIntegerTypes::default(),
+            track_integer_types: true,
         }
     }
 
+    #[inline(always)]
+    pub fn new_untracked(bytes: &'bytes [u8]) -> Self {
+        Self {
+            bytes,
+            rest: bytes,
+            closed_types: crate::EncodedIntegerTypes::default(),
+            track_integer_types: false,
+        }
+    }
+
+    #[inline(always)]
+    pub fn tracks_integer_types(&self) -> bool {
+        self.track_integer_types
+    }
+
+    #[inline(always)]
     pub fn record_integer_type(
         &mut self,
         integer: semantic_vocabulary::IntegerType,
     ) -> Result<(), CodecError> {
-        self.closed_types.record(integer)
+        if self.track_integer_types {
+            return self.closed_types.record(integer);
+        }
+        match integer.width() {
+            None | Some(semantic_vocabulary::IntegerWidth::Bits(1..=128)) => Ok(()),
+            Some(
+                semantic_vocabulary::IntegerWidth::Bits(_)
+                | semantic_vocabulary::IntegerWidth::Parameter(_),
+            ) => Self::record_integer_type_cold(integer),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_integer_type_cold(
+        integer: semantic_vocabulary::IntegerType,
+    ) -> Result<(), CodecError> {
+        semantic_vocabulary::ClosedIntegerType::try_from(integer)
+            .map(|_| ())
+            .map_err(CodecError::IntegerWidthClosure)
     }
 
     pub fn finish_integer_types(self) -> crate::EncodedIntegerTypes {
         self.closed_types
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn offset(&self) -> usize {
+        self.bytes.len() - self.rest.len()
+    }
+
+    #[inline(always)]
     pub fn remaining(&self) -> usize {
-        self.bytes.len() - self.offset
+        self.rest.len()
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn take(&mut self, len: usize) -> Result<&'bytes [u8], CodecError> {
-        let end = self
-            .offset
-            .checked_add(len)
-            .ok_or(CodecError::UnexpectedEnd)?;
-        let bytes = self
-            .bytes
-            .get(self.offset..end)
-            .ok_or(CodecError::UnexpectedEnd)?;
-        self.offset = end;
-        Ok(bytes)
+        let Some((head, tail)) = self.rest.split_at_checked(len) else {
+            return Err(CodecError::UnexpectedEnd);
+        };
+        self.rest = tail;
+        Ok(head)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn array<const N: usize>(&mut self) -> Result<[u8; N], CodecError> {
-        self.take(N)?
-            .try_into()
-            .map_err(|_| CodecError::UnexpectedEnd)
+        let Some((head, tail)) = self.rest.split_first_chunk::<N>() else {
+            return Err(CodecError::UnexpectedEnd);
+        };
+        self.rest = tail;
+        Ok(*head)
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn peek_chunk<const N: usize>(&self) -> Option<&'bytes [u8; N]> {
+        self.rest.first_chunk::<N>()
+    }
+
+    #[inline(always)]
+    pub fn remaining_slice(&self) -> &'bytes [u8] {
+        self.rest
+    }
+
+    #[inline(always)]
+    pub fn skip(&mut self, len: usize) {
+        self.rest = &self.rest[len..];
+    }
+
+    #[inline(always)]
     pub fn u8(&mut self) -> Result<u8, CodecError> {
-        Ok(self.array::<1>()?[0])
+        let Some((&byte, tail)) = self.rest.split_first() else {
+            return Err(CodecError::UnexpectedEnd);
+        };
+        self.rest = tail;
+        Ok(byte)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u16(&mut self) -> Result<u16, CodecError> {
         Ok(u16::from_le_bytes(self.array()?))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u32(&mut self) -> Result<u32, CodecError> {
         Ok(u32::from_le_bytes(self.array()?))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u64(&mut self) -> Result<u64, CodecError> {
         Ok(u64::from_le_bytes(self.array()?))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn count(&mut self) -> Result<u32, CodecError> {
         self.u32()
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn boolean(&mut self) -> Result<bool, CodecError> {
         match self.u8()? {
             0 => Ok(false),
@@ -472,13 +532,25 @@ impl<'bytes> Reader<'bytes> {
         Ok(values)
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn consume_zeros<const N: usize>(&mut self) -> bool {
+        if let Some((head, tail)) = self.rest.split_first_chunk::<N>()
+            && *head == [0u8; N]
+        {
+            self.rest = tail;
+            return true;
+        }
+        false
+    }
+
+    #[inline(always)]
     pub fn id<T: NumericId>(&mut self, label: &'static str) -> Result<T, CodecError> {
         let raw = self.u64()?;
         T::new(raw).ok_or(CodecError::ZeroIdentity(label))
     }
 }
 
+#[inline(always)]
 pub fn encode_optional_id<I: NumericId>(writer: &mut Writer, id: Option<I>) {
     match id {
         None => writer.u8(0),
@@ -491,6 +563,7 @@ pub fn encode_optional_id<I: NumericId>(writer: &mut Writer, id: Option<I>) {
 
 // Caps element counts against remaining input bytes before allocating so a
 // forged length prefix cannot trigger an OOM allocation on a short buffer.
+#[inline(always)]
 pub fn bounded_count(
     reader: &mut Reader<'_>,
     min_element_bytes: usize,
@@ -500,13 +573,17 @@ pub fn bounded_count(
         "every encoded element occupies at least one byte"
     );
     let count = reader.count()?;
-    let count = usize::try_from(count).map_err(|_| CodecError::UnexpectedEnd)?;
-    if count > reader.remaining() / min_element_bytes {
-        return Err(CodecError::UnexpectedEnd);
+    if count == 0 {
+        return Ok(0);
     }
-    Ok(count)
+    let count = usize::try_from(count).map_err(|_| CodecError::UnexpectedEnd)?;
+    match count.checked_mul(min_element_bytes) {
+        Some(needed) if needed <= reader.remaining() => Ok(count),
+        Some(_) | None => Err(CodecError::UnexpectedEnd),
+    }
 }
 
+#[inline]
 pub fn decode_counted<T>(
     reader: &mut Reader<'_>,
     mut decode: impl FnMut(&mut Reader<'_>) -> Result<T, CodecError>,
@@ -525,6 +602,7 @@ pub fn decode_counted<T>(
     Ok(values)
 }
 
+#[inline(always)]
 pub fn decode_ids<I: NumericId>(
     reader: &mut Reader<'_>,
     label: &'static str,
@@ -560,6 +638,7 @@ pub fn require_increasing<T: Ord>(
     }
 }
 
+#[inline]
 pub fn decode_bytes(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
     let len = bounded_count(reader, 1)?;
     if len == 0 {
@@ -568,6 +647,7 @@ pub fn decode_bytes(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
     Ok(reader.take(len)?.to_vec())
 }
 
+#[inline(always)]
 pub fn decode_optional_id<I: NumericId>(
     reader: &mut Reader<'_>,
     label: &'static str,

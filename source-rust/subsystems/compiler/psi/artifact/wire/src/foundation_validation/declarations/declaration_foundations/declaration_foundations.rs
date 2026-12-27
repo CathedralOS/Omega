@@ -16,13 +16,19 @@ use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, StructuralPlaceKind};
 use terminal_psi::TerminalModule;
 use terminal_psi::{BoundaryMachineDeclaration, ProviderCandidateConformance, TerminalMachine};
-use terminal_semantics::{domain_predicate_is_closed, qualification_path_carrier};
+use terminal_semantics::{
+    StructuralDeclarations, domain_predicate_is_closed, qualification_path_carrier,
+};
 
 pub(crate) mod calling_signatures;
 pub(crate) mod opaque_representations;
 pub(crate) use calling_signatures::validate as validate_calling_signatures;
 
-pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError> {
+pub(crate) fn validate_domains(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     for domain in &module.types.structural_domains {
         if !domain.required_memberships_are_well_formed(&module.types.structural_domains) {
             return malformed(
@@ -66,18 +72,16 @@ pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError
                 );
             }
         }
-        if domain.predicate.as_ref().is_some_and(|predicate| {
-            !domain_predicate_is_closed(
-                module.types.structural_types.iter(),
-                domain.carrier,
-                predicate,
-            )
-        }) {
+        if domain
+            .predicate
+            .as_ref()
+            .is_some_and(|predicate| !domain_predicate_is_closed(types, domain.carrier, predicate))
+        {
             return malformed(
                 "structural domain predicate escapes its declared subject or carrier",
             );
         }
-        if !has_structural_type(module, domain.carrier) {
+        if types.find_declaration(domain.carrier).is_none() {
             return malformed("structural domain references an unknown carrier type");
         }
     }
@@ -150,11 +154,11 @@ pub(crate) fn validate_boundary_machine(
     }
     if boundary
         .attachment
-        .is_some_and(|attachment| !has_structural_type(module, attachment))
+        .is_some_and(|attachment| analyses.types().find_declaration(attachment).is_none())
     {
         return malformed("boundary machine has an unknown attachment type");
     }
-    validate_structural_parameters(module, &boundary.structural_parameters)?;
+    validate_structural_parameters(analyses, &boundary.structural_parameters)?;
     terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(module, boundary)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::references::validate_declared_boundary_reference_outputs(
@@ -164,11 +168,15 @@ pub(crate) fn validate_boundary_machine(
     .map_err(CodecError::MalformedStructuralFoundation)?;
     super::super::scalar_observations::boundary(analyses, boundary)?;
     if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
-        if !has_structural_type(module, result.structural_type) {
+        if analyses
+            .types()
+            .find_declaration(result.structural_type)
+            .is_none()
+        {
             return malformed("boundary result references an unknown structural type");
         }
         validate_structural_qualifications(
-            module,
+            analyses,
             result.structural_type,
             &result.qualifications,
             &result.projected_qualifications,
@@ -188,7 +196,7 @@ pub(crate) fn validate_boundary_machine(
             return malformed("boundary requirement references an unknown domain");
         };
         if qualification_path_carrier(
-            module.types.structural_types.iter(),
+            analyses.types(),
             parameter.structural_type,
             &requirement.path,
         ) != Some(domain.carrier)
@@ -208,7 +216,7 @@ pub(crate) fn validate_boundary_machine(
         };
         if parameter.access != terminal_psi::StructuralAccess::MutableBorrow
             || qualification_path_carrier(
-                module.types.structural_types.iter(),
+                analyses.types(),
                 parameter.structural_type,
                 &guarantee.path,
             ) != Some(domain.carrier)

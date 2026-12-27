@@ -41,6 +41,7 @@ pub(crate) use native_borrows::{
 #[derive(Clone, Copy)]
 pub(crate) enum RowPurpose {
     Analysis(DescriptorSlotKind), // Full graph build including scalar premises and entry predicates.
+    AnalysisNoScalarPremises(DescriptorSlotKind), // Full structural/provider graph without scalar premises.
     WriteFrame, // Borrowed-storage graph only; skips scalar premises while still checking formal ID collisions.
 }
 
@@ -61,6 +62,8 @@ pub(crate) fn adapt(
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
     machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
 ) -> Result<DescriptorMachine, super::DescriptorGraphError> {
     // Setup failures have no operation. Reuse the same typed error
     // as the reader advances, so a later failure keeps its real site.
@@ -80,6 +83,8 @@ pub(crate) fn adapt(
         generic_calls,
         zeroed_cases,
         machine_slots,
+        unsafe_write_services,
+        boundary_providers,
         &mut failure,
     )
     .ok_or(failure)
@@ -195,14 +200,19 @@ struct FlowAdapter<'a> {
     machine: &'a TerminalMachine,
     slot_kind: DescriptorSlotKind,
     scalar_premises: bool,
+    allow_checked_provider: bool,
     selected_calls: &'a [(semantic_vocabulary::BoundaryMachineId, MachineId)],
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
+    unsafe_write_services: [Option<semantic_vocabulary::ServiceId>; 2],
+    boundary_providers: Option<&'a crate::module_analyses::BoundaryProviderIndex>,
     blocks_by_id: BlockLookup<'a>,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>, // Built lazily on first scalar-expression query.
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>, // Built lazily on first call-postcondition or ProcessExit check.
+    address_index: std::cell::OnceCell<crate::storage::native_borrows::MachineAddressIndex>, // Built lazily on first native-address provenance query.
+    return_sources: std::cell::RefCell<crate::storage::native_borrows::ReturnSources>, // Shared callee return-address summary cache for this machine.
     scalar_formals: Vec<ValueId>, // Sorted machine scalar parameter IDs for binary search.
     owned_place_retained: FlatIdMap<PlaceId, bool>,
     graph: DescriptorMachine,
@@ -238,6 +248,24 @@ impl<'a> FlowAdapter<'a> {
             .get_or_init(|| super::scalar_contracts::MachineScalarValueTypes::new(self.machine))
     }
 
+    fn address_origin(
+        &self,
+        value: ValueId,
+    ) -> crate::storage::native_borrows::NativeAddressOrigin<StructuralArgument> {
+        let machine_index = self
+            .address_index
+            .get_or_init(|| crate::storage::native_borrows::MachineAddressIndex::new(self.machine));
+        let mut return_sources = self.return_sources.borrow_mut();
+        crate::storage::native_borrows::address_origin_indexed(
+            self.module,
+            self.zeroed_cases.types(),
+            self.machine_slots,
+            machine_index,
+            &mut return_sources,
+            value,
+        )
+    }
+
     fn scalar_expression(&self, value: ValueId) -> Option<ScalarTerm> {
         self.scalar_expressions().expression(value)
     }
@@ -267,6 +295,8 @@ fn adapt_flow(
     generic_calls: super::GenericCallInputs<'_>,
     zeroed_cases: &crate::module_analyses::ZeroedCases<'_>,
     machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    unsafe_write_services: Option<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    boundary_providers: Option<&crate::module_analyses::BoundaryProviderIndex>,
     failure: &mut super::DescriptorGraphError,
 ) -> Option<DescriptorMachine> {
     let super::DescriptorGraphError::IncompleteMachine {
@@ -279,10 +309,11 @@ fn adapt_flow(
         return None;
     };
     let slot_kind = match purpose {
-        RowPurpose::Analysis(kind) => kind,
+        RowPurpose::Analysis(kind) | RowPurpose::AnalysisNoScalarPremises(kind) => kind,
         RowPurpose::WriteFrame => DescriptorSlotKind::BorrowedStorage,
     };
     let scalar_premises = matches!(purpose, RowPurpose::Analysis(_));
+    let allow_checked_provider = !matches!(purpose, RowPurpose::WriteFrame);
     let mut scalar_formals = machine
         .parameters
         .iter()
@@ -360,88 +391,35 @@ fn adapt_flow(
         payload_scalar_parameters: FlatIdMap::new(),
         payload_edge_predicates: super::FlatIdSlices::new(),
         payload_scalar_bindings: super::FlatIdSlices::new(),
-        private_storage: super::private_parameters::across_closed_observations(module, machine),
+        private_storage: Default::default(),
         unresolved_contents_writes: FlatIdSet::new(),
         indexed_call_storage: FlatIdMap::new(),
         storage_derivations: FlatIdSet::new(),
         calls: FlatIdMap::new(),
         normal_exits: Vec::new(),
     };
-    graph.private_storage.typed_memory = machine.operations().all(|operation| {
-        matches!(
-            crate::storage::native_borrows::required_authority(module, operation),
-            Ok(None)
-        ) && !matches!(
-            operation.kind,
-            OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
-        )
-    });
-    graph.private_storage.no_native_write_reach = {
-        use semantic_vocabulary::dependency_reach::UnsafeAtom::{
-            BorrowMutabilityUpgrade, RawMemoryWrite,
-        };
-        let reach = machine.contract.published_service_ceiling.as_slice();
-        reach.is_empty()
-            || ![BorrowMutabilityUpgrade, RawMemoryWrite]
-                .iter()
-                .any(|atom| {
-                    module
-                        .core_unsafe_service(*atom)
-                        .ok()
-                        .is_some_and(|row| reach.binary_search(&row.id).is_ok())
-                })
-    };
     let (declarations, owned_place_retained) = definitions::adapt_places(machine, &mut graph)?;
-    let local_homes = super::private_parameters::PrivateLocations::new(
-        machine
-            .operations()
-            .filter_map(|operation| {
-                let result = operation.result.structural()?;
-                // Every owned structural operation result (local, call return,
-                // boundary return, record construction) lives in its own inline
-                // slot until an address-exposing use removes it via `observe`.
-                Some(DescriptorLocation::whole(result.place))
-            })
-            // Owned parameters and block arrivals also have independent
-            // inline storage. A borrowed parameter still names its lender.
-            .chain(
-                machine
-                    .structural_parameters
-                    .iter()
-                    .chain(
-                        machine
-                            .blocks
-                            .iter()
-                            .flat_map(|block| &block.structural_parameters),
-                    )
-                    .filter(|parameter| parameter.access == StructuralAccess::Owned)
-                    .map(|parameter| DescriptorLocation::whole(parameter.place)),
-            )
-            .collect(),
-    );
-    let private_tags = super::private_parameters::PrivateLocations::new(
-        machine
-            .blocks
-            .iter()
-            .filter_map(|block| {
-                let Terminator::StructuralCase { source, path, .. } = &block.terminator else {
-                    return None;
-                };
-                if !matches!(
-                    machine.structural_place(*source)?.kind,
-                    StructuralPlaceKind::OperationResult { .. }
-                ) {
-                    return None;
-                }
-                zeroed_cases.types().descriptor_location(
-                    *source,
-                    *graph.place_types.get(source)?,
-                    path,
-                    None,
-                )
-            })
-            .collect(),
-    );
+    let (mut private_storage, local_homes, private_tags) =
+        super::private_parameters::across_closed_observations(
+            module,
+            machine,
+            zeroed_cases.types(),
+            &graph.place_types,
+        );
+    let resolved_unsafe_write_services = unsafe_write_services
+        .unwrap_or_else(|| crate::module_analyses::resolve_unsafe_write_services(module));
+    private_storage.no_native_write_reach = {
+        let reach = machine.contract.published_service_ceiling.as_slice();
+        if reach.is_empty() {
+            true
+        } else {
+            !resolved_unsafe_write_services
+                .into_iter()
+                .flatten()
+                .any(|service_id| reach.binary_search(&service_id).is_ok())
+        }
+    };
+    graph.private_storage = private_storage;
     let blocks_by_id = BlockLookup::new(&machine.blocks);
     let mut adapter = FlowAdapter {
         tracks_native_addresses,
@@ -450,13 +428,18 @@ fn adapt_flow(
         machine,
         slot_kind,
         scalar_premises,
+        allow_checked_provider,
         selected_calls,
         generic_calls,
         zeroed_cases,
         machine_slots,
+        unsafe_write_services: resolved_unsafe_write_services,
+        boundary_providers,
         blocks_by_id,
         scalar_expressions: std::cell::OnceCell::new(),
         scalar_value_types: std::cell::OnceCell::new(),
+        address_index: std::cell::OnceCell::new(),
+        return_sources: std::cell::RefCell::new(Default::default()),
         scalar_formals,
         owned_place_retained,
         graph,
@@ -467,7 +450,7 @@ fn adapt_flow(
         failure_detail,
     };
     for block in &machine.blocks {
-        if !block.parameters.is_empty() {
+        if adapter.scalar_premises && !block.parameters.is_empty() {
             adapter.graph.payload_scalar_parameters.insert(
                 block.id,
                 block.parameters.iter().map(|value| value.id).collect(),

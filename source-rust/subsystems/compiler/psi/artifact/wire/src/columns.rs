@@ -80,7 +80,7 @@ pub(crate) fn rows<T>(
     if count > tables[table].remaining() {
         return Err(CodecError::UnexpectedEnd);
     }
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(count);
     for _ in 0..count {
         values.push(read(tables)?);
     }

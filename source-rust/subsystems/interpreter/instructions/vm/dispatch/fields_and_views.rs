@@ -49,6 +49,235 @@ pub(super) struct FastStorePlainInlineOp<'a> {
 
 impl TerminalExecution<'_> {
     #[inline]
+    pub(super) fn identity_is_plain_inline_local(&self, place: PlaceId, identity: u64) -> bool {
+        !crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            && !self.linear_homes.contains_key(&place)
+            && !self.scalar_array_values.contains_key(&place)
+            && !self.byte_sequence_values.contains_key(&place)
+            && !self.element_view_values.contains_key(&place)
+            && !self.primitive_loan_values.contains_key(&place)
+            && !self.aggregate_argument_backings.contains_key(&place)
+            && self.structural_primitive_entry_places.is_empty()
+            && self.provider_storage.descriptors.is_empty()
+            && self.provider_storage.completed_profiles.is_empty()
+            && self.package_owner_storage.is_empty()
+            && self.access_view_occurrences.is_empty()
+            && self.component_byte_arrays.is_empty()
+            && self.component_lent_host_atoms.is_empty()
+            && self.original_storage_roots.is_empty()
+            && !self.is_borrowed_entry_identity(identity)
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.reference_referents,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_host_atoms,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_byte_descriptors,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_byte_sequence_fields,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_element_view_fields,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_primitive_storage,
+                identity,
+            )
+            && !(self.structural_scalar_fields.may_have_residents()
+                && crate::storage::structural_storage::identity_has_cells(
+                    &self.structural_scalar_fields,
+                    identity,
+                ))
+            && !(self.byte_storage_may_have_residents
+                && crate::storage::structural_storage::identity_has_cells(
+                    &self.structural_byte_storage,
+                    identity,
+                ))
+    }
+
+    #[inline]
+    pub(super) fn identity_is_plain_or_shared_bytes_local(
+        &self,
+        place: PlaceId,
+        identity: u64,
+    ) -> bool {
+        !crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            && !self.linear_homes.contains_key(&place)
+            && !self.scalar_array_values.contains_key(&place)
+            && !self.byte_sequence_values.contains_key(&place)
+            && !self.element_view_values.contains_key(&place)
+            && !self.primitive_loan_values.contains_key(&place)
+            && !self.aggregate_argument_backings.contains_key(&place)
+            && self.structural_primitive_entry_places.is_empty()
+            && self.provider_storage.descriptors.is_empty()
+            && self.provider_storage.completed_profiles.is_empty()
+            && self.package_owner_storage.is_empty()
+            && self.access_view_occurrences.is_empty()
+            && self.component_byte_arrays.is_empty()
+            && self.component_lent_host_atoms.is_empty()
+            && self.original_storage_roots.is_empty()
+            && !self.is_borrowed_entry_identity(identity)
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.reference_referents,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_host_atoms,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_element_view_fields,
+                identity,
+            )
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_primitive_storage,
+                identity,
+            )
+            && !(self.structural_scalar_fields.may_have_residents()
+                && crate::storage::structural_storage::identity_has_cells(
+                    &self.structural_scalar_fields,
+                    identity,
+                ))
+            && !(self.byte_storage_may_have_residents
+                && crate::storage::structural_storage::identity_has_cells(
+                    &self.structural_byte_storage,
+                    identity,
+                ))
+    }
+
+    #[inline]
+    pub(super) fn subtree_is_plain_inline_local(
+        &self,
+        place: PlaceId,
+        root: &StructuralRuntimePlace,
+        allow_borrowed_entry: bool,
+    ) -> bool {
+        !crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            && !self.linear_homes.contains_key(&place)
+            && !self.scalar_array_values.contains_key(&place)
+            && !self.byte_sequence_values.contains_key(&place)
+            && !self.element_view_values.contains_key(&place)
+            && !self.primitive_loan_values.contains_key(&place)
+            && !self.aggregate_argument_backings.contains_key(&place)
+            && self.structural_primitive_entry_places.is_empty()
+            && self.provider_storage.descriptors.is_empty()
+            && self.provider_storage.completed_profiles.is_empty()
+            && self.package_owner_storage.is_empty()
+            && self.access_view_occurrences.is_empty()
+            && self.component_byte_arrays.is_empty()
+            && self.component_lent_host_atoms.is_empty()
+            && self.original_storage_roots.is_empty()
+            && (allow_borrowed_entry || !self.is_borrowed_entry_identity(root.opaque_identity))
+            && !crate::storage::structural_storage::identity_has_cells(
+                &self.structural_host_atoms,
+                root.opaque_identity,
+            )
+            && !self.contains_resident_cells(root)
+            && (self.reference_referents.is_empty()
+                || crate::storage::structural_storage::cells(&self.reference_referents, root)
+                    .next()
+                    .is_none())
+            && (self.structural_byte_descriptors.is_empty()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_byte_descriptors,
+                    root,
+                )
+                .next()
+                .is_none())
+            && (self.structural_byte_sequence_fields.is_empty()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_byte_sequence_fields,
+                    root,
+                )
+                .next()
+                .is_none())
+            && (self.structural_element_view_fields.is_empty()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_element_view_fields,
+                    root,
+                )
+                .next()
+                .is_none())
+            && (self.structural_primitive_storage.is_empty()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_primitive_storage,
+                    root,
+                )
+                .next()
+                .is_none())
+    }
+
+    #[inline]
+    pub(super) fn exec_fast_establish_primitive_local(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        value_slot: usize,
+        scalar_type: ScalarType,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.result_place_in_use(place) {
+            return Ok(None);
+        }
+        let Some(scalar) = self.values.get_dense(value_slot) else {
+            return Ok(None);
+        };
+        if scalar.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(scalar) {
+            return Err(malformed());
+        }
+        let scalar = scalar.clone();
+        let mut budget = self.reserve_cell_budget(2)?;
+        let identity = self.local_structural_identities.allocate()?;
+        let view = TerminalStructuralValue::minted(identity, structural_type, Vec::new());
+        let storage_key = StructuralRuntimePlace {
+            opaque_identity: identity,
+            path: Vec::new(),
+        };
+        self.structural_primitive_storage
+            .insert_funded(storage_key, scalar, &mut budget)?;
+        self.structural_values
+            .insert_funded(place, view, &mut budget)?;
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    #[inline]
+    pub(super) fn exec_fast_establish_scalar_array(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        scalar_type: ScalarType,
+        element_slots: &[usize],
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.structural_values.contains_key(&place)
+            || self.scalar_array_values.contains_key(&place)
+        {
+            return Ok(None);
+        }
+        let contents = element_slots.iter().map(|slot| {
+            let value = self.values.get_dense(*slot).ok_or_else(malformed)?;
+            if value.scalar_type() != scalar_type {
+                return Err(malformed());
+            }
+            Ok(value.clone())
+        });
+        let packed = crate::storage::scalar_array::PackedScalarArrayValue::collect(
+            structural_type,
+            Vec::new(),
+            u64::try_from(element_slots.len()).map_err(|_| malformed())?,
+            contents,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish_packed(place, packed)?;
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    #[inline]
     pub(super) fn exec_fast_byte_sequence_length(
         &mut self,
         dst: &usize,
@@ -217,16 +446,17 @@ impl TerminalExecution<'_> {
         field: &StructuralFieldId,
         scalar_type: &ScalarType,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if !self.aggregate_argument_backings.is_empty()
-            || !self.reference_referents.is_empty()
-            || !self.package_owner_storage.is_empty()
-        {
-            return Ok(None);
-        }
         let Some(sv) = self.structural_values.get(source) else {
             return Ok(None);
         };
-        if sv.structural_type != *expected_type {
+        if sv.structural_type != *expected_type
+            || self.aggregate_argument_backings.contains_key(source)
+            || !self.package_owner_storage.is_empty()
+            || crate::storage::structural_storage::identity_has_cells(
+                &self.reference_referents,
+                sv.opaque_identity,
+            )
+        {
             return Ok(None);
         }
         if sv.path.is_empty() {
@@ -285,20 +515,24 @@ impl TerminalExecution<'_> {
         value_slot: &usize,
         scalar_type: &ScalarType,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if !self.aggregate_argument_backings.is_empty()
-            || !self.reference_referents.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.provider_storage.completed_profiles.is_empty()
-            || !self.original_storage_roots.is_empty()
-        {
-            return Ok(None);
-        }
         let Some(parent) = self.structural_values.get(destination) else {
             return Ok(None);
         };
-        if parent.structural_type != *expected_type {
+        if parent.structural_type != *expected_type
+            || self.aggregate_argument_backings.contains_key(destination)
+            || !self.package_owner_storage.is_empty()
+            || !self.provider_storage.completed_profiles.is_empty()
+            || !self.original_storage_roots.is_empty()
+            || crate::storage::structural_storage::identity_has_cells(
+                &self.reference_referents,
+                parent.opaque_identity,
+            )
+            || crate::storage::structural_storage::identity_has_cells(
+                &self.structural_host_atoms,
+                parent.opaque_identity,
+            )
+            || !self.component_lent_host_atoms.is_empty()
+        {
             return Ok(None);
         }
         let Some(val) = self.values.get_dense(*value_slot) else {
@@ -654,30 +888,6 @@ impl TerminalExecution<'_> {
         let expected_source_type = &op.expected_source_type;
         let is_vacant = &op.is_vacant;
         let source_is_affine = &op.source_is_affine;
-        if !self.live_claims.is_empty()
-            || !self.linear_homes.is_empty()
-            || self.may_have_descriptor_cells()
-            || !self.reference_referents.is_empty()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
-            || !self.provider_storage.descriptors.is_empty()
-            || !self.provider_storage.completed_profiles.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_byte_arrays.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-            || self.scalar_array_values.contains_key(destination)
-            || self.scalar_array_values.contains_key(source)
-            || self.byte_sequence_values.contains_key(destination)
-            || self.byte_sequence_values.contains_key(source)
-            || self.element_view_values.contains_key(destination)
-            || self.element_view_values.contains_key(source)
-        {
-            return Ok(None);
-        }
         let (Some(dest_val), Some(source_val)) = (
             self.structural_values.get(destination),
             self.structural_values.get(source),
@@ -692,12 +902,7 @@ impl TerminalExecution<'_> {
             || !source_val.projected_qualifications.is_empty()
             || !source_val.path.is_empty()
             || dest_val.opaque_identity == source_val.opaque_identity
-            || self.is_borrowed_entry_identity(dest_val.opaque_identity)
-            || self.is_borrowed_entry_identity(source_val.opaque_identity)
-            || crate::storage::structural_storage::identity_has_cells(
-                &self.structural_primitive_storage,
-                source_val.opaque_identity,
-            )
+            || !self.identity_is_plain_inline_local(*source, source_val.opaque_identity)
         {
             return Ok(None);
         }
@@ -777,6 +982,9 @@ impl TerminalExecution<'_> {
             opaque_identity: dest_val.opaque_identity,
             path: target_path,
         };
+        if !self.subtree_is_plain_inline_local(*destination, &target_place, false) {
+            return Ok(None);
+        }
         if *is_vacant
             && (crate::storage::structural_storage::cells(&self.structural_cases, &target_place)
                 .next()
@@ -789,6 +997,12 @@ impl TerminalExecution<'_> {
                 .is_some()
                 || crate::storage::structural_storage::cells(
                     &self.structural_primitive_storage,
+                    &target_place,
+                )
+                .next()
+                .is_some()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_byte_storage,
                     &target_place,
                 )
                 .next()
@@ -852,7 +1066,39 @@ impl TerminalExecution<'_> {
                 *array_state,
             ));
         }
-        if relocated_cases.is_empty() && relocated_fields.is_empty() && relocated_arrays.is_empty()
+        let mut relocated_bytes = Vec::new();
+        for (key, stored_bytes) in
+            crate::storage::structural_storage::cells(&self.structural_byte_storage, &source_root)
+        {
+            let Some(view) = stored_bytes.local_view() else {
+                return Ok(None);
+            };
+            let copied =
+                crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                    stored_bytes.structural_type,
+                    crate::storage::byte_sequences::ByteSequenceView::new(
+                        crate::storage::byte_sequences::storage::ByteSequenceStorage::copy(
+                            view.bytes(),
+                            self.account.as_ref(),
+                        )?,
+                    ),
+                    self.account.as_ref(),
+                );
+            let mut new_path = Vec::with_capacity(target_place.path.len() + key.path.len());
+            new_path.extend_from_slice(&target_place.path);
+            new_path.extend_from_slice(&key.path);
+            relocated_bytes.push((
+                StructuralRuntimePlace {
+                    opaque_identity: target_place.opaque_identity,
+                    path: new_path,
+                },
+                copied,
+            ));
+        }
+        if relocated_cases.is_empty()
+            && relocated_fields.is_empty()
+            && relocated_arrays.is_empty()
+            && relocated_bytes.is_empty()
         {
             return Ok(None);
         }
@@ -866,7 +1112,10 @@ impl TerminalExecution<'_> {
             None
         };
         let mut budget = self.reserve_cell_budget(
-            relocated_cases.len() + relocated_fields.len() + relocated_arrays.len(),
+            relocated_cases.len()
+                + relocated_fields.len()
+                + relocated_arrays.len()
+                + relocated_bytes.len(),
         )?;
         if !*is_vacant {
             self.structural_scalar_fields.prune(&target_place);
@@ -875,6 +1124,10 @@ impl TerminalExecution<'_> {
                 &target_place,
             );
             self.structural_primitive_storage.prune(&target_place);
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_byte_storage,
+                &target_place,
+            );
             if let Some(retirement) = array_retirement {
                 self.array_initialization.retire(retirement)?;
             }
@@ -892,6 +1145,10 @@ impl TerminalExecution<'_> {
                 .rows
                 .insert_funded(array_key, array_state, &mut budget)?;
         }
+        for (byte_key, stored_bytes) in relocated_bytes {
+            self.structural_byte_storage
+                .insert_funded(byte_key, stored_bytes, &mut budget)?;
+        }
         if let Some(index) = source_frontier_idx {
             self.live_affine_frontier.remove_range(index..index + 1);
             self.structural_values.remove(source);
@@ -904,6 +1161,13 @@ impl TerminalExecution<'_> {
                 &mut self.array_initialization.rows,
                 &source_root,
             );
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_byte_storage,
+                &source_root,
+            );
+            if source_root.opaque_identity < self.storage_lifetimes.issued {
+                self.retired_storage_dirty = true;
+            }
         }
         Ok(Some(OperationFlow::Advance))
     }
@@ -1003,27 +1267,12 @@ impl TerminalExecution<'_> {
         target: PlainMoveTarget,
         structural_type: &StructuralTypeId,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if !self.live_claims.is_empty()
-            || !self.linear_homes.is_empty()
-            || self.may_have_descriptor_cells()
-            || !self.reference_referents.is_empty()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
-            || !self.provider_storage.descriptors.is_empty()
-            || !self.provider_storage.completed_profiles.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_byte_arrays.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-        {
-            return Ok(None);
-        }
         let Some((index, from)) = self.plain_move_root(*source, *structural_type) else {
             return Ok(None);
         };
+        if !self.identity_is_plain_inline_local(*source, from) {
+            return Ok(None);
+        }
         let mut budget = match target {
             PlainMoveTarget::Result(place) => {
                 if self.result_place_in_use(place) {
@@ -1035,7 +1284,8 @@ impl TerminalExecution<'_> {
                 let Some((_, to)) = self.plain_move_root(place, *structural_type) else {
                     return Ok(None);
                 };
-                if !self.borrowed_entry_storage.is_empty()
+                if !self.identity_is_plain_inline_local(place, to)
+                    || !self.borrowed_entry_storage.is_empty()
                     || !self.exclusive_move_roots(*source, from, place, to)
                 {
                     return Ok(None);
@@ -1061,10 +1311,15 @@ impl TerminalExecution<'_> {
             }
             PlainMoveTarget::VacantLocal(place) => {
                 // Keep the destination's paid row and whole frontier entry.
-                *self
-                    .structural_values
-                    .get_mut(&place)
-                    .expect("checked local") = moved;
+                let displaced = std::mem::replace(
+                    self.structural_values
+                        .get_mut(&place)
+                        .expect("checked local"),
+                    moved,
+                );
+                if displaced.opaque_identity < self.storage_lifetimes.issued {
+                    self.retired_storage_dirty = true;
+                }
             }
         }
         Ok(Some(OperationFlow::Advance))
@@ -1079,26 +1334,7 @@ impl TerminalExecution<'_> {
         result_place: &PlaceId,
         result_type: &StructuralTypeId,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if self.result_place_in_use(*result_place)
-            || !self.live_claims.is_empty()
-            || !self.linear_homes.is_empty()
-            || self.may_have_descriptor_cells()
-            || !self.reference_referents.is_empty()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
-            || !self.provider_storage.descriptors.is_empty()
-            || !self.provider_storage.completed_profiles.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_byte_arrays.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-            || self.scalar_array_values.contains_key(source)
-            || self.byte_sequence_values.contains_key(source)
-            || self.element_view_values.contains_key(source)
-        {
+        if self.result_place_in_use(*result_place) {
             return Ok(None);
         }
         let Some(source_val) = self.structural_values.get(source) else {
@@ -1107,10 +1343,6 @@ impl TerminalExecution<'_> {
         if source_val.structural_type != *expected_source_type
             || !source_val.qualifications.is_empty()
             || !source_val.projected_qualifications.is_empty()
-            || crate::storage::structural_storage::identity_has_cells(
-                &self.structural_primitive_storage,
-                source_val.opaque_identity,
-            )
         {
             return Ok(None);
         }
@@ -1125,6 +1357,9 @@ impl TerminalExecution<'_> {
             opaque_identity: source_val.opaque_identity,
             path: source_path,
         };
+        if !self.subtree_is_plain_inline_local(*source, &source_root, true) {
+            return Ok(None);
+        }
         if !self.array_initialization.rows.is_empty()
             && self
                 .array_initialization
@@ -1159,11 +1394,35 @@ impl TerminalExecution<'_> {
         {
             copied_arrays.push((key.path[prefix_len..].to_vec(), *array_state));
         }
-        if copied_cases.is_empty() && copied_fields.is_empty() && copied_arrays.is_empty() {
+        let mut copied_bytes = Vec::new();
+        for (key, stored_bytes) in
+            crate::storage::structural_storage::cells(&self.structural_byte_storage, &source_root)
+        {
+            let Some(view) = stored_bytes.local_view() else {
+                return Ok(None);
+            };
+            let copied =
+                crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                    stored_bytes.structural_type,
+                    crate::storage::byte_sequences::ByteSequenceView::new(
+                        crate::storage::byte_sequences::storage::ByteSequenceStorage::copy(
+                            view.bytes(),
+                            self.account.as_ref(),
+                        )?,
+                    ),
+                    self.account.as_ref(),
+                );
+            copied_bytes.push((key.path[prefix_len..].to_vec(), copied));
+        }
+        if copied_cases.is_empty()
+            && copied_fields.is_empty()
+            && copied_arrays.is_empty()
+            && copied_bytes.is_empty()
+        {
             return Ok(None);
         }
         let mut budget = self.reserve_cell_budget(
-            1 + copied_cases.len() + copied_fields.len() + copied_arrays.len(),
+            1 + copied_cases.len() + copied_fields.len() + copied_arrays.len() + copied_bytes.len(),
         )?;
         let identity = self.local_structural_identities.allocate()?;
         let copied = TerminalStructuralValue::minted(identity, *result_type, Vec::new());
@@ -1201,6 +1460,16 @@ impl TerminalExecution<'_> {
                 &mut budget,
             )?;
         }
+        for (suffix, stored_bytes) in copied_bytes {
+            self.structural_byte_storage.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: suffix,
+                },
+                stored_bytes,
+                &mut budget,
+            )?;
+        }
         self.structural_values
             .insert_funded(*result_place, copied, &mut budget)?;
         Ok(Some(OperationFlow::Advance))
@@ -1215,21 +1484,13 @@ impl TerminalExecution<'_> {
         fields: &[FastPlainFieldInit],
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         if self.result_place_in_use(place)
-            || !self.live_claims.is_empty()
-            || !self.linear_homes.is_empty()
-            || self.may_have_descriptor_cells()
-            || !self.reference_referents.is_empty()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
             || !self.provider_storage.descriptors.is_empty()
             || !self.provider_storage.completed_profiles.is_empty()
-            || !self.structural_host_atoms.is_empty()
             || !self.package_owner_storage.is_empty()
+            || !self.access_view_occurrences.is_empty()
             || !self.component_byte_arrays.is_empty()
             || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
+            || !self.original_storage_roots.is_empty()
         {
             return Ok(None);
         }
@@ -1237,7 +1498,20 @@ impl TerminalExecution<'_> {
         let mut relocated_cases = Vec::new();
         let mut relocated_fields = Vec::new();
         let mut relocated_arrays = Vec::new();
+        let mut relocated_bytes = Vec::new();
+        let mut relocated_byte_fields: Vec<(
+            Vec<StructuralPathSegment>,
+            crate::boundary::values::StructuralFieldNamespace,
+            StructuralFieldId,
+            crate::storage::byte_sequences::binding::ByteSequenceBinding,
+        )> = Vec::new();
+        let mut relocated_byte_descriptors: Vec<(
+            Vec<StructuralPathSegment>,
+            StructuralTypeId,
+            crate::storage::byte_sequences::ByteSequenceView,
+        )> = Vec::new();
         let mut affine_sources: Vec<(PlaceId, StructuralRuntimePlace)> = Vec::new();
+        let mut affine_byte_sources: Vec<(PlaceId, u64)> = Vec::new();
         for field in fields {
             match field {
                 FastPlainFieldInit::Scalar {
@@ -1253,6 +1527,285 @@ impl TerminalExecution<'_> {
                         return Err(malformed());
                     }
                     scalar_entries.push((*namespace, *field_id, val.clone()));
+                }
+                FastPlainFieldInit::RestrictedScalar {
+                    namespace,
+                    field: field_id,
+                    value_slot,
+                    scalar_type,
+                    restriction,
+                } => {
+                    let Some(val) = self.values.get_dense(*value_slot) else {
+                        return Ok(None);
+                    };
+                    if val.scalar_type() != *scalar_type
+                        || !terminal_scalar_belongs_to_type(val)
+                        || !val.satisfies_field(restriction)
+                    {
+                        return Err(malformed());
+                    }
+                    scalar_entries.push((*namespace, *field_id, val.clone()));
+                }
+                FastPlainFieldInit::ImmutableByteField {
+                    namespace,
+                    field: field_id,
+                    source,
+                    expected_type,
+                    field_type,
+                    source_is_affine,
+                } => {
+                    let Some(source_val) = self.structural_values.get(source) else {
+                        return Ok(None);
+                    };
+                    if source_val.structural_type != *expected_type
+                        || !source_val.path.is_empty()
+                        || !source_val.qualifications.is_empty()
+                        || !source_val.projected_qualifications.is_empty()
+                        || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+                        || self.linear_homes.contains_key(source)
+                        || self.scalar_array_values.contains_key(source)
+                        || self.element_view_values.contains_key(source)
+                        || self.aggregate_argument_backings.contains_key(source)
+                    {
+                        return Ok(None);
+                    }
+                    let Some(
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            bytes,
+                        ),
+                    ) = self.byte_sequence_values.get(source)
+                    else {
+                        return Ok(None);
+                    };
+                    if !bytes.matches_descriptor_home(source_val) {
+                        return Ok(None);
+                    }
+                    if !field_type.byte_predicates().holds_for(bytes.bytes()) {
+                        return Err(malformed());
+                    }
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *source,
+                    );
+                    if *source_is_affine {
+                        if range.len() != 1 {
+                            return Ok(None);
+                        }
+                        let entry = &self.live_affine_frontier.as_slice()[range.start];
+                        if !entry.path.is_empty() || entry.structural_type != *expected_type {
+                            return Ok(None);
+                        }
+                    } else if !range.is_empty() {
+                        return Ok(None);
+                    }
+                    relocated_byte_fields.push((
+                        Vec::new(),
+                        *namespace,
+                        *field_id,
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            bytes.clone(),
+                        ),
+                    ));
+                    if *source_is_affine {
+                        affine_byte_sources.push((*source, source_val.opaque_identity));
+                    }
+                }
+                FastPlainFieldInit::ImmutableByteDescriptor {
+                    path,
+                    source,
+                    expected_type,
+                    source_is_affine,
+                } => {
+                    let Some(source_val) = self.structural_values.get(source) else {
+                        return Ok(None);
+                    };
+                    if source_val.structural_type != *expected_type
+                        || !source_val.path.is_empty()
+                        || !source_val.qualifications.is_empty()
+                        || !source_val.projected_qualifications.is_empty()
+                        || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+                        || self.linear_homes.contains_key(source)
+                        || self.scalar_array_values.contains_key(source)
+                        || self.element_view_values.contains_key(source)
+                        || self.primitive_loan_values.contains_key(source)
+                        || self.aggregate_argument_backings.contains_key(source)
+                        || crate::storage::structural_storage::identity_has_cells(
+                            &self.structural_host_atoms,
+                            source_val.opaque_identity,
+                        )
+                        || crate::storage::structural_storage::identity_has_cells(
+                            &self.reference_referents,
+                            source_val.opaque_identity,
+                        )
+                        || crate::storage::structural_storage::identity_has_cells(
+                            &self.structural_element_view_fields,
+                            source_val.opaque_identity,
+                        )
+                        || crate::storage::structural_storage::identity_has_cells(
+                            &self.structural_primitive_storage,
+                            source_val.opaque_identity,
+                        )
+                    {
+                        return Ok(None);
+                    }
+                    let source_root = StructuralRuntimePlace::from(source_val);
+                    let binding = if let Some(binding) = self.byte_sequence_values.get(source) {
+                        binding
+                    } else if let Some(binding) = self.structural_byte_descriptors.get(&source_root)
+                    {
+                        binding
+                    } else {
+                        return Ok(None);
+                    };
+                    let crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                        bytes,
+                    ) = binding
+                    else {
+                        return Ok(None);
+                    };
+                    if !bytes.matches_descriptor_home(source_val) {
+                        return Ok(None);
+                    }
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *source,
+                    );
+                    if *source_is_affine {
+                        if range.len() != 1 {
+                            return Ok(None);
+                        }
+                        let entry = &self.live_affine_frontier.as_slice()[range.start];
+                        if !entry.path.is_empty() || entry.structural_type != *expected_type {
+                            return Ok(None);
+                        }
+                    } else if !range.is_empty() {
+                        return Ok(None);
+                    }
+                    relocated_byte_descriptors.push((path.to_vec(), *expected_type, bytes.clone()));
+                    if *source_is_affine {
+                        affine_sources.push((*source, source_root));
+                    }
+                }
+                FastPlainFieldInit::ByteArray {
+                    path,
+                    source,
+                    expected_type,
+                    length,
+                    source_is_affine,
+                } => {
+                    if self.byte_sequence_values.contains_key(source)
+                        || self.element_view_values.contains_key(source)
+                    {
+                        return Ok(None);
+                    }
+                    if !*source_is_affine
+                        && !self.structural_values.contains_key(source)
+                        && let Some(packed) = self.scalar_array_values.get(source)
+                    {
+                        if packed.structural_type != *expected_type
+                            || !packed.qualifications.is_empty()
+                            || !packed.projected_qualifications.is_empty()
+                            || packed.len() != *length
+                            || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+                            || self.linear_homes.contains_key(source)
+                            || !crate::engine::custody::frontier_place_range(
+                                &self.live_affine_frontier,
+                                *source,
+                            )
+                            .is_empty()
+                        {
+                            return Ok(None);
+                        }
+                        let mut raw_bytes = Vec::with_capacity(*length);
+                        for cell in packed.cells() {
+                            let crate::storage::scalar_storage::ScalarCell::Local(
+                                TerminalScalarValue::Integer {
+                                    scalar_type: elem_ty,
+                                    value: IntegerValue::Unsigned(byte_value),
+                                },
+                            ) = cell
+                            else {
+                                return Ok(None);
+                            };
+                            if elem_ty.bits() != Some(8)
+                                || elem_ty.sign() != IntegerSign::Unsigned
+                                || elem_ty.is_address()
+                                || *byte_value > u128::from(u8::MAX)
+                            {
+                                return Ok(None);
+                            }
+                            raw_bytes.push(*byte_value as u8);
+                        }
+                        let copied =
+                            crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                                *expected_type,
+                                crate::storage::byte_sequences::ByteSequenceView::new(
+                                    crate::storage::byte_sequences::storage::ByteSequenceStorage::copy(
+                                        &raw_bytes,
+                                        self.account.as_ref(),
+                                    )?,
+                                ),
+                                self.account.as_ref(),
+                            );
+                        relocated_bytes.push((path.to_vec(), copied));
+                        continue;
+                    }
+                    if self.scalar_array_values.contains_key(source) {
+                        return Ok(None);
+                    }
+                    let Some(source_val) = self.structural_values.get(source) else {
+                        return Ok(None);
+                    };
+                    if source_val.structural_type != *expected_type
+                        || !source_val.path.is_empty()
+                        || !source_val.qualifications.is_empty()
+                        || !source_val.projected_qualifications.is_empty()
+                        || !self.identity_is_plain_inline_local(*source, source_val.opaque_identity)
+                    {
+                        return Ok(None);
+                    }
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *source,
+                    );
+                    if *source_is_affine {
+                        if range.len() != 1 {
+                            return Ok(None);
+                        }
+                        let entry = &self.live_affine_frontier.as_slice()[range.start];
+                        if !entry.path.is_empty() || entry.structural_type != *expected_type {
+                            return Ok(None);
+                        }
+                    } else if !range.is_empty() {
+                        return Ok(None);
+                    }
+                    let source_root = StructuralRuntimePlace::from(source_val);
+                    let Some(stored_bytes) = self.structural_byte_storage.get(&source_root) else {
+                        return Ok(None);
+                    };
+                    if stored_bytes.structural_type != *expected_type
+                        || stored_bytes.len() != *length
+                    {
+                        return Ok(None);
+                    }
+                    let Some(view) = stored_bytes.local_view() else {
+                        return Ok(None);
+                    };
+                    let copied =
+                        crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                            *expected_type,
+                            crate::storage::byte_sequences::ByteSequenceView::new(
+                                crate::storage::byte_sequences::storage::ByteSequenceStorage::copy(
+                                    view.bytes(),
+                                    self.account.as_ref(),
+                                )?,
+                            ),
+                            self.account.as_ref(),
+                        );
+                    relocated_bytes.push((path.to_vec(), copied));
+                    if *source_is_affine {
+                        affine_sources.push((*source, source_root));
+                    }
                 }
                 FastPlainFieldInit::Structural {
                     path,
@@ -1273,9 +1826,8 @@ impl TerminalExecution<'_> {
                         || !source_val.path.is_empty()
                         || !source_val.qualifications.is_empty()
                         || !source_val.projected_qualifications.is_empty()
-                        || self.is_borrowed_entry_identity(source_val.opaque_identity)
-                        || crate::storage::structural_storage::identity_has_cells(
-                            &self.structural_primitive_storage,
+                        || !self.identity_is_plain_or_shared_bytes_local(
+                            *source,
                             source_val.opaque_identity,
                         )
                     {
@@ -1331,6 +1883,76 @@ impl TerminalExecution<'_> {
                         new_path.extend_from_slice(&key.path);
                         relocated_arrays.push((new_path, *array_state));
                     }
+                    for (key, stored_bytes) in crate::storage::structural_storage::cells(
+                        &self.structural_byte_storage,
+                        &source_root,
+                    ) {
+                        let Some(view) = stored_bytes.local_view() else {
+                            return Ok(None);
+                        };
+                        let copied =
+                            crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                                stored_bytes.structural_type,
+                                crate::storage::byte_sequences::ByteSequenceView::new(
+                                    crate::storage::byte_sequences::storage::ByteSequenceStorage::copy(
+                                        view.bytes(),
+                                        self.account.as_ref(),
+                                    )?,
+                                ),
+                                self.account.as_ref(),
+                            );
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.path);
+                        relocated_bytes.push((new_path, copied));
+                    }
+                    for (key, binding) in crate::storage::structural_storage::cells(
+                        &self.structural_byte_sequence_fields,
+                        &source_root,
+                    ) {
+                        let crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            view,
+                        ) = binding
+                        else {
+                            return Ok(None);
+                        };
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.parent.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.parent.path);
+                        relocated_byte_fields.push((
+                            new_path,
+                            key.namespace,
+                            key.field,
+                            crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                                view.clone(),
+                            ),
+                        ));
+                    }
+                    for (key, binding) in crate::storage::structural_storage::cells(
+                        &self.structural_byte_descriptors,
+                        &source_root,
+                    ) {
+                        let crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            view,
+                        ) = binding
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(home) = view.descriptor_home() else {
+                            return Ok(None);
+                        };
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.path);
+                        relocated_byte_descriptors.push((
+                            new_path,
+                            home.structural_type,
+                            view.clone(),
+                        ));
+                    }
                     if !child_had_cells {
                         return Ok(None);
                     }
@@ -1345,7 +1967,10 @@ impl TerminalExecution<'_> {
             + scalar_entries.len()
             + relocated_cases.len()
             + relocated_fields.len()
-            + relocated_arrays.len();
+            + relocated_arrays.len()
+            + relocated_bytes.len()
+            + relocated_byte_fields.len()
+            + relocated_byte_descriptors.len();
         let mut budget = self.reserve_cell_budget(cell_count)?;
         let identity = self.local_structural_identities.allocate()?;
         let value = TerminalStructuralValue::minted(identity, structural_type, Vec::new());
@@ -1408,6 +2033,49 @@ impl TerminalExecution<'_> {
                 &mut budget,
             )?;
         }
+        for (new_path, stored_bytes) in relocated_bytes {
+            self.structural_byte_storage.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: new_path,
+                },
+                stored_bytes,
+                &mut budget,
+            )?;
+        }
+        for (new_path, namespace, field_id, binding) in relocated_byte_fields {
+            self.structural_byte_sequence_fields.insert_funded(
+                crate::boundary::values::StructuralByteSequenceRuntimeField {
+                    parent: StructuralRuntimePlace {
+                        opaque_identity: identity,
+                        path: new_path,
+                    },
+                    namespace,
+                    field: field_id,
+                },
+                binding,
+                &mut budget,
+            )?;
+        }
+        for (new_path, desc_type, view) in relocated_byte_descriptors {
+            let new_home = TerminalStructuralValue {
+                opaque_identity: identity,
+                structural_type: desc_type,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                path: new_path.clone(),
+            };
+            self.structural_byte_descriptors.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: new_path,
+                },
+                crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                    view.with_descriptor_home(new_home),
+                ),
+                &mut budget,
+            )?;
+        }
         self.structural_values
             .insert_funded(place, value, &mut budget)?;
         for (source_place, source_root) in affine_sources {
@@ -1418,6 +2086,7 @@ impl TerminalExecution<'_> {
             self.live_affine_frontier
                 .remove_range(range.start..range.start + 1);
             self.structural_values.remove(&source_place);
+            self.byte_sequence_values.remove(&source_place);
             crate::storage::structural_storage::prune_rows(
                 &mut self.structural_cases,
                 &source_root,
@@ -1427,6 +2096,34 @@ impl TerminalExecution<'_> {
                 &mut self.array_initialization.rows,
                 &source_root,
             );
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_byte_storage,
+                &source_root,
+            );
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_byte_sequence_fields,
+                &source_root,
+            );
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_byte_descriptors,
+                &source_root,
+            );
+            if source_root.opaque_identity < self.storage_lifetimes.issued {
+                self.retired_storage_dirty = true;
+            }
+        }
+        for (source_place, source_identity) in affine_byte_sources {
+            let range = crate::engine::custody::frontier_place_range(
+                &self.live_affine_frontier,
+                source_place,
+            );
+            self.live_affine_frontier
+                .remove_range(range.start..range.start + 1);
+            self.structural_values.remove(&source_place);
+            self.byte_sequence_values.remove(&source_place);
+            if source_identity < self.storage_lifetimes.issued {
+                self.retired_storage_dirty = true;
+            }
         }
         if is_affine {
             self.live_affine_frontier

@@ -72,6 +72,28 @@ impl TerminalExecution<'_> {
         program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         match compiled_op {
+            CompiledOp::FastEstablishPrimitiveLocal {
+                place,
+                structural_type,
+                value_slot,
+                scalar_type,
+            } => self.exec_fast_establish_primitive_local(
+                *place,
+                *structural_type,
+                *value_slot,
+                *scalar_type,
+            ),
+            CompiledOp::FastEstablishScalarArray {
+                place,
+                structural_type,
+                scalar_type,
+                element_slots,
+            } => self.exec_fast_establish_scalar_array(
+                *place,
+                *structural_type,
+                *scalar_type,
+                element_slots.slice(&pools.slot_indices),
+            ),
             CompiledOp::IntegerConstant {
                 dst,
                 scalar_type,

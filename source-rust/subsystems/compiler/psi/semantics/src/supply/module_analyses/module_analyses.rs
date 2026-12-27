@@ -33,7 +33,9 @@ use std::sync::{Arc, OnceLock};
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 #[cfg(test)]
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
-use terminal_psi::{StructuralTypeDeclaration, TerminalMachine, TerminalModule};
+use terminal_psi::{
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine, TerminalModule,
+};
 
 use crate::callable_values::{
     BoundCallableValues, CallableBoundaryImplementation, CallableValuePreparationError,
@@ -49,6 +51,11 @@ use crate::descriptors::descriptor_results::{
     DescriptorSlotKind, GenericCallInputs, ModuleSummaries, terminal_flow,
 };
 use crate::synchronous_calls::SynchronousCallGraph;
+
+mod boundary_index;
+mod domain_index;
+pub use boundary_index::BoundaryProviderIndex;
+pub use domain_index::StructuralDomainIndex;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -1093,6 +1100,22 @@ pub struct ModuleAnalyses<'m> {
     /// Per-machine flag indexed by `module.machines` position: whether a callee
     /// accepts a writable parameter that can retain stored references.
     callee_may_store: OnceLock<Arc<[bool]>>,
+    /// Cached module-wide check for `contains_access_carrier_in_analyses`: true
+    /// when any structural type uses `AccessView`/`Accessor` storage or names a
+    /// missing child declaration (preserving fail-closed `true` on incomplete graphs).
+    has_access_storage_or_missing_child: OnceLock<bool>,
+    access_carrier_types: OnceLock<Box<[bool]>>,
+    claim_roster: OnceLock<Result<crate::owned_structure::ClaimRoster, ()>>,
+    unsafe_write_services: OnceLock<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    domain_index: OnceLock<domain_index::StructuralDomainTables>,
+    boundary_providers: OnceLock<BoundaryProviderIndex>,
+    ingress_scalar_premises: Option<Box<[bool]>>,
+    membership_headers: OnceLock<
+        Result<
+            crate::membership_facts::PreparedMembershipHeaders,
+            crate::membership_facts::MembershipError,
+        >,
+    >,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -1170,9 +1193,168 @@ impl ReusableModuleAnalyses {
     }
 }
 
+pub(crate) fn resolve_unsafe_write_services(
+    module: &TerminalModule,
+) -> [Option<semantic_vocabulary::ServiceId>; 2] {
+    use semantic_vocabulary::dependency_reach::UnsafeAtom::{
+        BorrowMutabilityUpgrade, RawMemoryWrite,
+    };
+    [
+        module
+            .core_unsafe_service(BorrowMutabilityUpgrade)
+            .ok()
+            .map(|row| row.id),
+        module
+            .core_unsafe_service(RawMemoryWrite)
+            .ok()
+            .map(|row| row.id),
+    ]
+}
+
+fn machine_needs_ingress_scalar_premises(
+    machine: &TerminalMachine,
+    type_index: &StructuralTypeIndex<'_>,
+    domain_index: &StructuralDomainIndex<'_>,
+    observes_evidence: bool,
+    has_packages: bool,
+    package_sites: Option<&crate::packages::CheckedPackageSites>,
+) -> bool {
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{OperationKind, StructuralAccess, Terminator};
+
+    if observes_evidence {
+        return true;
+    }
+    let has_bool_param_and_structural_result = machine.result.structural().is_some()
+        && machine
+            .parameters
+            .iter()
+            .any(|parameter| parameter.scalar_type == ScalarType::Boolean);
+    let mut has_conditional = false;
+    if machine
+        .parameters
+        .iter()
+        .any(|parameter| matches!(parameter.scalar_type, ScalarType::Callable(_)))
+    {
+        return true;
+    }
+    for block in &machine.blocks {
+        if block
+            .parameters
+            .iter()
+            .any(|parameter| matches!(parameter.scalar_type, ScalarType::Callable(_)))
+        {
+            return true;
+        }
+        if matches!(block.terminator, Terminator::Conditional { .. }) {
+            has_conditional = true;
+            if has_bool_param_and_structural_result {
+                return true;
+            }
+        }
+        for operation in &block.operations {
+            if operation
+                .result
+                .scalar_ref()
+                .is_some_and(|result| matches!(result.scalar_type, ScalarType::Callable(_)))
+            {
+                return true;
+            }
+            match &operation.kind {
+                OperationKind::MoveStructuralValue { source } => {
+                    if has_packages
+                        && !package_sites.is_some_and(|sites| {
+                            sites
+                                .projected_structural_type(machine.id, operation.id)
+                                .is_none()
+                        })
+                    {
+                        return true;
+                    }
+                    if let Some(result) = operation.result.structural()
+                        && (!result.qualifications.is_empty()
+                            || !result.projected_qualifications.is_empty())
+                    {
+                        let same_owned_static = source.access == StructuralAccess::Owned
+                            && !machine.structural_parameter(source.place).is_some_and(
+                                |parameter| parameter.access != StructuralAccess::Owned,
+                            )
+                            && !machine.blocks.iter().any(|candidate_block| {
+                                candidate_block
+                                    .structural_parameters
+                                    .iter()
+                                    .any(|parameter| {
+                                        parameter.place == source.place
+                                            && parameter.access != StructuralAccess::Owned
+                                    })
+                            })
+                            && machine
+                                .structural_place_type(source.place)
+                                .and_then(|root| {
+                                    crate::static_projection_tip(type_index, root, &source.path)
+                                })
+                                .is_some_and(|selected| selected.id == result.structural_type);
+                        let all_simple_unrouted = same_owned_static
+                            && result
+                                .qualifications
+                                .iter()
+                                .chain(
+                                    result
+                                        .projected_qualifications
+                                        .iter()
+                                        .map(|row| &row.domain),
+                                )
+                                .all(|&domain_id| {
+                                    domain_index.is_unrouted_well_formed(domain_id)
+                                        && !domain_index.is_byte_carrier_domain(domain_id)
+                                        && domain_index.unique(domain_id).is_some_and(
+                                            |(_, decl)| {
+                                                decl.content_projection.is_none()
+                                                    && decl.predicate.is_none()
+                                            },
+                                        )
+                                });
+                        if !all_simple_unrouted {
+                            return true;
+                        }
+                    }
+                }
+                OperationKind::TransformContent { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. } => return true,
+                OperationKind::StructuralLeafCopy { .. }
+                    if operation.result.structural().is_some_and(|result| {
+                        !result.qualifications.is_empty()
+                            || !result.projected_qualifications.is_empty()
+                    }) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+    has_bool_param_and_structural_result && has_conditional
+}
+
 impl<'m> ModuleAnalyses<'m> {
     pub fn type_index(&self) -> &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'m> {
         self.zeroed_cases.types()
+    }
+
+    pub fn domain_index(&self) -> StructuralDomainIndex<'_> {
+        let tables = self.domain_index.get_or_init(|| {
+            domain_index::StructuralDomainTables::new(
+                &self.module.types.structural_domains,
+                self.type_index(),
+            )
+        });
+        StructuralDomainIndex::from_tables(&self.module.types.structural_domains, tables)
+    }
+
+    pub fn boundary_providers(&self) -> &BoundaryProviderIndex {
+        self.boundary_providers
+            .get_or_init(|| BoundaryProviderIndex::new(self.module, &self.machine_slots))
     }
 
     /// Pass-1 precomputed structural layout property bitmasks for every
@@ -1214,7 +1396,58 @@ impl<'m> ModuleAnalyses<'m> {
             assembly_disposals: OnceLock::new(),
             layout_properties: OnceLock::new(),
             callee_may_store: OnceLock::new(),
+            has_access_storage_or_missing_child: OnceLock::new(),
+            access_carrier_types: OnceLock::new(),
+            claim_roster: OnceLock::new(),
+            unsafe_write_services: OnceLock::new(),
+            domain_index: OnceLock::new(),
+            boundary_providers: OnceLock::new(),
+            ingress_scalar_premises: None,
+            membership_headers: OnceLock::new(),
         })
+    }
+
+    /// Ingress-only constructor that enables scalar-premise tables only for
+    /// machines that may consume payload histories, evidence calls, boolean
+    /// `call_inputs` specialization, or `callable_values` tracking.
+    pub fn new_for_ingress(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
+        let mut analyses = Self::new(module)?;
+        let mut observing_callers = arena::IdSet::<MachineId>::new();
+        for call in &module.proofs.proof_output_calls {
+            if call.runtime_call.is_some() {
+                observing_callers.insert(call.caller);
+            }
+        }
+        let has_packages = !module.execution.packages.schemas.is_empty();
+        let package_sites = if has_packages {
+            analyses.package_sites().ok()
+        } else {
+            None
+        };
+        let type_index = analyses.type_index();
+        let domain_index = analyses.domain_index();
+        let flags: Box<[bool]> = module
+            .machines
+            .iter()
+            .map(|machine| {
+                machine_needs_ingress_scalar_premises(
+                    machine,
+                    type_index,
+                    &domain_index,
+                    observing_callers.contains(machine.id),
+                    has_packages,
+                    package_sites,
+                )
+            })
+            .collect();
+        analyses.ingress_scalar_premises = Some(flags);
+        Ok(analyses)
+    }
+
+    pub(crate) fn unsafe_write_services(&self) -> [Option<semantic_vocabulary::ServiceId>; 2] {
+        *self
+            .unsafe_write_services
+            .get_or_init(|| resolve_unsafe_write_services(self.module))
     }
 
     pub fn with_nominal_calls(
@@ -1450,6 +1683,116 @@ impl<'m> ModuleAnalyses<'m> {
             assembly_disposals: carried.assembly_disposals,
             layout_properties: carried.layout_properties,
             callee_may_store: carried.callee_may_store,
+            has_access_storage_or_missing_child: OnceLock::new(),
+            access_carrier_types: OnceLock::new(),
+            claim_roster: OnceLock::new(),
+            unsafe_write_services: OnceLock::new(),
+            domain_index: OnceLock::new(),
+            boundary_providers: OnceLock::new(),
+            ingress_scalar_premises: None,
+            membership_headers: OnceLock::new(),
+        })
+    }
+
+    pub(crate) fn membership_headers(
+        &self,
+    ) -> Result<
+        &crate::membership_facts::PreparedMembershipHeaders,
+        &crate::membership_facts::MembershipError,
+    > {
+        self.membership_headers
+            .get_or_init(|| {
+                crate::membership_facts::prepare_membership_headers(self.module, self.type_index())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn claim_roster(&self) -> Result<&crate::owned_structure::ClaimRoster, ()> {
+        self.claim_roster
+            .get_or_init(|| {
+                crate::owned_structure::ClaimRoster::prepare(&self.module.types.structural_types)
+                    .map_err(|_| ())
+            })
+            .as_ref()
+            .ok()
+            .ok_or(())
+    }
+
+    pub(crate) fn has_access_storage_or_missing_child(&self) -> bool {
+        *self.has_access_storage_or_missing_child.get_or_init(|| {
+            let types = self.types();
+            for declaration in &self.module.types.structural_types {
+                match &declaration.shape {
+                    StructuralTypeShape::Record {
+                        storage:
+                            terminal_psi::StructuralRecordStorage::AccessView(_)
+                            | terminal_psi::StructuralRecordStorage::Accessor(_),
+                        ..
+                    } => return true,
+                    StructuralTypeShape::Record { fields, .. } => {
+                        if fields.iter().any(|field| {
+                            !field.relevance.is_erased()
+                                && field
+                                    .field_type
+                                    .as_structural()
+                                    .is_some_and(|child| types.unique(child).is_none())
+                        }) {
+                            return true;
+                        }
+                    }
+                    StructuralTypeShape::Mixed { fields, cases }
+                    | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                        if fields
+                            .iter()
+                            .chain(cases.iter().flat_map(|case| &case.fields))
+                            .any(|field| {
+                                !field.relevance.is_erased()
+                                    && field
+                                        .field_type
+                                        .as_structural()
+                                        .is_some_and(|child| types.unique(child).is_none())
+                            })
+                        {
+                            return true;
+                        }
+                    }
+                    StructuralTypeShape::Sum { cases } => {
+                        if cases.iter().flat_map(|case| &case.fields).any(|field| {
+                            !field.relevance.is_erased()
+                                && field
+                                    .field_type
+                                    .as_structural()
+                                    .is_some_and(|child| types.unique(child).is_none())
+                        }) {
+                            return true;
+                        }
+                    }
+                    StructuralTypeShape::FixedArray { element, length }
+                        if length.literal() != Some(0) && types.unique(*element).is_none() =>
+                    {
+                        return true;
+                    }
+                    StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::TypeParameter => {}
+                }
+            }
+            false
+        })
+    }
+
+    pub(crate) fn access_carrier_types(&self) -> &[bool] {
+        self.access_carrier_types.get_or_init(|| {
+            crate::access::access_view_plans::compute_access_carrier_table(
+                self.types(),
+                &self.module.access.access_view_plans,
+            )
         })
     }
 
@@ -1982,7 +2325,7 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
-    pub(crate) fn has_no_dynamic_calls(&self) -> bool {
+    pub fn has_no_dynamic_calls(&self) -> bool {
         self.dynamic_slots().is_empty()
     }
 
@@ -2057,6 +2400,8 @@ impl<'m> ModuleAnalyses<'m> {
                 Default::default(),
                 &self.zeroed_cases,
                 Some(&self.machine_slots),
+                Some(self.unsafe_write_services()),
+                Some(self.boundary_providers()),
             )
         };
         let mut visited = vec![false; machine_count];
@@ -2322,17 +2667,28 @@ impl<'m> ModuleAnalyses<'m> {
             tests::SECOND_PASS_BODIES
                 .with_borrow_mut(|bodies| bodies.push(self.module.machines[slot].id));
         }
+        let purpose = if self
+            .ingress_scalar_premises
+            .as_ref()
+            .is_some_and(|flags| !flags[slot])
+        {
+            terminal_flow::RowPurpose::AnalysisNoScalarPremises(kind)
+        } else {
+            terminal_flow::RowPurpose::Analysis(kind)
+        };
         terminal_flow::adapt(
             self.tracks_native_addresses,
             self.module,
             &self.roster,
             &self.module.machines[slot],
-            kind,
+            purpose,
             selected_calls,
             closure_rows,
             generic_calls,
             &self.zeroed_cases,
             Some(&self.machine_slots),
+            Some(self.unsafe_write_services()),
+            Some(self.boundary_providers()),
         )
     }
 

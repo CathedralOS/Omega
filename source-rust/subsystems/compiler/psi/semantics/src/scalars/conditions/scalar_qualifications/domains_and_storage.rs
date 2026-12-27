@@ -236,10 +236,8 @@ pub(super) fn map_structural_to_scalar_domains(
     let mut mapped = Vec::with_capacity(structural.len());
     for id in structural {
         let domain = module
-            .types
-            .structural_domains
-            .iter()
-            .find(|row| row.id == *id && row.carrier == carrier_type)
+            .structural_domain(*id)
+            .filter(|row| row.carrier == carrier_type)
             .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
                 "primitive storage domain lost its structural declaration",
             ))?;

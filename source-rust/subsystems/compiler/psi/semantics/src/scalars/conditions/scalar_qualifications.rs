@@ -357,6 +357,17 @@ pub fn validate(module: &TerminalModule) -> Result<(), ScalarQualificationError>
     validate_for_bodies(module, &bodies)
 }
 
+/// Validates scalar qualifications reusing the caller's prebuilt `StructuralTypeIndex`.
+pub fn validate_in(analyses: &crate::ModuleAnalyses<'_>) -> Result<(), ScalarQualificationError> {
+    let module = analyses.module();
+    let bodies = module
+        .machines
+        .iter()
+        .map(|machine| machine.id)
+        .collect::<Vec<_>>();
+    bodies::validate_bodies_into_indexed(module, analyses.types(), &bodies, &mut None)
+}
+
 /// Check the complete vocabulary and prove returned memberships for the exact
 /// checked bodies. Abstract check-form requirements remain header assumptions.
 pub(crate) fn validate_for_bodies(

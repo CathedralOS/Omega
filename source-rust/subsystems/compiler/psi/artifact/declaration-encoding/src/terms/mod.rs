@@ -27,3 +27,41 @@ pub mod quotients;
 pub mod scalar;
 pub mod scalar_types;
 pub mod table;
+
+use semantic_vocabulary::{IntegerMathTerm, Proposition, ScalarTerm};
+use table::TermTableScratch;
+
+pub(crate) struct TermDecodeScratch {
+    pub(crate) proposition: TermTableScratch<Proposition>,
+    pub(crate) scalar: TermTableScratch<ScalarTerm>,
+    pub(crate) integer: TermTableScratch<IntegerMathTerm>,
+}
+
+impl TermDecodeScratch {
+    fn new() -> Self {
+        Self {
+            proposition: TermTableScratch::new(),
+            scalar: TermTableScratch::new(),
+            integer: TermTableScratch::new(),
+        }
+    }
+}
+
+thread_local! {
+    static TERM_DECODE_SCRATCH: std::cell::RefCell<TermDecodeScratch> =
+        std::cell::RefCell::new(TermDecodeScratch::new());
+}
+
+#[inline]
+pub(crate) fn with_term_decode_scratch<ResultValue>(
+    run: impl FnOnce(&mut TermDecodeScratch) -> ResultValue,
+) -> ResultValue {
+    TERM_DECODE_SCRATCH.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            run(&mut guard)
+        } else {
+            let mut fallback = TermDecodeScratch::new();
+            run(&mut fallback)
+        }
+    })
+}

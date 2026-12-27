@@ -9,8 +9,10 @@ use semantic_vocabulary::{
     StructuralPlaceKind,
 };
 use std::borrow::{Borrow, Cow};
+use terminal_psi::StructuralDomainDeclaration;
+#[cfg(test)]
+use terminal_psi::StructuralTypeDeclaration;
 use terminal_psi::types::descriptor_locations::canonical_path;
-use terminal_psi::{StructuralDomainDeclaration, StructuralTypeDeclaration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PayloadScalarObservation {
@@ -83,15 +85,6 @@ fn storage_presentations_and_selectors_do_not_become_static_proof_paths() {
     }
 }
 
-pub(crate) fn observation_type(
-    types: &[StructuralTypeDeclaration],
-    carrier: semantic_vocabulary::StructuralTypeId,
-    path: &[DescriptorPathSegment],
-) -> Option<ScalarType> {
-    let path = crate::descriptors::descriptor_lifetimes::descriptor_path(types, carrier, path)?;
-    crate::primitive_read_projection_type(types.iter(), carrier, &path)
-}
-
 pub(crate) fn observation_type_indexed(
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     carrier: semantic_vocabulary::StructuralTypeId,
@@ -101,6 +94,76 @@ pub(crate) fn observation_type_indexed(
     crate::primitive_read_projection_type(types, carrier, &path)
 }
 
+pub(crate) fn closable_domains_index(
+    domains: &[StructuralDomainDeclaration],
+) -> Box<[(semantic_vocabulary::StructuralTypeId, usize)]> {
+    let mut entries: Vec<(semantic_vocabulary::StructuralTypeId, usize)> = domains
+        .iter()
+        .enumerate()
+        .filter(|(_, domain)| {
+            domain.content_projection.is_none()
+                && domain.establishment_routes.is_none()
+                && domain.predicate.is_some()
+                && domain.required_memberships.is_some()
+        })
+        .map(|(index, domain)| (domain.carrier, index))
+        .collect();
+    if entries.len() > 1 && !entries.is_sorted() {
+        entries.sort_unstable();
+    }
+    entries.into_boxed_slice()
+}
+
+pub(crate) fn closure_may_change_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(semantic_vocabulary::StructuralTypeId, usize)],
+    contract: &PayloadMembershipContract,
+) -> bool {
+    if contract
+        .qualifications
+        .windows(2)
+        .any(|pair| pair[0] >= pair[1])
+    {
+        return true;
+    }
+    if closable_domains.is_empty() {
+        return false;
+    }
+    let start = closable_domains.partition_point(|&(carrier, _)| carrier < contract.carrier);
+    for &(carrier, domain_slot) in &closable_domains[start..] {
+        if carrier != contract.carrier {
+            break;
+        }
+        let domain = &domains[domain_slot];
+        if !contract.qualifications.contains(&domain.id)
+            && introduction_predicate_with_domain_index(
+                type_index,
+                domains,
+                domain_index,
+                domain,
+                &contract.qualifications,
+            )
+            .is_some()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn sort_dedup_qualifications(qualifications: &mut Vec<semantic_vocabulary::StructuralDomainId>) {
+    if qualifications.len() > 1 && !qualifications.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !qualifications.is_sorted() {
+            qualifications.sort_unstable();
+        }
+        qualifications.dedup();
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn close(
     types: &[StructuralTypeDeclaration],
     domains: &[StructuralDomainDeclaration],
@@ -109,29 +172,18 @@ pub(crate) fn close(
     close_with_shared_requirements::<Proposition>(types, domains, contract, &[], None);
 }
 
+#[cfg(test)]
 pub(crate) fn closure_may_change(
     types: &[StructuralTypeDeclaration],
     domains: &[StructuralDomainDeclaration],
     contract: &PayloadMembershipContract,
 ) -> bool {
-    contract
-        .qualifications
-        .windows(2)
-        .any(|pair| pair[0] >= pair[1])
-        || domains.iter().any(|domain| {
-            domain.carrier == contract.carrier
-                && domain.content_projection.is_none()
-                && domain.establishment_routes.is_none()
-                && !contract.qualifications.contains(&domain.id)
-                && introduction_predicate(types, domains, domain, &contract.qualifications)
-                    .is_some()
-        })
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let closable_domains = closable_domains_index(domains);
+    closure_may_change_with_domain_index(&type_index, domains, None, &closable_domains, contract)
 }
 
-// Only domains without `content_projection` or `establishment_routes` can be
-// closed from scalar observations alone; the others require explicit
-// establishment. We build `type_index` and `requirements` lazily so contracts
-// with no eligible domains pay zero allocation.
+#[cfg(test)]
 pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
     types: &[StructuralTypeDeclaration],
     domains: &[StructuralDomainDeclaration],
@@ -139,24 +191,101 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
     shared: &[Shared],
     edge_predicate: Option<&Proposition>,
 ) {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let closable_domains = closable_domains_index(domains);
+    close_with_shared_requirements_with_domain_index(
+        &type_index,
+        domains,
+        None,
+        &closable_domains,
+        contract,
+        shared,
+        edge_predicate,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn close_with_shared_requirements_with_domain_index<Shared: Borrow<Proposition>>(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(semantic_vocabulary::StructuralTypeId, usize)],
+    contract: &mut PayloadMembershipContract,
+    shared: &[Shared],
+    edge_predicate: Option<&Proposition>,
+) {
+    if closable_domains.is_empty() {
+        sort_dedup_qualifications(&mut contract.qualifications);
+        return;
+    }
     let mut requirements = None;
-    let mut type_index = None;
-    for domain in domains {
-        if domain.carrier != contract.carrier
-            || domain.content_projection.is_some()
-            || domain.establishment_routes.is_some()
-            || contract.qualifications.contains(&domain.id)
-        {
+    let empty_context = contract.qualifications.is_empty()
+        && contract.scalar_observations.is_empty()
+        && contract.scalar_requirements.is_empty()
+        && shared.is_empty()
+        && edge_predicate.is_none();
+    let start = closable_domains.partition_point(|&(carrier, _)| carrier < contract.carrier);
+    for (offset, &(carrier, domain_slot)) in closable_domains[start..].iter().enumerate() {
+        if carrier != contract.carrier {
+            break;
+        }
+        let domain = &domains[domain_slot];
+        if contract.qualifications.contains(&domain.id) {
             continue;
         }
-        let Some(predicate) =
-            introduction_predicate(types, domains, domain, &contract.qualifications)
-        else {
+        if empty_context
+            && let Some(index) = domain_index
+            && let Some(cell) = index.closable_empty_cell(start + offset)
+        {
+            let holds = *cell.get_or_init(|| {
+                let Some(predicate) = introduction_predicate_with_domain_index(
+                    type_index,
+                    domains,
+                    Some(index),
+                    domain,
+                    &[],
+                ) else {
+                    return false;
+                };
+                if predicate.proposition == Proposition::Truth {
+                    return true;
+                }
+                let mut value_types = Vec::new();
+                collect_proposition_types(&predicate.proposition, &mut value_types);
+                let Ok(context) = PropositionContext::from_value_types_and_places(
+                    value_types,
+                    [(
+                        predicate.subject,
+                        StructuralPlaceKind::Parameter { position: 0 },
+                    )],
+                ) else {
+                    return false;
+                };
+                let checked = proof_admission::check_predicate_denotations_with_value_equalities(
+                    &context,
+                    &predicate.proposition,
+                    &[],
+                    &[],
+                );
+                checked.is_ok_and(|checked| {
+                    super::payload_entry::prove(&context, checked.goal(), checked.requirements(), 0)
+                        .is_some_and(|proof| checked.check_proof_evidence(&context, &proof).is_ok())
+                })
+            });
+            if holds {
+                contract.qualifications.push(domain.id);
+            }
+            continue;
+        }
+        let Some(predicate) = introduction_predicate_with_domain_index(
+            type_index,
+            domains,
+            domain_index,
+            domain,
+            &contract.qualifications,
+        ) else {
             continue;
         };
-        let type_index = type_index.get_or_insert_with(|| {
-            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
-        });
         let requirements = requirements.get_or_insert_with(|| {
             if shared.is_empty() && edge_predicate.is_none() {
                 Cow::Borrowed(contract.scalar_requirements.as_slice())
@@ -234,17 +363,7 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
             contract.qualifications.push(domain.id);
         }
     }
-    if contract.qualifications.len() > 1
-        && !contract
-            .qualifications
-            .windows(2)
-            .all(|pair| pair[0] < pair[1])
-    {
-        if !contract.qualifications.is_sorted() {
-            contract.qualifications.sort_unstable();
-        }
-        contract.qualifications.dedup();
-    }
+    sort_dedup_qualifications(&mut contract.qualifications);
 }
 
 fn collect_value_types(term: &ScalarTerm, output: &mut Vec<(ValueId, ScalarType)>) {
@@ -705,21 +824,46 @@ pub(crate) fn terminal_scalar_snapshots(
         .collect()
 }
 
-pub(crate) fn introduction_predicate(
-    types: &[StructuralTypeDeclaration],
+pub(crate) fn introduction_predicate_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     domains: &[StructuralDomainDeclaration],
+    domain: &StructuralDomainDeclaration,
+    supplied: &[semantic_vocabulary::StructuralDomainId],
+) -> Option<terminal_psi::StructuralDomainPredicate> {
+    introduction_predicate_with_domain_index(types, domains, None, domain, supplied)
+}
+
+pub(crate) fn introduction_predicate_with_domain_index(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
     domain: &StructuralDomainDeclaration,
     supplied: &[semantic_vocabulary::StructuralDomainId],
 ) -> Option<terminal_psi::StructuralDomainPredicate> {
     let subject = domain.predicate.as_ref()?.subject;
     let replacement = (subject, Vec::new());
     let mut clauses = Vec::new();
-    for missing in domain.missing_membership_requirements(domains, supplied)? {
+    let mut indexed_missing = Vec::new();
+    let missing_rows: &[&StructuralDomainDeclaration] = match domain_index {
+        Some(index) => {
+            index.missing_membership_requirements_indexed(
+                domain,
+                supplied,
+                &mut indexed_missing,
+            )?;
+            &indexed_missing
+        }
+        None => {
+            indexed_missing = domain.missing_membership_requirements(domains, supplied)?;
+            &indexed_missing
+        }
+    };
+    for &missing in missing_rows {
         if missing.content_projection.is_some() || missing.establishment_routes.is_some() {
             return None;
         }
         let predicate = missing.predicate.as_ref()?;
-        if !crate::domain_predicate_is_closed(types.iter(), missing.carrier, predicate) {
+        if !crate::domain_predicate_is_closed(types, missing.carrier, predicate) {
             return None;
         }
         let proposition = if predicate.subject == subject {

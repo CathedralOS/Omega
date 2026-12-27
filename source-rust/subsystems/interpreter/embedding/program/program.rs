@@ -317,6 +317,62 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
         )
     }
 
+    #[inline]
+    pub(crate) fn boundary_requires_checked_non_observation(
+        &self,
+        declaration: &BoundaryMachineDeclaration,
+    ) -> bool {
+        if let Some(compiled) = self.compiled() {
+            return compiled.boundary_requires_checked_non_observation(self, declaration);
+        }
+        declaration.requires_checked_non_observation(|id| self.structural_types().get(&id))
+    }
+
+    #[inline]
+    pub(crate) fn boundary_requires_checked_result(
+        &self,
+        declaration: &BoundaryMachineDeclaration,
+    ) -> bool {
+        if let Some(compiled) = self.compiled() {
+            return compiled.boundary_requires_checked_result(self, declaration);
+        }
+        declaration.requires_checked_result(
+            &self.catalogs.types.structural_domains,
+            &self.catalogs.types.scalar_qualifications.domains,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn boundary_has_owned_non_unrestricted_param(
+        &self,
+        declaration: &BoundaryMachineDeclaration,
+    ) -> bool {
+        if let Some(compiled) = self.compiled() {
+            return compiled.boundary_has_owned_non_unrestricted_param(self, declaration);
+        }
+        declaration.structural_parameters.iter().any(|parameter| {
+            parameter.access == terminal_psi::StructuralAccess::Owned
+                && parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        })
+    }
+
+    #[inline]
+    pub(crate) fn structural_type_is_claim_free(&self, structural_type: StructuralTypeId) -> bool {
+        if let Some(compiled) = self.compiled() {
+            return compiled.structural_type_is_claim_free(self, structural_type);
+        }
+        let Ok(claim_roster) = self.claim_roster() else {
+            return false;
+        };
+        let types = self.structural_types();
+        let claim_lookup = |identity| types.get(&identity);
+        let prepared = terminal_semantics::owned_structure::ClaimTypes::prepared(
+            &claim_lookup,
+            claim_roster.as_ref(),
+        );
+        crate::instructions::vm::structural_type_is_claim_free(Some(&prepared), structural_type)
+    }
+
     pub(crate) fn package_sites(
         &self,
     ) -> Result<&terminal_semantics::packages::CheckedPackageSites, TerminalInterpretError> {

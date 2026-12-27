@@ -274,8 +274,8 @@ pub(super) fn validate_machine_transfers(
                             "zero provisioning lost its structural result",
                         ),
                     )?;
-                    if !crate::zeroed_structural_types_and_fields_satisfy(
-                        module.types.structural_types.iter(),
+                    if !crate::zeroed_structural_types_and_fields_satisfy_indexed(
+                        types,
                         result.structural_type,
                         |ty| {
                             // A resident domain was held to admit zero with

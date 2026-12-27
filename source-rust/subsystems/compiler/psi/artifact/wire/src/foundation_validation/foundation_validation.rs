@@ -42,6 +42,8 @@ pub(crate) use scalars::{
 use self::callable_contracts::{
     declaration_identity_references, validate_callable_contracts, validate_callable_scalar_types,
 };
+#[cfg(test)]
+pub(crate) use self::operation_validation::validate_structural_path;
 use self::operation_validation::{
     StructuralArgumentPresentation, callee_exact_payloadless_return,
     is_owned_cleanup_operation_result, structural_place_type, validate_claim_actions,
@@ -49,7 +51,7 @@ use self::operation_validation::{
     validate_structural_qualifications,
 };
 pub(crate) use self::operation_validation::{
-    operation_foundation_error, validate_reference_origin_family, validate_structural_path,
+    operation_foundation_error, validate_reference_origin_family_in, validate_structural_path_in,
 };
 
 use super::wire::strictly_increasing;
@@ -64,7 +66,7 @@ use self::call_foundations::{
 use semantic_vocabulary::{
     BlockId, ClaimId, IntegerCarrier, IntegerSign, PlaceId, ScalarDomainId,
     ScalarQualificationSetId, ScalarType, ServiceId, StructuralDomainId, StructuralPlaceKind,
-    StructuralTypeId, ValueId,
+    StructuralTypeId,
 };
 use terminal_psi::types::atomic_once_outcome_cases;
 use terminal_psi::{
@@ -78,35 +80,15 @@ use terminal_psi::{
 };
 use terminal_semantics::descriptor_results::terminal_payload_contract;
 use terminal_semantics::{
-    access_view_input_parameter, borrowed_primitive_projection_declaration,
+    StructuralDeclarations, access_view_input_parameter, borrowed_primitive_projection_declaration,
     borrowed_referent_matches, boundary_buffer_capacity, bounded_byte_owner_capacity,
     byte_owned_result_predicates, byte_parameter_predicates, byte_sequence_source_predicates,
-    contains_access_carrier, fixed_byte_array_loan, fixed_element_array_extent,
+    contains_access_carrier_in_analyses, fixed_byte_array_loan, fixed_element_array_extent,
     primitive_projection_declaration, pure_byte_qualifications, qualification_path_carrier,
-    reference_origin_type, representation_view_declaration, runtime_structural_path_tip,
-    scalar_array_leaf_shape, shared_boundary_buffer_capacity, stored_view_field_presentation,
-    structural_memberships_disjoint_from_write, validate_access_lifecycle_plans,
-    validate_access_view_plans,
+    reference_origin_type, runtime_structural_path_tip, shared_boundary_buffer_capacity,
+    stored_view_field_presentation, structural_memberships_disjoint_from_write,
+    validate_access_lifecycle_plans, validate_access_view_plans,
 };
-
-pub(crate) fn declared_scalar_type(
-    machine: &TerminalMachine,
-    value: ValueId,
-) -> Option<ScalarType> {
-    values(machine)
-        .chain(machine.result.scalar_ref())
-        .find(|declaration| declaration.id == value)
-        .map(|declaration| declaration.scalar_type)
-}
-
-pub(crate) fn unique_scalar_decl(
-    machine: &TerminalMachine,
-    value: ValueId,
-) -> Option<&ValueDeclaration> {
-    let mut matches = values(machine).filter(|declaration| declaration.id == value);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
 
 pub(crate) fn is_op_result_place(
     machine: &TerminalMachine,
@@ -400,9 +382,9 @@ pub(crate) fn validate_structural_foundation(
         .folded_constants
         .validate(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    scalar_qualifications::validate(module)?;
+    scalar_qualifications::validate(analyses)?;
     scalar_boundary_contracts::validate_declarations(module)?;
-    scalar_fields::validate(module)?;
+    scalar_fields::validate(analyses)?;
     terminal_semantics::quotients::validate_quotient_catalog(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::closed_reach::validate_closed_reach_applications(module)
@@ -414,7 +396,7 @@ pub(crate) fn validate_structural_foundation(
     }
     validate_access_view_plans(module).map_err(CodecError::AccessViewPlan)?;
     validate_access_lifecycle_plans(module).map_err(CodecError::MalformedStructuralFoundation)?;
-    validate_portable_entry(module)?;
+    validate_portable_entry(analyses)?;
     validate_boundary_application_operations(module)?;
     validate_callback_registrars(module)?;
     installed_interrupts::validate(module)?;
@@ -456,23 +438,41 @@ pub(crate) fn validate_structural_foundation(
         "boundary machine identity",
     )?;
 
-    declaration_foundations::validate_domains(module)?;
+    declaration_foundations::validate_domains(analyses)?;
     declaration_foundations::validate_services(module)?;
     if !strictly_increasing(module.interfaces.external_providers.iter()) {
         return malformed("external provider conformances must be canonical and unique");
     }
+    let boundary_identities = if !module.interfaces.external_providers.is_empty()
+        && !module.interfaces.boundary_machines.is_empty()
+    {
+        let mut indexed: Vec<_> = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .map(|boundary| (boundary.identity, boundary.numeric_intrinsic))
+            .collect();
+        if indexed.len() > 1 && !indexed.is_sorted_by_key(|&(identity, _)| identity) {
+            indexed.sort_unstable_by_key(|&(identity, _)| identity);
+        }
+        indexed
+    } else {
+        Vec::new()
+    };
     for candidate in &module.interfaces.external_providers {
         candidate
             .validate(&module.identities)
             .map_err(CodecError::MalformedStructuralFoundation)?;
-        for boundary in module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter(|boundary| boundary.identity == candidate.requirement_identity)
-        {
-            if boundary.numeric_intrinsic != candidate.numeric_intrinsic {
-                return malformed("external provider disagrees with boundary numeric meaning");
+        if !boundary_identities.is_empty() {
+            let start = boundary_identities
+                .partition_point(|&(identity, _)| identity < candidate.requirement_identity);
+            for &(identity, numeric_intrinsic) in &boundary_identities[start..] {
+                if identity != candidate.requirement_identity {
+                    break;
+                }
+                if numeric_intrinsic != candidate.numeric_intrinsic {
+                    return malformed("external provider disagrees with boundary numeric meaning");
+                }
             }
         }
     }
@@ -575,25 +575,92 @@ pub(crate) fn validate_structural_foundation(
                 "no-normal validation has incomplete declared type contracts",
             )
         })?;
-    // Independent machine bodies share the frozen analyses. Stripe adjacent
-    // machines across workers to distribute large bodies, but always return
-    // the earliest refusal in wire order, regardless of completion order.
-    let validate = |machine: &TerminalMachine| {
-        machine_foundations::validate_machine(analyses, machine, &inhabitation)
+    let no_dynamic_calls = analyses.has_no_dynamic_calls();
+    let mut transfer_roots = Vec::new();
+    let mut view_roots = Vec::new();
+    let mut transfer_query_counts = vec![0usize; module.machines.len()];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let count = machine_foundations::machine_transfer_query_count(analyses, machine);
+        transfer_query_counts[slot] = count;
+        if no_dynamic_calls {
+            if count > 0 {
+                transfer_roots.push(machine.id);
+            }
+            if machine_foundations::machine_needs_view_membership_analysis(machine) {
+                view_roots.push(machine.id);
+            }
+        }
+    }
+    let shared_transfer_rows = if !transfer_roots.is_empty() {
+        analyses
+            .descriptor_closure(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                transfer_roots.clone(),
+            )
+            .ok()
+    } else {
+        None
     };
-    if module.machines.len() < 128 {
-        for machine in &module.machines {
-            validate(machine)?;
+    let shared_views_rows = if !view_roots.is_empty() {
+        analyses
+            .descriptor_closure(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                view_roots.clone(),
+            )
+            .ok()
+    } else {
+        None
+    };
+    let workers = std::thread::available_parallelism()
+        .map_err(|_| {
+            CodecError::MalformedStructuralFoundation("machine validation worker count unavailable")
+        })?
+        .get()
+        .min(8);
+    if module.machines.len() < 128 || workers <= 1 {
+        let mut shared_transfer_analysis = shared_transfer_rows.as_ref().map(|rows| {
+            analyses.analysis(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            )
+        });
+        let mut shared_views_analysis = shared_views_rows.as_ref().map(|rows| {
+            analyses.analysis(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                rows,
+            )
+        });
+        let reference_memberships =
+            terminal_semantics::ReferenceResultMemberships::new_in(analyses);
+        for (slot, machine) in module.machines.iter().enumerate() {
+            let shared_transfer = match (
+                shared_transfer_rows.as_ref(),
+                shared_transfer_analysis.as_mut(),
+            ) {
+                (Some(rows), Some(analysis)) => Some((rows, analysis)),
+                _ => None,
+            };
+            let shared_views = match (shared_views_rows.as_ref(), shared_views_analysis.as_mut()) {
+                (Some(rows), Some(analysis)) => Some((rows, analysis)),
+                _ => None,
+            };
+            machine_foundations::validate_machine(
+                analyses,
+                machine,
+                &inhabitation,
+                transfer_query_counts[slot],
+                shared_transfer,
+                shared_views,
+                &reference_memberships,
+            )?;
         }
     } else {
-        let workers = std::thread::available_parallelism()
-            .map_err(|_| {
-                CodecError::MalformedStructuralFoundation(
-                    "machine validation worker count unavailable",
-                )
-            })?
-            .get()
-            .min(8);
+        // Independent machine bodies share the frozen analyses. Stripe adjacent
+        // machines across workers to distribute large bodies, but always return
+        // the earliest refusal in wire order, regardless of completion order.
+        let shared_transfer_rows_ref = shared_transfer_rows.as_ref();
+        let shared_views_rows_ref = shared_views_rows.as_ref();
+        let transfer_counts_ref = &transfer_query_counts;
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
             for lane in 0..workers {
@@ -603,12 +670,51 @@ pub(crate) fn validate_structural_foundation(
                     .enumerate()
                     .skip(lane)
                     .step_by(workers);
-                let validate = &validate;
+                let inhabitation = &inhabitation;
                 handles.push(
                     std::thread::Builder::new()
                         .spawn_scoped(scope, move || {
-                            assigned.find_map(|(index, machine)| {
-                                validate(machine).err().map(|error| (index, error))
+                            let mut shared_transfer_analysis =
+                                shared_transfer_rows_ref.map(|rows| {
+                                    analyses.analysis(
+                                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                                        rows,
+                                    )
+                                });
+                            let mut shared_views_analysis = shared_views_rows_ref.map(|rows| {
+                                analyses.analysis(
+                                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                                    rows,
+                                )
+                            });
+                            let reference_memberships =
+                                terminal_semantics::ReferenceResultMemberships::new_in(analyses);
+                            assigned.find_map(|(slot, machine)| {
+                                let shared_transfer = match (
+                                    shared_transfer_rows_ref,
+                                    shared_transfer_analysis.as_mut(),
+                                ) {
+                                    (Some(rows), Some(analysis)) => Some((rows, analysis)),
+                                    _ => None,
+                                };
+                                let shared_views = match (
+                                    shared_views_rows_ref,
+                                    shared_views_analysis.as_mut(),
+                                ) {
+                                    (Some(rows), Some(analysis)) => Some((rows, analysis)),
+                                    _ => None,
+                                };
+                                machine_foundations::validate_machine(
+                                    analyses,
+                                    machine,
+                                    inhabitation,
+                                    transfer_counts_ref[slot],
+                                    shared_transfer,
+                                    shared_views,
+                                    &reference_memberships,
+                                )
+                                .err()
+                                .map(|error| (slot, error))
                             })
                         })
                         .map_err(|_| {
@@ -786,14 +892,17 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
     Ok(())
 }
 
-fn validate_portable_entry(module: &TerminalModule) -> Result<(), CodecError> {
+fn validate_portable_entry(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
     match module.entry {
         None if module.interfaces.root_service_reach == TerminalRootServiceReach::default() => {}
         Some(terminal_psi::TargetMachineCallable::Machine(machine))
             if module.machine(machine).is_some() => {}
         _ => return malformed("portable entry has no retained executable machine"),
     }
-    terminal_semantics::borrowed_storage::validate_write_frames(module)
+    terminal_semantics::borrowed_storage::validate_write_frames_with_analyses(analyses)
         .map_err(|error| CodecError::MalformedWriteFrame(error.to_string().into()))?;
     Ok(())
 }

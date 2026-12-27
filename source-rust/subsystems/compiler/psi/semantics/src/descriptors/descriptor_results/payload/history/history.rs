@@ -26,39 +26,111 @@ pub(crate) mod premise_table;
 use premise_table::{PremiseTable, SharedPremise};
 
 use super::PayloadScalarObservation;
-use super::contents::select_payload_memberships;
+use super::contents::payload_memberships_indexed;
 use super::payload_predicates;
-use super::payload_predicates::observation_type;
+use super::payload_predicates::observation_type_indexed;
 use super::payload_reachability;
 use super::payload_reachability::incoming_flow;
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_path;
 use crate::qualification_path_carrier;
 use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-#[derive(Clone, Default, PartialEq, Eq)]
-struct PayloadContracts(FlatIdMap<PlaceId, Arc<PayloadMembershipContract>>);
+#[derive(Clone, Default)]
+struct PayloadContracts {
+    entries: FlatIdMap<PlaceId, Arc<PayloadMembershipContract>>,
+    has_observations: bool,
+    has_closable_carrier: bool,
+    has_unsorted_qualifications: bool,
+    has_contract_scalar_requirements: bool,
+}
+
+impl PartialEq for PayloadContracts {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+impl Eq for PayloadContracts {}
+
+#[inline]
+pub(super) fn contract_has_unsorted_qualifications(contract: &PayloadMembershipContract) -> bool {
+    contract
+        .qualifications
+        .windows(2)
+        .any(|pair| pair[0] >= pair[1])
+}
+
+#[inline]
+fn contract_has_closable_carrier(
+    closable_domains: &[(semantic_vocabulary::StructuralTypeId, usize)],
+    contract: &PayloadMembershipContract,
+) -> bool {
+    !closable_domains.is_empty()
+        && closable_domains
+            .binary_search_by_key(&contract.carrier, |&(carrier, _)| carrier)
+            .is_ok()
+}
 
 impl PayloadContracts {
     fn len(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
     fn get(&self, root: &PlaceId) -> Option<&PayloadMembershipContract> {
-        self.0.get(root).map(Arc::as_ref)
+        self.entries.get(root).map(Arc::as_ref)
     }
+    #[cfg(test)]
     fn get_mut(&mut self, root: &PlaceId) -> Option<&mut PayloadMembershipContract> {
-        self.0.get_mut(root).map(Arc::make_mut)
+        self.has_observations = true;
+        self.has_closable_carrier = true;
+        self.has_unsorted_qualifications = true;
+        self.has_contract_scalar_requirements = true;
+        self.entries.get_mut(root).map(Arc::make_mut)
     }
+    fn modify(
+        &mut self,
+        root: &PlaceId,
+        sets_observations: bool,
+        may_unsort_quals: bool,
+        sets_scalar_reqs: bool,
+    ) -> Option<&mut PayloadMembershipContract> {
+        self.has_observations |= sets_observations;
+        self.has_unsorted_qualifications |= may_unsort_quals;
+        self.has_contract_scalar_requirements |= sets_scalar_reqs;
+        self.entries.get_mut(root).map(Arc::make_mut)
+    }
+    #[cfg(test)]
     fn insert(&mut self, root: PlaceId, contract: PayloadMembershipContract) {
-        self.0.insert(root, Arc::new(contract));
+        self.has_observations |= !contract.scalar_observations.is_empty();
+        self.has_closable_carrier = true;
+        self.has_unsorted_qualifications |= contract_has_unsorted_qualifications(&contract);
+        self.has_contract_scalar_requirements |= !contract.scalar_requirements.is_empty();
+        self.entries.insert(root, Arc::new(contract));
+    }
+    fn insert_with_closable(
+        &mut self,
+        root: PlaceId,
+        contract: PayloadMembershipContract,
+        closable_domains: &[(semantic_vocabulary::StructuralTypeId, usize)],
+    ) {
+        self.has_observations |= !contract.scalar_observations.is_empty();
+        self.has_closable_carrier |= contract_has_closable_carrier(closable_domains, &contract);
+        self.has_unsorted_qualifications |= contract_has_unsorted_qualifications(&contract);
+        self.has_contract_scalar_requirements |= !contract.scalar_requirements.is_empty();
+        self.entries.insert(root, Arc::new(contract));
     }
     fn remove(&mut self, root: &PlaceId) -> Option<Arc<PayloadMembershipContract>> {
-        self.0.remove(root)
+        self.entries.remove(root)
     }
-    fn values_mut(&mut self) -> impl Iterator<Item = &mut Arc<PayloadMembershipContract>> {
-        self.0.values_mut()
+    fn values_mut_for_requirements(
+        &mut self,
+    ) -> impl Iterator<Item = &mut Arc<PayloadMembershipContract>> {
+        self.has_contract_scalar_requirements = true;
+        self.entries.values_mut()
+    }
+    fn entries_mut(&mut self) -> impl Iterator<Item = &mut Arc<PayloadMembershipContract>> {
+        self.entries.values_mut()
     }
 }
 
@@ -82,40 +154,81 @@ impl std::ops::Index<&PlaceId> for PayloadContracts {
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
-struct State {
-    values: PayloadContracts, // Copy-on-write per-place payload contracts active at this cut.
+pub(super) struct State {
+    values: Arc<PayloadContracts>, // Copy-on-write per-place payload contracts active at this cut.
     scalar_requirements: Arc<Vec<SharedPremise>>, // Sorted, deduplicated ambient scalar premises proved along all paths here.
     shared_requirements: Arc<Vec<SharedPremise>>, // Subset of `scalar_requirements` already factored out of per-place contracts by `publish_requirements()`.
 }
 
+#[inline]
+fn scalar_observations_self_idempotent(observations: &[PayloadScalarObservation]) -> bool {
+    match observations {
+        [] => true,
+        [only] => only.value.is_some() || only.entry.is_some(),
+        many => {
+            many.iter()
+                .all(|row| row.value.is_some() || row.entry.is_some())
+                && many.iter().enumerate().all(|(index, row)| {
+                    many[index + 1..].iter().all(|other| other.path != row.path)
+                })
+        }
+    }
+}
+
 impl State {
+    #[inline]
+    fn values_mut(&mut self) -> &mut PayloadContracts {
+        Arc::make_mut(&mut self.values)
+    }
+
     fn publish_requirements(&mut self) {
         if self.scalar_requirements.is_empty() {
             self.shared_requirements = self.scalar_requirements.clone();
             return;
         }
-        for contract in self.values.values_mut() {
-            if contract.scalar_requirements.is_empty()
-                || !contract.scalar_requirements.iter().any(|premise| {
-                    self.scalar_requirements
-                        .binary_search_by(|candidate| candidate.as_ref().cmp(premise))
-                        .is_ok()
-                })
-            {
-                continue;
-            }
-            let contract = Arc::make_mut(contract);
-            let mut common = self
-                .scalar_requirements
-                .iter()
-                .map(Borrow::<semantic_vocabulary::Proposition>::borrow)
-                .peekable();
-            contract.scalar_requirements.retain(|premise| {
-                while common.peek().is_some_and(|candidate| *candidate < premise) {
-                    common.next();
-                }
-                !common.peek().is_some_and(|candidate| *candidate == premise)
+        if Arc::ptr_eq(&self.scalar_requirements, &self.shared_requirements)
+            && !self.values.has_contract_scalar_requirements
+        {
+            return;
+        }
+        let needs_update = self.values.has_contract_scalar_requirements
+            && self.values.entries.values().any(|contract| {
+                !contract.scalar_requirements.is_empty()
+                    && contract.scalar_requirements.iter().any(|premise| {
+                        self.scalar_requirements
+                            .binary_search_by(|candidate| candidate.as_ref().cmp(premise))
+                            .is_ok()
+                    })
             });
+        if needs_update {
+            let shared_ambient = self.scalar_requirements.clone();
+            let values = Arc::make_mut(&mut self.values);
+            let mut any_scalar_requirements = false;
+            for contract in values.entries_mut() {
+                if contract.scalar_requirements.is_empty()
+                    || !contract.scalar_requirements.iter().any(|premise| {
+                        shared_ambient
+                            .binary_search_by(|candidate| candidate.as_ref().cmp(premise))
+                            .is_ok()
+                    })
+                {
+                    any_scalar_requirements |= !contract.scalar_requirements.is_empty();
+                    continue;
+                }
+                let contract = Arc::make_mut(contract);
+                let mut common = shared_ambient
+                    .iter()
+                    .map(Borrow::<semantic_vocabulary::Proposition>::borrow)
+                    .peekable();
+                contract.scalar_requirements.retain(|premise| {
+                    while common.peek().is_some_and(|candidate| *candidate < premise) {
+                        common.next();
+                    }
+                    !common.peek().is_some_and(|candidate| *candidate == premise)
+                });
+                any_scalar_requirements |= !contract.scalar_requirements.is_empty();
+            }
+            values.has_contract_scalar_requirements = any_scalar_requirements;
         }
         self.shared_requirements = self.scalar_requirements.clone();
     }
@@ -135,7 +248,35 @@ impl State {
         Some(contract)
     }
 
-    fn meet(&mut self, mut arrival: State) -> bool {
+    fn meet(&mut self, arrival: State) -> bool {
+        let same_values_ptr = Arc::ptr_eq(&self.values, &arrival.values);
+        let values_self_idempotent = || {
+            !self.values.has_observations
+                || self.values.entries.values().all(|contract| {
+                    scalar_observations_self_idempotent(&contract.scalar_observations)
+                })
+        };
+        if Arc::ptr_eq(&self.scalar_requirements, &arrival.scalar_requirements)
+            && Arc::ptr_eq(&self.shared_requirements, &arrival.shared_requirements)
+            && (same_values_ptr && values_self_idempotent()
+                || (self.values.entries.len() == arrival.values.entries.len()
+                    && self
+                        .values
+                        .entries
+                        .iter()
+                        .zip(arrival.values.entries.iter())
+                        .all(
+                            |((left_place, left_contract), (right_place, right_contract))| {
+                                left_place == right_place
+                                    && Arc::ptr_eq(left_contract, right_contract)
+                                    && scalar_observations_self_idempotent(
+                                        &left_contract.scalar_observations,
+                                    )
+                            },
+                        )))
+        {
+            return false;
+        }
         let previous_shared = std::mem::take(&mut self.shared_requirements);
         let same_shared = Arc::ptr_eq(&previous_shared, &arrival.shared_requirements)
             || (previous_shared.is_empty() && arrival.shared_requirements.is_empty());
@@ -145,17 +286,41 @@ impl State {
         }
         let mut changed =
             retain_common_snapshot(&mut self.scalar_requirements, &arrival.scalar_requirements);
+        let values_unchanged = self.values.entries.is_empty()
+            || (same_shared && same_values_ptr && values_self_idempotent())
+            || (same_shared
+                && self.values.entries.len() == arrival.values.entries.len()
+                && self
+                    .values
+                    .entries
+                    .iter()
+                    .zip(arrival.values.entries.iter())
+                    .all(
+                        |((left_place, left_contract), (right_place, right_contract))| {
+                            left_place == right_place
+                                && Arc::ptr_eq(left_contract, right_contract)
+                                && scalar_observations_self_idempotent(
+                                    &left_contract.scalar_observations,
+                                )
+                        },
+                    ));
+        if values_unchanged {
+            self.shared_requirements = shared;
+            return changed;
+        }
         let previous_values = self.values.len();
-        self.values.0.retain(|place, contract| {
-            let Some(incoming) = arrival.values.remove(place) else {
+        let mut added_contract_scalar_requirements = false;
+        let values = Arc::make_mut(&mut self.values);
+        values.entries.retain(|place, contract| {
+            let Some(incoming) = arrival.values.entries.get(place) else {
                 return false;
             };
             if contract.carrier != incoming.carrier {
                 return false;
             }
-            if Arc::ptr_eq(contract, &incoming)
+            if Arc::ptr_eq(contract, incoming)
                 && same_shared
-                && contract.scalar_observations.is_empty()
+                && scalar_observations_self_idempotent(&contract.scalar_observations)
             {
                 return true;
             }
@@ -170,6 +335,9 @@ impl State {
                 let mut incoming_premises = incoming.scalar_requirements.clone();
                 retain_common_premises(&mut incoming_premises, &previous_shared);
                 extend_canonical_premises(&mut contract.scalar_requirements, &incoming_premises);
+                if !contract.scalar_requirements.is_empty() {
+                    added_contract_scalar_requirements = true;
+                }
             }
             changed |= contract.scalar_requirements.len() + shared.len() != previous_premises;
             let previous_counts = (
@@ -196,27 +364,87 @@ impl State {
                 );
             true
         });
+        values.has_contract_scalar_requirements |= added_contract_scalar_requirements;
         self.shared_requirements = shared;
         changed || self.values.len() != previous_values
     }
 }
 
+pub(super) enum SnapshotMap {
+    Dense(Box<[Option<State>]>),
+    Sparse(FlatIdMap<DescriptorPosition, State>),
+}
+
+impl SnapshotMap {
+    pub(super) fn get(
+        &self,
+        incoming: Option<&payload_reachability::IncomingFlow>,
+        position: DescriptorPosition,
+    ) -> Option<&State> {
+        match self {
+            Self::Dense(entries) => {
+                let node_idx = incoming?.index(position)?;
+                entries.get(node_idx)?.as_ref()
+            }
+            Self::Sparse(map) => map.get(&position),
+        }
+    }
+
+    pub(super) fn insert_or_meet(
+        &mut self,
+        incoming: Option<&payload_reachability::IncomingFlow>,
+        position: DescriptorPosition,
+        arrival: State,
+    ) -> bool {
+        match self {
+            Self::Dense(entries) => {
+                let Some(node_idx) = incoming.and_then(|inc| inc.index(position)) else {
+                    return false;
+                };
+                if let Some(existing) = entries[node_idx].as_mut() {
+                    existing.meet(arrival)
+                } else {
+                    entries[node_idx] = Some(arrival);
+                    true
+                }
+            }
+            Self::Sparse(map) => {
+                if let Some(existing) = map.get_mut(&position) {
+                    existing.meet(arrival)
+                } else {
+                    map.insert(position, arrival);
+                    true
+                }
+            }
+        }
+    }
+}
+
 struct HistorySnapshots {
     relevant: payload_reachability::Reachability,
-    snapshots: FlatIdMap<DescriptorPosition, State>,
+    snapshots: SnapshotMap,
 }
 
 #[derive(Default)]
 struct PayloadDataflow {
     // Immutable declaration classification shared by this history's cuts.
     content_independent: Option<Vec<semantic_vocabulary::StructuralDomainId>>,
+    source_contracts: FlatIdMap<PlaceId, Option<PayloadMembershipContract>>, // Cached source(place) lookups for this immutable history.
+    storage_writes: FlatIdMap<DescriptorPosition, Option<Box<[DescriptorLocation]>>>, // Cached call storage writes reused across cuts.
     premises: PremiseTable, // Interned propositions shared across cuts so rank-based ordering stays consistent.
     prior_cut: Option<HistorySnapshots>, // Converged snapshots from the previous query; reused when the next cut extends its frontier.
+    whole_machine_snapshots: Option<SnapshotMap>, // Cached forward fixed-point for whole-machine queries.
+    whole_machine_attempted: bool, // Attempt whole-machine solve at most once per history epoch.
+    prefer_whole_machine: bool,    // Skip discarded sliced solve when >= 2 transfer queries exist.
+    query_positions: Vec<DescriptorPosition>, // Exact positions queried during this history epoch for union reachability.
     inventory: Option<DescriptorSlotKind>, // Locked on the first query so mixed slot inventories fail closed.
 }
 
 enum PayloadSources<'input> {
-    Terminal(&'input TerminalMachine),
+    Terminal {
+        machine: &'input TerminalMachine,
+        canonical_ids: bool,
+    },
     Current {
         identity: MachineId,
         parameters: &'input [terminal_psi::StructuralParameterDeclaration],
@@ -226,19 +454,26 @@ enum PayloadSources<'input> {
 impl PayloadSources<'_> {
     fn identity(&self) -> MachineId {
         match self {
-            Self::Terminal(machine) => machine.id,
+            Self::Terminal { machine, .. } => machine.id,
             Self::Current { identity, .. } => *identity,
         }
     }
     fn parameters(&self) -> &[terminal_psi::StructuralParameterDeclaration] {
         match self {
-            Self::Terminal(machine) => &machine.structural_parameters,
+            Self::Terminal { machine, .. } => &machine.structural_parameters,
             Self::Current { parameters, .. } => parameters,
         }
     }
     fn contract(&self, root: PlaceId) -> Option<PayloadMembershipContract> {
         match self {
-            Self::Terminal(machine) => super::terminal_payload_contract(machine, root),
+            Self::Terminal {
+                machine,
+                canonical_ids: true,
+            } => super::terminal_payload_contract_canonical(machine, root),
+            Self::Terminal {
+                machine,
+                canonical_ids: false,
+            } => super::terminal_payload_contract(machine, root),
             Self::Current { contracts, .. } => {
                 let mut rows = contracts.iter().filter(|(place, _)| *place == root);
                 let (_, contract) = rows.next()?;
@@ -251,6 +486,11 @@ impl PayloadSources<'_> {
 pub struct PayloadMembershipHistory<'input> {
     types: &'input [StructuralTypeDeclaration],
     domains: &'input [terminal_psi::StructuralDomainDeclaration],
+    type_index:
+        Option<&'input crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'input>>,
+    domain_index: Option<crate::module_analyses::StructuralDomainIndex<'input>>,
+    owned_type_index: Option<crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'input>>,
+    closable_domains: Option<Box<[(semantic_vocabulary::StructuralTypeId, usize)]>>,
     graph: crate::module_analyses::DescriptorRowView<'input>,
     descriptor: Option<&'input DescriptorMachine>,
     sources: PayloadSources<'input>,
@@ -279,25 +519,107 @@ impl<'input> PayloadMembershipHistory<'input> {
         }
     }
 
+    pub fn set_prefer_whole_machine(&mut self, prefer: bool) {
+        self.dataflow.prefer_whole_machine = prefer;
+    }
+
+    pub fn set_query_positions(&mut self, positions: Vec<DescriptorPosition>) {
+        self.dataflow.query_positions = positions;
+    }
+
     pub fn new(
         types: &'input [StructuralTypeDeclaration],
         domains: &'input [terminal_psi::StructuralDomainDeclaration],
         graph: impl Into<crate::module_analyses::DescriptorRowView<'input>>,
         machine: &'input TerminalMachine,
     ) -> Self {
+        Self::new_with_canonical(types, domains, graph, machine, false)
+    }
+
+    pub fn new_with_canonical(
+        types: &'input [StructuralTypeDeclaration],
+        domains: &'input [terminal_psi::StructuralDomainDeclaration],
+        graph: impl Into<crate::module_analyses::DescriptorRowView<'input>>,
+        machine: &'input TerminalMachine,
+        canonical_ids: bool,
+    ) -> Self {
         let graph = graph.into();
         Self {
             types,
             domains,
+            type_index: None,
+            domain_index: None,
+            owned_type_index: None,
+            closable_domains: None,
             graph,
             descriptor: graph.find(machine.id),
-            sources: PayloadSources::Terminal(machine),
+            sources: PayloadSources::Terminal {
+                machine,
+                canonical_ids,
+            },
             incoming: None,
             analysis: None,
             dataflow: PayloadDataflow::default(),
             entry_snapshots: None,
         }
     }
+
+    pub fn new_with_index(
+        types: &'input [StructuralTypeDeclaration],
+        domains: &'input [terminal_psi::StructuralDomainDeclaration],
+        type_index: &'input crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'input>,
+        graph: impl Into<crate::module_analyses::DescriptorRowView<'input>>,
+        machine: &'input TerminalMachine,
+        canonical_ids: bool,
+    ) -> Self {
+        let graph = graph.into();
+        Self {
+            types,
+            domains,
+            type_index: Some(type_index),
+            domain_index: None,
+            owned_type_index: None,
+            closable_domains: None,
+            graph,
+            descriptor: graph.find(machine.id),
+            sources: PayloadSources::Terminal {
+                machine,
+                canonical_ids,
+            },
+            incoming: None,
+            analysis: None,
+            dataflow: PayloadDataflow::default(),
+            entry_snapshots: None,
+        }
+    }
+
+    pub fn new_with_analyses<'module>(
+        analyses: &'input crate::ModuleAnalyses<'module>,
+        graph: impl Into<crate::module_analyses::DescriptorRowView<'input>>,
+        machine: &'input TerminalMachine,
+        canonical_ids: bool,
+    ) -> Self {
+        let graph = graph.into();
+        Self {
+            types: &analyses.module().types.structural_types,
+            domains: &analyses.module().types.structural_domains,
+            type_index: Some(analyses.types()),
+            domain_index: Some(analyses.domain_index()),
+            owned_type_index: None,
+            closable_domains: None,
+            graph,
+            descriptor: graph.find(machine.id),
+            sources: PayloadSources::Terminal {
+                machine,
+                canonical_ids,
+            },
+            incoming: None,
+            analysis: None,
+            dataflow: PayloadDataflow::default(),
+            entry_snapshots: None,
+        }
+    }
+
     pub(crate) fn for_current_contracts(
         types: &'input [StructuralTypeDeclaration],
         domains: &'input [terminal_psi::StructuralDomainDeclaration],
@@ -322,6 +644,10 @@ impl<'input> PayloadMembershipHistory<'input> {
         Ok(Self {
             types,
             domains,
+            type_index: None,
+            domain_index: None,
+            owned_type_index: None,
+            closable_domains: None,
             graph,
             descriptor: Some(current),
             incoming: None,
@@ -347,6 +673,7 @@ impl<'input> PayloadMembershipHistory<'input> {
         path: &[StructuralPathSegment],
     ) -> Result<PayloadMembershipContract, &'static str> {
         self.selected_payload_at(
+            None,
             analysis,
             position,
             root,
@@ -355,8 +682,27 @@ impl<'input> PayloadMembershipHistory<'input> {
         )
     }
 
+    pub(crate) fn selected_payload_before_indexed(
+        &mut self,
+        type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        analysis: &mut DescriptorAnalysis<'_>,
+        position: DescriptorPosition,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Result<PayloadMembershipContract, &'static str> {
+        self.selected_payload_at(
+            Some(type_index),
+            analysis,
+            position,
+            root,
+            path,
+            PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
+        )
+    }
+
     fn selected_payload_at(
         &mut self,
+        type_index: Option<&crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>>,
         analysis: &mut DescriptorAnalysis<'_>,
         position: DescriptorPosition,
         root: PlaceId,
@@ -366,10 +712,39 @@ impl<'input> PayloadMembershipHistory<'input> {
         self.require_analysis_context(analysis)?;
         let identity = self.sources.identity();
         let sources = &self.sources;
-        let source = |place| sources.contract(place);
-        let root_contract = source(root).ok_or("selected payload root is absent")?;
-        let query = descriptor_contents_query(self.types, root, root_contract.carrier, path, None)
-            .ok_or("selected payload path has no typed coordinate")?;
+        let dataflow = &mut self.dataflow;
+        let root_contract = if let Some(existing) = dataflow.source_contracts.get(&root) {
+            existing.clone()
+        } else {
+            let computed = sources.contract(root);
+            dataflow.source_contracts.insert(root, computed.clone());
+            computed
+        }
+        .ok_or("selected payload root is absent")?;
+        let owned_type_index = &mut self.owned_type_index;
+        let resolved_type_index = match type_index {
+            Some(index) => index,
+            None => self.type_index.unwrap_or_else(|| {
+                owned_type_index.get_or_insert_with(|| {
+                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(self.types)
+                })
+            }),
+        };
+        let domain_index = self.domain_index;
+        let owned_closable = &mut self.closable_domains;
+        let closable_domains = match domain_index {
+            Some(index) => index.closable_by_carrier(),
+            None => &**owned_closable
+                .get_or_insert_with(|| payload_predicates::closable_domains_index(self.domains)),
+        };
+        let query = descriptor_contents_query_indexed(
+            resolved_type_index,
+            root,
+            root_contract.carrier,
+            path,
+            None,
+        )
+        .ok_or("selected payload path has no typed coordinate")?;
         let targets = analysis
             .payload_targets(identity, position, &query)
             .ok_or("selected payload backing is unresolved")?;
@@ -380,31 +755,35 @@ impl<'input> PayloadMembershipHistory<'input> {
             .as_ref();
         let mut failure = None;
         let entry_snapshots = self.entry_snapshots.as_deref().unwrap_or(&[]);
-        let dataflow = &mut self.dataflow;
-        let inputs = CutInputs {
-            schema: PayloadSchema {
-                types: self.types,
-                domains: self.domains,
+        let source = |place| sources.contract(place);
+        let contract = super::contents::payload_memberships_with_domain_index(
+            resolved_type_index,
+            self.domains,
+            domain_index.as_ref(),
+            closable_domains,
+            targets,
+            |place| {
+                payload_contract_at_cut(
+                    resolved_type_index,
+                    self.domains,
+                    domain_index.as_ref(),
+                    closable_domains,
+                    descriptor,
+                    incoming,
+                    analysis,
+                    PayloadCutQuery {
+                        position,
+                        root: place,
+                        cut,
+                    },
+                    &source,
+                    entry_snapshots,
+                    dataflow,
+                )
+                .map_err(|reason| failure = Some(reason))
+                .ok()
             },
-            descriptor,
-            incoming,
-        };
-        let contract = payload_memberships(self.types, self.domains, targets, |place| {
-            payload_contract_at_cut(
-                inputs,
-                analysis,
-                PayloadCutQuery {
-                    position,
-                    root: place,
-                    cut,
-                },
-                &source,
-                entry_snapshots,
-                dataflow,
-            )
-            .map_err(|reason| failure = Some(reason))
-            .ok()
-        });
+        );
         contract.ok_or(failure.unwrap_or("selected payload memberships are unresolved"))
     }
 
@@ -416,20 +795,31 @@ impl<'input> PayloadMembershipHistory<'input> {
     ) -> Result<PayloadMembershipContract, &'static str> {
         self.require_analysis_context(analysis)?;
         let sources = &self.sources;
+        let owned_type_index = &mut self.owned_type_index;
+        let resolved_type_index = self.type_index.unwrap_or_else(|| {
+            owned_type_index.get_or_insert_with(|| {
+                crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(self.types)
+            })
+        });
+        let domain_index = self.domain_index;
+        let owned_closable = &mut self.closable_domains;
+        let closable_domains = match domain_index {
+            Some(index) => index.closable_by_carrier(),
+            None => &**owned_closable
+                .get_or_insert_with(|| payload_predicates::closable_domains_index(self.domains)),
+        };
         let descriptor = self.descriptor;
         let incoming = self
             .incoming
             .get_or_insert_with(|| descriptor.and_then(|machine| incoming_flow(&machine.flow)))
             .as_ref();
         payload_contract_at_cut(
-            CutInputs {
-                schema: PayloadSchema {
-                    types: self.types,
-                    domains: self.domains,
-                },
-                descriptor,
-                incoming,
-            },
+            resolved_type_index,
+            self.domains,
+            domain_index.as_ref(),
+            closable_domains,
+            descriptor,
+            incoming,
             analysis,
             PayloadCutQuery {
                 position,
@@ -470,9 +860,17 @@ impl<'input> PayloadMembershipHistory<'input> {
                 self.sources.parameters(),
             ));
             self.dataflow.prior_cut = None;
+            self.dataflow.whole_machine_snapshots = None;
+            self.dataflow.whole_machine_attempted = false;
         }
         let contract = self.current_payload_contract_in(analysis, position, root)?;
-        let expected = observation_type(self.types, contract.carrier, path)
+        let owned_type_index = &mut self.owned_type_index;
+        let resolved_type_index = self.type_index.unwrap_or_else(|| {
+            owned_type_index.get_or_insert_with(|| {
+                crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(self.types)
+            })
+        });
+        let expected = observation_type_indexed(resolved_type_index, contract.carrier, path)
             .ok_or("snapshot subject is not an exact primitive value")?;
         let mut observations = contract
             .scalar_observations
@@ -526,13 +924,6 @@ pub(crate) struct PayloadCutQuery {
     pub(crate) cut: PayloadMembershipCut,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct CutInputs<'a> {
-    pub(super) schema: PayloadSchema<'a>,
-    pub(super) descriptor: Option<&'a DescriptorMachine>,
-    pub(super) incoming: Option<&'a payload_reachability::IncomingFlow>,
-}
-
 /// The memberships the payload at `selection.root.path` holds just before
 /// `selection.position`, following the calls and stores of `selection.identity`
 /// that precede it. `analysis` reads the descriptor rows that contain `descriptor`.
@@ -543,9 +934,12 @@ pub(crate) fn selected_payload_contract(
     selection: PayloadSelection<'_>,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
+    let type_index =
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(schema.types);
+    let closable_domains = payload_predicates::closable_domains_index(schema.domains);
     let root_contract = source(selection.root).ok_or("selected payload root is absent")?;
-    let query = descriptor_contents_query(
-        schema.types,
+    let query = descriptor_contents_query_indexed(
+        &type_index,
         selection.root,
         root_contract.carrier,
         selection.path,
@@ -558,27 +952,33 @@ pub(crate) fn selected_payload_contract(
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
     let mut dataflow = PayloadDataflow::default();
     let mut history_failure = None;
-    let inputs = CutInputs {
-        schema,
-        descriptor,
-        incoming: incoming.as_ref(),
-    };
-    let contract = payload_memberships(schema.types, schema.domains, targets, |place| {
-        payload_contract_at_cut(
-            inputs,
-            analysis,
-            PayloadCutQuery {
-                position: selection.position,
-                root: place,
-                cut: PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
-            },
-            source,
-            &[],
-            &mut dataflow,
-        )
-        .map_err(|reason| history_failure = Some(reason))
-        .ok()
-    });
+    let contract = payload_memberships_indexed(
+        &type_index,
+        schema.domains,
+        &closable_domains,
+        targets,
+        |place| {
+            payload_contract_at_cut(
+                &type_index,
+                schema.domains,
+                None,
+                &closable_domains,
+                descriptor,
+                incoming.as_ref(),
+                analysis,
+                PayloadCutQuery {
+                    position: selection.position,
+                    root: place,
+                    cut: PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
+                },
+                source,
+                &[],
+                &mut dataflow,
+            )
+            .map_err(|reason| history_failure = Some(reason))
+            .ok()
+        },
+    );
     contract.ok_or(history_failure.unwrap_or("selected payload memberships are unresolved"))
 }
 
@@ -615,14 +1015,18 @@ pub(crate) fn payload_contract_at(
     query: PayloadCutQuery,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
+    let type_index =
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(schema.types);
+    let closable_domains = payload_predicates::closable_domains_index(schema.domains);
     let descriptor = descriptor_machine(graph, identity);
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
     payload_contract_at_cut(
-        CutInputs {
-            schema,
-            descriptor,
-            incoming: incoming.as_ref(),
-        },
+        &type_index,
+        schema.domains,
+        None,
+        &closable_domains,
+        descriptor,
+        incoming.as_ref(),
         analysis,
         query,
         source,
@@ -640,9 +1044,11 @@ use retirement::{
     append_scalar_observations, canonicalize_snapshot, clear, clear_except,
     contains_rebound_premises, observe_scalar, replace_payload, retain_captured_premises,
     retain_common_memberships, retain_common_premises, retain_common_snapshot,
-    retain_private_grants, retire, retire_incoming_write, retire_scalar_instances,
-    writes_incoming_bytes, writes_provider_referent,
+    retain_private_grants_indexed, retire, retire_incoming_write_indexed, retire_scalar_instances,
+    writes_incoming_bytes_indexed, writes_provider_referent,
 };
+#[cfg(test)]
+use retirement::{retain_private_grants, retire_incoming_write};
 
 #[cfg(test)]
 mod tests;

@@ -257,7 +257,7 @@ fn published_payload_retains_capacity_and_its_complete_theory() {
         projected_qualifications: Vec::new(),
     };
     let mut state = State {
-        values: PayloadContracts::from([(root, contract)]),
+        values: Arc::new(PayloadContracts::from([(root, contract)])),
         scalar_requirements: Arc::new(vec![SharedPremise::new(condition(1))]),
         ..Default::default()
     };
@@ -293,7 +293,7 @@ fn equal_raw_observations_still_normalize_at_meet() {
     ] {
         for different_ambient in [false, true] {
             let mut retained = State {
-                values: PayloadContracts::from([(
+                values: Arc::new(PayloadContracts::from([(
                     root,
                     PayloadMembershipContract {
                         carrier: StructuralTypeId::new(1).unwrap(),
@@ -302,7 +302,7 @@ fn equal_raw_observations_still_normalize_at_meet() {
                         qualifications: Vec::new(),
                         projected_qualifications: Vec::new(),
                     },
-                )]),
+                )])),
                 ..Default::default()
             };
             let mut arrival = retained.clone();
@@ -335,13 +335,16 @@ fn untouched_payload_rows_stay_shared_and_changed_rows_detach() {
         projected_qualifications: Vec::new(),
     };
     let original = State {
-        values: PayloadContracts::from([(root, contract.clone()), (other, contract)]),
+        values: Arc::new(PayloadContracts::from([
+            (root, contract.clone()),
+            (other, contract),
+        ])),
         ..Default::default()
     };
     let mut later = original.clone();
     later.publish_requirements();
     retire_scalar_instances(&mut later, &[ValueId::new(2).unwrap()]);
-    clear(&mut later.values);
+    clear(later.values_mut());
     assert!(!super::super::payload_predicates::closure_may_change(
         &[],
         &[],
@@ -349,23 +352,23 @@ fn untouched_payload_rows_stay_shared_and_changed_rows_detach() {
     ));
     for root in [root, other] {
         assert!(Arc::ptr_eq(
-            &original.values.0[&root],
-            &later.values.0[&root]
+            &original.values.entries[&root],
+            &later.values.entries[&root]
         ));
     }
     later
-        .values
+        .values_mut()
         .get_mut(&root)
         .unwrap()
         .scalar_requirements
         .push(condition(2));
     assert!(!Arc::ptr_eq(
-        &original.values.0[&root],
-        &later.values.0[&root]
+        &original.values.entries[&root],
+        &later.values.entries[&root]
     ));
     assert!(Arc::ptr_eq(
-        &original.values.0[&other],
-        &later.values.0[&other]
+        &original.values.entries[&other],
+        &later.values.entries[&other]
     ));
     assert_eq!(
         original.values.get(&root).unwrap().scalar_requirements,
@@ -389,19 +392,22 @@ fn publication_and_retirement_detach_only_affected_payload_rows() {
         projected_qualifications: Vec::new(),
     };
     let original = State {
-        values: PayloadContracts::from([(root, contract(1)), (other, contract(2))]),
+        values: Arc::new(PayloadContracts::from([
+            (root, contract(1)),
+            (other, contract(2)),
+        ])),
         ..Default::default()
     };
     let mut published = original.clone();
     published.scalar_requirements = Arc::new(vec![SharedPremise::new(condition(1))]);
     published.publish_requirements();
     assert!(!Arc::ptr_eq(
-        &original.values.0[&root],
-        &published.values.0[&root]
+        &original.values.entries[&root],
+        &published.values.entries[&root]
     ));
     assert!(Arc::ptr_eq(
-        &original.values.0[&other],
-        &published.values.0[&other]
+        &original.values.entries[&other],
+        &published.values.entries[&other]
     ));
     assert!(
         published
@@ -414,12 +420,12 @@ fn publication_and_retirement_detach_only_affected_payload_rows() {
     let mut retired = original.clone();
     retire_scalar_instances(&mut retired, &[ValueId::new(1).unwrap()]);
     assert!(!Arc::ptr_eq(
-        &original.values.0[&root],
-        &retired.values.0[&root]
+        &original.values.entries[&root],
+        &retired.values.entries[&root]
     ));
     assert!(Arc::ptr_eq(
-        &original.values.0[&other],
-        &retired.values.0[&other]
+        &original.values.entries[&other],
+        &retired.values.entries[&other]
     ));
     assert!(
         retired
@@ -758,7 +764,7 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
         projected_qualifications: Vec::new(),
     };
     let retained = State {
-        values: PayloadContracts::from([(root, original.clone())]),
+        values: Arc::new(PayloadContracts::from([(root, original.clone())])),
         scalar_requirements: Arc::clone(&shared),
         shared_requirements: shared,
     };
@@ -778,7 +784,7 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
         let mut expected = original.clone();
         match change {
             Change::Store => {
-                let contract = later.values.get_mut(&root).unwrap();
+                let contract = later.values_mut().get_mut(&root).unwrap();
                 retire(
                     &[],
                     contract,
@@ -790,7 +796,7 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
                 expected.qualifications.clear();
             }
             Change::UnknownWrite => {
-                clear(&mut later.values);
+                clear(later.values_mut());
                 expected.scalar_observations.clear();
                 expected.qualifications.clear();
             }
@@ -810,7 +816,7 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
                 super::super::payload_predicates::close_with_shared_requirements::<Proposition>(
                     &[],
                     &[],
-                    later.values.get_mut(&root).unwrap(),
+                    later.values_mut().get_mut(&root).unwrap(),
                     &[],
                     None,
                 );
@@ -818,8 +824,8 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
             }
         }
         assert!(!Arc::ptr_eq(
-            &retained.values.0[&root],
-            &later.values.0[&root]
+            &retained.values.entries[&root],
+            &later.values.entries[&root]
         ));
         assert_eq!(retained.contract(root, None).unwrap(), original);
         assert_eq!(later.contract(root, None).unwrap(), expected);
@@ -902,13 +908,13 @@ fn rereads_preserve_common_observation_but_writes_and_instances_retire_it() {
     assert_eq!(contract.scalar_observations[0].value, Some(value(4)));
     let root = PlaceId::new(1).unwrap();
     let mut state = State {
-        values: PayloadContracts::from([(root, other_branch)]),
+        values: Arc::new(PayloadContracts::from([(root, other_branch)])),
         scalar_requirements: Arc::default(),
         shared_requirements: Arc::default(),
     };
     retire_scalar_instances(&mut state, &[ValueId::new(1).unwrap()]);
     assert_eq!(
-        observe_scalar(state.values.get_mut(&root).unwrap(), &path, &value(5)),
+        observe_scalar(state.values_mut().get_mut(&root).unwrap(), &path, &value(5)),
         None
     );
 }

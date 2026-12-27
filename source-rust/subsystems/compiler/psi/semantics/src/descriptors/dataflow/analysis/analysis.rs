@@ -746,11 +746,31 @@ impl<'a> DescriptorAnalysis<'a> {
     /// Completed call summaries still describe this graph. Release all
     /// per-machine snapshots, query caches, prepared flows, and result-call
     /// indices when the current machine no longer needs them.
-    pub(crate) fn release_storage_snapshots(&mut self) {
+    pub fn release_storage_snapshots(&mut self) {
         self.dataflow.snapshots.clear();
         self.storage_queries.machines.clear();
         self.flows.clear();
         self.result_calls.rows.clear();
+    }
+
+    /// Releases cached per-machine operation snapshots only once the total
+    /// retained position count exceeds `max_positions`, keeping small modules
+    /// warm while bounding memory on large modules.
+    pub fn release_storage_snapshots_if_over(&mut self, max_positions: usize) {
+        let mut retained = 0usize;
+        let mut should_release = false;
+        for (_, cached) in self.dataflow.snapshots.iter() {
+            if let Some(prepared) = cached.ready() {
+                retained = retained.saturating_add(prepared.before.len());
+                if retained > max_positions {
+                    should_release = true;
+                    break;
+                }
+            }
+        }
+        if should_release {
+            self.release_storage_snapshots();
+        }
     }
 
     pub(crate) fn has_machine(&self, identity: MachineId) -> bool {

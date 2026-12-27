@@ -127,7 +127,9 @@ pub(crate) fn stage(
         || buffer.argument_index != binding.argument_index
         || buffer.access != binding.access
         || buffer.structural_type != binding.referent.structural_type
-        || (binding.access == StructuralAccess::SharedBorrow && buffer.values != binding.original)
+        || (binding.access == StructuralAccess::SharedBorrow
+            && !(Arc::ptr_eq(&buffer.values, &binding.original)
+                || *buffer.values == *binding.original))
         || buffer
             .values
             .windows(2)
@@ -141,7 +143,7 @@ pub(crate) fn stage(
             &binding.normal_qualifications,
         )?;
     }
-    let mut remaining_buffer_values = buffer.values.as_slice();
+    let mut remaining_buffer_values = buffer.values.as_ref();
     for scalar in &binding.scalars {
         if binding.access == StructuralAccess::MutableBorrow {
             execution.validate_scalar_loan_restoration(
@@ -190,7 +192,7 @@ pub(crate) fn stage(
     // The complete equality check above verifies a shared view's immutable
     // snapshot. Its element backing is outside the writable field tree.
     if binding.access == StructuralAccess::SharedBorrow
-        && matches!(binding.original.as_slice(), [value] if value.path.is_empty()
+        && matches!(binding.original.as_ref(), [value] if value.path.is_empty()
             && matches!(value.contents, TerminalStorageContents::Elements { .. }))
     {
         binding.completed_leaves =
@@ -201,7 +203,7 @@ pub(crate) fn stage(
         execution,
         &binding.referent,
         binding.access,
-        Some(&buffer.values),
+        Some(buffer.values.as_ref()),
     )?
     .leaves;
     let changed_case = completion_changes_case(&leaves, &binding.original, buffer.values.len())?;
@@ -227,7 +229,7 @@ pub(crate) fn stage(
     }
     let mut staged = ConstructorStorage::new(execution.account.as_ref());
     let mut remaining_scalars = binding.scalars.as_slice();
-    for (leaf, value) in visible_completion_leaves(&leaves).zip(&buffer.values) {
+    for (leaf, value) in visible_completion_leaves(&leaves).zip(buffer.values.iter()) {
         leaf.validate_value(value).map_err(|reason| {
             TerminalInterpretError::StructuralArgumentPreparation {
                 stage: "validate completed storage contents",
@@ -370,6 +372,7 @@ pub(crate) fn stage(
                     destination,
                     structural_type,
                     length,
+                    compact: _,
                 } => {
                     let prefix_length = leaf.path.len();
                     let relative_start = partition_point_sorted(

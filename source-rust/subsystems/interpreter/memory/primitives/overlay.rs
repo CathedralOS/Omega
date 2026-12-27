@@ -66,6 +66,9 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
         execution: &crate::engine::execution::TerminalExecution,
         root: &crate::TerminalStructuralValue,
     ) -> Result<(), TerminalInterpretError> {
+        if self.is_empty() {
+            return Ok(());
+        }
         let Some(layouts) = execution
             .program
             .target_layouts

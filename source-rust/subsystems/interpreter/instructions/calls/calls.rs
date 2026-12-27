@@ -652,8 +652,9 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.mark_retired_storage_dirty_if_needed();
             return Ok(OperationFlow::Advance);
         }
-        if boundary_declaration
-            .requires_checked_non_observation(|id| self.structural_types().get(&id))
+        if self
+            .program
+            .boundary_requires_checked_non_observation(boundary_declaration)
         {
             return Err(TerminalInterpretError::RuntimeSupplySelectionRejected {
                 boundary,
@@ -718,10 +719,10 @@ impl<'artifact> TerminalExecution<'artifact> {
         } else {
             &boundary_declaration.result_reference_regions
         };
-        let reference_result = operation
-            .result
-            .structural()
-            .is_some_and(|result| self.supports_captured_reference_result(result_regions, result));
+        let reference_result = !result_regions.is_empty()
+            && operation.result.structural().is_some_and(|result| {
+                self.supports_captured_reference_result(result_regions, result)
+            });
         if reference_result && !accepts_captured_result {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "host reference results require an explicit captured-input interface",
@@ -745,22 +746,24 @@ impl<'artifact> TerminalExecution<'artifact> {
             .prepare_original_storage(self, handler, boundary, original_storage)
             .map_err(|error| error.in_argument_preparation("realize original host storage"))?;
         let mut exported_values = std::mem::take(&mut boundary_arguments.values);
-        for (parameter, value) in boundary_declaration
-            .structural_parameters
-            .iter()
-            .zip(&mut exported_values)
-        {
-            if parameter.access == StructuralAccess::Owned {
-                self.export_host_atom(value)?;
-            } else {
-                // A lent host value is still the value its host issued. The
-                // guest may keep it in a home of its own (an affine local
-                // has one), and the host knows it only by the identity it
-                // gave out, so a loan names that identity as a transfer
-                // does. Only a home that holds the unchanged host value
-                // whole is renamed; every other loan is the guest's own
-                // storage and keeps its place.
-                self.forward_host_atom(value);
+        if !self.structural_host_atoms.is_empty() {
+            for (parameter, value) in boundary_declaration
+                .structural_parameters
+                .iter()
+                .zip(&mut exported_values)
+            {
+                if parameter.access == StructuralAccess::Owned {
+                    self.export_host_atom(value)?;
+                } else {
+                    // A lent host value is still the value its host issued. The
+                    // guest may keep it in a home of its own (an affine local
+                    // has one), and the host knows it only by the identity it
+                    // gave out, so a loan names that identity as a transfer
+                    // does. Only a home that holds the unchanged host value
+                    // whole is renamed; every other loan is the guest's own
+                    // storage and keeps its place.
+                    self.forward_host_atom(value);
+                }
             }
         }
         let site = crate::TerminalEffectWait {
@@ -1039,37 +1042,45 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.commit_host_boundary_result(boundary_declaration, &operation.result, returned)
                 .map_err(|error| error.in_argument_preparation("commit host result"))?;
         }
-        let mut removed_structural = false;
-        for (argument, parameter) in structural_arguments
-            .iter()
-            .zip(&boundary_declaration.structural_parameters)
-            .filter(|(argument, parameter)| {
-                argument.path.is_empty()
-                    && parameter.access == StructuralAccess::Owned
-                    && parameter.multiplicity != StructuralMultiplicity::Unrestricted
-            })
+        if self
+            .program
+            .boundary_has_owned_non_unrestricted_param(boundary_declaration)
         {
-            match self.structural_values.remove(&argument.place) {
-                Some(retired) => {
-                    removed_structural = true;
-                    let origin = self
-                        .reference_referents
-                        .get(&StructuralRuntimePlace::from(&retired))
-                        .cloned();
-                    self.record_retired_structural_home(argument.place, retired, origin);
+            let mut removed_structural = false;
+            for (argument, parameter) in structural_arguments
+                .iter()
+                .zip(&boundary_declaration.structural_parameters)
+                .filter(|(argument, parameter)| {
+                    argument.path.is_empty()
+                        && parameter.access == StructuralAccess::Owned
+                        && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                })
+            {
+                match self.structural_values.remove(&argument.place) {
+                    Some(retired) => {
+                        removed_structural = true;
+                        let origin = if self.reference_referents.is_empty() {
+                            None
+                        } else {
+                            self.reference_referents
+                                .get(&StructuralRuntimePlace::from(&retired))
+                                .cloned()
+                        };
+                        self.record_retired_structural_home(argument.place, retired, origin);
+                    }
+                    None => {
+                        return Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(
+                            argument.place,
+                        ));
+                    }
                 }
-                None => {
-                    return Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(
-                        argument.place,
-                    ));
+                if parameter.multiplicity == StructuralMultiplicity::Affine {
+                    remove_affine_root(&mut self.live_affine_frontier, argument.place);
                 }
             }
-            if parameter.multiplicity == StructuralMultiplicity::Affine {
-                remove_affine_root(&mut self.live_affine_frontier, argument.place);
+            if removed_structural {
+                self.mark_retired_storage_dirty_if_needed();
             }
-        }
-        if removed_structural {
-            self.mark_retired_storage_dirty_if_needed();
         }
         if !(self.live_claims.is_empty() && remaining_claims.is_empty()) {
             self.live_claims = remaining_claims;

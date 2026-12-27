@@ -302,31 +302,32 @@ impl<'artifact> TerminalExecution<'artifact> {
                     && self.call_observations.is_none()
                     && self.awaiting_effect.is_none()
                     && self.owned_step.is_none()
-                    && let Some(flow) =
-                        self.try_execute_compiled_op(compiled_op, pools, &program)?
                 {
-                    match flow {
-                        OperationFlow::Advance => {
-                            if !direct_charge
-                                && self.entry_results.is_some()
-                                && let Some(result) = operation.result.scalar()
-                            {
-                                self.observe_completed_entry_result(result.id)?;
+                    let fast_result = self.try_execute_compiled_op(compiled_op, pools, &program)?;
+                    if let Some(flow) = fast_result {
+                        match flow {
+                            OperationFlow::Advance => {
+                                if !direct_charge
+                                    && self.entry_results.is_some()
+                                    && let Some(result) = operation.result.scalar()
+                                {
+                                    self.observe_completed_entry_result(result.id)?;
+                                }
+                            }
+                            OperationFlow::Redispatch => {
+                                block = resolve_block(self)?;
+                                continue;
+                            }
+                            OperationFlow::Yield(status) => {
+                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                    self.retire_access_view_occurrences();
+                                }
+                                return Ok(status);
                             }
                         }
-                        OperationFlow::Redispatch => {
-                            block = resolve_block(self)?;
-                            continue;
-                        }
-                        OperationFlow::Yield(status) => {
-                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                self.retire_access_view_occurrences();
-                            }
-                            return Ok(status);
-                        }
+                        self.next_operation += 1;
+                        continue;
                     }
-                    self.next_operation += 1;
-                    continue;
                 }
                 // A directly charged operation can still decline the compiled path.
                 if direct_charge && self.retired_storage_dirty {
@@ -779,6 +780,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     } => self.try_execute_fast_return(
                         Some((*value_slot, *expected_type)),
                         *has_primitive_locals,
+                        block.primitive_local_places(),
                         cleanup_actions.slice(&pools.cleanups),
                         terminator,
                         meter,
@@ -789,6 +791,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     } => self.try_execute_fast_return(
                         None,
                         *has_primitive_locals,
+                        block.primitive_local_places(),
                         cleanup_actions.slice(&pools.cleanups),
                         terminator,
                         meter,

@@ -711,16 +711,37 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
     ) -> Result<Option<Vec<StorageWriteTarget>>, &'static str> {
-        self.dataflow.prepare_write_frame(identity)?;
-        let Some(frame) = self
+        let cached = self
             .dataflow
-            .summaries
+            .local_write_frames
             .get(&identity)
-            .and_then(Option::as_ref)
-            .and_then(|summary| summary.storage_frame.writes.as_ref())
-            .and_then(|writes| writes.as_ref().as_ref())
-        else {
-            return Ok(None);
+            .map(|(frame, _)| frame.clone())
+            .or_else(|| {
+                (!self.dataflow.is_excluded_shared(identity))
+                    .then(|| {
+                        self.dataflow
+                            .shared
+                            .and_then(|shared| shared.precise_write_frame(identity))
+                    })
+                    .flatten()
+            });
+        let owned;
+        let frame = if let Some(cached) = cached {
+            owned = cached;
+            let Some(frame) = owned.as_ref().as_ref() else {
+                return Ok(None);
+            };
+            frame
+        } else {
+            self.dataflow.prepare_write_frame(identity)?;
+            let Some(frame) = self
+                .dataflow
+                .cached_write_frame(identity)
+                .and_then(|writes| writes.as_ref().as_ref())
+            else {
+                return Ok(None);
+            };
+            frame
         };
         // A published write frame only encodes inline parameter field paths;
         // writes through unlocated parameter references, views, or opaque owner
@@ -742,21 +763,19 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
     ) -> Result<Option<std::sync::Arc<Option<Vec<StorageWriteTarget>>>>, &'static str> {
-        if let Some(cached) = self
-            .dataflow
-            .shared
-            .and_then(|shared| shared.precise_write_frame(identity))
+        if let Some((local, _)) = self.dataflow.local_write_frames.get(&identity) {
+            return Ok(Some(local.clone()));
+        }
+        if !self.dataflow.is_excluded_shared(identity)
+            && let Some(cached) = self
+                .dataflow
+                .shared
+                .and_then(|shared| shared.precise_write_frame(identity))
         {
             return Ok(Some(cached));
         }
         self.dataflow.prepare_precise_write_frame(identity)?;
-        Ok(self
-            .dataflow
-            .summaries
-            .get(&identity)
-            .and_then(Option::as_ref)
-            .and_then(|summary| summary.storage_frame.writes.as_ref())
-            .cloned())
+        Ok(self.dataflow.cached_write_frame(identity).cloned())
     }
 
     pub(crate) fn direct_write_frame_dependency(
@@ -842,6 +861,39 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Option<Vec<DescriptorPayloadTarget>> {
         self.dataflow.prepare_states(identity)?;
         let machine = self.dataflow.machine(identity)?;
+        if query.steps.is_empty()
+            && machine
+                .private_storage
+                .unexposed_locals
+                .binary_search(&query.root)
+                .is_ok()
+            && let Some(&root_type) = machine.place_types.get(&query.root)
+            && !self.dataflow.is_descriptor(root_type)
+            && let Some(decl) = self.dataflow.type_index.find(root_type)
+            && !matches!(
+                decl.shape,
+                StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                            | terminal_psi::StructuralRecordStorage::Accessor(_),
+                        ..
+                    }
+            )
+            && self
+                .dataflow
+                .snapshots
+                .get(&identity)?
+                .ready()?
+                .state_at(&position)
+                .is_some()
+        {
+            return Some(vec![DescriptorPayloadTarget::Storage {
+                location: DescriptorLocation::whole(query.root),
+                completed: None,
+            }]);
+        }
         let state = self
             .dataflow
             .snapshots

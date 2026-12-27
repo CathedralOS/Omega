@@ -13,11 +13,12 @@ use crate::structural_fields::{
 use crate::terms::content::{
     decode_content_algebra, decode_content_term, encode_content_algebra, encode_content_term,
 };
-use crate::terms::integer::{decode_integer_math_term, encode_integer_math_term};
-use crate::terms::scalar::{decode_scalar_term, encode_scalar_term};
+use crate::terms::integer::{decode_integer_math_term_in, encode_integer_math_term};
+use crate::terms::scalar::{decode_scalar_term, decode_scalar_term_in, encode_scalar_term};
 use crate::terms::scalar_types::{decode_integer_type, encode_integer_type};
 use crate::terms::table::{
-    ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table,
+    ChildSink, TableChildren, TermEncoding, TermTableScratch, decode_term_table_in,
+    encode_term_table,
 };
 use crate::wire::{Reader, Writer, bounded_count};
 
@@ -25,7 +26,7 @@ use crate::fields::{CpuFeatureField, Field, List, u32_newtypes, wire_enum, wire_
 use crate::terms::float_meaning as float_meaning_wire;
 use semantic_vocabulary::{
     FloatIntegerConversion, FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot,
-    IeeeFloatFormat, ScalarTerm,
+    IeeeFloatFormat, IntegerMathTerm, ScalarTerm,
 };
 
 struct MeaningSource;
@@ -75,7 +76,200 @@ pub fn canonical_proposition_order_key(proposition: &Proposition) -> Result<Vec<
 }
 
 pub fn decode_proposition(reader: &mut Reader<'_>) -> Result<Proposition, CodecError> {
-    decode_term_table::<PropositionTable>(reader)
+    crate::terms::with_term_decode_scratch(|scratch| {
+        decode_proposition_with_scratch(
+            reader,
+            &mut scratch.proposition,
+            &mut scratch.scalar,
+            &mut scratch.integer,
+        )
+    })
+}
+
+pub fn decode_proposition_in(
+    reader: &mut Reader<'_>,
+    scratch: &mut TermTableScratch<Proposition>,
+) -> Result<Proposition, CodecError> {
+    decode_term_table_in::<PropositionTable>(reader, scratch)
+}
+
+#[inline]
+fn is_fast_proposition_leaf_tag(tag: u8) -> bool {
+    matches!(tag, 1..=6 | 14..=16)
+}
+
+#[inline]
+fn decode_proposition_leaf_with_tag(
+    tag: u8,
+    reader: &mut Reader<'_>,
+    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
+    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
+) -> Result<Proposition, CodecError> {
+    Ok(match tag {
+        1 => Proposition::Truth,
+        2 => Proposition::Falsehood,
+        3 => Proposition::Atom(reader.id::<PropositionId>("PropositionId")?),
+        4 => Proposition::Equal(
+            decode_scalar_term_in(reader, scalar_scratch)?,
+            decode_scalar_term_in(reader, scalar_scratch)?,
+        ),
+        5 => Proposition::LessThan(
+            decode_scalar_term_in(reader, scalar_scratch)?,
+            decode_scalar_term_in(reader, scalar_scratch)?,
+        ),
+        6 => Proposition::LessOrEqual(
+            decode_scalar_term_in(reader, scalar_scratch)?,
+            decode_scalar_term_in(reader, scalar_scratch)?,
+        ),
+        14 => Proposition::IntegerMathEqual(
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+        ),
+        15 => Proposition::IntegerMathLessThan(
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+        ),
+        16 => Proposition::IntegerMathLessOrEqual(
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+        ),
+        _ => unreachable!(),
+    })
+}
+
+#[inline]
+pub fn decode_proposition_with_scratch(
+    reader: &mut Reader<'_>,
+    prop_scratch: &mut TermTableScratch<Proposition>,
+    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
+    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
+) -> Result<Proposition, CodecError> {
+    if let Some(prefix) = reader.peek_chunk::<5>()
+        && prefix[0] == 1
+        && prefix[1] == 0
+        && prefix[2] == 0
+        && prefix[3] == 0
+        && is_fast_proposition_leaf_tag(prefix[4])
+    {
+        reader.skip(5);
+        return decode_proposition_leaf_with_tag(
+            prefix[4],
+            reader,
+            scalar_scratch,
+            integer_scratch,
+        );
+    }
+    let count = bounded_count(reader, 1)?;
+    if count == 1 {
+        let tag = reader.u8()?;
+        if is_fast_proposition_leaf_tag(tag) {
+            return decode_proposition_leaf_with_tag(tag, reader, scalar_scratch, integer_scratch);
+        }
+        let mut children = TableChildren::empty(PropositionTable::LABEL);
+        let mut scratch = WithTermScratch {
+            scalar: scalar_scratch,
+            integer: integer_scratch,
+        };
+        return read_proposition_row_with_tag(tag, reader, &mut children, &mut scratch);
+    }
+    decode_proposition_multi_with_scratch(
+        reader,
+        count,
+        prop_scratch,
+        scalar_scratch,
+        integer_scratch,
+    )
+}
+
+#[inline(never)]
+fn decode_proposition_multi_with_scratch(
+    reader: &mut Reader<'_>,
+    count: usize,
+    prop_scratch: &mut TermTableScratch<Proposition>,
+    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
+    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
+) -> Result<Proposition, CodecError> {
+    if count == 3
+        && let Some(&[first_tag]) = reader.peek_chunk::<1>()
+        && is_fast_proposition_leaf_tag(first_tag)
+    {
+        reader.skip(1);
+        let first =
+            decode_proposition_leaf_with_tag(first_tag, reader, scalar_scratch, integer_scratch)?;
+        if let Some(&[second_tag]) = reader.peek_chunk::<1>()
+            && is_fast_proposition_leaf_tag(second_tag)
+        {
+            reader.skip(1);
+            let second = decode_proposition_leaf_with_tag(
+                second_tag,
+                reader,
+                scalar_scratch,
+                integer_scratch,
+            )?;
+            if let Some(&[third_tag]) = reader.peek_chunk::<1>() {
+                if third_tag == 8
+                    && reader
+                        .peek_chunk::<9>()
+                        .is_some_and(|chunk| chunk == &[8, 0, 0, 0, 0, 1, 0, 0, 0])
+                {
+                    reader.skip(9);
+                    return Ok(Proposition::Implication {
+                        premise: Box::new(first),
+                        conclusion: Box::new(second),
+                    });
+                }
+                if (third_tag == 7 || third_tag == 10)
+                    && reader.peek_chunk::<13>().is_some_and(|chunk| {
+                        chunk == &[third_tag, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+                    })
+                {
+                    reader.skip(13);
+                    return Ok(if third_tag == 7 {
+                        Proposition::Conjunction(vec![first, second])
+                    } else {
+                        Proposition::Disjunction(vec![first, second])
+                    });
+                }
+            }
+            return prop_scratch.finish_rows_from(
+                PropositionTable::LABEL,
+                3,
+                |reader, children| {
+                    read_proposition_row_with_scratch(
+                        reader,
+                        children,
+                        scalar_scratch,
+                        integer_scratch,
+                    )
+                },
+                reader,
+                first,
+                Some(second),
+            );
+        }
+        return prop_scratch.finish_rows_from(
+            PropositionTable::LABEL,
+            3,
+            |reader, children| {
+                read_proposition_row_with_scratch(reader, children, scalar_scratch, integer_scratch)
+            },
+            reader,
+            first,
+            None,
+        );
+    }
+    if count == 0 {
+        return Err(CodecError::NonCanonicalTermTable(PropositionTable::LABEL));
+    }
+    crate::terms::table::decode_term_table_with_count_and_scratch(
+        reader,
+        count,
+        PropositionTable::LABEL,
+        prop_scratch,
+        |reader, children| {
+            read_proposition_row_with_scratch(reader, children, scalar_scratch, integer_scratch)
+        },
+    )
 }
 
 struct PropositionTable;
@@ -96,6 +290,69 @@ impl TermEncoding for PropositionTable {
                 | Proposition::Boxed(_)
                 | Proposition::Universal { .. }
         )
+    }
+
+    #[inline(always)]
+    fn try_encode_small(term: &Self::Term, writer: &mut Writer) -> Result<bool, CodecError> {
+        match term {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if Self::is_leaf(premise) && Self::is_leaf(conclusion) => {
+                writer.u32(3);
+                write_proposition_row(writer, premise)?;
+                write_proposition_row(writer, conclusion)?;
+                writer.bytes(&[8, 0, 0, 0, 0, 1, 0, 0, 0]);
+                Ok(true)
+            }
+            Proposition::Conjunction(members) if members.len() == 2 => {
+                if Self::is_leaf(&members[0]) && Self::is_leaf(&members[1]) {
+                    writer.u32(3);
+                    write_proposition_row(writer, &members[0])?;
+                    write_proposition_row(writer, &members[1])?;
+                    writer.bytes(&[7, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+            Proposition::Disjunction(members) if members.len() == 2 => {
+                if Self::is_leaf(&members[0]) && Self::is_leaf(&members[1]) {
+                    writer.u32(3);
+                    write_proposition_row(writer, &members[0])?;
+                    write_proposition_row(writer, &members[1])?;
+                    writer.bytes(&[10, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => Ok(false),
+        }
     }
 
     fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
@@ -298,6 +555,7 @@ fn write_identity(
 /// are refused by tag.
 fn read_identity(
     reader: &mut Reader<'_>,
+    scratch: &mut impl PropositionOperandScratch,
 ) -> Result<semantic_vocabulary::ClauseIdentity, CodecError> {
     use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
     let count = bounded_count(reader, 2)?;
@@ -321,7 +579,7 @@ fn read_identity(
                 let (root, path) = decode_canonical_structural_field(reader)?;
                 ClauseOperand::Input(StructuralCaseSubject::new(root, path))
             }
-            1 => ClauseOperand::Scalar(decode_scalar_term(reader)?),
+            1 => ClauseOperand::Scalar(scratch.read_scalar(reader)?),
             4 => ClauseOperand::FloatMeaning(MeaningValue::read(reader)?),
             5 => {
                 let declaration = semantic_vocabulary::ClauseDeclaration::Selected(reader.array()?);
@@ -498,19 +756,83 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
     Ok(())
 }
 
+trait PropositionOperandScratch {
+    fn read_scalar(&mut self, reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError>;
+    fn read_integer(&mut self, reader: &mut Reader<'_>) -> Result<IntegerMathTerm, CodecError>;
+}
+
+struct NoTermScratch;
+impl PropositionOperandScratch for NoTermScratch {
+    fn read_scalar(&mut self, reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError> {
+        decode_scalar_term(reader)
+    }
+    fn read_integer(&mut self, reader: &mut Reader<'_>) -> Result<IntegerMathTerm, CodecError> {
+        crate::terms::integer::decode_integer_math_term(reader)
+    }
+}
+
+struct WithTermScratch<'a> {
+    scalar: &'a mut TermTableScratch<ScalarTerm>,
+    integer: &'a mut TermTableScratch<IntegerMathTerm>,
+}
+impl PropositionOperandScratch for WithTermScratch<'_> {
+    #[inline(always)]
+    fn read_scalar(&mut self, reader: &mut Reader<'_>) -> Result<ScalarTerm, CodecError> {
+        decode_scalar_term_in(reader, self.scalar)
+    }
+    #[inline(always)]
+    fn read_integer(&mut self, reader: &mut Reader<'_>) -> Result<IntegerMathTerm, CodecError> {
+        decode_integer_math_term_in(reader, self.integer, self.scalar)
+    }
+}
+
 fn read_proposition_row(
     reader: &mut Reader<'_>,
     children: &mut TableChildren<'_, Proposition>,
 ) -> Result<Proposition, CodecError> {
+    read_proposition_row_inner(reader, children, &mut NoTermScratch)
+}
+
+#[inline]
+fn read_proposition_row_with_scratch(
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, Proposition>,
+    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
+    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
+) -> Result<Proposition, CodecError> {
+    let mut scratch = WithTermScratch {
+        scalar: scalar_scratch,
+        integer: integer_scratch,
+    };
+    read_proposition_row_inner(reader, children, &mut scratch)
+}
+
+#[inline]
+fn read_proposition_row_inner(
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, Proposition>,
+    scratch: &mut impl PropositionOperandScratch,
+) -> Result<Proposition, CodecError> {
     // Tags 12, 18, and 19 are retired structural byte-sequence and float-meaning
     // forms and must remain rejected (see `identity_tests`).
-    Ok(match reader.u8()? {
+    let tag = reader.u8()?;
+    read_proposition_row_with_tag(tag, reader, children, scratch)
+}
+
+#[inline]
+fn read_proposition_row_with_tag(
+    tag: u8,
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, Proposition>,
+    scratch: &mut impl PropositionOperandScratch,
+) -> Result<Proposition, CodecError> {
+    Ok(match tag {
         1 => Proposition::Truth,
         2 => Proposition::Falsehood,
         3 => Proposition::Atom(reader.id::<PropositionId>("PropositionId")?),
-        4 => Proposition::Equal(decode_scalar_term(reader)?, decode_scalar_term(reader)?),
-        5 => Proposition::LessThan(decode_scalar_term(reader)?, decode_scalar_term(reader)?),
-        6 => Proposition::LessOrEqual(decode_scalar_term(reader)?, decode_scalar_term(reader)?),
+        4 => Proposition::Equal(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
+        5 => Proposition::LessThan(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
+        6 => Proposition::LessOrEqual(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
         7 => {
             let count = bounded_count(reader, 4)?;
             Proposition::Conjunction(children.take(reader, count)?)
@@ -522,15 +844,43 @@ fn read_proposition_row(
                 conclusion: Box::new(conclusion),
             }
         }
+        10 => {
+            let count = bounded_count(reader, 4)?;
+            Proposition::Disjunction(children.take(reader, count)?)
+        }
+        14 => Proposition::IntegerMathEqual(
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
+        ),
+        15 => Proposition::IntegerMathLessThan(
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
+        ),
+        16 => Proposition::IntegerMathLessOrEqual(
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
+        ),
+        _ => return read_proposition_row_cold(tag, reader, children, scratch),
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn read_proposition_row_cold(
+    tag: u8,
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, Proposition>,
+    scratch: &mut impl PropositionOperandScratch,
+) -> Result<Proposition, CodecError> {
+    Ok(match tag {
         9 => {
             let algebra = decode_content_algebra(reader)?;
             let left = decode_content_term(reader)?;
             let right = decode_content_term(reader)?;
+            if left > right {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
             Proposition::ContentConservation(ContentConservation::new(algebra, left, right))
-        }
-        10 => {
-            let count = bounded_count(reader, 4)?;
-            Proposition::Disjunction(children.take(reader, count)?)
         }
         11 => Proposition::IeeeFloatComparison {
             kind: decode_ieee_float_comparison_kind(reader)?,
@@ -545,42 +895,25 @@ fn read_proposition_row(
                 case: reader.id("StructuralCaseId")?,
             }
         }
-        14 => Proposition::IntegerMathEqual(
-            decode_integer_math_term(reader)?,
-            decode_integer_math_term(reader)?,
-        ),
-        15 => Proposition::IntegerMathLessThan(
-            decode_integer_math_term(reader)?,
-            decode_integer_math_term(reader)?,
-        ),
-        16 => Proposition::IntegerMathLessOrEqual(
-            decode_integer_math_term(reader)?,
-            decode_integer_math_term(reader)?,
-        ),
         17 => Proposition::ScalarIeeeFloatComparison {
             kind: decode_ieee_float_comparison_kind(reader)?,
             format: decode_ieee_float_format(reader)?,
-            left: decode_scalar_term(reader)?,
-            right: decode_scalar_term(reader)?,
+            left: scratch.read_scalar(reader)?,
+            right: scratch.read_scalar(reader)?,
         },
         20 => Proposition::FloatIntegerConversion(Box::new(IntegerConversion::read(reader)?)),
         21 => Proposition::IeeeFloatIntegerExact {
-            source: decode_scalar_term(reader)?,
+            source: scratch.read_scalar(reader)?,
             target: decode_integer_type(reader)?,
         },
         22 => Proposition::IntegerIeeeFloatExact {
-            source: decode_scalar_term(reader)?,
+            source: scratch.read_scalar(reader)?,
             target: decode_ieee_float_format(reader)?,
         },
-        23 => Proposition::DeclarationIdentity(read_identity(reader)?),
+        23 => Proposition::DeclarationIdentity(read_identity(reader, scratch)?),
         24 => Proposition::IsMere(Box::new(children.take_one(reader)?)),
-        tag @ (26 | 27) => {
-            let inner = Box::new(children.take_one(reader)?);
-            match tag {
-                26 => Proposition::Squash(inner),
-                _ => Proposition::Boxed(inner),
-            }
-        }
+        26 => Proposition::Squash(Box::new(children.take_one(reader)?)),
+        27 => Proposition::Boxed(Box::new(children.take_one(reader)?)),
         25 => {
             let carrier = reader.id("StructuralTypeId")?;
             let binder = reader.id("PlaceId")?;
@@ -593,12 +926,12 @@ fn read_proposition_row(
         }
         30 => Proposition::CpuSupports(CpuFeatureField::read(reader)?),
         28 => Proposition::PortWritten {
-            port: decode_scalar_term(reader)?,
-            byte: decode_scalar_term(reader)?,
+            port: scratch.read_scalar(reader)?,
+            byte: scratch.read_scalar(reader)?,
         },
         29 => Proposition::ModelSpecificWritten {
-            index: decode_scalar_term(reader)?,
-            value: decode_scalar_term(reader)?,
+            index: scratch.read_scalar(reader)?,
+            value: scratch.read_scalar(reader)?,
         },
         tag => return Err(CodecError::InvalidTag("Proposition", tag)),
     })
@@ -865,5 +1198,54 @@ mod identity_tests {
                 Err(CodecError::InvalidTag("Proposition", retired))
             );
         }
+    }
+
+    #[test]
+    fn non_canonical_content_separation_and_conservation_are_rejected() {
+        use semantic_vocabulary::{
+            ContentAlgebra, ContentAlgebraKind, ContentDomainId, ContentPlaceSegment,
+            ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm,
+        };
+        let algebra = ContentAlgebra {
+            kind: ContentAlgebraKind::IntervalSet,
+            parameter: std::sync::Arc::from(""),
+        };
+        let make_projection = |domain_raw: u64| ContentTerm::Projection {
+            projection: ContentProjectionIdentity {
+                domain: ContentDomainId::new(domain_raw).unwrap(),
+                projection_report_fingerprint: 1,
+            },
+            subject: ContentStructuralPlace {
+                version: ContentPlaceVersion::Entry,
+                root: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                segments: vec![ContentPlaceSegment::Field(std::sync::Arc::from("field"))],
+            },
+        };
+        let first = make_projection(1);
+        let second = make_projection(2);
+        assert!(first < second);
+
+        // Unsorted ContentTerm::Separate([second, first]).
+        let mut sep_writer = Writer::default();
+        sep_writer.u8(2);
+        sep_writer.len("terms", 2).unwrap();
+        crate::terms::content::encode_content_term(&mut sep_writer, &second).unwrap();
+        crate::terms::content::encode_content_term(&mut sep_writer, &first).unwrap();
+        assert_eq!(
+            crate::terms::content::decode_content_term(&mut Reader::new(&sep_writer.finish())),
+            Err(CodecError::NonCanonicalEncoding)
+        );
+
+        // Swapped ContentConservation { left: second, right: first }.
+        let mut cons_writer = Writer::default();
+        cons_writer.u32(1);
+        cons_writer.u8(9);
+        crate::terms::content::encode_content_algebra(&mut cons_writer, &algebra).unwrap();
+        crate::terms::content::encode_content_term(&mut cons_writer, &second).unwrap();
+        crate::terms::content::encode_content_term(&mut cons_writer, &first).unwrap();
+        assert_eq!(
+            decode_proposition(&mut Reader::new(&cons_writer.finish())),
+            Err(CodecError::NonCanonicalEncoding)
+        );
     }
 }

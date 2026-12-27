@@ -9,6 +9,7 @@ use crate::CodecError;
 use crate::structural_fields::{decode_ieee_float_format, encode_ieee_float_format};
 use crate::wire::{Reader, Writer};
 
+#[inline]
 pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Result<(), CodecError> {
     match scalar_type {
         ScalarType::Boolean => writer.u8(1),
@@ -17,8 +18,34 @@ pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Resul
             writer.u16(width.bits());
         }
         ScalarType::Integer(integer_type) => {
-            writer.u8(2);
-            encode_integer_type(writer, integer_type)?;
+            if integer_type.carrier() == IntegerCarrier::Fixed {
+                writer.require_integer_width(integer_type)?;
+                let sign_tag = match integer_type.sign() {
+                    IntegerSign::Signed => 1,
+                    IntegerSign::Unsigned => 2,
+                };
+                let mut pending_sign = Some(sign_tag);
+                integer_type.write_width_identity(|bytes| {
+                    if let Some(first_sign) = pending_sign.take() {
+                        if bytes.len() == 2 {
+                            writer.bytes(&[2, first_sign, bytes[0], bytes[1]]);
+                        } else {
+                            writer.u8(2);
+                            writer.u8(first_sign);
+                            writer.bytes(bytes);
+                        }
+                    } else {
+                        writer.bytes(bytes);
+                    }
+                });
+                if let Some(first_sign) = pending_sign {
+                    writer.u8(2);
+                    writer.u8(first_sign);
+                }
+            } else {
+                writer.u8(2);
+                encode_integer_type(writer, integer_type)?;
+            }
         }
         ScalarType::IeeeFloat(format) => {
             writer.u8(3);
@@ -62,17 +89,19 @@ pub fn encode_integer_type(
     };
     let mut pending_tag = Some(tag);
     integer_type.write_width_identity(|bytes| {
-        if let Some(first_tag) = pending_tag.take()
-            && bytes.len() <= 16
-        {
-            let mut buffer = [0u8; 17];
-            buffer[0] = first_tag;
-            buffer[1..1 + bytes.len()].copy_from_slice(bytes);
-            writer.bytes(&buffer[..1 + bytes.len()]);
-        } else {
-            if let Some(first_tag) = pending_tag.take() {
+        if let Some(first_tag) = pending_tag.take() {
+            if bytes.len() == 2 {
+                writer.bytes(&[first_tag, bytes[0], bytes[1]]);
+            } else if bytes.len() <= 16 {
+                let mut buffer = [0u8; 17];
+                buffer[0] = first_tag;
+                buffer[1..1 + bytes.len()].copy_from_slice(bytes);
+                writer.bytes(&buffer[..1 + bytes.len()]);
+            } else {
                 writer.u8(first_tag);
+                writer.bytes(bytes);
             }
+        } else {
             writer.bytes(bytes);
         }
     });
@@ -80,6 +109,15 @@ pub fn encode_integer_type(
         writer.u8(first_tag);
     }
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn record_tracked_integer_type(
+    reader: &mut Reader<'_>,
+    integer_type: IntegerType,
+) -> Result<(), CodecError> {
+    reader.record_integer_type(integer_type)
 }
 
 #[inline]
@@ -90,7 +128,28 @@ pub fn encode_integer_value(writer: &mut Writer, value: IntegerValue) {
     }
 }
 
+#[inline(always)]
 pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecError> {
+    if let Some(chunk) = reader.peek_chunk::<4>()
+        && chunk[0] == 2
+        && (chunk[1] == 1 || chunk[1] == 2)
+    {
+        let bits = u16::from_le_bytes([chunk[2], chunk[3]]);
+        if (1..=128).contains(&bits) {
+            let sign = if chunk[1] == 1 {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            if let Ok(integer) = IntegerType::new(sign, bits) {
+                reader.skip(4);
+                if reader.tracks_integer_types() {
+                    record_tracked_integer_type(reader, integer)?;
+                }
+                return Ok(ScalarType::Integer(integer));
+            }
+        }
+    }
     Ok(match reader.u8()? {
         1 => ScalarType::Boolean,
         2 => ScalarType::Integer(decode_integer_type(reader)?),
@@ -109,6 +168,7 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
     })
 }
 
+#[inline]
 pub fn decode_ieee_float_value(reader: &mut Reader<'_>) -> Result<IeeeFloatValue, CodecError> {
     Ok(match reader.u8()? {
         1 => IeeeFloatValue::Binary32(reader.u32()?),
@@ -117,21 +177,53 @@ pub fn decode_ieee_float_value(reader: &mut Reader<'_>) -> Result<IeeeFloatValue
     })
 }
 
+#[inline(always)]
 pub fn decode_integer_type(reader: &mut Reader<'_>) -> Result<IntegerType, CodecError> {
+    if let Some(chunk) = reader.peek_chunk::<3>()
+        && (chunk[0] == 1 || chunk[0] == 2)
+    {
+        let bits = u16::from_le_bytes([chunk[1], chunk[2]]);
+        if (1..=128).contains(&bits) {
+            let sign = if chunk[0] == 1 {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            if let Ok(integer) = IntegerType::new(sign, bits) {
+                reader.skip(3);
+                if reader.tracks_integer_types() {
+                    record_tracked_integer_type(reader, integer)?;
+                }
+                return Ok(integer);
+            }
+        }
+    }
     let tag = reader.u8()?;
     let integer = match tag {
-        1 => IntegerType::new(IntegerSign::Signed, reader.u16()?),
-        2 => IntegerType::new(IntegerSign::Unsigned, reader.u16()?),
+        1 | 2 => {
+            let bits = reader.u16()?;
+            let sign = if tag == 1 {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            let integer = IntegerType::new(sign, bits).map_err(CodecError::MalformedProposition)?;
+            if reader.tracks_integer_types() || !(1..=128).contains(&bits) {
+                record_tracked_integer_type(reader, integer)?;
+            }
+            return Ok(integer);
+        }
         3 => IntegerType::address(reader.u16()?),
         4 => Ok(IntegerType::unbounded(IntegerSign::Signed)),
         5 => Ok(IntegerType::unbounded(IntegerSign::Unsigned)),
         tag => return Err(CodecError::InvalidTag("IntegerSign", tag)),
     }
     .map_err(CodecError::MalformedProposition)?;
-    reader.record_integer_type(integer)?;
+    record_tracked_integer_type(reader, integer)?;
     Ok(integer)
 }
 
+#[inline(always)]
 pub fn decode_integer_value(reader: &mut Reader<'_>) -> Result<IntegerValue, CodecError> {
     Ok(match reader.u8()? {
         1 => IntegerValue::Signed(i128::from_le_bytes(reader.array()?)),

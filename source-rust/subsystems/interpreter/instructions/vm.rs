@@ -122,7 +122,35 @@ pub(crate) enum FastPlainFieldInit {
         value_slot: usize,
         scalar_type: ScalarType,
     },
+    RestrictedScalar {
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: StructuralFieldId,
+        value_slot: usize,
+        scalar_type: ScalarType,
+        restriction: terminal_psi::StructuralFieldType,
+    },
     Structural {
+        path: std::sync::Arc<[StructuralPathSegment]>,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        source_is_affine: bool,
+    },
+    ByteArray {
+        path: std::sync::Arc<[StructuralPathSegment]>,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        length: usize,
+        source_is_affine: bool,
+    },
+    ImmutableByteField {
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: StructuralFieldId,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        field_type: terminal_psi::StructuralFieldType,
+        source_is_affine: bool,
+    },
+    ImmutableByteDescriptor {
         path: std::sync::Arc<[StructuralPathSegment]>,
         source: PlaceId,
         expected_type: StructuralTypeId,
@@ -138,6 +166,20 @@ pub(crate) enum PlainMoveTarget {
 
 #[derive(Debug)]
 pub(crate) enum CompiledOp {
+    /// Direct establishment of an unrestricted, unqualified, claim-free primitive local.
+    FastEstablishPrimitiveLocal {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        value_slot: usize,
+        scalar_type: ScalarType,
+    },
+    /// Direct establishment of an unrestricted, unqualified, claim-free scalar array.
+    FastEstablishScalarArray {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        scalar_type: ScalarType,
+        element_slots: VmPoolRange,
+    },
     IntegerConstant {
         dst: usize,
         scalar_type: IntegerType,
@@ -448,6 +490,7 @@ pub(crate) enum BorrowedParamKind {
     MutablePlain,
     SharedByteSequence,
     SharedElementView,
+    PrimitiveLoan { access: StructuralAccess },
     OwnedPlain { is_affine: bool },
     OwnedByteSequence { is_affine: bool },
     OwnedElementView { is_affine: bool },
@@ -602,6 +645,8 @@ pub(crate) enum CompiledTerminator {
 pub(crate) struct CompiledBlock {
     pub(crate) ops: VmPoolRange,
     pub(crate) terminator: CompiledTerminator,
+    pub(crate) retire_places: VmPoolRange,
+    pub(crate) retire_has_primitive_locals: bool,
 }
 
 #[derive(Debug)]
@@ -611,10 +656,17 @@ pub(crate) struct CompiledMachine {
     pub(crate) blocks: std::sync::Arc<[CompiledBlock]>, // Indexed 1:1 with `TerminalMachine::blocks`.
     pub(crate) scalar_params: VmPoolRange, // Dense `(slot, type)` pairs for entry scalar parameters in `pools.param_slots`.
     pub(crate) structural_params: std::sync::Arc<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>, // Entry borrowed structural parameters for `FastBorrowedCall`.
+    pub(crate) primitive_local_places: VmPoolRange, // Places produced by `EstablishPrimitiveLocal` in this machine.
+    pub(crate) loan_completion_ops: std::sync::Arc<[semantic_vocabulary::OperationId]>, // Sorted unique operation IDs with loan completions.
     pub(crate) pools: CompiledMachinePools, // Flat per-machine bytecode and operand side-pools.
 }
 
 impl CompiledMachine {
+    #[inline]
+    pub(crate) fn has_loan_completion(&self, operation: semantic_vocabulary::OperationId) -> bool {
+        self.loan_completion_ops.binary_search(&operation).is_ok()
+    }
+
     #[inline]
     pub(crate) fn block_index(
         &self,
@@ -633,6 +685,8 @@ impl CompiledMachine {
     }
 }
 
+pub(crate) use compile::structural_type_is_claim_free;
+
 #[derive(Debug)]
 pub(crate) struct CompiledProgram {
     /// Lazily compiled per-machine bytecode, indexed in `module.machines` order.
@@ -645,4 +699,19 @@ pub(crate) struct CompiledProgram {
     pure_scalar_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
     /// Lazily classified fast-structural call eligibility per machine (0=unclassified, 1=false, 2=true).
     borrowed_callable_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
+    /// Lazily cached claim-free status per `StructuralTypeId::get() - 1` (0=unclassified, 1=false, 2=true).
+    claim_free_type_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
+    /// Lazily cached plain inline value status per `StructuralTypeId::get() - 1` (0=unclassified, 1=false, 2=true).
+    plain_inline_type_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
+    /// Lazily cached boundary check flags per `BoundaryMachineId::get() - 1`
+    /// (bit 0b001=computed, 0b010=requires_checked_non_observation, 0b100=requires_checked_result,
+    /// 0b01000=has_owned_non_unrestricted_param).
+    boundary_check_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
+    /// Lazily cached `ZeroedStructuralStorage` plans per `StructuralTypeId::get() - 1`
+    /// when `established_fields` is empty.
+    zeroed_storage_cache: std::sync::Arc<
+        [std::sync::OnceLock<
+            Option<std::sync::Arc<terminal_semantics::ZeroedStructuralStorage>>,
+        >],
+    >,
 }

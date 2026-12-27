@@ -379,13 +379,16 @@ impl DescriptorMachine {
         &self,
         tracks_native_addresses: bool,
         call: &mut DescriptorInvocation,
-        module: &TerminalModule,
         types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
-        caller: &TerminalMachine,
         callee: &TerminalMachine,
         position: DescriptorPosition,
         arguments: &[ValueId],
         result: Option<&terminal_psi::StructuralOperationResult>,
+        address_origin: impl FnMut(
+            ValueId,
+        ) -> crate::storage::native_borrows::NativeAddressOrigin<
+            StructuralArgument,
+        >,
     ) -> Option<()> {
         self.bind_native_address_arguments_indexed(
             call,
@@ -398,7 +401,7 @@ impl DescriptorMachine {
                 .iter()
                 .map(|formal| formal.id)
                 .zip(arguments.iter().copied()),
-            |actual| crate::storage::native_borrows::address_origin(module, caller, actual),
+            address_origin,
             tracks_native_addresses,
         )
     }
@@ -406,18 +409,22 @@ impl DescriptorMachine {
     // A call that never returns can still read or write its arguments.
     // Both call forms use the shared signature checks and retain the
     // complete parameter list and supplied arguments at the pre-call cut.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn direct_invocation(
         &self,
         tracks_native_addresses: bool,
-        caller: &TerminalMachine,
         position: DescriptorPosition,
-        module: &TerminalModule,
         types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         callee: &TerminalMachine,
         slot_kind: DescriptorSlotKind,
         site: semantic_vocabulary::InvocationSite,
         inputs: terminal_psi::ModuleInvocationInputs<'_>,
         result: Option<&terminal_psi::StructuralOperationResult>,
+        address_origin: impl FnMut(
+            ValueId,
+        ) -> crate::storage::native_borrows::NativeAddressOrigin<
+            StructuralArgument,
+        >,
         selector: impl Fn(ValueId) -> Option<ScalarTerm>,
     ) -> Option<DescriptorInvocation> {
         if callee.id != inputs.callee || callee.parameters.len() != inputs.arguments.len() {
@@ -438,11 +445,8 @@ impl DescriptorMachine {
         let mut call = if matches!(owner, DescriptorInvocationOwner::InvokeNoNormal(_))
             && callee.blocks.is_empty()
         {
-            let header = crate::requirement_reference_result_for_machine(
-                &module.types.structural_types,
-                callee,
-            )
-            .ok()??;
+            let header =
+                crate::requirement_reference_result_for_machine_indexed(types, callee).ok()??;
             public_invocation_at_indexed(
                 owner,
                 types,
@@ -470,13 +474,12 @@ impl DescriptorMachine {
         self.bind_terminal_native_addresses(
             tracks_native_addresses,
             &mut call,
-            module,
             types,
-            caller,
             callee,
             position,
             inputs.arguments,
             result,
+            address_origin,
         )?;
         call.scalar_arguments = descriptor_scalar_arguments(
             callee

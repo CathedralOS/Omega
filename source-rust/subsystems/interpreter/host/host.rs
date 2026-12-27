@@ -46,7 +46,13 @@ pub mod embedding {
     };
     pub use crate::linux_arguments::LinuxStaticElfArguments;
     pub use crate::owned_provider::{
-        OwnedPsiProvider, OwnedPsiProviderRetirement, PsiProviderMember, PsiProviderRecord,
+        OwnedProviderCandidate, OwnedProviderCarrierCheck, OwnedProviderCustodyState,
+        OwnedProviderSlot, OwnedPsiProvider, OwnedPsiProviderRetirement, ProviderLoadPolicyInput,
+        ProviderLoadRequest, ProviderLoaderImport, ProviderLoaderRegistry, ProviderReplaceOutcome,
+        PsiProviderMember, PsiProviderRecord, compute_provider_bytes_digest,
+        policy as owned_provider_policy, validate_load_provider_admission,
+        validate_load_provider_policy, validate_owned_provider_carrier,
+        validate_owned_provider_custody_op,
     };
 }
 pub use execution::{

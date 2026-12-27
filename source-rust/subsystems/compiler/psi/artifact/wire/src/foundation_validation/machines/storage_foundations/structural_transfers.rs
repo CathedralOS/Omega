@@ -3,12 +3,19 @@
 
 use super::*;
 use terminal_semantics::descriptor_results::terminal_payload_contract;
-use terminal_semantics::{canonical_static_projection, is_copyable_carrier};
+use terminal_semantics::is_copyable_carrier;
 
 pub(crate) fn validate_move_structural_value(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
+    transfer_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+        &mut terminal_semantics::descriptor_results::PayloadMembershipHistory<'_>,
+    )>,
+    deferred_routed: Option<&mut Vec<terminal_semantics::MembershipTest>>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     let OperationKind::MoveStructuralValue { source } = &operation.kind else {
@@ -49,27 +56,41 @@ pub(crate) fn validate_move_structural_value(
     let root = structural_place_type(machine, source.place).ok_or(
         CodecError::MalformedStructuralFoundation("owned transfer source is absent"),
     )?;
-    let selected =
-        canonical_static_projection(module.types.structural_types.iter(), root, &source.path)
-            .map(|(_, selected)| selected)
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "owned transfer requires a finite owned path",
-            ))?;
-    if selected.id != result.structural_type
-        && analyses
+    let selected = terminal_semantics::static_projection_tip(analyses.types(), root, &source.path)
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "owned transfer requires a finite owned path",
+        ))?;
+    let projected_package = if selected.id != result.structural_type {
+        let projected = analyses
             .package_sites()
             .map_err(CodecError::MalformedStructuralFoundation)?
-            .projected_structural_type(machine.id, operation.id)
-            != Some(result.structural_type)
-    {
-        return malformed("owned value transfer changes its carrier");
-    }
+            .projected_structural_type(machine.id, operation.id);
+        if projected != Some(result.structural_type) {
+            return malformed("owned value transfer changes its carrier");
+        }
+        true
+    } else {
+        !module.execution.packages.schemas.is_empty()
+            && analyses
+                .package_sites()
+                .map_err(CodecError::MalformedStructuralFoundation)?
+                .projected_structural_type(machine.id, operation.id)
+                .is_some()
+    };
     if !super::super::super::is_op_result_place(machine, operation, result) {
         return malformed("owned value transfer result is not a fresh occurrence");
     }
-    let declared = terminal_payload_contract(machine, source.place).ok_or(
-        CodecError::MalformedStructuralFoundation("owned value transfer has no source declaration"),
-    )?;
+    let declared = (if canonical_ids {
+        terminal_semantics::descriptor_results::terminal_payload_contract_canonical(
+            machine,
+            source.place,
+        )
+    } else {
+        terminal_payload_contract(machine, source.place)
+    })
+    .ok_or(CodecError::MalformedStructuralFoundation(
+        "owned value transfer has no source declaration",
+    ))?;
     if !declared.move_preserves_qualifications(&source.path, result) {
         let (whole, projected) = terminal_psi::StructuralPathQualification::select(
             &declared.qualifications,
@@ -81,13 +102,33 @@ pub(crate) fn validate_move_structural_value(
         if !analyses
             .package_sites()
             .map_err(CodecError::MalformedStructuralFoundation)?
-            .moved_owner_carries(module, machine, operation, selected.id, &memberships)
+            .moved_owner_carries_indexed(
+                module,
+                Some(analyses.types()),
+                machine,
+                operation,
+                selected.id,
+                &memberships,
+            )
         {
             return malformed("owned value transfer loses source memberships");
         }
     }
-    validate_current_source_memberships(analyses, machine, operation)?;
-    validate_byte_transfer_qualifications(module, machine, operation)
+    let empty_quals =
+        result.qualifications.is_empty() && result.projected_qualifications.is_empty();
+    if !empty_quals || projected_package {
+        validate_current_source_memberships(
+            analyses,
+            machine,
+            operation,
+            transfer_ctx,
+            deferred_routed,
+        )?;
+    }
+    if !empty_quals {
+        validate_byte_transfer_qualifications(analyses, machine, operation, canonical_ids)?;
+    }
+    Ok(())
 }
 
 /// A call or store before the transfer can take a domain away from
@@ -97,19 +138,45 @@ fn validate_current_source_memberships(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    transfer_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+        &mut terminal_semantics::descriptor_results::PayloadMembershipHistory<'_>,
+    )>,
+    deferred_routed: Option<&mut Vec<terminal_semantics::MembershipTest>>,
 ) -> Result<(), CodecError> {
-    terminal_semantics::descriptor_results::validate_transfer_source_memberships(
-        analyses, machine, operation,
-    )
-    .map_err(CodecError::MalformedStructuralFoundation)
+    let result = match transfer_ctx {
+        Some((position, analysis, history)) => {
+            terminal_semantics::descriptor_results::validate_transfer_source_memberships_in_history_deferred(
+                analyses,
+                machine,
+                operation,
+                position,
+                analysis,
+                history,
+                deferred_routed,
+            )
+        }
+        None => terminal_semantics::descriptor_results::validate_transfer_source_memberships(
+            analyses, machine, operation,
+        ),
+    };
+    result.map_err(CodecError::MalformedStructuralFoundation)
 }
 
 fn validate_byte_transfer_qualifications(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
-    match terminal_semantics::byte_transfer_qualifications_hold(module, machine, operation) {
+    match terminal_semantics::byte_transfer_qualifications_hold_indexed(
+        analyses.module(),
+        machine,
+        operation,
+        Some(analyses.types()),
+        canonical_ids,
+    ) {
         Ok(None | Some(true)) => Ok(()),
         Ok(Some(false)) => malformed("value transfer does not establish its byte domains"),
         Err(reason) => malformed(reason),
@@ -120,8 +187,14 @@ pub(crate) fn validate_structural_leaf_copy(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
+    transfer_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+        &mut terminal_semantics::descriptor_results::PayloadMembershipHistory<'_>,
+    )>,
+    deferred_routed: Option<&mut Vec<terminal_semantics::MembershipTest>>,
 ) -> Result<(), CodecError> {
-    let module = analyses.module();
     let (terminal_psi::structural_leaf_copy_pair_pattern!()) = &operation.kind else {
         unreachable!("dispatched validate_structural_leaf_copy")
     };
@@ -132,10 +205,7 @@ pub(crate) fn validate_structural_leaf_copy(
         || !result.claims.is_empty()
         || (result.multiplicity != StructuralMultiplicity::Unrestricted
             && !(result.multiplicity == StructuralMultiplicity::Affine
-                && is_copyable_carrier(
-                    module.types.structural_types.iter(),
-                    result.structural_type,
-                )))
+                && is_copyable_carrier(analyses.types(), result.structural_type)))
     {
         return malformed("leaf copy has invalid multiplicity or qualification custody");
     }
@@ -144,8 +214,14 @@ pub(crate) fn validate_structural_leaf_copy(
     {
         return malformed("case leaf copy does not authenticate memberships");
     }
-    validate_current_source_memberships(analyses, machine, operation)?;
-    validate_byte_transfer_qualifications(module, machine, operation)
+    validate_current_source_memberships(
+        analyses,
+        machine,
+        operation,
+        transfer_ctx,
+        deferred_routed,
+    )?;
+    validate_byte_transfer_qualifications(analyses, machine, operation, canonical_ids)
 }
 
 #[cfg(test)]
@@ -158,7 +234,7 @@ mod tests {
     use terminal_psi::{
         BoundaryParameterKind, StructuralDomainDeclaration, StructuralOperationResult,
         StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
-        StructuralTypeDeclaration, TerminalIdentityIndex,
+        StructuralTypeDeclaration, TerminalIdentityIndex, TerminalModule,
     };
 
     /// An owned record parameter that holds `held` and a move of it
@@ -265,6 +341,9 @@ mod tests {
             &analyses,
             machine,
             machine.blocks[0].operations.last().unwrap(),
+            false,
+            None,
+            None,
         )
     }
 

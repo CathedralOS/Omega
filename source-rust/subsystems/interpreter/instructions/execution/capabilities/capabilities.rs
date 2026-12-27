@@ -1087,7 +1087,7 @@ fn check_reach(
         paths.imports.dedup_by_key(|(boundary, _)| *boundary);
     }
     sort_and_dedup_unstable(&mut missing_providers);
-    if !access_candidates.is_empty() {
+    if !access_candidates.is_empty() && !program.catalogs.access.access_view_plans.is_empty() {
         let selected_calls: Vec<_> = installation
             .into_iter()
             .flat_map(|row| row.supplies.iter())

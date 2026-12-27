@@ -1,7 +1,10 @@
 // Support for descriptor_results::invocation: tracks private caller inputs, unexposed locals, private sum tags, and per-call mutable-argument restorations that checked calls cannot overwrite.
 
-use super::{DescriptorLocation, DescriptorPosition, PlaceId};
-use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule};
+use super::{
+    DescriptorLocation, DescriptorPosition, FlatIdMap, PlaceId, StructuralPlaceKind,
+    StructuralTypeId,
+};
+use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule, Terminator};
 
 /// Declared `@mutable` parameter qualification contract that a checked call
 /// restores on normal return for its actual argument location.
@@ -131,11 +134,54 @@ impl PrivateStorage {
 pub(super) fn across_closed_observations(
     module: &TerminalModule,
     machine: &TerminalMachine,
-) -> PrivateStorage {
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    place_types: &FlatIdMap<PlaceId, StructuralTypeId>,
+) -> (PrivateStorage, PrivateLocations, PrivateLocations) {
     let mut observations = Vec::new();
     let mut private_storage = PrivateStorage::default();
+    let mut typed_memory = true;
+    let mut local_homes = Vec::new();
+    let mut private_tags = Vec::new();
+    for parameter in &machine.structural_parameters {
+        if parameter.access == StructuralAccess::Owned {
+            local_homes.push(DescriptorLocation::whole(parameter.place));
+        }
+    }
     for block in &machine.blocks {
+        for parameter in &block.structural_parameters {
+            if parameter.access == StructuralAccess::Owned {
+                local_homes.push(DescriptorLocation::whole(parameter.place));
+            }
+        }
+        if let Terminator::StructuralCase { source, path, .. } = &block.terminator
+            && machine.structural_place(*source).is_some_and(|place| {
+                matches!(place.kind, StructuralPlaceKind::OperationResult { .. })
+            })
+            && let Some(&root_type) = place_types.get(source)
+            && let Some(location) = types.descriptor_location(*source, root_type, path, None)
+        {
+            private_tags.push(location);
+        }
         for (index, operation) in block.operations.iter().enumerate() {
+            if let Some(result) = operation.result.structural() {
+                local_homes.push(DescriptorLocation::whole(result.place));
+            }
+            if typed_memory {
+                typed_memory = if matches!(
+                    operation.kind,
+                    OperationKind::UpgradeMutability { .. } | OperationKind::BorrowAt { .. }
+                ) {
+                    matches!(
+                        crate::storage::native_borrows::required_authority(module, operation),
+                        Ok(None)
+                    )
+                } else {
+                    !matches!(
+                        operation.kind,
+                        OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
+                    )
+                };
+            }
             let OperationKind::BoundaryCall {
                 boundary,
                 arguments,
@@ -202,6 +248,7 @@ pub(super) fn across_closed_observations(
             }
         }
     }
+    private_storage.typed_memory = typed_memory;
     if private_storage.read_only_boundary_calls.len() > 1
         && !private_storage
             .read_only_boundary_calls
@@ -225,7 +272,11 @@ pub(super) fn across_closed_observations(
         private_storage.closed_provider_calls.dedup();
     }
     if observations.is_empty() {
-        return private_storage;
+        return (
+            private_storage,
+            PrivateLocations::new(local_homes),
+            PrivateLocations::new(private_tags),
+        );
     }
     let mut candidates: Vec<_> = machine
         .structural_parameters
@@ -249,7 +300,11 @@ pub(super) fn across_closed_observations(
         })
         .collect();
     if candidates.is_empty() {
-        return private_storage;
+        return (
+            private_storage,
+            PrivateLocations::new(local_homes),
+            PrivateLocations::new(private_tags),
+        );
     }
     if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
         if !candidates.is_sorted() {
@@ -291,7 +346,11 @@ pub(super) fn across_closed_observations(
         }
     }
     if remaining_private == 0 {
-        return private_storage;
+        return (
+            private_storage,
+            PrivateLocations::new(local_homes),
+            PrivateLocations::new(private_tags),
+        );
     }
     private_storage.roots = candidates
         .into_iter()
@@ -304,7 +363,11 @@ pub(super) fn across_closed_observations(
         observations.dedup();
     }
     private_storage.observations = observations;
-    private_storage
+    (
+        private_storage,
+        PrivateLocations::new(local_homes),
+        PrivateLocations::new(private_tags),
+    )
 }
 
 /// A caller's local home or inline tag stays private until an operation
@@ -321,6 +384,14 @@ impl PrivateLocations {
             tags.dedup();
         }
         Self(tags.into_iter().map(|tag| (tag, true)).collect())
+    }
+
+    #[inline]
+    pub(super) fn contains_root(&self, root: PlaceId) -> bool {
+        let start = self.0.partition_point(|(tag, _)| tag.root < root);
+        self.0
+            .get(start)
+            .is_some_and(|(tag, private)| tag.root == root && *private)
     }
 
     pub(super) fn observe(&mut self, root: PlaceId, selected: Option<&DescriptorLocation>) {

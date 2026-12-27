@@ -200,7 +200,7 @@ fn return_machine_hash(machine: MachineId) -> u64 {
 }
 
 #[derive(Default)]
-pub(super) struct ReturnSources {
+pub(crate) struct ReturnSources {
     summaries: arena::InlineProbeTable<(MachineId, ReturnInputs)>,
 }
 

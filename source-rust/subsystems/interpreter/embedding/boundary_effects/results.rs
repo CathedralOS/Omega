@@ -149,10 +149,7 @@ impl TerminalExecution<'_> {
         boundary: &BoundaryMachineDeclaration,
         result: &OperationResult,
     ) -> Result<(), TerminalInterpretError> {
-        if boundary.requires_checked_result(
-            &self.program.catalogs.types.structural_domains,
-            &self.program.catalogs.types.scalar_qualifications.domains,
-        ) {
+        if self.program.boundary_requires_checked_result(boundary) {
             return Err(TerminalInterpretError::RuntimeSupplySelectionRejected {
                 boundary: boundary.id,
                 reason: "host import cannot establish result provenance owned by another issuer",

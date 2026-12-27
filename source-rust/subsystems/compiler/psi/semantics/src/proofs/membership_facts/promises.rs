@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum ReturnPromise {
+pub(crate) enum ReturnPromise {
     Result(Fact),
     Input(Fact),
 }

@@ -2038,7 +2038,7 @@ fn wide_scalar_frames_preserve_caller_values_across_denied_returns() {
         let mut exhausted = WorkMeter::with_budget(0);
         let returned = Some((15, ScalarType::Integer(u64_ty())));
         let denied = execution
-            .try_execute_fast_return(returned, false, &[], &terminator, &mut exhausted)
+            .try_execute_fast_return(returned, false, &[], &[], &terminator, &mut exhausted)
             .unwrap();
         assert!(matches!(
             denied,
@@ -2047,7 +2047,7 @@ fn wide_scalar_frames_preserve_caller_values_across_denied_returns() {
         assert_eq!(execution.values.get_dense(15), Some(&integer(seed)));
         let mut meter = WorkMeter::with_budget(1000);
         execution
-            .try_execute_fast_return(returned, false, &[], &terminator, &mut meter)
+            .try_execute_fast_return(returned, false, &[], &[], &terminator, &mut meter)
             .unwrap()
             .unwrap();
         assert_eq!(execution.values.get(&destination), Some(&integer(seed)));
@@ -2118,7 +2118,7 @@ fn wide_round_trip() {
                 .unwrap()
                 .unwrap();
             execution
-                .try_execute_fast_return(None, false, &[], &terminator, &mut meter)
+                .try_execute_fast_return(None, false, &[], &[], &terminator, &mut meter)
                 .unwrap()
                 .unwrap();
             // Consume the frame notifications normally drained by storage transfer.

@@ -561,6 +561,16 @@ pub fn byte_transfer_qualifications_hold(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<Option<bool>, &'static str> {
+    byte_transfer_qualifications_hold_indexed(module, machine, operation, None, false)
+}
+
+pub fn byte_transfer_qualifications_hold_indexed(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+    provided_types: Option<&crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>>,
+    canonical_ids: bool,
+) -> Result<Option<bool>, &'static str> {
     let Some((source, source_path, access)) = (match &operation.kind {
         OperationKind::StructuralLeafCopy { source, path } => {
             Some((*source, path.as_slice(), StructuralAccess::SharedBorrow))
@@ -579,7 +589,7 @@ pub fn byte_transfer_qualifications_hold(
     if result.qualifications.is_empty() && result.projected_qualifications.is_empty() {
         return Ok(None);
     }
-    let type_index = std::cell::LazyCell::new(|| {
+    let lazy_types = std::cell::LazyCell::new(|| {
         crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
             &module.types.structural_types,
         )
@@ -591,19 +601,30 @@ pub fn byte_transfer_qualifications_hold(
             .iter()
             .map(|row| (row.path.as_ref(), &row.domain)),
     ) {
-        let mut matching = module
-            .types
-            .structural_domains
-            .iter()
-            .filter(|row| row.id == *id);
-        let domain = matching.next().ok_or("byte transfer domain is absent")?;
-        if matching.next().is_some() {
-            return Err("byte transfer domain is ambiguous");
-        }
+        let domains = &module.types.structural_domains;
+        let domain = if canonical_ids {
+            let index = domains
+                .binary_search_by_key(id, |row| row.id)
+                .map_err(|_| "byte transfer domain is absent")?;
+            if (index > 0 && domains[index - 1].id == *id)
+                || (index + 1 < domains.len() && domains[index + 1].id == *id)
+            {
+                return Err("byte transfer domain is ambiguous");
+            }
+            &domains[index]
+        } else {
+            let mut matching = domains.iter().filter(|row| row.id == *id);
+            let domain = matching.next().ok_or("byte transfer domain is absent")?;
+            if matching.next().is_some() {
+                return Err("byte transfer domain is ambiguous");
+            }
+            domain
+        };
         if domain.byte_predicate.is_none() {
             continue;
         }
-        let types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> = &type_index;
+        let types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> =
+            provided_types.unwrap_or_else(|| &*lazy_types);
         let carrier = crate::qualification_path_carrier(types, result.structural_type, path)
             .ok_or("byte transfer qualification has no exact carrier")?;
         if !byte_predicate_carrier(types, carrier) {
@@ -634,16 +655,20 @@ pub fn byte_transfer_qualifications_hold(
             && let Some((root, granted)) = byte_field_root(module, machine, source)
             && granted != StructuralAccess::WriteOnlyBorrow
             && crate::qualification_path_carrier(types, root, &argument.path) == Some(carrier)
-            && let Some(projected) = crate::arrival_parameter(machine, source)
-                .map(|parameter| parameter.projected_qualifications.as_slice())
-                .or_else(|| {
-                    machine
-                        .producing_operation(source)?
-                        .0
-                        .result
-                        .structural()
-                        .map(|result| result.projected_qualifications.as_slice())
-                })
+            && let Some(projected) = (if canonical_ids {
+                crate::arrival_parameter_canonical(machine, source)
+            } else {
+                crate::arrival_parameter(machine, source)
+            })
+            .map(|parameter| parameter.projected_qualifications.as_slice())
+            .or_else(|| {
+                machine
+                    .producing_operation(source)?
+                    .0
+                    .result
+                    .structural()
+                    .map(|result| result.projected_qualifications.as_slice())
+            })
             && projected.iter().any(|row| {
                 row.domain == *id
                     && terminal_psi::StructuralPathQualification::selected_suffix(
@@ -1260,7 +1285,7 @@ pub fn byte_literal_qualifications_hold_in<'domain>(
 }
 
 pub fn scalar_array_qualifications_hold<'row>(
-    types: impl Iterator<Item = &'row terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'row>,
     domains: impl Iterator<Item = &'row terminal_psi::StructuralDomainDeclaration> + Clone,
     carrier: StructuralTypeId,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
@@ -1828,6 +1853,42 @@ impl<'machine> MachineScalarIndex<'machine> {
         equal_range_by_key(&self.definitions, value, |(id, ..)| *id)
             .iter()
             .map(|(_, block, position)| (*block, *position))
+    }
+
+    pub fn unique_scalar_operation(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<&'machine Operation> {
+        let mut definitions = self.definitions(value);
+        let operation = definitions.next()?;
+        definitions.next().is_none().then_some(operation)
+    }
+
+    pub fn unique_scalar_declaration(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<&'machine terminal_psi::ValueDeclaration> {
+        let matching_parameters = equal_range_by_key(&self.parameters, value, |(id, ..)| *id);
+        if matching_parameters.len() > 1 {
+            return None;
+        }
+        let mut definitions = self.definition_sites(value);
+        match definitions.next() {
+            Some((block, position))
+                if definitions.next().is_none() && matching_parameters.is_empty() =>
+            {
+                block.operations[position].result.scalar_ref()
+            }
+            Some(_) => None,
+            None => {
+                let (_, block_id, ordinal, _) = matching_parameters.first()?;
+                if *block_id == self.machine.entry {
+                    self.machine.parameters.get(*ordinal)
+                } else {
+                    self.machine.block(block_id)?.parameters.get(*ordinal)
+                }
+            }
+        }
     }
 
     fn constant_origin(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarConstantOrigin> {

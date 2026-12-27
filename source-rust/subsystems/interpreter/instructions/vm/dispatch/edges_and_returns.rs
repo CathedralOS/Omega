@@ -12,7 +12,11 @@ impl TerminalExecution<'_> {
         if retire_places.is_empty() {
             return false;
         }
-        if !self.scalar_array_values.is_empty() {
+        if self.scalar_array_values.has_live()
+            && retire_places
+                .iter()
+                .any(|place| self.scalar_array_values.contains_key(place))
+        {
             return true;
         }
         if self.structural_values.is_empty() {
@@ -82,10 +86,7 @@ impl TerminalExecution<'_> {
         if actions.is_empty() {
             return true;
         }
-        if records_retired_homes
-            || !self.linear_homes.is_empty()
-            || !self.scalar_array_values.is_empty()
-        {
+        if records_retired_homes || !self.linear_homes.is_empty() {
             return false;
         }
         // Reject duplicate targets in one fast cleanup batch so each action
@@ -105,9 +106,13 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        let has_live_scalar_arrays = self.scalar_array_values.has_live();
         for action in actions {
             match action {
                 FastCleanupAction::DiscardRoot(place) => {
+                    if has_live_scalar_arrays && self.scalar_array_values.contains_key(place) {
+                        return false;
+                    }
                     let Some(val) = self.structural_values.get(place) else {
                         return false;
                     };
@@ -129,17 +134,22 @@ impl TerminalExecution<'_> {
                     }
                 }
                 FastCleanupAction::RetireHome(place) => {
-                    let Some(val) = self.structural_values.get(place) else {
-                        return false;
-                    };
-                    if self.needs_descriptor_retirement(val)
-                        || !crate::engine::custody::frontier_place_range(
-                            &self.live_affine_frontier,
-                            *place,
-                        )
-                        .is_empty()
+                    if !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *place,
+                    )
+                    .is_empty()
                         || crate::engine::custody::place_is_claimed(&self.live_claims, *place)
                     {
+                        return false;
+                    }
+                    let has_scalar_array =
+                        has_live_scalar_arrays && self.scalar_array_values.contains_key(place);
+                    if let Some(val) = self.structural_values.get(place) {
+                        if has_scalar_array || self.needs_descriptor_retirement(val) {
+                            return false;
+                        }
+                    } else if !has_scalar_array {
                         return false;
                     }
                 }
@@ -176,7 +186,9 @@ impl TerminalExecution<'_> {
                     }
                 }
                 FastCleanupAction::RetireHome(place) => {
-                    self.structural_values.remove(place);
+                    if self.structural_values.remove(place).is_none() {
+                        self.scalar_array_values.remove(place);
+                    }
                     if has_bytes {
                         self.byte_sequence_values.remove(place);
                     }
@@ -260,6 +272,7 @@ impl TerminalExecution<'_> {
                 match rebind.kind {
                     BorrowedParamKind::Plain
                     | BorrowedParamKind::MutablePlain
+                    | BorrowedParamKind::PrimitiveLoan { .. }
                     | BorrowedParamKind::OwnedPlain { .. }
                     | BorrowedParamKind::OwnedByteSequence { .. }
                     | BorrowedParamKind::OwnedElementView { .. } => {}
@@ -308,7 +321,7 @@ impl TerminalExecution<'_> {
         if needs_retire
             && (edge.retire_has_primitive_locals
                 || !self.access_view_occurrences.is_empty()
-                || !self.scalar_array_values.is_empty()
+                || self.scalar_array_values.has_live()
                 || !self.aggregate_argument_backings.is_empty()
                 || !self.primitive_loan_values.is_empty()
                 || (self.may_have_descriptor_cells()
@@ -329,7 +342,7 @@ impl TerminalExecution<'_> {
                             .get(&rebind.param_place)
                             .is_some_and(|val| self.needs_descriptor_retirement(val))
                 }))
-                || (!self.scalar_array_values.is_empty()
+                || (self.scalar_array_values.has_live()
                     && rebind_places
                         .iter()
                         .any(|rebind| self.scalar_array_values.contains_key(&rebind.param_place))))
@@ -354,6 +367,8 @@ impl TerminalExecution<'_> {
                 || rebind.arg_place != rebind.param_place
                 || needs_retire
                 || has_cleanups
+                || (matches!(rebind.kind, BorrowedParamKind::PrimitiveLoan { .. })
+                    && !self.primitive_loan_values.contains_key(&rebind.param_place))
             {
                 rebind_cells += binding.cell_count();
                 self.scratch.borrowed.push(binding);
@@ -431,6 +446,7 @@ impl TerminalExecution<'_> {
                         }
                         BorrowedParamKind::Plain
                         | BorrowedParamKind::MutablePlain
+                        | BorrowedParamKind::PrimitiveLoan { .. }
                         | BorrowedParamKind::SharedByteSequence
                         | BorrowedParamKind::SharedElementView
                         | BorrowedParamKind::OwnedPlain { .. } => {}
@@ -484,7 +500,8 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        if !self.scratch.borrowed.is_empty() {
+        let did_rebind = !self.scratch.borrowed.is_empty();
+        if did_rebind {
             for rebind in rebind_places {
                 self.install_staged_binding(
                     rebind.param_place,
@@ -495,11 +512,17 @@ impl TerminalExecution<'_> {
             }
         }
         // A compiled edge can jump directly to its successor without resolving
-        // the block again. Finish transfers after all parallel moves have landed.
+        // the block again. Finish transfers only when bindings or owners changed.
         if needs_retire
             || has_cleanups
-            || !rebind_places.is_empty()
-            || self.has_pending_storage_transfers()
+            || did_rebind
+            || self.retired_storage_dirty
+            || self.call_stack.has_changed_slots()
+            || self.core_residents.has_ownership_transfers()
+            || self.reference_referents.has_changed_owners()
+            || self.structural_element_view_fields.has_changed_owners()
+            || self.structural_byte_sequence_fields.has_changed_owners()
+            || self.structural_byte_descriptors.has_changed_owners()
         {
             self.settle_storage_transfers();
         }
@@ -514,6 +537,7 @@ impl TerminalExecution<'_> {
         &mut self,
         returned: Option<(usize, ScalarType)>,
         has_primitive_locals: bool,
+        primitive_local_places: &[PlaceId],
         cleanup_actions: &[FastCleanupAction],
         terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
@@ -525,7 +549,7 @@ impl TerminalExecution<'_> {
             || self.call_stack.is_empty()
             || self.returning_owned_activation()
             || self.activation_storage.has_ledgers()
-            || has_primitive_locals
+            || (has_primitive_locals && !self.primitive_loan_values.is_empty())
             || !self.access_view_occurrences.is_empty()
             || self.scalar_array_values.has_retired()
         {
@@ -581,6 +605,14 @@ impl TerminalExecution<'_> {
             Some((slot, _)) => Some(self.values.take_return(slot).ok_or_else(malformed)?),
             None => None,
         };
+        if has_primitive_locals && !self.structural_values.is_empty() {
+            for &place in primitive_local_places {
+                if let Some(view) = self.structural_values.remove(&place) {
+                    self.structural_primitive_storage
+                        .remove(&StructuralRuntimePlace::from(&view));
+                }
+            }
+        }
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
         self.mark_retired_storage_dirty_if_needed();

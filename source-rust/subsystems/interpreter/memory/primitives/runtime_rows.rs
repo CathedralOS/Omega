@@ -529,7 +529,6 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         pub(crate) fn is_empty(&self) -> bool;
     }
 
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }

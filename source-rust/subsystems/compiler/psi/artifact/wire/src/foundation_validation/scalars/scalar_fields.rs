@@ -6,6 +6,7 @@ use semantic_vocabulary::{ScalarDomainId, ScalarQualificationSetId, StructuralFi
 use terminal_psi::{
     OperationKind, RecordFieldValue, StructuralFieldDeclaration, StructuralTypeShape,
 };
+use terminal_semantics::StructuralDeclarations;
 fn fields(module: &TerminalModule) -> impl Iterator<Item = &StructuralFieldDeclaration> {
     module
         .types
@@ -84,12 +85,13 @@ fn validate_write(
 }
 
 pub(crate) fn validate_primitive_reference_presentation(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
     access: terminal_psi::StructuralAccess,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     if access == terminal_psi::StructuralAccess::SharedBorrow {
         return Ok(());
     }
@@ -101,7 +103,7 @@ pub(crate) fn validate_primitive_reference_presentation(
         )?;
         return Ok(());
     }
-    if let Some(field) = storage_field(module, machine, place, path)?
+    if let Some(field) = storage_field(analyses, machine, place, path)?
         && !required(module, field)?.is_empty()
     {
         return malformed("primitive reference loses scalar field membership");
@@ -110,7 +112,7 @@ pub(crate) fn validate_primitive_reference_presentation(
 }
 
 fn storage_field(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
@@ -118,22 +120,22 @@ fn storage_field(
     let root = super::super::structural_place_type(machine, place).ok_or(
         CodecError::MalformedStructuralFoundation("scalar storage reference lost its declaration"),
     )?;
-    Ok(terminal_semantics::runtime_structural_field(
-        module.types.structural_types.iter(),
-        root,
-        path,
+    Ok(
+        terminal_semantics::runtime_structural_field(analyses.types(), root, path)
+            .map(|field| field.id),
     )
-    .map(|field| field.id))
 }
 
 pub(crate) fn validate_storage_interpretation(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     source: semantic_vocabulary::StructuralTypeId,
     reference: semantic_vocabulary::StructuralTypeId,
     access: terminal_psi::StructuralAccess,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let Some(StructuralTypeShape::Reference { referent, .. }) =
-        module.structural_type(reference).map(|row| &row.shape)
+        types.find_declaration(reference).map(|row| &row.shape)
     else {
         return malformed("scalar field storage interpretation lost its reference type");
     };
@@ -144,11 +146,8 @@ pub(crate) fn validate_storage_interpretation(
     // view, so qualified source fields remain sound; any mutable or interior-mutable view must
     // also reject qualified source storage.
     let read_only = access == terminal_psi::StructuralAccess::SharedBorrow
-        && terminal_semantics::shared_mutation(
-            module.types.structural_types.iter(),
-            *referent,
-            &[],
-        ) == terminal_semantics::SharedMutation::None;
+        && terminal_semantics::shared_mutation_indexed(types, *referent, &[])
+            == terminal_semantics::SharedMutation::None;
     if !read_only && contains_membership(module, source)? {
         return malformed("storage reinterpretation lacks scalar field membership correspondence");
     }
@@ -210,7 +209,10 @@ fn contains_membership(
     Ok(false)
 }
 
-pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+pub(crate) fn validate(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
     if module.types.scalar_qualifications.fields.is_empty() {
         return Ok(());
     }
@@ -263,7 +265,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 value,
                 ..
             } = &operation.kind
-                && let Some(field) = storage_field(module, machine, *destination, path)?
+                && let Some(field) = storage_field(analyses, machine, *destination, path)?
             {
                 validate_write(module, machine, field, *value)?;
             }
@@ -389,9 +391,10 @@ mod tests {
                 requires: Vec::new(),
             });
         assert_eq!(contains_membership(&module, target_sum_id), Ok(true));
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
         assert_eq!(
             validate_storage_interpretation(
-                &module,
+                &analyses,
                 target_sum_id,
                 ref_id,
                 terminal_psi::StructuralAccess::MutableBorrow,

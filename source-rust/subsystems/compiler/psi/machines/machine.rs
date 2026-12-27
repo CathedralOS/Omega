@@ -6,7 +6,9 @@ use crate::{
     StructuralParameterDeclaration, StructuralPlaceDeclaration, TerminalRankedScc,
     ValueDeclaration,
 };
-use semantic_vocabulary::{BlockId, MachineId, OperationId, PlaceId, StructuralTypeId};
+use semantic_vocabulary::{
+    BlockId, MachineId, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalMachine {
@@ -220,9 +222,33 @@ impl TerminalMachine {
     }
 
     pub fn structural_parameter(&self, place: PlaceId) -> Option<&StructuralParameterDeclaration> {
-        self.structural_parameters
+        if let Some(parameter) = self
+            .structural_parameters
             .iter()
-            .chain(self.block_structural_parameters())
+            .find(|parameter| parameter.place == place)
+        {
+            return Some(parameter);
+        }
+        if let Some(declaration) = self.structural_place(place) {
+            match declaration.kind {
+                StructuralPlaceKind::Parameter { .. } => {}
+                StructuralPlaceKind::BlockParameter { block, position } => {
+                    if let Some(parameter) = self
+                        .block(&block)
+                        .and_then(|block| block.structural_parameters.get(position as usize))
+                        .filter(|parameter| parameter.place == place)
+                    {
+                        return Some(parameter);
+                    }
+                }
+                StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => return None,
+            }
+        }
+        self.block_structural_parameters()
             .find(|parameter| parameter.place == place)
     }
     pub fn parameter(&self, place: PlaceId) -> Option<&StructuralParameterDeclaration> {

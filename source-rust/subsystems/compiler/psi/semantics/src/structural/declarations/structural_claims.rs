@@ -139,6 +139,62 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
 }
 
+pub fn validate_result_claim_catalog_in<'returns>(
+    analyses: &crate::ModuleAnalyses<'_>,
+    root: StructuralTypeId,
+    catalogue: &[StructuralResultClaimBinding],
+    returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
+) -> Result<(), ResultClaimCatalogError> {
+    let types = analyses.types();
+    static_projection_tip(types, root, &[]).ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
+    for binding in catalogue {
+        static_projection_tip(types, root, &binding.path)
+            .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
+    }
+    // A prefix immediately precedes its first descendant in sorted order.
+    let ordered = catalogue.is_sorted_by(|left, right| left.path <= right.path);
+    let overlaps = if ordered {
+        catalogue
+            .windows(2)
+            .any(|pair| pair[1].path.starts_with(&pair[0].path))
+    } else if catalogue.len() <= 8 {
+        catalogue.iter().enumerate().any(|(index, binding)| {
+            catalogue[index + 1..].iter().any(|other| {
+                binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+            })
+        })
+    } else {
+        let mut sorted: Vec<_> = catalogue
+            .iter()
+            .map(|binding| binding.path.as_slice())
+            .collect();
+        sorted.sort_unstable();
+        sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
+    };
+    if overlaps {
+        return Err(ResultClaimCatalogError::OverlappingPaths);
+    }
+    let roster = analyses
+        .claim_roster()
+        .map_err(|()| ResultClaimCatalogError::TypedFrontierMismatch)?;
+    let lookup = |id| <&_ as crate::StructuralDeclarations<'_>>::unique(&types, id);
+    let claim_types = super::owned_structure::ClaimTypes::prepared(&lookup, roster);
+    let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
+        .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
+    let mut paths = catalogue.iter().map(|binding| &binding.path);
+    let matches_frontier = if ordered {
+        paths.eq(&expected)
+    } else {
+        expected.len() == catalogue.len() && paths.all(|path| expected.binary_search(path).is_ok())
+    };
+    if !matches_frontier {
+        return Err(ResultClaimCatalogError::TypedFrontierMismatch);
+    }
+    matches_ordered_paths(&expected, Vec::as_slice, returns)
+        .then_some(())
+        .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
+}
+
 pub fn result_claim_paths_match_returns<'returns>(
     catalogue: &[Vec<StructuralPathSegment>],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,

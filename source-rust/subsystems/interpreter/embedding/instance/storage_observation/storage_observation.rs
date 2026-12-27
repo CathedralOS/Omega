@@ -805,7 +805,7 @@ fn observe_leaf_with_root<'storage>(
                 || selected.path != root_value.path
                 || selected.structural_type != root_value.structural_type)
                 .then_some(&selected);
-            let (mut values, _) = contents::capture(
+            let mut values = contents::capture_values(
                 execution,
                 source,
                 &selected,

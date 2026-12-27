@@ -48,6 +48,11 @@ impl ScalarArrayBindings {
         self.rows.is_empty()
     }
 
+    #[inline]
+    pub(crate) fn has_live(&self) -> bool {
+        self.live_count > 0
+    }
+
     pub(crate) fn get(&self, place: &PlaceId) -> Option<&PackedScalarArrayValue> {
         self.rows
             .get(place)

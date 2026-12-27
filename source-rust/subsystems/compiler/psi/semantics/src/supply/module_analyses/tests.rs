@@ -271,6 +271,8 @@ fn rows_before_the_bundle(
             GenericCallInputs::default(),
             &zeroed_cases,
             None,
+            None,
+            None,
         )
     };
     let mut pending = roots.into_iter().collect::<Vec<_>>();

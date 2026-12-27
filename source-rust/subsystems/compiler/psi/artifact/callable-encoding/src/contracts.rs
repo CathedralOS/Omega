@@ -15,44 +15,272 @@ use terminal_psi::{
     TerminalIdentityIndex,
 };
 type CrashRoutes = List<psi_declaration_encoding::crash_routes::Bucket>;
-wire_record! {
-    Contract: MachineContract {
-        id: Id,
-        declaration: Optional<MachineDeclaration>,
-        selected_application: Optional<crate::signatures::Dispatch>,
-        parameters: List<Declaration>,
-        parameter_order: List<ParameterKind>,
-        structural_parameters: List<crate::signatures::StructuralParameter>,
-        result: MachineResult,
-        result_lifetimes: Optional<List<crate::signatures::ResultLifetime>>,
-        entry_claims: List<Claim>,
-        declared_service_reach: Optional<Ids>,
-        declared_synchronous_entries: Optional<Ids>,
-        declared_crash_routes: Optional<CrashRoutes>,
-        declared_suspension: Optional<Flag>,
-        declared_blocking: Optional<Flag>,
-        declared_must_suspend: Flag,
-        declared_must_block: Flag,
-        declared_must_crash: Flag,
-        published_may_suspend: Flag,
-        published_may_block: Flag,
-        closed_reach_application: ReachApplication,
-        published_service_ceiling: Ids,
-        published_synchronous_entries: Ids,
-        published_writes: Optional<List<(U32, Ids)>>,
-        termination: Termination,
-        content_entry_claims: List<psi_declaration_encoding::terms::content::EntryClaim>,
-        crash_routes: CrashRoutes,
-        erased_scalar_formals: List<Declaration>,
-        erased_proof_formals: ProofFormals,
-        membership_requires: List<Membership>,
-        membership_ensures: List<Membership>,
-        termination_premises: List<Membership>,
-        requires: List<Proposition>,
-        source_checked_requires: List<Proposition>,
-        ensures: List<Clause>,
-        outcome_specific_ensures: List<OutcomeEnsure>,
+pub struct Contract;
+impl Field<MachineContract> for Contract {
+    fn write(writer: &mut Writer, value: &MachineContract) -> Result<(), CodecError> {
+        let MachineContract {
+            id,
+            declaration,
+            selected_application,
+            parameters,
+            parameter_order,
+            structural_parameters,
+            result,
+            result_lifetimes,
+            entry_claims,
+            declared_service_reach,
+            declared_synchronous_entries,
+            declared_crash_routes,
+            declared_suspension,
+            declared_blocking,
+            declared_must_suspend,
+            declared_must_block,
+            declared_must_crash,
+            published_may_suspend,
+            published_may_block,
+            closed_reach_application,
+            published_service_ceiling,
+            published_synchronous_entries,
+            published_writes,
+            termination,
+            content_entry_claims,
+            crash_routes,
+            erased_scalar_formals,
+            erased_proof_formals,
+            membership_requires,
+            membership_ensures,
+            termination_premises,
+            requires,
+            source_checked_requires,
+            ensures,
+            outcome_specific_ensures,
+        } = value;
+        Id::write(writer, id)?;
+        Optional::<MachineDeclaration>::write(writer, declaration)?;
+        Optional::<crate::signatures::Dispatch>::write(writer, selected_application)?;
+        List::<Declaration>::write(writer, parameters)?;
+        List::<ParameterKind>::write(writer, parameter_order)?;
+        List::<crate::signatures::StructuralParameter>::write(writer, structural_parameters)?;
+        MachineResult::write(writer, result)?;
+        Optional::<List<crate::signatures::ResultLifetime>>::write(writer, result_lifetimes)?;
+        List::<Claim>::write(writer, entry_claims)?;
+        Optional::<Ids>::write(writer, declared_service_reach)?;
+        Optional::<Ids>::write(writer, declared_synchronous_entries)?;
+        Optional::<CrashRoutes>::write(writer, declared_crash_routes)?;
+        Optional::<Flag>::write(writer, declared_suspension)?;
+        Optional::<Flag>::write(writer, declared_blocking)?;
+        Flag::write(writer, declared_must_suspend)?;
+        Flag::write(writer, declared_must_block)?;
+        Flag::write(writer, declared_must_crash)?;
+        Flag::write(writer, published_may_suspend)?;
+        Flag::write(writer, published_may_block)?;
+        ReachApplication::write(writer, closed_reach_application)?;
+        Ids::write(writer, published_service_ceiling)?;
+        Ids::write(writer, published_synchronous_entries)?;
+        Optional::<List<(U32, Ids)>>::write(writer, published_writes)?;
+        Termination::write(writer, termination)?;
+        List::<psi_declaration_encoding::terms::content::EntryClaim>::write(
+            writer,
+            content_entry_claims,
+        )?;
+        CrashRoutes::write(writer, crash_routes)?;
+        List::<Declaration>::write(writer, erased_scalar_formals)?;
+        ProofFormals::write(writer, erased_proof_formals)?;
+        List::<Membership>::write(writer, membership_requires)?;
+        List::<Membership>::write(writer, membership_ensures)?;
+        List::<Membership>::write(writer, termination_premises)?;
+        List::<Proposition>::write(writer, requires)?;
+        List::<Proposition>::write(writer, source_checked_requires)?;
+        List::<Clause>::write(writer, ensures)?;
+        List::<OutcomeEnsure>::write(writer, outcome_specific_ensures)
     }
+
+    fn read(reader: &mut Reader<'_>) -> Result<MachineContract, CodecError> {
+        let id = Id::read(reader)?;
+        let declaration = Optional::<MachineDeclaration>::read(reader)?;
+        let selected_application = Optional::<crate::signatures::Dispatch>::read(reader)?;
+        let parameters = List::<Declaration>::read(reader)?;
+        let parameter_order = List::<ParameterKind>::read(reader)?;
+        let structural_parameters = List::<crate::signatures::StructuralParameter>::read(reader)?;
+        let result = MachineResult::read(reader)?;
+        let result_lifetimes = Optional::<List<crate::signatures::ResultLifetime>>::read(reader)?;
+        let (
+            entry_claims,
+            declared_service_reach,
+            declared_synchronous_entries,
+            declared_crash_routes,
+            declared_suspension,
+            declared_blocking,
+            declared_must_suspend,
+            declared_must_block,
+            declared_must_crash,
+            published_may_suspend,
+            published_may_block,
+            closed_reach_application,
+        ) = if reader.consume_zeros::<15>() {
+            (
+                Vec::new(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                None,
+            )
+        } else {
+            (
+                List::<Claim>::read(reader)?,
+                Optional::<Ids>::read(reader)?,
+                Optional::<Ids>::read(reader)?,
+                Optional::<CrashRoutes>::read(reader)?,
+                Optional::<Flag>::read(reader)?,
+                Optional::<Flag>::read(reader)?,
+                Flag::read(reader)?,
+                Flag::read(reader)?,
+                Flag::read(reader)?,
+                Flag::read(reader)?,
+                Flag::read(reader)?,
+                ReachApplication::read(reader)?,
+            )
+        };
+        let (published_service_ceiling, published_synchronous_entries, published_writes) =
+            if reader.consume_zeros::<9>() {
+                (Vec::new(), Vec::new(), None)
+            } else {
+                (
+                    Ids::read(reader)?,
+                    Ids::read(reader)?,
+                    Optional::<List<(U32, Ids)>>::read(reader)?,
+                )
+            };
+        let termination = Termination::read(reader)?;
+        let (
+            content_entry_claims,
+            crash_routes,
+            erased_scalar_formals,
+            erased_proof_formals,
+            membership_requires,
+            membership_ensures,
+            termination_premises,
+            requires,
+            source_checked_requires,
+            ensures,
+            outcome_specific_ensures,
+        ) = if reader.consume_zeros::<44>() {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let (
+                content_entry_claims,
+                crash_routes,
+                erased_scalar_formals,
+                erased_proof_formals,
+                membership_requires,
+                membership_ensures,
+                termination_premises,
+            ) = if reader.consume_zeros::<28>() {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            } else {
+                (
+                    List::<psi_declaration_encoding::terms::content::EntryClaim>::read(reader)?,
+                    CrashRoutes::read(reader)?,
+                    List::<Declaration>::read(reader)?,
+                    ProofFormals::read(reader)?,
+                    List::<Membership>::read(reader)?,
+                    List::<Membership>::read(reader)?,
+                    List::<Membership>::read(reader)?,
+                )
+            };
+            let (requires, source_checked_requires, ensures, outcome_specific_ensures) =
+                if reader.consume_zeros::<16>() {
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                } else {
+                    (
+                        List::<Proposition>::read(reader)?,
+                        List::<Proposition>::read(reader)?,
+                        List::<Clause>::read(reader)?,
+                        List::<OutcomeEnsure>::read(reader)?,
+                    )
+                };
+            (
+                content_entry_claims,
+                crash_routes,
+                erased_scalar_formals,
+                erased_proof_formals,
+                membership_requires,
+                membership_ensures,
+                termination_premises,
+                requires,
+                source_checked_requires,
+                ensures,
+                outcome_specific_ensures,
+            )
+        };
+        Ok(MachineContract {
+            id,
+            declaration,
+            selected_application,
+            parameters,
+            parameter_order,
+            structural_parameters,
+            result,
+            result_lifetimes,
+            entry_claims,
+            declared_service_reach,
+            declared_synchronous_entries,
+            declared_crash_routes,
+            declared_suspension,
+            declared_blocking,
+            declared_must_suspend,
+            declared_must_block,
+            declared_must_crash,
+            published_may_suspend,
+            published_may_block,
+            closed_reach_application,
+            published_service_ceiling,
+            published_synchronous_entries,
+            published_writes,
+            termination,
+            content_entry_claims,
+            crash_routes,
+            erased_scalar_formals,
+            erased_proof_formals,
+            membership_requires,
+            membership_ensures,
+            termination_premises,
+            requires,
+            source_checked_requires,
+            ensures,
+            outcome_specific_ensures,
+        })
+    }
+}
+
+wire_record! {
     Clause: ContractClause { obligation: Id, proposition: Proposition }
     OutcomeEnsure: OutcomeSpecificEnsure {
         guard: Guard,

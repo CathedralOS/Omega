@@ -85,55 +85,44 @@ pub(super) fn record_owned_consumption(
         }
         owned_place_retained.get(&argument.place).copied()
     };
-    match &operation.kind {
-        OperationKind::DecomposeStructuralValue { .. } => {
-            // Only the nominal disposition ends. Its contained
-            // descriptors keep their same storage and derivations.
+    if let OperationKind::MoveStructuralValue { source }
+    | OperationKind::TransformContent { source, .. } = &operation.kind
+    {
+        if source.access == StructuralAccess::Owned {
+            consume(source)?;
         }
-        OperationKind::MoveStructuralValue { source }
-        | OperationKind::TransformContent { source, .. } => {
-            if source.access == StructuralAccess::Owned {
-                consume(source)?;
-            }
-        }
-        OperationKind::StoreStructuralField { value, .. } => {
-            if retained(value)? {
-                consume(value)?;
-            }
-        }
-        kind => {
-            for argument in kind.constructor_arguments() {
-                if retained(argument)? {
-                    consume(argument)?;
-                }
-            }
-        }
+        return Some(());
     }
-    if let Some(invocation) = operation.declared_invocation() {
+    if let OperationKind::StoreStructuralField { value, .. } = &operation.kind {
+        if retained(value)? {
+            consume(value)?;
+        }
+        return Some(());
+    }
+    if let OperationKind::EstablishStructuralArray { .. }
+    | OperationKind::EstablishRecord { .. }
+    | OperationKind::EstablishStructuralCase { .. } = &operation.kind
+    {
+        for argument in operation.kind.constructor_arguments() {
+            if retained(argument)? {
+                consume(argument)?;
+            }
+        }
+        return Some(());
+    }
+    if let OperationKind::Call { .. }
+    | OperationKind::CallUnit { .. }
+    | OperationKind::CallStructuralScalar { .. }
+    | OperationKind::CallStructuralWithScalarArguments { .. }
+    | OperationKind::CallStructural { .. }
+    | OperationKind::BoundaryCall { .. } = &operation.kind
+        && let Some(invocation) = operation.declared_invocation()
+    {
         let parameters = module
             .invocation_structural_parameters(invocation.callee, invocation.required_contract)?;
         consume_call(
             types,
             invocation.structural_arguments,
-            parameters.iter().map(|parameter| {
-                (
-                    parameter.access,
-                    parameter.multiplicity,
-                    parameter.structural_type,
-                )
-            }),
-            &mut consume,
-        )?;
-    } else if let OperationKind::BoundaryCall {
-        boundary,
-        structural_arguments,
-        ..
-    } = &operation.kind
-    {
-        let parameters = &module.boundary_machine(*boundary)?.structural_parameters;
-        consume_call(
-            types,
-            structural_arguments,
             parameters.iter().map(|parameter| {
                 (
                     parameter.access,
@@ -193,9 +182,11 @@ impl FlowAdapter<'_> {
             {
                 self.graph.unsigned_index_literals.push((result.id, index));
             }
-            self.graph
-                .payload_scalar_definitions
-                .insert(position, ScalarIdList::Single(result.id));
+            if self.scalar_premises {
+                self.graph
+                    .payload_scalar_definitions
+                    .insert(position, ScalarIdList::Single(result.id));
+            }
         }
         match &operation.kind {
             OperationKind::WriteOnlyPrimitiveStore {
@@ -243,7 +234,8 @@ impl FlowAdapter<'_> {
                 path,
                 field,
             } => {
-                if let Some(result) = operation.result.scalar_ref()
+                if self.scalar_premises
+                    && let Some(result) = operation.result.scalar_ref()
                     && let Some(location) = self
                         .zeroed_cases
                         .types()
@@ -261,7 +253,8 @@ impl FlowAdapter<'_> {
                 }
             }
             OperationKind::PrimitiveScalarRead { source, path } => {
-                if let Some(result) = operation.result.scalar_ref()
+                if self.scalar_premises
+                    && let Some(result) = operation.result.scalar_ref()
                     && let Some(location) = self.location(*source, path, None)
                 {
                     self.graph.scalar_payload_reads.push(
@@ -369,6 +362,11 @@ impl FlowAdapter<'_> {
             let root_type = self.graph.place_types.get(&root).copied();
             let selected = match used {
                 StructuralStorageUse::Place(_) => Some(DescriptorLocation::whole(root)),
+                StructuralStorageUse::Projection(projection)
+                    if projection.path.is_empty() && projection.field.is_none() =>
+                {
+                    Some(DescriptorLocation::whole(root))
+                }
                 StructuralStorageUse::Projection(projection) => {
                     root_type.and_then(|root_type| {
                         types
@@ -428,106 +426,128 @@ impl FlowAdapter<'_> {
                 _ => selected.as_ref(),
             };
             self.private_tags.observe(root, exposed);
-            // Initializing a local or moving a value out of it gives no
-            // other machine an address into that local's inline storage.
-            let inline = |path: &[StructuralPathSegment], field| {
-                root_type.is_some_and(|carrier| {
-                    types
-                        .descriptor_location(root, carrier, path, field)
-                        .and_then(|location| {
-                            DescriptorContentsQuery::from_location(&location)
-                                .inline_layout_indexed(types, carrier)
-                        })
-                        .is_some_and(|layout| layout.is_inline())
-                })
-            };
-            let value_only = match &operation.kind {
-                OperationKind::StoreStructuralField {
-                    destination, value, ..
-                } => *destination == root && value.place != root,
-                OperationKind::MoveStructuralValue { source } => {
-                    source.place == root && source.access == StructuralAccess::Owned
+            if self.local_homes.contains_root(root) {
+                // Initializing a local or moving a value out of it gives no
+                // other machine an address into that local's inline storage.
+                let inline = |path: &[StructuralPathSegment], field| {
+                    root_type.is_some_and(|carrier| {
+                        types
+                            .descriptor_location(root, carrier, path, field)
+                            .and_then(|location| {
+                                DescriptorContentsQuery::from_location(&location)
+                                    .inline_layout_indexed(types, carrier)
+                            })
+                            .is_some_and(|layout| layout.is_inline())
+                    })
+                };
+                let value_only = match &operation.kind {
+                    OperationKind::StoreStructuralField {
+                        destination, value, ..
+                    } => *destination == root && value.place != root,
+                    OperationKind::MoveStructuralValue { source } => {
+                        source.place == root && source.access == StructuralAccess::Owned
+                    }
+                    _ if call_structural_arguments.as_ref().is_some_and(|args| {
+                        args.iter()
+                            .all(|arg| arg.place != root || arg.access == StructuralAccess::Owned)
+                    }) =>
+                    {
+                        true
+                    }
+                    // Copying an inline owned leaf (such as an error case)
+                    // exports no address into the source or its other cases.
+                    OperationKind::StructuralLeafCopy { source, path } => {
+                        *source == root
+                            && inline(path, None)
+                            && operation.result.as_structural().is_some_and(|result| {
+                                plain_owned_shape_indexed(types, result.structural_type)
+                            })
+                    }
+                    OperationKind::PrimitiveScalarRead { .. } => true,
+                    // An inline scalar store exports no address. Its precise
+                    // payload write still invalidates overlapping observations.
+                    OperationKind::StructuralScalarFieldStore {
+                        destination,
+                        path,
+                        field,
+                        ..
+                    } => *destination == root && inline(path, Some(*field)),
+                    // A sealed Run slice exposes the allocation's elements. The
+                    // caller retains the inline Run descriptor in its own home.
+                    OperationKind::BoundaryCall {
+                        boundary,
+                        structural_arguments,
+                        ..
+                    } if matches!(structural_arguments.as_slice(), [run] if run.place == root) => {
+                        let run = &structural_arguments[0];
+                        self.module
+                            .boundary_machine(*boundary)
+                            .and_then(|row| row.declaration.as_ref())
+                            .is_some_and(|decl| {
+                                matches!(
+                                    decl.execution,
+                                    terminal_psi::CheckedBoundaryExecution::AccessView
+                                        | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                            language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                                | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                                        )
+                                        | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                                                | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
+                                        )
+                                        | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                                        | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                                            language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                                                | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                                                | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
+                                        )
+                                )
+                            })
+                            && super::super::boundary_calls::boundary_call_write_effect_for_row_indexed_with_providers(
+                                self.module,
+                                types,
+                                self.unsafe_write_services,
+                                self.boundary_providers,
+                                self.machine,
+                                operation,
+                                true,
+                                |place| self.graph.place_types.get(&place).copied(),
+                            ) == ProviderWriteEffect::None
+                            // Resolve the entire projection. A prefix covering a
+                            // dynamic element or a view into other storage does
+                            // not identify an inline field of this local.
+                            && (run.path.is_empty()
+                                || inline(&run.path, None)
+                                || root_type.is_some_and(|carrier| {
+                                    super::super::invocation::erased_argument_runtime_prefix(
+                                        types, carrier, &run.path,
+                                    )
+                                    .is_some_and(|prefix| prefix.is_empty() || inline(prefix, None))
+                                }))
+                    }
+                    _ => false,
+                };
+                if !value_only && !self.read_only_owner_input(operation, root, current_ordinal) {
+                    self.local_homes.observe(root, None);
                 }
-                _ if call_structural_arguments.as_ref().is_some_and(|args| {
-                    args.iter()
-                        .all(|arg| arg.place != root || arg.access == StructuralAccess::Owned)
-                }) =>
-                {
-                    true
-                }
-                // Copying an inline owned leaf (such as an error case)
-                // exports no address into the source or its other cases.
-                OperationKind::StructuralLeafCopy { source, path } => {
-                    *source == root
-                        && inline(path, None)
-                        && operation.result.as_structural().is_some_and(|result| {
-                            plain_owned_shape_indexed(types, result.structural_type)
-                        })
-                }
-                OperationKind::PrimitiveScalarRead { .. } => true,
-                // An inline scalar store exports no address. Its precise
-                // payload write still invalidates overlapping observations.
-                OperationKind::StructuralScalarFieldStore {
-                    destination,
-                    path,
-                    field,
-                    ..
-                } => *destination == root && inline(path, Some(*field)),
-                // A sealed Run slice exposes the allocation's elements. The
-                // caller retains the inline Run descriptor in its own home.
-                OperationKind::BoundaryCall {
-                    boundary,
-                    structural_arguments,
-                    ..
-                } if matches!(structural_arguments.as_slice(), [run] if run.place == root) => {
-                    let run = &structural_arguments[0];
-                    self.module
-                        .boundary_machine(*boundary)
-                        .and_then(|row| row.declaration.as_ref())
-                        .is_some_and(|decl| {
+            }
+            let selected_is_precomputed_static = selected.is_some()
+                && matches!(
+                    used,
+                    StructuralStorageUse::Projection(projection)
+                        if !projection.path.iter().any(|segment| {
                             matches!(
-                                decl.execution,
-                                terminal_psi::CheckedBoundaryExecution::AccessView
-                                    | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
-                                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
-                                    )
-                                    | terminal_psi::CheckedBoundaryExecution::CoreResident(
-                                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
-                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
-                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
-                                            | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
-                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
-                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
-                                    )
-                                    | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
-                                    | terminal_psi::CheckedBoundaryExecution::CoreEach(
-                                        language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
-                                            | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
-                                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
-                                            | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut
-                                    )
+                                segment,
+                                StructuralPathSegment::RuntimeIndex { .. }
+                                    | StructuralPathSegment::FixedIndex(_)
                             )
                         })
-                        && boundary_call_write_effect(self.module, self.machine, operation)
-                            == ProviderWriteEffect::None
-                        // Resolve the entire projection. A prefix covering a
-                        // dynamic element or a view into other storage does
-                        // not identify an inline field of this local.
-                        && (run.path.is_empty()
-                            || inline(&run.path, None)
-                            || root_type.is_some_and(|carrier| {
-                                super::super::invocation::erased_argument_runtime_prefix(
-                                    types, carrier, &run.path,
-                                )
-                                .is_some_and(|prefix| prefix.is_empty() || inline(prefix, None))
-                            }))
-                }
-                _ => false,
-            };
-            if !value_only && !self.read_only_owner_input(operation, root, current_ordinal) {
-                self.local_homes.observe(root, None);
-            }
+                );
             let selected = match selected {
                 Some(selected) => selected,
                 None => {
@@ -556,17 +576,37 @@ impl FlowAdapter<'_> {
                     DescriptorLocation::whole(root)
                 }
             };
+            let selected_ref = selected_is_precomputed_static.then_some(&selected);
             let access = access.map(|access| {
-                (
-                    access,
+                let source = if let Some(precomputed) = selected_ref {
+                    let query = DescriptorContentsQuery::from_location(precomputed);
+                    let kept = root_type.is_some_and(|root_type| {
+                        super::super::contents::storage_use_keeps_query(
+                            &operation.kind,
+                            &query,
+                            query.access_byte_carrier_indexed(types, root_type),
+                        )
+                    });
+                    crate::descriptor_lifetimes::DescriptorFlowSource::from_query(
+                        root,
+                        kept.then_some(query),
+                    )
+                } else {
                     descriptor_storage_use_source_indexed(
                         types,
                         root_type,
                         &operation.kind,
                         used,
-                        |value| self.scalar_expression(value),
-                    ),
-                )
+                        |value| {
+                            if self.scalar_premises {
+                                self.scalar_expression(value)
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                };
+                (access, source)
             });
             step.inputs.push((Some(selected), access));
         });
@@ -805,24 +845,25 @@ impl FlowAdapter<'_> {
                 let types = self.zeroed_cases.types();
                 for argument in arguments {
                     let root_type = *self.graph.place_types.get(&argument.place)?;
-                    let runtime_path =
-                        if crate::runtime_structural_path_tip(types, root_type, &argument.path)
-                            .is_some()
-                        {
-                            argument.path.as_slice()
-                        } else if let Some(prefix) =
-                            super::super::invocation::erased_argument_runtime_prefix(
+                    let (runtime_path, selected) = match crate::runtime_structural_path_tip(
+                        types,
+                        root_type,
+                        &argument.path,
+                    ) {
+                        Some(tip) => (argument.path.as_slice(), Some(tip)),
+                        None => {
+                            let prefix = super::super::invocation::erased_argument_runtime_prefix(
                                 types,
                                 root_type,
                                 &argument.path,
                             )
-                        {
-                            prefix
-                        } else {
-                            argument.path.as_slice()
-                        };
-                    let selected =
-                        crate::runtime_structural_path_tip(types, root_type, runtime_path);
+                            .unwrap_or(argument.path.as_slice());
+                            (
+                                prefix,
+                                crate::runtime_structural_path_tip(types, root_type, prefix),
+                            )
+                        }
+                    };
                     let mutation = selected
                         .map(|selected| crate::shared_mutation_indexed(types, selected.id, &[]))
                         .unwrap_or(crate::SharedMutation::Unbounded);

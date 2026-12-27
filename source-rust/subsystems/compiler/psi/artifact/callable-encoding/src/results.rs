@@ -92,63 +92,101 @@ pub fn encode_function_result(
 pub fn decode_function_result(
     reader: &mut Reader<'_>,
 ) -> Result<StructuralResultDeclaration, CodecError> {
-    let result = StructuralResultDeclaration {
-        place: reader.id("PlaceId")?,
-        structural_type: reader.id("StructuralTypeId")?,
-        multiplicity: decode_multiplicity(reader)?,
-        qualifications: decode_ids(reader, "StructuralDomainId")?,
-        projected_qualifications: decode_projected_qualifications(reader)?,
-        reference_sources: decode_counted(reader, |reader| {
-            Ok(terminal_psi::StructuralReferenceResultSource {
-                path: decode_structural_path(reader)?,
-                sources: decode_counted(reader, |reader| {
-                    let kind = reader.u8()?;
-                    let (parameter, carrier) = match kind {
-                        1 | 3 => (Some(reader.id("PlaceId")?), None),
-                        2 => (None, Some(reader.id("StructuralTypeId")?)),
-                        tag => {
-                            return Err(CodecError::InvalidTag("StructuralReferenceOrigin", tag));
-                        }
-                    };
-                    let access =
-                        psi_declaration_encoding::access::mode::decode_structural_access(reader)?;
-                    let extent = match reader.u8()? {
-                        1 => semantic_vocabulary::ReferenceOriginExtent::Projected,
-                        2 => semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
-                        tag => {
-                            return Err(CodecError::InvalidTag("ReferenceOriginExtent", tag));
-                        }
-                    };
-                    let path = decode_reference_origin_path(reader)?;
-                    match kind {
-                        1 | 3 => {
-                            let source = terminal_psi::ReferenceOriginSource {
-                                place: parameter.ok_or(CodecError::NonCanonicalEncoding)?,
-                                access,
-                                extent,
-                                path,
+    let place = reader.id("PlaceId")?;
+    let structural_type = reader.id("StructuralTypeId")?;
+    let multiplicity = decode_multiplicity(reader)?;
+    let (qualifications, projected_qualifications, reference_sources) = if reader
+        .consume_zeros::<12>()
+    {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let qualifications = decode_ids(reader, "StructuralDomainId")?;
+        let (projected_qualifications, reference_sources) = if reader.consume_zeros::<8>() {
+            (Vec::new(), Vec::new())
+        } else {
+            let projected_qualifications = decode_projected_qualifications(reader)?;
+            let reference_sources = if reader.consume_zeros::<4>() {
+                Vec::new()
+            } else {
+                decode_counted(reader, |reader| {
+                    Ok(terminal_psi::StructuralReferenceResultSource {
+                        path: decode_structural_path(reader)?,
+                        sources: decode_counted(reader, |reader| {
+                            let kind = reader.u8()?;
+                            let (parameter, carrier) = match kind {
+                                1 | 3 => (Some(reader.id("PlaceId")?), None),
+                                2 => (None, Some(reader.id("StructuralTypeId")?)),
+                                tag => {
+                                    return Err(CodecError::InvalidTag(
+                                        "StructuralReferenceOrigin",
+                                        tag,
+                                    ));
+                                }
                             };
-                            if kind == 1 {
-                                Ok(terminal_psi::StructuralReferenceOrigin::Parameter(source))
-                            } else if access == terminal_psi::StructuralAccess::SharedBorrow {
-                                Ok(terminal_psi::StructuralReferenceOrigin::UpgradedParameter(
-                                    source,
-                                ))
-                            } else {
-                                Err(CodecError::NonCanonicalEncoding)
+                            let access =
+                                psi_declaration_encoding::access::mode::decode_structural_access(
+                                    reader,
+                                )?;
+                            let extent = match reader.u8()? {
+                                1 => semantic_vocabulary::ReferenceOriginExtent::Projected,
+                                2 => semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
+                                tag => {
+                                    return Err(CodecError::InvalidTag(
+                                        "ReferenceOriginExtent",
+                                        tag,
+                                    ));
+                                }
+                            };
+                            let path = decode_reference_origin_path(reader)?;
+                            match kind {
+                                1 | 3 => {
+                                    let source = terminal_psi::ReferenceOriginSource {
+                                        place: parameter.ok_or(CodecError::NonCanonicalEncoding)?,
+                                        access,
+                                        extent,
+                                        path,
+                                    };
+                                    if kind == 1 {
+                                        Ok(terminal_psi::StructuralReferenceOrigin::Parameter(
+                                            source,
+                                        ))
+                                    } else if access == terminal_psi::StructuralAccess::SharedBorrow
+                                    {
+                                        Ok(
+                                                terminal_psi::StructuralReferenceOrigin::UpgradedParameter(
+                                                    source,
+                                                ),
+                                            )
+                                    } else {
+                                        Err(CodecError::NonCanonicalEncoding)
+                                    }
+                                }
+                                2 => Ok(terminal_psi::StructuralReferenceOrigin::Invocation {
+                                    carrier_type: carrier
+                                        .ok_or(CodecError::NonCanonicalEncoding)?,
+                                    access,
+                                    extent,
+                                    path,
+                                }),
+                                tag => {
+                                    Err(CodecError::InvalidTag("StructuralReferenceOrigin", tag))
+                                }
                             }
-                        }
-                        2 => Ok(terminal_psi::StructuralReferenceOrigin::Invocation {
-                            carrier_type: carrier.ok_or(CodecError::NonCanonicalEncoding)?,
-                            access,
-                            extent,
-                            path,
-                        }),
-                        tag => Err(CodecError::InvalidTag("StructuralReferenceOrigin", tag)),
-                    }
-                })?,
-            })
-        })?,
+                        })?,
+                    })
+                })?
+            };
+            (projected_qualifications, reference_sources)
+        };
+        (qualifications, projected_qualifications, reference_sources)
+    };
+    let result = StructuralResultDeclaration {
+        place,
+        structural_type,
+        multiplicity,
+        qualifications,
+        projected_qualifications,
+        reference_sources,
     };
     validate_reference_source_order(&result)?;
     Ok(result)
@@ -168,7 +206,7 @@ pub fn encode_projected_qualifications(
 pub fn decode_projected_qualifications(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<StructuralPathQualification>, CodecError> {
-    List::<PathQualification>::read(reader)
+    List::<PathQualification, 12>::read(reader)
 }
 
 #[cfg(test)]

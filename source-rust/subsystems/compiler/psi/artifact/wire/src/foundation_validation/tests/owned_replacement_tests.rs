@@ -75,7 +75,9 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
         },
     };
     let admitted = |module: &TerminalModule, machine: &TerminalMachine| {
-        validate_store_structural_field(module, machine, &operation, &Default::default()).is_ok()
+        let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
+        validate_store_structural_field(&analyses, machine, &operation, &Default::default(), false)
+            .is_ok()
     };
     assert!(admitted(&module, &machine));
     machine.structural_parameters[0].access = StructuralAccess::SharedBorrow;

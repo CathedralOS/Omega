@@ -744,19 +744,50 @@ impl TerminalExecution<'_> {
     }
 
     // On block entry, retire every structural place defined in `target` itself
-    // or in blocks that do not dominate `target`, caching the place list per
-    // `(machine, target)` so loop iterations skip recomputing dominators.
+    // or in blocks that do not dominate `target`, reading precomputed lists
+    // from `CompiledBlock` when compiled and falling back to cached dominators
+    // otherwise.
     pub(crate) fn retire_reentered_results(
         &mut self,
         target: semantic_vocabulary::BlockId,
     ) -> Result<(), TerminalInterpretError> {
         let machine_id = self.current_machine;
-        let places =
-            if let Some(entry_places) = self.retired_on_block_entry.get(&(machine_id, target)) {
+        let compiled_retire = self
+            .program
+            .compiled()
+            .and_then(|compiled| {
+                let machine = self.program.machines().get(&machine_id)?;
+                compiled.compiled_block_if_ready(machine_id, target, machine)
+            })
+            .map(|(compiled_machine, compiled_block)| {
+                (
+                    std::sync::Arc::clone(&compiled_machine.pools.places),
+                    compiled_block.retire_places,
+                    compiled_block.retire_has_primitive_locals,
+                )
+            });
+        let (places_arc, range, retire_has_primitive_locals, used_compiled) =
+            if let Some((pool_places, retire_range, has_primitive_locals)) = compiled_retire {
+                if retire_range.len == 0 {
+                    return Ok(());
+                }
+                (pool_places, retire_range, has_primitive_locals, true)
+            } else if let Some(entry_places) =
+                self.retired_on_block_entry.get(&(machine_id, target))
+            {
                 if entry_places.is_empty() {
                     return Ok(());
                 }
-                std::sync::Arc::clone(entry_places)
+                let length = u32::try_from(entry_places.len()).map_err(|_| malformed())?;
+                (
+                    std::sync::Arc::clone(entry_places),
+                    crate::instructions::vm::VmPoolRange {
+                        start: 0,
+                        len: length,
+                    },
+                    true,
+                    false,
+                )
             } else {
                 let machine = self.program.verified_machine(machine_id)?;
                 machine
@@ -795,27 +826,201 @@ impl TerminalExecution<'_> {
                 if entry_places.is_empty() {
                     return Ok(());
                 }
-                entry_places
+                let length = u32::try_from(entry_places.len()).map_err(|_| malformed())?;
+                (
+                    entry_places,
+                    crate::instructions::vm::VmPoolRange {
+                        start: 0,
+                        len: length,
+                    },
+                    true,
+                    false,
+                )
             };
-        let machine = self.program.verified_machine(machine_id)?;
-        for &place in places.iter() {
-            if self.live_affine_discard_at(place).is_some()
-                || crate::engine::custody::place_is_claimed(&self.live_claims, place)
+        let places = range.slice(&places_arc);
+        let has_affine = !self.live_affine_frontier.is_empty();
+        let has_claims = !self.live_claims.is_empty();
+        let has_structural = !self.structural_values.is_empty();
+        let has_linear = !self.linear_homes.is_empty();
+        let has_agg = !self.aggregate_argument_backings.is_empty();
+        let has_arrays = !self.scalar_array_values.is_empty();
+        let has_bytes = !self.byte_sequence_values.is_empty();
+        let has_loans = !self.primitive_loan_values.is_empty();
+        let has_views = !self.element_view_values.is_empty();
+        if !has_affine
+            && !has_claims
+            && !has_structural
+            && !has_linear
+            && !has_agg
+            && !has_arrays
+            && !has_bytes
+            && !has_loans
+            && !has_views
+        {
+            return Ok(());
+        }
+        if used_compiled && places.len() > 8 {
+            let last_index = places.len() - 1;
+            let first_retire = places[0];
+            let last_retire = places[last_index];
+            let first_raw = first_retire.get();
+            let is_contiguous = last_retire.get() - first_raw == last_index as u64;
+            let in_retire_set = |place: PlaceId| -> bool {
+                if place < first_retire || place > last_retire {
+                    return false;
+                }
+                if is_contiguous || place == first_retire || place == last_retire {
+                    return true;
+                }
+                let offset = (place.get() - first_raw) as usize;
+                (offset < last_index && places[offset] == place)
+                    || places[1..last_index].binary_search(&place).is_ok()
+            };
+            if has_affine {
+                if self.live_affine_frontier.len() < places.len() {
+                    if self
+                        .live_affine_frontier
+                        .iter()
+                        .any(|entry| in_retire_set(entry.place))
+                    {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                } else if places
+                    .iter()
+                    .any(|&place| self.live_affine_discard_at(place).is_some())
+                {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+            }
+            if has_claims {
+                if self.live_claims.len() < places.len() {
+                    if self
+                        .live_claims
+                        .values()
+                        .any(|claim| claim.place.is_some_and(in_retire_set))
+                    {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                } else if places.iter().any(|&place| {
+                    crate::engine::custody::place_is_claimed(&self.live_claims, place)
+                }) {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+            }
+            if has_structural {
+                if retire_has_primitive_locals {
+                    let machine = self.program.verified_machine(machine_id)?;
+                    for &place in places {
+                        if let Some(previous) = self.structural_values.remove(&place) {
+                            let root = StructuralRuntimePlace::from(&previous);
+                            if local_type(machine, place).is_some() {
+                                self.structural_primitive_storage.remove(&root);
+                            }
+                        }
+                    }
+                } else if self.structural_values.len() < places.len() {
+                    self.structural_values
+                        .retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.structural_values.remove(&place);
+                    }
+                }
+            }
+            if has_linear {
+                if self.linear_homes.len() < places.len() {
+                    self.linear_homes.retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.linear_homes.remove(&place);
+                    }
+                }
+            }
+            if has_agg {
+                if self.aggregate_argument_backings.len() < places.len() {
+                    self.aggregate_argument_backings
+                        .retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.aggregate_argument_backings.remove(&place);
+                    }
+                }
+            }
+            if has_arrays {
+                for &place in places {
+                    self.scalar_array_values.remove(&place);
+                }
+            }
+            if has_bytes {
+                if self.byte_sequence_values.len() < places.len() {
+                    self.byte_sequence_values
+                        .retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.byte_sequence_values.remove(&place);
+                    }
+                }
+            }
+            if has_loans {
+                if self.primitive_loan_values.len() < places.len() {
+                    self.primitive_loan_values
+                        .retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.primitive_loan_values.remove(&place);
+                    }
+                }
+            }
+            if has_views {
+                if self.element_view_values.len() < places.len() {
+                    self.element_view_values
+                        .retain(|&place, _| !in_retire_set(place));
+                } else {
+                    for &place in places {
+                        self.element_view_values.remove(&place);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let machine = if has_structural && retire_has_primitive_locals {
+            Some(self.program.verified_machine(machine_id)?)
+        } else {
+            None
+        };
+        for &place in places {
+            if (has_affine && self.live_affine_discard_at(place).is_some())
+                || (has_claims
+                    && crate::engine::custody::place_is_claimed(&self.live_claims, place))
             {
                 return Err(TerminalInterpretError::AffineFrontierMismatch);
             }
-            if let Some(previous) = self.structural_values.remove(&place) {
+            if has_structural
+                && let Some(previous) = self.structural_values.remove(&place)
+                && let Some(machine) = machine
+                && local_type(machine, place).is_some()
+            {
                 let root = StructuralRuntimePlace::from(&previous);
-                if local_type(machine, place).is_some() {
-                    self.structural_primitive_storage.remove(&root);
-                }
+                self.structural_primitive_storage.remove(&root);
             }
-            self.linear_homes.remove(&place);
-            self.aggregate_argument_backings.remove(&place);
-            self.scalar_array_values.remove(&place);
-            self.byte_sequence_values.remove(&place);
-            self.primitive_loan_values.remove(&place);
-            self.element_view_values.remove(&place);
+            if has_linear {
+                self.linear_homes.remove(&place);
+            }
+            if has_agg {
+                self.aggregate_argument_backings.remove(&place);
+            }
+            if has_arrays {
+                self.scalar_array_values.remove(&place);
+            }
+            if has_bytes {
+                self.byte_sequence_values.remove(&place);
+            }
+            if has_loans {
+                self.primitive_loan_values.remove(&place);
+            }
+            if has_views {
+                self.element_view_values.remove(&place);
+            }
         }
         Ok(())
     }

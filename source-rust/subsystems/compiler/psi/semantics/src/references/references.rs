@@ -40,7 +40,8 @@ pub use declared_results::{
     declared_lifetime_path_is_static, selected_reference_result,
 };
 pub(crate) use declared_results::{
-    public_reference_result, requirement_reference_result_for_machine,
+    callable_reference_result_indexed, public_reference_result, public_reference_result_indexed,
+    requirement_reference_result_for_machine, requirement_reference_result_for_machine_indexed,
 };
 
 #[path = "reference_completion/reference_completion.rs"]

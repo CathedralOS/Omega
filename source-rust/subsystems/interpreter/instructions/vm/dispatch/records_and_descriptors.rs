@@ -262,18 +262,7 @@ impl TerminalExecution<'_> {
         let result_type = &op.result_type;
         let is_affine = &op.is_affine;
         let fields = op.fields;
-        if self.may_have_descriptor_cells()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
-            || !self.provider_storage.descriptors.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_byte_arrays.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-            || self.structural_values.contains_key(result_place)
+        if self.structural_values.contains_key(result_place)
             || self.scalar_array_values.contains_key(result_place)
             || !crate::engine::custody::frontier_place_range(
                 &self.live_affine_frontier,
@@ -302,6 +291,13 @@ impl TerminalExecution<'_> {
                 &parent_segment
             }
         };
+        let source_root = StructuralRuntimePlace {
+            opaque_identity: source_val.opaque_identity,
+            path: source_path.to_vec(),
+        };
+        if !self.subtree_is_plain_inline_local(*source, &source_root, false) {
+            return Ok(None);
+        }
         for &field_id in fields.iter().rev() {
             let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
                 self.structural_scalar_fields.get_by_scalar_field(
@@ -354,28 +350,6 @@ impl TerminalExecution<'_> {
         let destination_is_affine = &op.destination_is_affine;
         let source_is_affine = &op.source_is_affine;
         let fields = op.fields;
-        if !self.live_claims.is_empty()
-            || !self.linear_homes.is_empty()
-            || self.may_have_descriptor_cells()
-            || !self.original_storage_roots.is_empty()
-            || !self.structural_primitive_entry_places.is_empty()
-            || !self.provider_storage.descriptors.is_empty()
-            || !self.structural_host_atoms.is_empty()
-            || !self.package_owner_storage.is_empty()
-            || !self.component_byte_arrays.is_empty()
-            || !self.component_lent_host_atoms.is_empty()
-            || !self.access_view_occurrences.is_empty()
-            || !self.aggregate_argument_backings.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-            || self.scalar_array_values.contains_key(destination)
-            || self.scalar_array_values.contains_key(source)
-            || self.byte_sequence_values.contains_key(destination)
-            || self.byte_sequence_values.contains_key(source)
-            || self.element_view_values.contains_key(destination)
-            || self.element_view_values.contains_key(source)
-        {
-            return Ok(None);
-        }
         let Some(source_val) = self.structural_values.get(source) else {
             return Ok(None);
         };
@@ -383,10 +357,11 @@ impl TerminalExecution<'_> {
             || !source_val.qualifications.is_empty()
             || !source_val.projected_qualifications.is_empty()
             || !source_val.path.is_empty()
-            || self.is_borrowed_entry_identity(source_val.opaque_identity)
+            || !self.identity_is_plain_inline_local(*source, source_val.opaque_identity)
         {
             return Ok(None);
         }
+        let source_identity = source_val.opaque_identity;
         let source_frontier_idx = if *source_is_affine {
             let range =
                 crate::engine::custody::frontier_place_range(&self.live_affine_frontier, *source);
@@ -443,6 +418,23 @@ impl TerminalExecution<'_> {
             }
             (None, false, _) | (None, true, Some(_)) => return Ok(None),
         };
+        if let Some(dest_identity) = existing_dest_identity {
+            let dest_probe_segment;
+            let dest_probe_path: &[StructuralPathSegment] = match parent_field {
+                None => &[],
+                Some(field_id) => {
+                    dest_probe_segment = [StructuralPathSegment::Field(*field_id)];
+                    &dest_probe_segment
+                }
+            };
+            let dest_probe_root = StructuralRuntimePlace {
+                opaque_identity: dest_identity,
+                path: dest_probe_path.to_vec(),
+            };
+            if !self.subtree_is_plain_inline_local(*destination, &dest_probe_root, false) {
+                return Ok(None);
+            }
+        }
         for &field_id in fields.iter().rev() {
             let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
                 self.structural_scalar_fields.get_by_scalar_field(
@@ -525,6 +517,14 @@ impl TerminalExecution<'_> {
         if let Some(index) = source_frontier_idx {
             self.live_affine_frontier.remove_range(index..index + 1);
             self.structural_values.remove(source);
+            self.structural_scalar_fields
+                .prune(&StructuralRuntimePlace {
+                    opaque_identity: source_identity,
+                    path: Vec::new(),
+                });
+            if source_identity < self.storage_lifetimes.issued {
+                self.retired_storage_dirty = true;
+            }
         }
         Ok(Some(OperationFlow::Advance))
     }
@@ -721,6 +721,7 @@ impl TerminalExecution<'_> {
             }
             2.. => return Ok(None),
         };
+        let owner_identity = owner.opaque_identity;
         if let Some(index) = remove_frontier_index {
             self.live_affine_frontier.remove_range(index..index + 1);
         }
@@ -737,6 +738,9 @@ impl TerminalExecution<'_> {
         removed |= self.primitive_loan_values.remove(source).is_some();
         if removed {
             self.mark_retired_storage_dirty_if_needed();
+            if owner_identity < self.storage_lifetimes.issued {
+                self.retired_storage_dirty = true;
+            }
         }
         Ok(Some(OperationFlow::Advance))
     }

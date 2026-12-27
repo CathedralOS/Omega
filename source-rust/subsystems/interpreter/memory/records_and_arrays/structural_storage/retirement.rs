@@ -304,7 +304,7 @@ pub(crate) struct StorageLifetimes {
     released_arrays: VecDeque<usize>,
     // The identity cursor delimits temporaries created in this transfer,
     // including values consumed without ever occupying a register.
-    issued: u64,
+    pub(crate) issued: u64,
 }
 
 impl StorageLifetimes {
@@ -312,45 +312,64 @@ impl StorageLifetimes {
         self.allocations.get_or_default(id)
     }
 
+    fn acquire_region(&mut self, region: &Region) {
+        let allocation = self.allocation(region.opaque_identity());
+        if matches!(region, Region::Whole(_)) {
+            allocation.owners += 1;
+        } else {
+            allocation.borrowed.push_back(region.clone());
+        }
+    }
+
+    fn acquire_array(&mut self, slot: ArraySlot) {
+        *self.arrays.get_or_default(slot) += 1;
+    }
+
     fn acquire(&mut self, loans: &StorageLoans) {
         for region in &loans.regions {
-            let allocation = self.allocation(region.opaque_identity());
-            if matches!(region, Region::Whole(_)) {
-                allocation.owners += 1;
-            } else {
-                allocation.borrowed.push_back(region.clone());
-            }
+            self.acquire_region(region);
         }
         for slot in &loans.arrays {
-            *self.arrays.get_or_default(*slot) += 1;
+            self.acquire_array(*slot);
+        }
+    }
+
+    fn release_region(&mut self, region: Region) {
+        let identity = region.opaque_identity();
+        let allocation = self
+            .allocations
+            .get_mut(&identity)
+            .expect("loan has a backing");
+        if matches!(region, Region::Whole(_)) {
+            allocation.owners -= 1;
+        } else {
+            let region_index = allocation
+                .borrowed
+                .iter()
+                .position(|existing| *existing == region)
+                .expect("unmatched storage loan");
+            allocation.borrowed.swap_remove_back(region_index);
+        }
+        if allocation.owners == 0 {
+            self.ended.push_back(identity);
+        }
+    }
+
+    fn release_array(&mut self, slot: ArraySlot) {
+        let count = self.arrays.get_mut(&slot).expect("unmatched array loan");
+        *count -= 1;
+        if *count == 0 {
+            self.arrays.remove(&slot);
+            self.released_arrays.push_back(slot.0);
         }
     }
 
     fn release(&mut self, mut loans: StorageLoans) {
         for region in loans.regions.drain(..) {
-            let id = region.opaque_identity();
-            let allocation = self.allocations.get_mut(&id).expect("loan has a backing");
-            if matches!(region, Region::Whole(_)) {
-                allocation.owners -= 1;
-            } else {
-                let i = allocation
-                    .borrowed
-                    .iter()
-                    .position(|r| *r == region)
-                    .expect("unmatched storage loan");
-                allocation.borrowed.swap_remove_back(i);
-            }
-            if allocation.owners == 0 {
-                self.ended.push_back(id);
-            }
+            self.release_region(region);
         }
         for slot in loans.arrays.drain(..) {
-            let count = self.arrays.get_mut(&slot).expect("unmatched array loan");
-            *count -= 1;
-            if *count == 0 {
-                self.arrays.remove(&slot);
-                self.released_arrays.push_back(slot.0);
-            }
+            self.release_array(slot);
         }
         self.recycle(loans);
     }
@@ -372,14 +391,100 @@ impl StorageLifetimes {
                 self.release(previous);
             }
             self.recycle(next);
-        } else if self.frames.get(&slot) == Some(&next) {
-            self.recycle(next);
-        } else {
+            return;
+        }
+        let Some((
+            region_prefix,
+            region_suffix,
+            array_prefix,
+            array_suffix,
+            previous_regions_len,
+            previous_arrays_len,
+        )) = self.frames.get(&slot).map(|previous| {
+            let region_prefix = previous
+                .regions
+                .iter()
+                .zip(next.regions.iter())
+                .take_while(|(left, right)| *left == *right)
+                .count();
+            let region_suffix = previous
+                .regions
+                .iter()
+                .skip(region_prefix)
+                .rev()
+                .zip(next.regions.iter().skip(region_prefix).rev())
+                .take_while(|(left, right)| *left == *right)
+                .count();
+            let array_prefix = previous
+                .arrays
+                .iter()
+                .zip(next.arrays.iter())
+                .take_while(|(left, right)| *left == *right)
+                .count();
+            let array_suffix = previous
+                .arrays
+                .iter()
+                .skip(array_prefix)
+                .rev()
+                .zip(next.arrays.iter().skip(array_prefix).rev())
+                .take_while(|(left, right)| *left == *right)
+                .count();
+            (
+                region_prefix,
+                region_suffix,
+                array_prefix,
+                array_suffix,
+                previous.regions.len(),
+                previous.arrays.len(),
+            )
+        })
+        else {
             self.acquire(&next);
-            if let Some(previous) = self.frames.insert(slot, next) {
-                self.release(previous);
+            self.frames.insert(slot, next);
+            return;
+        };
+        if region_prefix + region_suffix == next.regions.len()
+            && previous_regions_len == next.regions.len()
+            && array_prefix + array_suffix == next.arrays.len()
+            && previous_arrays_len == next.arrays.len()
+        {
+            self.recycle(next);
+            return;
+        }
+        let next_region_end = next.regions.len() - region_suffix;
+        let next_array_end = next.arrays.len() - array_suffix;
+        for region in next
+            .regions
+            .iter()
+            .skip(region_prefix)
+            .take(next_region_end - region_prefix)
+        {
+            self.acquire_region(region);
+        }
+        for slot_entry in next
+            .arrays
+            .iter()
+            .skip(array_prefix)
+            .take(next_array_end - array_prefix)
+        {
+            self.acquire_array(*slot_entry);
+        }
+        let mut previous = self.frames.insert(slot, next).expect("existing frame");
+        let previous_region_end = previous.regions.len() - region_suffix;
+        let previous_array_end = previous.arrays.len() - array_suffix;
+        if region_prefix < previous_region_end {
+            for region in previous.regions.drain(region_prefix..previous_region_end) {
+                self.release_region(region);
             }
         }
+        if array_prefix < previous_array_end {
+            for slot_entry in previous.arrays.drain(array_prefix..previous_array_end) {
+                self.release_array(slot_entry);
+            }
+        }
+        previous.regions.clear();
+        previous.arrays.clear();
+        self.recycle(previous);
     }
 
     fn transfer_fields(&mut self, id: u64, mut loans: StorageLoans) {
@@ -444,8 +549,26 @@ impl TerminalExecution<'_> {
         if !self.may_have_descriptor_cells() {
             return false;
         }
+        let identity = value.opaque_identity;
+        if self.is_permanently_retained_entry_root_parts(identity, &value.path) {
+            return false;
+        }
+        let identity_has_descriptor = (!self.reference_referents.is_empty()
+            && super::identity_has_cells(&self.reference_referents, identity))
+            || (!self.structural_element_view_fields.is_empty()
+                && super::identity_has_cells(&self.structural_element_view_fields, identity))
+            || (self.structural_primitive_storage.may_have_residents()
+                && super::identity_has_cells(&self.structural_primitive_storage, identity))
+            || (self.structural_scalar_fields.may_have_residents()
+                && super::identity_has_cells(&self.structural_scalar_fields, identity))
+            || (self.byte_storage_may_have_residents
+                && !self.structural_byte_storage.is_empty()
+                && super::identity_has_cells(&self.structural_byte_storage, identity));
+        if !identity_has_descriptor {
+            return false;
+        }
         let root = StructuralRuntimePlace::from(value);
-        !self.is_permanently_retained_entry_root(&root) && self.descriptor_cells_exist(&root)
+        self.descriptor_cells_exist(&root)
     }
 
     pub(crate) fn contains_resident_cells(&self, root: &StructuralRuntimePlace) -> bool {
@@ -469,12 +592,17 @@ impl TerminalExecution<'_> {
                     .any(|(_, array)| array.has_residents()))
     }
 
-    fn is_permanently_retained_entry_root(&self, root: &StructuralRuntimePlace) -> bool {
+    #[inline]
+    fn is_permanently_retained_entry_root_parts(
+        &self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> bool {
         self.borrowed_entry_storage.iter().any(|(_, _, value)| {
-            value.opaque_identity == root.opaque_identity && root.path.starts_with(&value.path)
+            value.opaque_identity == opaque_identity && path.starts_with(&value.path)
         }) || self.private_entry_ram.iter().any(|original| {
-            original.allocation.opaque_identity == root.opaque_identity
-                && root.path.starts_with(&original.allocation.path)
+            original.allocation.opaque_identity == opaque_identity
+                && path.starts_with(&original.allocation.path)
         })
     }
 
@@ -486,6 +614,7 @@ impl TerminalExecution<'_> {
         self.transfer_storage(None, Some(bindings));
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn has_pending_storage_transfers(&self) -> bool {
         self.local_structural_identities.cursor() != Some(self.storage_lifetimes.issued)

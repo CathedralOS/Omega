@@ -13,10 +13,11 @@ use terminal_psi::{
     TerminalModule, find_structural_case, nonlinear_multiplicity_pair_pattern,
 };
 use terminal_semantics::{
-    canonical_static_projection, contains_access_carrier, primitive_scalar_memberships,
-    scalar_array_leaf_declaration, scalar_array_leaf_shape, scalar_array_qualifications_hold,
-    scalar_field_requires_initialization_evidence, structural_claim_paths_may_overlap,
-    zeroed_projected_byte_qualifications_hold, zeroed_structural_shape,
+    ModuleAnalyses, StructuralDeclarations, contains_access_carrier_in_analyses,
+    primitive_scalar_memberships, scalar_array_leaf_declaration_indexed,
+    scalar_array_leaf_shape_indexed, scalar_array_qualifications_hold,
+    scalar_field_requires_initialization_evidence, zeroed_projected_byte_qualifications_hold,
+    zeroed_structural_shape_indexed,
 };
 
 struct PackedValidationMessages {
@@ -28,7 +29,7 @@ struct PackedValidationMessages {
 }
 
 fn validate_packed_operation<Role: Copy>(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     operands: &[(&StructuralArgument, Role)],
@@ -47,7 +48,7 @@ fn validate_packed_operation<Role: Copy>(
     {
         return malformed(messages.invalid_result);
     }
-    let types = module.types.structural_types.iter();
+    let types = analyses.types();
     for &(operand, role) in operands {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed(messages.unknown_place);
@@ -64,11 +65,11 @@ fn validate_packed_operation<Role: Copy>(
             } else {
                 return malformed(messages.no_authority);
             };
-        let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
+        let input_type = super::super::validate_structural_path_in(analyses, root, &operand.path)?;
         if operand.access != StructuralAccess::SharedBorrow
             || !matches_type(input_type, role)
             || !terminal_semantics::reference_source_projection_accessible(
-                types.clone(),
+                types,
                 root,
                 multiplicity,
                 access,
@@ -83,10 +84,10 @@ fn validate_packed_operation<Role: Copy>(
 }
 
 macro_rules! validate_packed_family {
-    ($module:expr, $machine:expr, $op:expr, $role_ty:ident, $messages:expr, $wrong:literal,
+    ($analyses:expr, $machine:expr, $op:expr, $role_ty:ident, $messages:expr, $wrong:literal,
      $unary:ident($u_fn:path), $binary:ident($b_fn:path), $ternary:ident($t_fn:path),
      [$r1:ident, $r2:ident, $r3:ident]) => {{
-        let types = $module.types.structural_types.iter();
+        let types = $analyses.types();
         let messages = $messages;
         if let OperationKind::$unary {
             operation: packed,
@@ -94,13 +95,13 @@ macro_rules! validate_packed_family {
         } = &$op.kind
         {
             validate_packed_operation(
-                $module,
+                $analyses,
                 $machine,
                 $op,
                 &[(source, $role_ty::$r1)],
                 $role_ty::Result,
                 messages,
-                |id, role| $u_fn(types.clone(), id, *packed, role).is_some(),
+                |id, role| $u_fn(types, id, *packed, role).is_some(),
             )
         } else if let OperationKind::$binary {
             operation: packed,
@@ -109,13 +110,13 @@ macro_rules! validate_packed_family {
         } = &$op.kind
         {
             validate_packed_operation(
-                $module,
+                $analyses,
                 $machine,
                 $op,
                 &[(left, $role_ty::$r1), (right, $role_ty::$r2)],
                 $role_ty::Result,
                 messages,
-                |id, role| $b_fn(types.clone(), id, *packed, role).is_some(),
+                |id, role| $b_fn(types, id, *packed, role).is_some(),
             )
         } else if let OperationKind::$ternary {
             operation: packed,
@@ -125,13 +126,13 @@ macro_rules! validate_packed_family {
         } = &$op.kind
         {
             validate_packed_operation(
-                $module,
+                $analyses,
                 $machine,
                 $op,
                 &[(a, $role_ty::$r1), (b, $role_ty::$r2), (c, $role_ty::$r3)],
                 $role_ty::Result,
                 messages,
-                |id, role| $t_fn(types.clone(), id, *packed, role).is_some(),
+                |id, role| $t_fn(types, id, *packed, role).is_some(),
             )
         } else {
             malformed($wrong)
@@ -140,13 +141,13 @@ macro_rules! validate_packed_family {
 }
 
 pub(crate) fn validate_packed_integer(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
     use terminal_semantics::PackedArrayRole as Role;
     validate_packed_family!(
-        module,
+        analyses,
         machine,
         operation,
         Role,
@@ -166,13 +167,13 @@ pub(crate) fn validate_packed_integer(
 }
 
 pub(crate) fn validate_packed_float(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
     use terminal_semantics::PackedFloatRole as Role;
     validate_packed_family!(
-        module,
+        analyses,
         machine,
         operation,
         Role,
@@ -192,11 +193,13 @@ pub(crate) fn validate_packed_float(
 }
 
 pub(crate) fn validate_establish_scalar_array(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::EstablishScalarArray { elements } = &operation.kind else {
         return malformed("scalar array validator received another operation");
     };
@@ -223,7 +226,7 @@ pub(crate) fn validate_establish_scalar_array(
         || !result.claims.is_empty()
         || !result.qualification_establishments.is_empty()
         || !scalar_array_qualifications_hold(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             result.structural_type,
             &result.qualifications,
@@ -231,27 +234,20 @@ pub(crate) fn validate_establish_scalar_array(
             |element| scalar_index.constant_value(element),
         )
         || !super::super::is_op_result_place(machine, operation, result)
-        || match scalar_array_leaf_shape(
-            module.types.structural_types.iter(),
-            result.structural_type,
-        ) {
+        || match scalar_array_leaf_shape_indexed(types, result.structural_type) {
             Some((_, count)) => u64::try_from(elements.len()).ok() != Some(count),
-            None => terminal_semantics::scalar_array_application_leaf(
-                module.types.structural_types.iter(),
-                result.structural_type,
-            )
-            .is_none(),
+            None => {
+                terminal_semantics::scalar_array_application_leaf(types, result.structural_type)
+                    .is_none()
+            }
         }
     {
         return malformed("scalar array establishment has an invalid result shape");
     }
-    if scalar_array_leaf_declaration(module.types.structural_types.iter(), result.structural_type)
+    if scalar_array_leaf_declaration_indexed(types, result.structural_type)
         .is_some_and(|(leaf, count)| count != 0 && leaf.scalar_restriction.is_some())
-        || terminal_semantics::scalar_array_application_leaf(
-            module.types.structural_types.iter(),
-            result.structural_type,
-        )
-        .is_some_and(|(leaf, _)| !elements.is_empty() && leaf.scalar_restriction.is_some())
+        || terminal_semantics::scalar_array_application_leaf(types, result.structural_type)
+            .is_some_and(|(leaf, _)| !elements.is_empty() && leaf.scalar_restriction.is_some())
     {
         return malformed("scalar array initializer lacks receiving restriction obligations");
     }
@@ -314,7 +310,7 @@ pub(crate) fn validate_establish_scalar_case(
 }
 
 pub(crate) fn validate_establish_structural_case(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
@@ -328,11 +324,11 @@ pub(crate) fn validate_establish_structural_case(
     let Some(result) = operation.result.structural() else {
         return malformed("structural case establishment has no structural result");
     };
-    validate_constructor_claims(module, result)?;
+    validate_constructor_claims(analyses, result)?;
     if !super::super::is_op_result_place(machine, operation, result) {
         return malformed("structural case establishment has no matching result place");
     }
-    let Some(declaration) = module.structural_type(result.structural_type) else {
+    let Some(declaration) = analyses.types().find_declaration(result.structural_type) else {
         return malformed("structural case establishment has an unknown structural type");
     };
     let (common, cases) = match &declaration.shape {
@@ -375,7 +371,13 @@ pub(crate) fn validate_establish_structural_case(
         if declaration.id != field.field || declaration.relevance.is_erased() {
             return malformed("structural case establishment has an invalid field binding");
         }
-        validate_constructor_field(module, machine, field, declaration, &declaration.field_type)?;
+        validate_constructor_field(
+            analyses,
+            machine,
+            field,
+            declaration,
+            &declaration.field_type,
+        )?;
     }
     Ok(())
 }
@@ -413,10 +415,12 @@ pub(crate) fn validate_establish_byte_sequence_literal(
 }
 
 pub(crate) fn validate_establish_zeroed_structural(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::EstablishZeroedStructural {} = &operation.kind else {
         return malformed("zeroed structural validator received another operation");
     };
@@ -428,12 +432,12 @@ pub(crate) fn validate_establish_zeroed_structural(
         || !result.qualification_establishments.is_empty()
         || !super::super::is_op_result_place(machine, operation, result)
         || !zeroed_projected_byte_qualifications_hold(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             result.structural_type,
             &result.projected_qualifications,
         )
-        || !zeroed_structural_shape(module.types.structural_types.iter(), result.structural_type)
+        || !zeroed_structural_shape_indexed(types, result.structural_type)
     {
         return malformed("zeroed structural establishment has an invalid result shape");
     }
@@ -441,7 +445,7 @@ pub(crate) fn validate_establish_zeroed_structural(
 }
 
 pub(crate) fn validate_establish_structural_local(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
@@ -451,11 +455,11 @@ pub(crate) fn validate_establish_structural_local(
     let Some(result) = operation.result.structural() else {
         return malformed("structural local establishment has no structural result");
     };
-    terminal_semantics::validate_vacant_structural_local(
-        module.types.structural_types.iter(),
-        result,
-    )
-    .map_err(CodecError::MalformedStructuralFoundation)?;
+    let Some(declaration) = analyses.types().find_declaration(result.structural_type) else {
+        return malformed("vacant structural local has an unknown or duplicate type");
+    };
+    terminal_semantics::validate_vacant_structural_local_declaration(declaration, result)
+        .map_err(CodecError::MalformedStructuralFoundation)?;
     if !super::super::is_op_result_place(machine, operation, result) {
         return malformed("structural local establishment has an invalid result shape");
     }
@@ -463,7 +467,7 @@ pub(crate) fn validate_establish_structural_local(
 }
 
 pub(crate) fn validate_establish_trivial_affine_local(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
@@ -482,10 +486,10 @@ pub(crate) fn validate_establish_trivial_affine_local(
     else {
         return malformed("trivial affine local establishment has no local declaration");
     };
-    if contains_access_carrier(module, *structural_type) {
+    if contains_access_carrier_in_analyses(analyses, *structural_type) {
         return malformed("ordinary local construction cannot establish placed custody");
     }
-    let Some(declaration) = module.structural_type(*structural_type) else {
+    let Some(declaration) = analyses.types().find_declaration(*structural_type) else {
         return malformed("trivial affine local has an unknown structural type");
     };
     if !matches!(
@@ -498,7 +502,7 @@ pub(crate) fn validate_establish_trivial_affine_local(
 }
 
 pub(crate) fn validate_establish_record(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     packages: &terminal_semantics::packages::CheckedPackageSites,
@@ -509,11 +513,11 @@ pub(crate) fn validate_establish_record(
     let Some(result) = operation.result.structural() else {
         return malformed("record has no structural result");
     };
-    validate_constructor_claims(module, result)?;
+    validate_constructor_claims(analyses, result)?;
     if !super::super::is_op_result_place(machine, operation, result) {
         return malformed("record result custody is noncanonical");
     }
-    let Some(declaration) = module.structural_type(result.structural_type) else {
+    let Some(declaration) = analyses.types().find_declaration(result.structural_type) else {
         return malformed("record type is absent");
     };
     let StructuralTypeShape::Record {
@@ -536,13 +540,13 @@ pub(crate) fn validate_establish_record(
         let expected = packages
             .field_type(machine.id, operation.id, field.field)
             .unwrap_or(&declaration.field_type);
-        validate_constructor_field(module, machine, field, declaration, expected)?;
+        validate_constructor_field(analyses, machine, field, declaration, expected)?;
     }
     Ok(())
 }
 
 fn validate_constructor_field(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     field: &RecordFieldInitializer,
     declaration: &StructuralFieldDeclaration,
@@ -569,17 +573,16 @@ fn validate_constructor_field(
             if field_type.atomic_cell_type().is_some()
                 && argument.access == StructuralAccess::Owned =>
         {
-            let types = module.types.structural_types.iter();
-            let expected =
-                terminal_semantics::inline_carrier_declaration(types.clone(), declaration).filter(
-                    |carrier| {
-                        matches!(carrier.shape, StructuralTypeShape::AtomicCell(cell)
+            let types = analyses.types();
+            let expected = types.inline_carrier(declaration).filter(|carrier| {
+                matches!(carrier.shape, StructuralTypeShape::AtomicCell(cell)
                         if Some(cell) == field_type.atomic_cell_type())
-                    },
-                );
+            });
             let selected = super::super::structural_place_type(machine, argument.place)
-                .and_then(|root| canonical_static_projection(types, root, &argument.path))
-                .map(|(_, carrier)| carrier.id);
+                .and_then(|root| {
+                    terminal_semantics::static_projection_tip(types, root, &argument.path)
+                })
+                .map(|carrier| carrier.id);
             if expected.is_none() || expected.map(|carrier| carrier.id) != selected {
                 return malformed("atomic constructor operand differs from its field carrier");
             }
@@ -595,7 +598,7 @@ fn validate_constructor_field(
                 ))
                 && argument.access == StructuralAccess::Owned =>
         {
-            validate_constructor_projection(module, machine, argument, field_type)?;
+            validate_constructor_projection(analyses, machine, argument, field_type)?;
         }
         _ => return malformed("constructor field operand differs"),
     }
@@ -603,7 +606,7 @@ fn validate_constructor_field(
 }
 
 fn validate_constructor_claims(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     result: &StructuralOperationResult,
 ) -> Result<(), CodecError> {
     if result.claims.is_empty() {
@@ -612,41 +615,51 @@ fn validate_constructor_claims(
     if !strictly_increasing(result.claims.iter().map(|binding| binding.claim)) {
         return malformed("aggregate claim bindings disagree with canonical order");
     }
+    let types = analyses.types();
     for claim in &result.claims {
-        super::super::validate_structural_path(module, result.structural_type, &claim.path)?;
-        canonical_static_projection(
-            module.types.structural_types.iter(),
-            result.structural_type,
-            &claim.path,
-        )
-        .ok_or(CodecError::MalformedStructuralFoundation(
-            "aggregate claim path is not static owned storage",
-        ))?;
-    }
-    for (position, claim) in result.claims.iter().enumerate() {
-        for other in &result.claims[position + 1..] {
-            let overlap = structural_claim_paths_may_overlap(
-                module.types.structural_types.iter(),
-                result.structural_type,
-                &claim.path,
-                &other.path,
+        if claim.path.iter().any(|segment| {
+            matches!(
+                segment,
+                terminal_psi::StructuralPathSegment::RepresentationView { .. }
             )
+        }) {
+            return malformed("returned-origin interpretation is not an operand or owned path");
+        }
+        terminal_semantics::static_projection_tip(types, result.structural_type, &claim.path)
             .ok_or(CodecError::MalformedStructuralFoundation(
                 "aggregate claim path is not static owned storage",
             ))?;
-            if overlap {
-                return malformed("aggregate claim bindings overlap");
+    }
+    if result.claims.len() <= 8 {
+        for (position, claim) in result.claims.iter().enumerate() {
+            for other in &result.claims[position + 1..] {
+                if claim.path.starts_with(&other.path) || other.path.starts_with(&claim.path) {
+                    return malformed("aggregate claim bindings overlap");
+                }
             }
+        }
+    } else {
+        let mut paths: Vec<&[terminal_psi::StructuralPathSegment]> = result
+            .claims
+            .iter()
+            .map(|claim| claim.path.as_slice())
+            .collect();
+        paths.sort_unstable();
+        if paths.windows(2).any(|pair| pair[1].starts_with(pair[0])) {
+            return malformed("aggregate claim bindings overlap");
         }
     }
     Ok(())
 }
 
 pub(crate) fn validate_establish_primitive_local(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::EstablishPrimitiveLocal {
         value,
         range_obligation,
@@ -657,13 +670,13 @@ pub(crate) fn validate_establish_primitive_local(
     let Some(result) = operation.result.structural() else {
         return malformed("primitive local has no structural result");
     };
-    let source = super::super::values(machine)
-        .find(|declaration| declaration.id == *value)
-        .ok_or(CodecError::MalformedStructuralFoundation(
+    let source = scalar_index.unique_scalar_declaration(*value).ok_or(
+        CodecError::MalformedStructuralFoundation(
             "primitive initializer lost its exact SSA declaration",
-        ))?;
+        ),
+    )?;
     let qualifications = primitive_scalar_memberships(
-        module.types.structural_types.iter(),
+        types,
         module.types.structural_domains.iter(),
         &module.types.scalar_qualifications,
         result.structural_type,
@@ -678,8 +691,8 @@ pub(crate) fn validate_establish_primitive_local(
         || !result.qualification_establishments.is_empty()
         || result.qualifications != qualifications
         || !super::super::is_op_result_place(machine, operation, result)
-        || !module
-            .structural_type(result.structural_type)
+        || !types
+            .find_declaration(result.structural_type)
             .is_some_and(|declaration| {
                 declaration.scalar_restriction.is_some() == range_obligation.is_some()
                     && matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(carrier)
@@ -710,7 +723,7 @@ pub(crate) fn validate_establish_byte_sequence_concatenation(
 }
 
 fn validate_constructor_projection(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     argument: &StructuralArgument,
     field_type: &StructuralFieldType,
@@ -724,8 +737,8 @@ fn validate_constructor_projection(
     let Some(root) = super::super::structural_place_type(machine, argument.place) else {
         return malformed("projected constructor operand has no declared root");
     };
-    let Some((_, selected)) =
-        canonical_static_projection(module.types.structural_types.iter(), root, &argument.path)
+    let Some(selected) =
+        terminal_semantics::static_projection_tip(analyses.types(), root, &argument.path)
     else {
         return malformed("projected constructor operand requires a finite owned path");
     };
@@ -736,24 +749,25 @@ fn validate_constructor_projection(
 }
 
 pub(crate) fn validate_establish_structural_array(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     let OperationKind::EstablishStructuralArray { elements } = &operation.kind else {
         return malformed("structural array validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("array has no structural result");
     };
-    validate_constructor_claims(module, result)?;
+    validate_constructor_claims(analyses, result)?;
     if !result.qualifications.is_empty()
         || !super::super::is_op_result_place(machine, operation, result)
     {
         return malformed("array result custody is noncanonical");
     }
-    let shape = &module
-        .structural_type(result.structural_type)
+    let shape = &types
+        .find_declaration(result.structural_type)
         .ok_or(CodecError::MalformedStructuralFoundation(
             "array result type is absent",
         ))?
@@ -777,7 +791,7 @@ pub(crate) fn validate_establish_structural_array(
             element,
             access: None | Some(StructuralAccess::SharedBorrow),
         } => {
-            let declaration = module.structural_type(*element).ok_or(
+            let declaration = types.find_declaration(*element).ok_or(
                 CodecError::MalformedStructuralFoundation("sequence element type is absent"),
             )?;
             if !result.projected_qualifications.is_empty()
@@ -815,11 +829,11 @@ pub(crate) fn validate_establish_structural_array(
         let Some(root) = super::super::structural_place_type(machine, argument.place) else {
             return malformed("array element source is absent");
         };
-        if super::super::validate_structural_path(module, root, &argument.path)? != element {
+        if super::super::validate_structural_path_in(analyses, root, &argument.path)? != element {
             return malformed("array element type differs");
         }
         validate_constructor_projection(
-            module,
+            analyses,
             machine,
             argument,
             &StructuralFieldType::Structural(element),
@@ -1017,7 +1031,10 @@ mod packed_integer_tests {
                 claims: vec![],
             })),
         };
-        let check = validate_packed_integer;
+        let check = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
+            let analyses = ModuleAnalyses::new(module).unwrap();
+            validate_packed_integer(&analyses, body, op)
+        };
         check(&module, &machine, &operation).unwrap();
         if let StructuralTypeShape::FixedArray { length, .. } =
             &mut module.types.structural_types[1].shape

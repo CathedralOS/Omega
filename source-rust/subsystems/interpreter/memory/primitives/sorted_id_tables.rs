@@ -16,6 +16,68 @@ impl<K: Ord, V> SortedIdMap<K, V> {
         Self { rows: Vec::new() }
     }
 
+    pub(crate) fn from_sorted_unique(rows: Vec<(K, V)>) -> Self {
+        debug_assert!(rows.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        Self { rows }
+    }
+
+    pub(crate) fn extend_unique_batch(&mut self, mut entries: Vec<(K, V)>) -> Result<(), K> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        if entries.len() > 1 && !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            if let Some(dup_index) = entries.windows(2).position(|pair| pair[0].0 == pair[1].0) {
+                return Err(entries.swap_remove(dup_index).0);
+            }
+        }
+        if self.rows.is_empty() {
+            self.rows = entries;
+            return Ok(());
+        }
+        if self.rows[self.rows.len() - 1].0 < entries[0].0 {
+            self.rows.extend(entries);
+            return Ok(());
+        }
+        let mut left_index = 0usize;
+        let mut right_index = 0usize;
+        while left_index < self.rows.len() && right_index < entries.len() {
+            match self.rows[left_index].0.cmp(&entries[right_index].0) {
+                std::cmp::Ordering::Less => left_index += 1,
+                std::cmp::Ordering::Greater => right_index += 1,
+                std::cmp::Ordering::Equal => {
+                    return Err(entries.swap_remove(right_index).0);
+                }
+            }
+        }
+        let existing = std::mem::take(&mut self.rows);
+        let mut merged = Vec::with_capacity(existing.len() + entries.len());
+        let mut left_iter = existing.into_iter().peekable();
+        let mut right_iter = entries.into_iter().peekable();
+        loop {
+            match (left_iter.peek(), right_iter.peek()) {
+                (Some(left), Some(right)) => {
+                    if left.0 < right.0 {
+                        merged.push(left_iter.next().expect("peeked left"));
+                    } else {
+                        merged.push(right_iter.next().expect("peeked right"));
+                    }
+                }
+                (Some(_), None) => {
+                    merged.extend(left_iter);
+                    break;
+                }
+                (None, Some(_)) => {
+                    merged.extend(right_iter);
+                    break;
+                }
+                (None, None) => break,
+            }
+        }
+        self.rows = merged;
+        Ok(())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }

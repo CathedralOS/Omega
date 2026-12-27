@@ -629,7 +629,7 @@ pub(crate) fn analyze_bodies_from(
     rows: &DescriptorRowSource<'_, '_>,
     bodies: &[MachineId],
 ) -> Judged<MembershipFacts> {
-    analyze_observations(rows, bodies, &[], &mut [])
+    analyze_observations(rows, bodies, &[], &mut [], true, None)
 }
 
 /// Nominal provenance of an exact completed operand at one position. A
@@ -650,38 +650,16 @@ pub struct MembershipTest {
     pub subject: TestedMembership,
 }
 
-/// Answer the body's tests together using the same dataflow that checks
-/// cast provenance and normal-result membership. Answers retain source order.
-/// The reference rows come from the module's shared analyses, so testing
-/// several bodies adapts each reached body once.
-pub fn test_memberships_in(
-    analyses: &crate::ModuleAnalyses<'_>,
-    machine: MachineId,
-    tests: &[MembershipTest],
-) -> Result<Vec<bool>, &'static str> {
-    if tests.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut answers = vec![false; tests.len()];
-    analyze_observations(
-        &DescriptorRowSource::of(analyses),
-        &[machine],
-        tests,
-        &mut answers,
-    )
-    .map_err(|error| error.detail)?;
-    Ok(answers)
+pub(crate) struct PreparedMembershipHeaders {
+    has_input_memberships: bool,
+    has_result_memberships: bool,
+    promises: Box<[(MachineId, ReturnPromise)]>,
 }
 
-pub(super) fn analyze_observations(
-    rows: &DescriptorRowSource<'_, '_>,
-    bodies: &[MachineId],
-    tests: &[MembershipTest],
-    answers: &mut [bool],
-) -> Judged<MembershipFacts> {
-    use crate::descriptor_results::{DescriptorAnalysis, DescriptorSlotKind};
-    let module = rows.module();
-    let mut result = MembershipFacts::default();
+pub(crate) fn prepare_membership_headers(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+) -> Judged<PreparedMembershipHeaders> {
     let contracts = module
         .machines
         .iter()
@@ -718,39 +696,134 @@ pub(super) fn analyze_observations(
             )
         },
     );
-    let type_index = rows.type_index();
     let promises = if has_result_memberships || has_input_memberships {
         validate_headers(module, type_index)?;
-        let mut declared = module
-            .machines
-            .iter()
-            .map(|machine| machine.id)
-            .collect::<Vec<_>>();
-        if !declared.is_sorted_by(|left, right| left < right) {
-            declared.sort_unstable();
-            declared.dedup();
-        }
-        if bodies.iter().any(|id| declared.binary_search(id).is_err()) {
-            return Err(unavailable(
-                None,
-                "membership checking names an absent body",
-            ));
-        }
-        prepare_promises(module, type_index)?
+        prepare_promises(module, type_index)?.into_boxed_slice()
     } else {
-        Vec::new()
+        Box::new([])
     };
+    Ok(PreparedMembershipHeaders {
+        has_input_memberships,
+        has_result_memberships,
+        promises,
+    })
+}
+
+/// Answer the body's tests together using the same dataflow that checks
+/// cast provenance and normal-result membership. Answers retain source order.
+/// The reference rows come from the module's shared analyses, so testing
+/// several bodies adapts each reached body once.
+pub fn test_memberships_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: MachineId,
+    tests: &[MembershipTest],
+) -> Result<Vec<bool>, &'static str> {
+    if tests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut answers = vec![false; tests.len()];
+    analyze_observations(
+        &DescriptorRowSource::of(analyses),
+        &[machine],
+        tests,
+        &mut answers,
+        false,
+        None,
+    )
+    .map_err(|error| error.detail)?;
+    Ok(answers)
+}
+
+/// Like [`test_memberships_in`], reusing an already-prepared borrowed-storage
+/// closure and analysis handle when `machine` is present in `rows`.
+pub fn test_memberships_in_storage(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: MachineId,
+    tests: &[MembershipTest],
+    rows: &crate::module_analyses::DescriptorRows<'_>,
+    storage: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Result<Vec<bool>, &'static str> {
+    if tests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut answers = vec![false; tests.len()];
+    analyze_observations(
+        &DescriptorRowSource::of(analyses),
+        &[machine],
+        tests,
+        &mut answers,
+        false,
+        Some((rows, storage)),
+    )
+    .map_err(|error| error.detail)?;
+    Ok(answers)
+}
+
+pub(super) fn analyze_observations(
+    rows: &DescriptorRowSource<'_, '_>,
+    bodies: &[MachineId],
+    tests: &[MembershipTest],
+    answers: &mut [bool],
+    collect_facts: bool,
+    provided_storage: Option<(
+        &crate::module_analyses::DescriptorRows<'_>,
+        &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+) -> Judged<MembershipFacts> {
+    use crate::descriptor_results::{DescriptorAnalysis, DescriptorSlotKind};
+    let module = rows.module();
+    let result = MembershipFacts::default();
+    let type_index = rows.type_index();
+    let owned_headers;
+    let headers = if let Ok(analyses) = rows.analyses() {
+        analyses.membership_headers().map_err(Clone::clone)?
+    } else {
+        owned_headers = prepare_membership_headers(module, type_index)?;
+        &owned_headers
+    };
+    let has_input_memberships = headers.has_input_memberships;
+    let has_result_memberships = headers.has_result_memberships;
+    let promises = headers.promises.as_ref();
+    if has_result_memberships || has_input_memberships {
+        if let Ok(analyses) = rows.analyses() {
+            if bodies
+                .iter()
+                .any(|id| analyses.machine_slots().slot(*id).is_none())
+            {
+                return Err(unavailable(
+                    None,
+                    "membership checking names an absent body",
+                ));
+            }
+        } else {
+            let mut declared = module
+                .machines
+                .iter()
+                .map(|machine| machine.id)
+                .collect::<Vec<_>>();
+            if !declared.is_sorted_by(|left, right| left < right) {
+                declared.sort_unstable();
+                declared.dedup();
+            }
+            if bodies.iter().any(|id| declared.binary_search(id).is_err()) {
+                return Err(unavailable(
+                    None,
+                    "membership checking names an absent body",
+                ));
+            }
+        }
+    }
     // A forwarded scalar completion can use an incoming membership. The
     // other scalar completion origins use their route or predicate directly.
     // Structural changes, executable tests and normal-result promises have
     // their own observation sites.
-    let catalog = &module.types.scalar_qualifications;
     let mut bodies = bodies.to_vec();
     if !bodies.is_sorted_by(|left, right| left < right) {
         bodies.sort_unstable();
         bodies.dedup();
     }
     if tests.is_empty() {
+        let catalog = &module.types.scalar_qualifications;
         let mut observed = catalog
             .returns
             .iter()
@@ -859,72 +932,156 @@ pub(super) fn analyze_observations(
     if bodies.is_empty() {
         return Ok(result);
     }
-    // The descriptor builder follows calls from exactly these bodies, so a
-    // callee's returned storage and writes still constrain its caller.
-    let graphs = rows
-        .closure(DescriptorSlotKind::BorrowedStorage, bodies.iter().copied())
-        .map_err(|_| {
-            unavailable(
-                None,
-                "runtime membership has no complete storage transfer graph",
+    match provided_storage {
+        Some((provided_rows, provided_analysis))
+            if bodies
+                .iter()
+                .all(|body_id| provided_rows.view().unique(*body_id).is_some()) =>
+        {
+            analyze_observations_in_storage(
+                module,
+                type_index,
+                rows.analyses().ok(),
+                promises,
+                &bodies,
+                tests,
+                answers,
+                collect_facts,
+                provided_rows,
+                provided_analysis,
+                false,
+                result,
             )
-        })?;
-    let mut graphs_by_id = graphs.iter().collect::<Vec<_>>();
-    if !graphs_by_id.is_sorted_by_key(|graph| graph.id) {
-        graphs_by_id.sort_unstable_by_key(|graph| graph.id);
-    }
-    if graphs_by_id.windows(2).any(|pair| pair[0].id == pair[1].id) {
-        return Err(unavailable(
-            None,
-            "runtime membership has duplicate machine storage graphs",
-        ));
-    }
-    let mut graph_cursor = 0usize;
-    for &body_id in &bodies {
-        while graph_cursor < graphs_by_id.len() && graphs_by_id[graph_cursor].id < body_id {
-            graph_cursor += 1;
         }
-        if graph_cursor == graphs_by_id.len() || graphs_by_id[graph_cursor].id != body_id {
-            return Err(unavailable(
-                None,
-                "membership checking names an absent body",
-            ));
+        _ => {
+            // The descriptor builder follows calls from exactly these bodies, so a
+            // callee's returned storage and writes still constrain its caller.
+            let owned_graphs = rows
+                .closure(DescriptorSlotKind::BorrowedStorage, bodies.iter().copied())
+                .map_err(|_| {
+                    unavailable(
+                        None,
+                        "runtime membership has no complete storage transfer graph",
+                    )
+                })?;
+            let mut owned_storage = if let Ok(analyses) = rows.analyses() {
+                analyses.analysis(DescriptorSlotKind::BorrowedStorage, &owned_graphs)
+            } else {
+                DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+                    &module.types.structural_types,
+                    type_index,
+                    &owned_graphs,
+                )
+            };
+            analyze_observations_in_storage(
+                module,
+                type_index,
+                rows.analyses().ok(),
+                promises,
+                &bodies,
+                tests,
+                answers,
+                collect_facts,
+                &owned_graphs,
+                &mut owned_storage,
+                true,
+                result,
+            )
         }
     }
-    let mut storage = if let Ok(analyses) = rows.analyses() {
-        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graphs)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_observations_in_storage(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    analyses_opt: Option<&crate::ModuleAnalyses<'_>>,
+    promises: &[(MachineId, ReturnPromise)],
+    bodies: &[MachineId],
+    tests: &[MembershipTest],
+    answers: &mut [bool],
+    collect_facts: bool,
+    graphs_ref: &crate::module_analyses::DescriptorRows<'_>,
+    storage: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    owns_storage: bool,
+    mut result: MembershipFacts,
+) -> Judged<MembershipFacts> {
+    let graphs_view = graphs_ref.view();
+    let sorted_slice: Option<Vec<&crate::descriptor_results::DescriptorMachine>> =
+        if let Some(slice) = graphs_view.as_slice() {
+            let mut graphs_by_id: Vec<_> = slice.iter().collect();
+            if !graphs_by_id.is_sorted_by_key(|graph| graph.id) {
+                graphs_by_id.sort_unstable_by_key(|graph| graph.id);
+            }
+            if graphs_by_id.windows(2).any(|pair| pair[0].id == pair[1].id) {
+                return Err(unavailable(
+                    None,
+                    "runtime membership has duplicate machine storage graphs",
+                ));
+            }
+            let mut graph_cursor = 0usize;
+            for &body_id in bodies {
+                while graph_cursor < graphs_by_id.len() && graphs_by_id[graph_cursor].id < body_id {
+                    graph_cursor += 1;
+                }
+                if graph_cursor == graphs_by_id.len() || graphs_by_id[graph_cursor].id != body_id {
+                    return Err(unavailable(
+                        None,
+                        "membership checking names an absent body",
+                    ));
+                }
+            }
+            Some(graphs_by_id)
+        } else {
+            for &body_id in bodies {
+                if graphs_view.unique(body_id).is_none() {
+                    return Err(unavailable(
+                        None,
+                        "membership checking names an absent body",
+                    ));
+                }
+            }
+            None
+        };
+    let changes_by_machine: Vec<&terminal_psi::StructuralQualificationChange> = if collect_facts {
+        let mut list: Vec<&terminal_psi::StructuralQualificationChange> = module
+            .types
+            .structural_qualification_changes
+            .iter()
+            .collect();
+        if !list.is_sorted_by_key(|change| change.machine) {
+            list.sort_by_key(|change| change.machine);
+        }
+        list
     } else {
-        DescriptorAnalysis::with_borrowed_storage_slots_indexed(
-            &module.types.structural_types,
-            type_index,
-            &graphs,
-        )
+        Vec::new()
     };
-    let mut changes_by_machine: Vec<&terminal_psi::StructuralQualificationChange> = module
-        .types
-        .structural_qualification_changes
-        .iter()
-        .collect();
-    if !changes_by_machine.is_sorted_by_key(|change| change.machine) {
-        changes_by_machine.sort_by_key(|change| change.machine);
-    }
     let mut inhabitation = None;
     let mut membership_arena =
         crate::machine_arena::MachineSemanticArena::acquire(&MEMBERSHIP_ARENA_POOL);
-    for machine in &module.machines {
-        if bodies.binary_search(&machine.id).is_err() {
+    for &body_id in bodies {
+        let Some(machine) = (match analyses_opt {
+            Some(analyses) => analyses
+                .machine_slots()
+                .slot(body_id)
+                .and_then(|slot| module.machines.get(slot)),
+            None => module.machine(body_id),
+        }) else {
             continue;
+        };
+        let graph = match &sorted_slice {
+            Some(graphs_by_id) => graphs_by_id
+                .binary_search_by_key(&machine.id, |graph| graph.id)
+                .ok()
+                .map(|index| graphs_by_id[index]),
+            None => graphs_view.unique(machine.id),
         }
-        let graph = graphs_by_id
-            .binary_search_by_key(&machine.id, |graph| graph.id)
-            .ok()
-            .map(|index| graphs_by_id[index])
-            .ok_or_else(|| {
-                unavailable(
-                    machine.id,
-                    "runtime membership lost its machine's storage graph",
-                )
-            })?;
+        .ok_or_else(|| {
+            unavailable(
+                machine.id,
+                "runtime membership lost its machine's storage graph",
+            )
+        })?;
         let flow = storage.flow_arc(machine.id).map_err(|_| {
             unavailable(
                 machine.id,
@@ -1051,8 +1208,10 @@ pub(super) fn analyze_observations(
             if let Some(step) = flow.get(&cut) {
                 entries.extend(step.successors.iter().map(|edge| edge.target.0));
             }
-            for edge in block.terminator.edges() {
-                machine_facts.edges.push((edge, cut));
+            if collect_facts {
+                for edge in block.terminator.edges() {
+                    machine_facts.edges.push((edge, cut));
+                }
             }
             if let Some(binding) =
                 returned_binding(module, machine, &block.terminator, &mut inhabitation)?
@@ -1075,9 +1234,10 @@ pub(super) fn analyze_observations(
         let first_promise = promises.partition_point(|(id, _)| *id < machine.id);
         let end_promise = promises.partition_point(|(id, _)| *id <= machine.id);
         let machine_promises = &promises[first_promise..end_promise];
-        if !machine_facts
-            .edges
-            .is_sorted_by(|left, right| left.0 < right.0)
+        if collect_facts
+            && !machine_facts
+                .edges
+                .is_sorted_by(|left, right| left.0 < right.0)
         {
             machine_facts.edges.sort_by_key(|(edge, _)| *edge);
             machine_facts.edges.dedup_by(|later, earlier| {
@@ -1092,7 +1252,7 @@ pub(super) fn analyze_observations(
         introduce(
             module,
             machine,
-            &mut storage,
+            storage,
             graph.entry,
             entry_seed
                 .into_iter()
@@ -1113,12 +1273,14 @@ pub(super) fn analyze_observations(
         before.insert(graph.entry, entry);
         // Casts read facts on edges. Edges leaving the same terminator share
         // one observation, and an unreachable terminator has no observation.
-        edge_facts.extend(
-            machine_facts
-                .edges
-                .iter()
-                .map(|(_, position)| (*position, None)),
-        );
+        if collect_facts {
+            edge_facts.extend(
+                machine_facts
+                    .edges
+                    .iter()
+                    .map(|(_, position)| (*position, None)),
+            );
+        }
         for test in tests {
             if !flow.contains_key(&test.position) {
                 return Err(unavailable(
@@ -1165,7 +1327,7 @@ pub(super) fn analyze_observations(
                 introduce(
                     module,
                     machine,
-                    &mut storage,
+                    storage,
                     position,
                     declared.iter().cloned(),
                     &mut incoming,
@@ -1178,7 +1340,7 @@ pub(super) fn analyze_observations(
                 observed_defaults(
                     module,
                     machine,
-                    &mut storage,
+                    storage,
                     position,
                     source,
                     declarations,
@@ -1190,7 +1352,7 @@ pub(super) fn analyze_observations(
                     observed_defaults(
                         module,
                         machine,
-                        &mut storage,
+                        storage,
                         position,
                         source,
                         declarations,
@@ -1204,7 +1366,7 @@ pub(super) fn analyze_observations(
                     observed_defaults(
                         module,
                         machine,
-                        &mut storage,
+                        storage,
                         position,
                         actual,
                         declarations,
@@ -1225,7 +1387,7 @@ pub(super) fn analyze_observations(
                         introduce(
                             module,
                             machine,
-                            &mut storage,
+                            storage,
                             position,
                             domains.iter().map(|domain| Fact {
                                 subject: goal.subject.clone(),
@@ -1234,7 +1396,7 @@ pub(super) fn analyze_observations(
                             &mut incoming,
                         );
                     }
-                    match observe(module, machine, &mut storage, position, goal) {
+                    match observe(module, machine, storage, position, goal) {
                         Some((goal, _)) => goals.push(goal),
                         None => {
                             return Err(unavailable(
@@ -1249,7 +1411,7 @@ pub(super) fn analyze_observations(
                 && !event.required.is_empty()
             {
                 let missing = event.required.iter().find_map(|(site, goal)| {
-                    (!observe(module, machine, &mut storage, position, goal.clone())
+                    (!observe(module, machine, storage, position, goal.clone())
                         .is_some_and(|(goal, _)| incoming.proves(module, &goal)))
                     .then_some(*site)
                 });
@@ -1262,7 +1424,7 @@ pub(super) fn analyze_observations(
             if terminates
                 && let Some(event) = events.get(&position)
                 && let Some(site) = event.premises.iter().find_map(|(site, goal)| {
-                    (!observe(module, machine, &mut storage, position, goal.clone())
+                    (!observe(module, machine, storage, position, goal.clone())
                         .is_some_and(|(goal, _)| incoming.proves(module, &goal)))
                     .then_some(*site)
                 })
@@ -1381,7 +1543,7 @@ pub(super) fn analyze_observations(
                     introduce(
                         module,
                         machine,
-                        &mut storage,
+                        storage,
                         edge.target,
                         event.declared.iter().chain(&event.produced).cloned(),
                         &mut next,
@@ -1436,36 +1598,40 @@ pub(super) fn analyze_observations(
                 detail: "normal completion does not establish its promised runtime membership",
             });
         }
-        let first_change = changes_by_machine.partition_point(|change| change.machine < machine.id);
-        let end_change = changes_by_machine.partition_point(|change| change.machine <= machine.id);
-        for change in &changes_by_machine[first_change..end_change] {
-            let Some(position) = machine_facts.edge_position(change.edge) else {
-                continue;
-            };
-            for referent in [false, true] {
-                let mut source = DescriptorLocation::whole(change.source);
-                if referent {
-                    source.path.push(DescriptorPathSegment::Referent);
+        if collect_facts {
+            let first_change =
+                changes_by_machine.partition_point(|change| change.machine < machine.id);
+            let end_change =
+                changes_by_machine.partition_point(|change| change.machine <= machine.id);
+            for change in &changes_by_machine[first_change..end_change] {
+                let Some(position) = machine_facts.edge_position(change.edge) else {
+                    continue;
+                };
+                for referent in [false, true] {
+                    let mut source = DescriptorLocation::whole(change.source);
+                    if referent {
+                        source.path.push(DescriptorPathSegment::Referent);
+                    }
+                    let canonical = storage.location(machine.id, position, &source);
+                    machine_facts.cast_sources.push(CastMembershipSource {
+                        key: (change.edge, change.argument_ordinal, referent),
+                        location: canonical,
+                    });
                 }
-                let canonical = storage.location(machine.id, position, &source);
-                machine_facts.cast_sources.push(CastMembershipSource {
-                    key: (change.edge, change.argument_ordinal, referent),
-                    location: canonical,
+            }
+            if !machine_facts
+                .cast_sources
+                .is_sorted_by(|left, right| left.key < right.key)
+            {
+                machine_facts.cast_sources.sort_by_key(|source| source.key);
+                machine_facts.cast_sources.dedup_by(|later, earlier| {
+                    if later.key != earlier.key {
+                        return false;
+                    }
+                    std::mem::swap(earlier, later);
+                    true
                 });
             }
-        }
-        if !machine_facts
-            .cast_sources
-            .is_sorted_by(|left, right| left.key < right.key)
-        {
-            machine_facts.cast_sources.sort_by_key(|source| source.key);
-            machine_facts.cast_sources.dedup_by(|later, earlier| {
-                if later.key != earlier.key {
-                    return false;
-                }
-                std::mem::swap(earlier, later);
-                true
-            });
         }
         for (test, answer) in tests.iter().zip(answers.iter_mut()) {
             let query = match &test.subject {
@@ -1483,19 +1649,24 @@ pub(super) fn analyze_observations(
             };
             if let Ok(pos) = edge_facts.binary_search_by_key(&test.position, |(key, _)| *key)
                 && let Some(available) = &edge_facts[pos].1
-                && let Some((fact, _)) =
-                    observe(module, machine, &mut storage, test.position, query)
+                && let Some((fact, _)) = observe(module, machine, storage, test.position, query)
             {
                 *answer = available.proves(module, &fact);
             }
         }
-        machine_facts.before = edge_facts
-            .drain(..)
-            .filter_map(|(position, facts)| Some((position, facts?)))
-            .collect();
-        result.machines.push(machine_facts);
+        if collect_facts {
+            machine_facts.before = edge_facts
+                .drain(..)
+                .filter_map(|(position, facts)| Some((position, facts?)))
+                .collect();
+            result.machines.push(machine_facts);
+        } else {
+            edge_facts.clear();
+        }
         drop(flow);
-        storage.release_storage_snapshots();
+        if owns_storage {
+            storage.release_storage_snapshots();
+        }
     }
     if !result.machines.is_sorted_by_key(|facts| facts.machine) {
         result.machines.sort_unstable_by_key(|facts| facts.machine);

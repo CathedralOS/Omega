@@ -3,10 +3,10 @@
 // shape.
 
 use semantic_vocabulary::{AtomicCellType, StructuralTypeId};
-use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
+use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
 
 pub fn atomic_cell_type<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<AtomicCellType> {

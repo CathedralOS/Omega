@@ -15,7 +15,7 @@ pub struct TerminalBoundaryStructuralBuffer {
     pub(crate) argument_index: usize,
     pub(crate) access: StructuralAccess,
     pub(crate) structural_type: StructuralTypeId,
-    pub(crate) values: Vec<TerminalBoundaryStorageValue>,
+    pub(crate) values: Arc<[TerminalBoundaryStorageValue]>,
     pub(crate) references: Vec<BoundaryReferenceReplacement>, // Unique per destination path; only accepted when `access == MutableBorrow`.
 }
 
@@ -116,7 +116,7 @@ impl TerminalBoundaryStructuralBuffer {
                 "owned or shared boundary storage cannot be replaced",
             ));
         }
-        self.values = values;
+        self.values = Arc::from(values);
         Ok(())
     }
 }
@@ -132,7 +132,7 @@ mod tests {
             argument_index: 0,
             access,
             structural_type: StructuralTypeId::new(1).unwrap(),
-            values: Vec::new(),
+            values: Arc::from([]),
             references: Vec::new(),
         }
     }

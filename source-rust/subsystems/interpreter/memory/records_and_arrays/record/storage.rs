@@ -395,10 +395,10 @@ macro_rules! for_constructor_tables {
         )
     };
     (@validate $self:expr, $exec:expr; $(($($l:ident).+, $($r:ident).+),)*) => {{
-        $( $exec.$($r).+.validate_append(&$self.$($l).+)?; )*
+        $( if !$self.$($l).+.is_empty() { $exec.$($r).+.validate_append(&$self.$($l).+)?; } )*
     }};
     (@append $self:expr, $exec:expr; $(($($l:ident).+, $($r:ident).+),)*) => {{
-        $( $exec.$($r).+.append(&mut $self.$($l).+)?; )*
+        $( if !$self.$($l).+.is_empty() { $exec.$($r).+.append(&mut $self.$($l).+)?; } )*
     }};
 }
 
@@ -428,6 +428,31 @@ impl ConstructorStorage {
         )>,
     ) -> Result<(), TerminalInterpretError> {
         self.bind_overlay_subtree(execution, &value)?;
+        let has_uninitialized = match constructor_fields {
+            None => false,
+            Some((_, fields)) => fields
+                .iter()
+                .any(|field| matches!(field.value, terminal_psi::RecordFieldValue::Uninitialized)),
+        };
+        if result.claims.is_empty()
+            && execution.live_claims.is_empty()
+            && frontier.is_none()
+            && consumed.is_empty()
+            && result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+            && !has_uninitialized
+            && crate::engine::custody::frontier_place_range(
+                &execution.live_affine_frontier,
+                result.place,
+            )
+            .is_empty()
+        {
+            self.publish(execution)?;
+            let affine_discard =
+                crate::engine::custody::whole_path_discard(result.place, result.structural_type);
+            execution.structural_values.insert(result.place, value)?;
+            execution.live_affine_frontier.insert(affine_discard);
+            return Ok(());
+        }
         let claims = if result.claims.is_empty()
             && execution.live_claims.is_empty()
             && result.multiplicity != terminal_psi::StructuralMultiplicity::Affine
@@ -877,6 +902,72 @@ impl ConstructorStorage {
             } => {
                 if transfers_custody {
                     return Err(malformed());
+                }
+                let types = execution.structural_types();
+                if let Some(declaration) = types.get(structural_type)
+                    && let StructuralTypeShape::FixedArray {
+                        element,
+                        length: terminal_psi::ArrayExtent::Literal(length),
+                    } = declaration.shape
+                    && u64::try_from(elements.len()).ok() == Some(length)
+                    && length > 0
+                    && types.get(&element).is_some_and(|row| {
+                        matches!(
+                            row.shape,
+                            StructuralTypeShape::PrimitiveScalar(
+                                semantic_vocabulary::ScalarType::Integer(carrier)
+                            ) if carrier.bits() == Some(8)
+                                && !carrier.is_address()
+                                && carrier.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        )
+                    })
+                {
+                    let byte_type = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .map_err(|_| malformed())?;
+                    let expected_scalar = semantic_vocabulary::ScalarType::Integer(byte_type);
+                    let values = elements.iter().map(|cell| {
+                        let (scalar_type, value) = match cell {
+                            crate::storage::scalar_storage::ScalarCell::Local(
+                                TerminalScalarValue::Integer { scalar_type, value },
+                            ) => (*scalar_type, *value),
+                            crate::storage::scalar_storage::ScalarCell::Local(_)
+                            | crate::storage::scalar_storage::ScalarCell::Resident { .. } => {
+                                let read_value = cell.read()?;
+                                let TerminalScalarValue::Integer { scalar_type, value } =
+                                    read_value
+                                else {
+                                    return Err(malformed());
+                                };
+                                (scalar_type, value)
+                            }
+                        };
+                        if semantic_vocabulary::ScalarType::Integer(scalar_type) != expected_scalar
+                        {
+                            return Err(malformed());
+                        }
+                        let semantic_vocabulary::IntegerValue::Unsigned(byte) = value else {
+                            return Err(malformed());
+                        };
+                        u8::try_from(byte).map_err(|_| malformed())
+                    });
+                    let bytes = ByteSequenceStorage::from_values(
+                        elements.len(),
+                        values,
+                        execution.account.as_ref(),
+                    )?;
+                    self.byte_arrays.attach_account(self.account.as_ref());
+                    self.byte_arrays.insert(
+                        destination.clone(),
+                        crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                            *structural_type,
+                            ByteSequenceView::new(bytes),
+                            execution.account.as_ref(),
+                        ),
+                    )?;
+                    return Ok(());
                 }
                 let values = elements
                     .iter()

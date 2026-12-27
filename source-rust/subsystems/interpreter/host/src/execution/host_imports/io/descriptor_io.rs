@@ -422,6 +422,7 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
             return Err(invalid_operands());
         }
         let mut captured = None;
+        let mut inline_scalar_bytes = [0u8; 16];
         let (bytes, count) = match &self.contract.buffer {
             DescriptorBuffer::Bytes => {
                 let [Some(bytes)] = call.byte_sequence_arguments else {
@@ -487,19 +488,39 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
                 };
                 let count = usize::try_from(*count).map_err(|_| invalid_operands())?;
                 validate_transfer_count(self.contract.abi, count)?;
-                captured = Some(CapturedStorage::capture(
-                    0,
-                    storage_buffers,
-                    formal.access,
-                    layout,
-                    count,
-                    match self.contract.operation {
-                        DescriptorOperation::Read => StorageTransfer::ReplacePrefix,
-                        DescriptorOperation::Write => StorageTransfer::Observe,
-                    },
-                )?);
-                let storage = captured.as_ref().ok_or_else(invalid_operands)?;
-                (storage.bytes.as_slice(), count)
+                if layout.is_none()
+                    && self.contract.operation == DescriptorOperation::Write
+                    && count <= inline_scalar_bytes.len()
+                    && let [TerminalBoundaryStorageBuffer::Scalar(buffer)] = storage_buffers
+                    && buffer.argument_index() == 0
+                    && buffer.access() == formal.access
+                    && buffer.field_path().is_empty()
+                {
+                    let stored_scalar = buffer.storage_scalar_type();
+                    let extent = super::super::scalar_codec::scalar_extent(stored_scalar)?;
+                    if count > extent {
+                        return Err(TerminalEffectRejection::new(
+                            "descriptor byte count exceeds the exact borrowed storage extent",
+                        ));
+                    }
+                    inline_scalar_bytes =
+                        super::super::scalar_codec::encode(buffer.value(), stored_scalar)?;
+                    (&inline_scalar_bytes[..count], count)
+                } else {
+                    captured = Some(CapturedStorage::capture(
+                        0,
+                        storage_buffers,
+                        formal.access,
+                        layout,
+                        count,
+                        match self.contract.operation {
+                            DescriptorOperation::Read => StorageTransfer::ReplacePrefix,
+                            DescriptorOperation::Write => StorageTransfer::Observe,
+                        },
+                    )?);
+                    let storage = captured.as_ref().ok_or_else(invalid_operands)?;
+                    (storage.bytes.as_slice(), count)
+                }
             }
         };
         let result = self.result(i128::try_from(count).map_err(|_| invalid_operands())?)?;

@@ -7,8 +7,7 @@ use semantic_vocabulary::{
     ValueId,
 };
 use terminal_psi::{
-    ByteSequenceCarrier, ElementViewRegion, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape,
+    ByteSequenceCarrier, ElementViewRegion, StructuralPathSegment, StructuralTypeShape,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +194,7 @@ pub fn whole_representation_count_goal(source_length: ValueId, factor: u64) -> O
 /// the source collection's shape: `source_length * factor` fits `u64`,
 /// where `factor` is how many target elements tile one source element.
 pub fn whole_representation_region_goal<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     shape: &StructuralTypeShape,
     element: StructuralTypeId,
     region: ElementViewRegion,
@@ -217,7 +216,8 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{BoundedIntegerType, IntegerValue, Proposition};
     use terminal_psi::{
-        ArrayExtent, StructuralFieldType, StructuralMultiplicity, TerminalIdentityIndex,
+        ArrayExtent, StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+        TerminalIdentityIndex,
     };
 
     fn ty(raw: u64) -> StructuralTypeId {

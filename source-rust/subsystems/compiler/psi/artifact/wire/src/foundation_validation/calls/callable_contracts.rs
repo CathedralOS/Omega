@@ -288,6 +288,7 @@ fn validate_contract_formals(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     owner: Option<semantic_vocabulary::MachineId>,
     contract: &terminal_psi::MachineContract,
+    has_content_projections: bool,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     use semantic_vocabulary::{PropositionContext, StructuralPlaceKind};
@@ -306,6 +307,8 @@ fn validate_contract_formals(
     let has_input_clauses = !contract.requires.is_empty()
         || !contract.source_checked_requires.is_empty()
         || has_crash_predicates;
+    let has_ensure_clauses =
+        !contract.ensures.is_empty() || !contract.outcome_specific_ensures.is_empty();
     let has_result_binding = contract.result.scalar_ref().is_some()
         || matches!(contract.result, TerminalMachineResult::Structural(_));
     let places_iter = || {
@@ -318,7 +321,7 @@ fn validate_contract_formals(
             )
         })
     };
-    let requires = if has_input_clauses || !has_result_binding {
+    let requires = if has_input_clauses {
         Some(
             PropositionContext::from_value_types_and_places(
                 contract
@@ -366,11 +369,15 @@ fn validate_contract_formals(
     }
     let result_place = match &contract.result {
         TerminalMachineResult::Structural(result) => {
-            if !has_structural_type(module, result.structural_type) {
+            if analyses
+                .types()
+                .find_declaration(result.structural_type)
+                .is_none()
+            {
                 return malformed("public contract result references an unknown type");
             }
             validate_structural_qualifications(
-                module,
+                analyses,
                 result.structural_type,
                 &result.qualifications,
                 &result.projected_qualifications,
@@ -379,64 +386,66 @@ fn validate_contract_formals(
         }
         TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => None,
     };
-    let ensures_owned = if has_result_binding {
-        Some(
-            PropositionContext::from_value_types_and_places(
-                contract
-                    .parameters
-                    .iter()
-                    .chain(&contract.erased_scalar_formals)
-                    .chain(contract.result.scalar_ref())
-                    .map(|formal| (formal.id, formal.scalar_type)),
-                places_iter()
-                    .chain(result_place.map(|(place, _)| (place, StructuralPlaceKind::Result))),
-            )
-            .map_err(CodecError::MalformedProposition)?,
-        )
-    } else {
-        None
-    };
-    let ensures = ensures_owned
-        .as_ref()
-        .or(requires.as_ref())
-        .expect("ensures context available");
-    for (proposition, normal_return) in contract
-        .ensures
-        .iter()
-        .map(|clause| (&clause.proposition, true))
-        .chain(
-            contract
-                .outcome_specific_ensures
-                .iter()
-                .map(|clause| (&clause.proposition, false)),
-        )
-    {
-        ensures
-            .validate(proposition)
-            .map_err(CodecError::MalformedProposition)?;
-        scalar_observations::validate_with_returned_stores(
-            analyses,
-            owner,
-            proposition,
-            (normal_return && owner.is_some() && contract.selected_application.is_none())
-                .then_some(contract),
-            &|place| {
-                input_root(place).or_else(|| {
-                    result_place
-                        .filter(|(id, _)| *id == place)
-                        .map(|(_, ty)| ty)
-                })
-            },
-            &|id| {
-                input_value(id).or_else(|| {
+    if has_ensure_clauses {
+        let ensures_owned = if has_result_binding || requires.is_none() {
+            Some(
+                PropositionContext::from_value_types_and_places(
                     contract
-                        .result
-                        .scalar_ref()
-                        .filter(|result| result.id == id)
-                        .map(|result| result.scalar_type)
-                })
-            },
-        )?;
+                        .parameters
+                        .iter()
+                        .chain(&contract.erased_scalar_formals)
+                        .chain(contract.result.scalar_ref())
+                        .map(|formal| (formal.id, formal.scalar_type)),
+                    places_iter()
+                        .chain(result_place.map(|(place, _)| (place, StructuralPlaceKind::Result))),
+                )
+                .map_err(CodecError::MalformedProposition)?,
+            )
+        } else {
+            None
+        };
+        let ensures = ensures_owned
+            .as_ref()
+            .or(requires.as_ref())
+            .expect("ensures context available");
+        for (proposition, normal_return) in contract
+            .ensures
+            .iter()
+            .map(|clause| (&clause.proposition, true))
+            .chain(
+                contract
+                    .outcome_specific_ensures
+                    .iter()
+                    .map(|clause| (&clause.proposition, false)),
+            )
+        {
+            ensures
+                .validate(proposition)
+                .map_err(CodecError::MalformedProposition)?;
+            scalar_observations::validate_with_returned_stores(
+                analyses,
+                owner,
+                proposition,
+                (normal_return && owner.is_some() && contract.selected_application.is_none())
+                    .then_some(contract),
+                &|place| {
+                    input_root(place).or_else(|| {
+                        result_place
+                            .filter(|(id, _)| *id == place)
+                            .map(|(_, ty)| ty)
+                    })
+                },
+                &|id| {
+                    input_value(id).or_else(|| {
+                        contract
+                            .result
+                            .scalar_ref()
+                            .filter(|result| result.id == id)
+                            .map(|result| result.scalar_type)
+                    })
+                },
+            )?;
+        }
     }
     if has_crash_predicates {
         for bucket in contract
@@ -462,15 +471,26 @@ fn validate_contract_formals(
         if parameter.multiplicity == StructuralMultiplicity::Unrestricted {
             return malformed("public contract claim cannot bind an unrestricted formal");
         }
-        validate_structural_path(module, parameter.structural_type, &claim.path)?;
+        validate_structural_path_in(analyses, parameter.structural_type, &claim.path)?;
     }
-    terminal_semantics::content_transformations::entry_claims::validate_declared_entry_contents(
-        &module.types.structural_types,
-        &module.types.structural_domains,
-        &module.identities,
-        contract,
-    )
-    .map_err(CodecError::MalformedStructuralFoundation)?;
+    if has_content_projections {
+        terminal_semantics::content_transformations::entry_claims::validate_declared_entry_contents(
+            &module.types.structural_types,
+            &module.types.structural_domains,
+            &module.identities,
+            contract,
+        )
+        .map_err(CodecError::MalformedStructuralFoundation)?;
+    } else if contract.content_entry_claims.iter().any(|binding| {
+        contract
+            .entry_claims
+            .binary_search_by_key(&binding.claim, |entry| entry.claim)
+            .is_ok()
+    }) {
+        return malformed(
+            "entry content differs from its owned structural claim and qualification",
+        );
+    }
     Ok(())
 }
 
@@ -505,25 +525,52 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
             }
         }
     }
-    for (contract, application, owner) in module
+    let has_content_projections =
+        terminal_semantics::content_transformations::entry_claims::has_content_projection_domains(
+            &module.types.structural_domains,
+        );
+    let mut known_services: Vec<semantic_vocabulary::ServiceId> = module
+        .interfaces
+        .services
+        .iter()
+        .map(|service| service.id)
+        .collect();
+    if known_services.len() > 1 && !known_services.is_sorted() {
+        known_services.sort_unstable();
+    }
+    let check_services = |services: &[semantic_vocabulary::ServiceId]| -> Result<(), CodecError> {
+        if services.is_empty() {
+            return Ok(());
+        }
+        if services
+            .iter()
+            .any(|service| !contains_sorted_key(&known_services, *service))
+        {
+            return malformed("published service row references an unknown service");
+        }
+        Ok(())
+    };
+    let machine_slots = analyses.machine_slots();
+    for (contract, application, owner, owner_machine) in module
         .execution
         .declaration_contracts
         .iter()
         .map(|contract| {
-            (
-                contract,
-                None,
-                contract
-                    .selected_application
-                    .as_ref()
-                    .map(|selected| selected.realization),
-            )
+            let owner = contract
+                .selected_application
+                .as_ref()
+                .map(|selected| selected.realization);
+            let owner_machine = owner
+                .and_then(|id| machine_slots.slot(id))
+                .map(|slot| &module.machines[slot]);
+            (contract, None, owner, owner_machine)
         })
         .chain(module.machines.iter().map(|machine| {
             (
                 &machine.contract,
                 machine.closed_reach_application.as_ref(),
                 Some(machine.id),
+                Some(machine),
             )
         }))
     {
@@ -543,28 +590,26 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
             || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match_in_module(
                 module,
                 contract,
-                application.and_then(|_| module.machine(owner?)),
+                application.and(owner_machine),
             )
             || suspension.is_some_and(|allowed| allowed != contract.published_may_suspend)
             || blocking.is_some_and(|allowed| allowed != contract.published_may_block)
         {
             return malformed("authored callable effects differ from their published promises");
         }
-        require_known_services(
-            module,
+        check_services(
             contract
                 .declared_service_reach
                 .as_deref()
                 .unwrap_or_default(),
         )?;
-        require_known_services(
-            module,
+        check_services(
             contract
                 .declared_synchronous_entries
                 .as_deref()
                 .unwrap_or_default(),
         )?;
-        validate_contract_formals(analyses, owner, contract)?;
+        validate_contract_formals(analyses, owner, contract, has_content_projections)?;
     }
     for contract in &module.execution.declaration_contracts {
         contract
@@ -610,9 +655,9 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
         {
             return malformed("public contract source signature has another formal roster");
         }
-        validate_structural_parameters(module, &contract.structural_parameters)?;
-        require_known_services(module, &contract.published_service_ceiling)?;
-        require_known_services(module, &contract.published_synchronous_entries)?;
+        validate_structural_parameters(analyses, &contract.structural_parameters)?;
+        check_services(&contract.published_service_ceiling)?;
+        check_services(&contract.published_synchronous_entries)?;
         for formal in contract
             .parameters
             .iter()

@@ -215,6 +215,37 @@ pub fn arrival_parameter(
     }
 }
 
+/// Fast path of [`arrival_parameter`] for machines whose `structural_places`
+/// and `blocks` are strictly sorted by identity and whose parameter places are
+/// verified unique.
+pub fn arrival_parameter_canonical(
+    machine: &TerminalMachine,
+    place: PlaceId,
+) -> Option<&StructuralParameterDeclaration> {
+    let place_declaration = machine.structural_place(place)?;
+    match place_declaration.kind {
+        StructuralPlaceKind::Parameter { position } => {
+            let parameter = machine.structural_parameters.get(position as usize)?;
+            (parameter.place == place && parameter.position == position).then_some(parameter)
+        }
+        StructuralPlaceKind::BlockParameter { block, position } => {
+            if block == machine.entry {
+                return None;
+            }
+            let parameter = machine
+                .block(&block)?
+                .structural_parameters
+                .get(position as usize)?;
+            (parameter.place == place && parameter.position == position).then_some(parameter)
+        }
+        StructuralPlaceKind::Result
+        | StructuralPlaceKind::OperationResult { .. }
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
+    }
+}
+
 /// Read the existing root's type, access and qualifications for argument
 /// presentation. This grants no loan: resource claims and result
 /// qualification establishments still require the consumer's own checks.
@@ -227,17 +258,69 @@ pub fn structural_argument_source(
     place: PlaceId,
     result_position: u32,
 ) -> Option<std::borrow::Cow<'_, StructuralParameterDeclaration>> {
-    if let Some(parameter) = arrival_parameter(machine, place) {
-        return Some(std::borrow::Cow::Borrowed(parameter));
-    }
-    let root = exactly_one(machine.structural_places.iter(), |root| root.id == place)?;
+    structural_argument_source_in(machine, place, result_position, false)
+}
+
+/// Fast path of [`structural_argument_source`] for machines whose
+/// `structural_places` and cross-block `operations` are already verified to be
+/// strictly sorted by identity and whose parameter/block-parameter places are
+/// verified unique (such as after `validate_block_parameters`,
+/// `validate_block_parameter_places`, and `validate_parameter_places`).
+pub fn structural_argument_source_canonical(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    result_position: u32,
+) -> Option<std::borrow::Cow<'_, StructuralParameterDeclaration>> {
+    structural_argument_source_in(machine, place, result_position, true)
+}
+
+fn structural_argument_source_in(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    result_position: u32,
+    canonical_ordered: bool,
+) -> Option<std::borrow::Cow<'_, StructuralParameterDeclaration>> {
+    let root = if canonical_ordered {
+        let root = machine.structural_place(place)?;
+        match root.kind {
+            StructuralPlaceKind::Parameter { position } => {
+                let parameter = machine.structural_parameters.get(position as usize)?;
+                return (parameter.place == place && parameter.position == position)
+                    .then_some(std::borrow::Cow::Borrowed(parameter));
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if block == machine.entry {
+                    return None;
+                }
+                let parameter = machine
+                    .block(&block)?
+                    .structural_parameters
+                    .get(position as usize)?;
+                return (parameter.place == place && parameter.position == position)
+                    .then_some(std::borrow::Cow::Borrowed(parameter));
+            }
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => root,
+        }
+    } else {
+        if let Some(parameter) = arrival_parameter(machine, place) {
+            return Some(std::borrow::Cow::Borrowed(parameter));
+        }
+        exactly_one(machine.structural_places.iter(), |root| root.id == place)?
+    };
     let (structural_type, multiplicity, qualifications, projected, additional) = match root.kind {
         StructuralPlaceKind::OperationResult {
             producer,
             structural_type,
         } => {
-            let operation =
-                exactly_one(machine.operations(), |operation| operation.id == producer)?;
+            let operation = if canonical_ordered {
+                machine.operation(producer)?
+            } else {
+                exactly_one(machine.operations(), |operation| operation.id == producer)?
+            };
             let result = operation.result.as_structural().filter(|result| {
                 result.place == place && result.structural_type == structural_type
             })?;

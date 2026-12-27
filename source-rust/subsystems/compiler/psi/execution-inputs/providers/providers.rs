@@ -54,7 +54,7 @@ pub struct ProviderInstallationSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedProviderSelections {
     code_identity: terminal_codec::TerminalExecutionIdentity,
-    providers: Vec<(BoundaryMachineId, AdmittedProviderSelection)>, // Strictly sorted by `BoundaryMachineId`; unique per boundary.
+    providers: std::sync::Arc<[(BoundaryMachineId, AdmittedProviderSelection)]>, // Strictly sorted by `BoundaryMachineId`; unique per boundary.
     folded_constant_target: Option<std::sync::Arc<str>>, // Set once `admit_folded_constant_closure` validates target constants.
 }
 
@@ -69,7 +69,7 @@ struct AdmittedProviderSelection {
 
 impl AdmittedProviderSelections {
     fn provider_entry(&self, boundary: BoundaryMachineId) -> Option<&AdmittedProviderSelection> {
-        let providers = self.providers.as_slice();
+        let providers = self.providers.as_ref();
         if providers.is_empty() {
             return None;
         }
@@ -516,7 +516,7 @@ fn admit_provider_selections(
     }
     Ok(AdmittedProviderSelections {
         code_identity: identity,
-        providers: installed,
+        providers: installed.into(),
         folded_constant_target: None,
     })
 }

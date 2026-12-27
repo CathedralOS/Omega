@@ -13,10 +13,15 @@ pub struct OverlayField {
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
-pub struct OverlayFields {
+struct OverlayFieldsInner {
     groups: Vec<Vec<OverlayField>>,
     // Sorted by `(record, field)` once `finish()` runs; `group()` binary-searches this slice.
     members: Vec<((StructuralTypeId, StructuralFieldId), usize)>,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct OverlayFields {
+    inner: Option<Arc<OverlayFieldsInner>>,
 }
 
 impl OverlayFields {
@@ -43,6 +48,10 @@ impl OverlayFields {
             sorted_members = cloned;
             sorted_members.as_slice()
         };
+        let inner = Arc::make_mut(
+            self.inner
+                .get_or_insert_with(|| Arc::new(OverlayFieldsInner::default())),
+        );
         let mut coordinates = Vec::new();
         let mut fields = Vec::new();
         for group in members.chunk_by(|left, right| left.group == right.group) {
@@ -142,7 +151,7 @@ impl OverlayFields {
             // total record bit width; contiguous runs hit directly via `bit - first`.
             let first_coord = coordinates.first().copied();
             let last_coord = coordinates.last().copied();
-            let index = self.groups.len();
+            let index = inner.groups.len();
             let mut placed = Vec::with_capacity(fields.len());
             for (field, scalar, addresses) in fields.drain(..) {
                 let bits = addresses
@@ -175,7 +184,7 @@ impl OverlayFields {
                         Err("overlay bit missing from its group")
                     })
                     .collect::<Result<_, _>>()?;
-                self.members.push(((record.id, field), index));
+                inner.members.push(((record.id, field), index));
                 placed.push(OverlayField {
                     record: record.id,
                     field,
@@ -183,17 +192,26 @@ impl OverlayFields {
                     bits,
                 });
             }
-            self.groups.push(placed);
+            inner.groups.push(placed);
         }
         Ok(())
     }
 
     pub fn finish(&mut self) -> Result<(), &'static str> {
-        if self.members.len() > 1 && !self.members.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            if !self.members.is_sorted() {
-                self.members.sort_unstable();
+        let Some(inner_arc) = self.inner.as_mut() else {
+            return Ok(());
+        };
+        if inner_arc.members.len() > 1
+            && !inner_arc
+                .members
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        {
+            let inner = Arc::make_mut(inner_arc);
+            if !inner.members.is_sorted() {
+                inner.members.sort_unstable();
             }
-            if self.members.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            if inner.members.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err("overlay field belongs to multiple groups");
             }
         }
@@ -206,11 +224,14 @@ impl OverlayFields {
         &self,
         mut value: impl FnMut(StructuralFieldId) -> Option<u128>,
     ) -> Result<(), &'static str> {
-        if self.groups.is_empty() {
+        let Some(inner) = self.inner.as_deref() else {
+            return Ok(());
+        };
+        if inner.groups.is_empty() {
             return Ok(());
         }
         let mut uses = Vec::new();
-        for group in &self.groups {
+        for group in &inner.groups {
             uses.clear();
             let bit_count: usize = group.iter().map(|field| field.bits.len()).sum();
             uses.reserve(bit_count);
@@ -249,33 +270,34 @@ impl OverlayFields {
         record: StructuralTypeId,
         field: StructuralFieldId,
     ) -> Option<&[OverlayField]> {
-        let first = self.members.first()?;
+        let inner = self.inner.as_deref()?;
+        let first = inner.members.first()?;
         let key = (record, field);
         if key < first.0 {
             return None;
         }
         if key == first.0 {
-            return Some(&self.groups[first.1]);
+            return Some(&inner.groups[first.1]);
         }
-        let last_index = self.members.len() - 1;
-        let last = &self.members[last_index];
+        let last_index = inner.members.len() - 1;
+        let last = &inner.members[last_index];
         if key > last.0 {
             return None;
         }
         if key == last.0 {
-            return Some(&self.groups[last.1]);
+            return Some(&inner.groups[last.1]);
         }
         if last_index <= 1 {
             return None;
         }
-        let offset = self.members[1..last_index]
+        let offset = inner.members[1..last_index]
             .binary_search_by_key(&key, |member| member.0)
             .ok()?;
-        Some(&self.groups[self.members[1 + offset].1])
+        Some(&inner.groups[inner.members[1 + offset].1])
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.inner.is_none()
     }
 }
 

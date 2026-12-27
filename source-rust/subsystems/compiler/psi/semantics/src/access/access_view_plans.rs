@@ -26,6 +26,37 @@ fn find_declaration(
     declarations.iter().find(|row| row.id == id)
 }
 
+fn find_unique_declaration(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    id: StructuralTypeId,
+    strictly_increasing: bool,
+) -> Option<&terminal_psi::StructuralTypeDeclaration> {
+    if strictly_increasing {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some(row) = declarations.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        return declarations
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|index| &declarations[index]);
+    }
+    let mut matched = None;
+    for row in declarations {
+        if row.id == id {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(row);
+        }
+    }
+    matched
+}
+
 #[derive(Default)]
 struct SmallU64Set {
     inline_words: [u64; 4], // 256-bit inline bitmap for IDs in 0..256; avoids heap allocation for small dense IDs.
@@ -813,11 +844,208 @@ pub fn contains_access_carrier(module: &TerminalModule, root: StructuralTypeId) 
     )
 }
 
+pub(crate) fn visit_non_erased_child_types(
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+    mut visit: impl FnMut(StructuralTypeId),
+) {
+    match &declaration.shape {
+        StructuralTypeShape::Record {
+            storage:
+                terminal_psi::StructuralRecordStorage::AccessView(_)
+                | terminal_psi::StructuralRecordStorage::Accessor(_),
+            ..
+        } => {}
+        StructuralTypeShape::Record { fields: rows, .. } => {
+            for field in rows {
+                if !field.relevance.is_erased()
+                    && let Some(child) = field.field_type.as_structural()
+                {
+                    visit(child);
+                }
+            }
+        }
+        StructuralTypeShape::Mixed {
+            fields: rows,
+            cases,
+        }
+        | StructuralTypeShape::TargetSum {
+            fields: rows,
+            cases,
+            ..
+        } => {
+            for field in rows {
+                if !field.relevance.is_erased()
+                    && let Some(child) = field.field_type.as_structural()
+                {
+                    visit(child);
+                }
+            }
+            for case in cases {
+                for field in &case.fields {
+                    if !field.relevance.is_erased()
+                        && let Some(child) = field.field_type.as_structural()
+                    {
+                        visit(child);
+                    }
+                }
+            }
+        }
+        StructuralTypeShape::Sum { cases } => {
+            for case in cases {
+                for field in &case.fields {
+                    if !field.relevance.is_erased()
+                        && let Some(child) = field.field_type.as_structural()
+                    {
+                        visit(child);
+                    }
+                }
+            }
+        }
+        StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
+            visit(*element);
+        }
+        StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::TypeParameter => {}
+    }
+}
+
+pub(crate) fn compute_access_carrier_table(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    plans: &[terminal_psi::TerminalAccessViewPlan],
+) -> Box<[bool]> {
+    let type_count = types.len();
+    if type_count == 0 {
+        return Box::default();
+    }
+    let mut has_access = vec![false; type_count];
+    let mut queue: Vec<usize> = Vec::new();
+    let mut in_degree = vec![0u32; type_count];
+
+    for plan in plans {
+        if let Some(position) = types.unique_position(plan.carrier)
+            && !has_access[position]
+        {
+            has_access[position] = true;
+            queue.push(position);
+        }
+        for field in &plan.fields {
+            if let Some(position) = types.unique_position(field.accessor)
+                && !has_access[position]
+            {
+                has_access[position] = true;
+                queue.push(position);
+            }
+        }
+    }
+
+    let declarations = types.types();
+    for (position, declaration) in declarations.iter().enumerate() {
+        let is_direct_storage = matches!(
+            declaration.shape,
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_),
+                ..
+            }
+        );
+        if types.unique_position(declaration.id) != Some(position) || is_direct_storage {
+            if !has_access[position] {
+                has_access[position] = true;
+                queue.push(position);
+            }
+            continue;
+        }
+        let mut missing_or_duplicate_child = false;
+        visit_non_erased_child_types(declaration, |child| {
+            if let Some(child_position) = types.unique_position(child) {
+                in_degree[child_position] += 1;
+            } else {
+                missing_or_duplicate_child = true;
+            }
+        });
+        if missing_or_duplicate_child && !has_access[position] {
+            has_access[position] = true;
+            queue.push(position);
+        }
+    }
+
+    let mut offsets = vec![0u32; type_count + 1];
+    for child_position in 0..type_count {
+        offsets[child_position + 1] = offsets[child_position] + in_degree[child_position];
+    }
+    let total_edges = offsets[type_count] as usize;
+    let mut rev_edges = vec![0u32; total_edges];
+    let mut cursors = offsets[..type_count].to_vec();
+
+    for (position, declaration) in declarations.iter().enumerate() {
+        let is_direct_storage = matches!(
+            declaration.shape,
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_),
+                ..
+            }
+        );
+        if types.unique_position(declaration.id) != Some(position) || is_direct_storage {
+            continue;
+        }
+        let parent_raw = u32::try_from(position).expect("structural type count exceeds u32");
+        visit_non_erased_child_types(declaration, |child| {
+            if let Some(child_position) = types.unique_position(child) {
+                let write_index = cursors[child_position] as usize;
+                cursors[child_position] += 1;
+                rev_edges[write_index] = parent_raw;
+            }
+        });
+    }
+
+    let mut queue_head = 0usize;
+    while queue_head < queue.len() {
+        let child_position = queue[queue_head];
+        queue_head += 1;
+        let edge_start = offsets[child_position] as usize;
+        let edge_end = offsets[child_position + 1] as usize;
+        for &parent_raw in &rev_edges[edge_start..edge_end] {
+            let parent_position = parent_raw as usize;
+            if !has_access[parent_position] {
+                has_access[parent_position] = true;
+                queue.push(parent_position);
+            }
+        }
+    }
+
+    has_access.into_boxed_slice()
+}
+
+pub fn contains_access_carrier_in_analyses(
+    analyses: &crate::ModuleAnalyses<'_>,
+    root: StructuralTypeId,
+) -> bool {
+    let module = analyses.module();
+    let types = analyses.types();
+    let Some(position) = types.unique_position(root) else {
+        return true;
+    };
+    if module.access.access_view_plans.is_empty() && !analyses.has_access_storage_or_missing_child()
+    {
+        return false;
+    }
+    analyses.access_carrier_types()[position]
+}
+
 pub(crate) fn contains_access_carrier_in_catalog(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     plans: &[terminal_psi::TerminalAccessViewPlan],
     root: StructuralTypeId,
 ) -> bool {
+    let strictly_increasing = declarations.windows(2).all(|pair| pair[0].id < pair[1].id);
     let mut pending = vec![root];
     let mut visited = SmallU64Set::default();
     while let Some(identity) = pending.pop() {
@@ -829,7 +1057,9 @@ pub(crate) fn contains_access_carrier_in_catalog(
         }) {
             return true;
         }
-        let Some(declaration) = find_declaration(declarations, identity) else {
+        let Some(declaration) =
+            find_unique_declaration(declarations, identity, strictly_increasing)
+        else {
             return true;
         };
         match &declaration.shape {
@@ -1175,5 +1405,152 @@ mod target_sum_access_tests {
             validate_access_view_catalog(&base_decls(false, true), &identities, &plans, &[]),
             Err(AccessViewPlanError::SchemaFieldMismatch)
         );
+    }
+
+    #[test]
+    fn access_carrier_table_matches_catalog_walk_across_edge_cases() {
+        let mut module = TerminalModule::declarations();
+        let make_decl =
+            |raw_id: u64, shape: StructuralTypeShape| terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralTypeId::new(raw_id).unwrap(),
+                identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            };
+        let struct_field = |raw_field: u64, target_type: u64| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(raw_field).unwrap(),
+            identity: TerminalIdentityIndex(raw_field as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(
+                StructuralTypeId::new(target_type).unwrap(),
+            ),
+            storage: None,
+        };
+        let record = |raw_id: u64, fields: Vec<StructuralFieldDeclaration>| {
+            make_decl(
+                raw_id,
+                StructuralTypeShape::Record {
+                    fields,
+                    storage: StructuralRecordStorage::Packed,
+                },
+            )
+        };
+        let id = |raw_id: u64| StructuralTypeId::new(raw_id).unwrap();
+
+        // 1 <-> 2 clean cycle; 3 -> 4 -> 3 cycle where 4 reaches AccessView(5);
+        // 6 has zero-length FixedArray of AccessView(5) (clean);
+        // 7 has non-zero FixedArray of AccessView(5) (carrier);
+        // 8 references missing type 99 (fail-closed true);
+        // 9 is duplicated (fail-closed true);
+        // 10 wraps duplicate 9 (fail-closed true);
+        // 11 is referenced as plan.carrier, 12 wraps plan accessor 13.
+        module.types.structural_types.extend([
+            record(1, vec![struct_field(1, 2)]),
+            record(2, vec![struct_field(2, 1)]),
+            record(3, vec![struct_field(3, 4)]),
+            record(4, vec![struct_field(4, 3), struct_field(5, 5)]),
+            make_decl(
+                5,
+                StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                        byte_size: 4,
+                        byte_alignment: 4,
+                    }),
+                },
+            ),
+            make_decl(
+                6,
+                StructuralTypeShape::FixedArray {
+                    element: id(5),
+                    length: terminal_psi::ArrayExtent::Literal(0),
+                },
+            ),
+            make_decl(
+                7,
+                StructuralTypeShape::FixedArray {
+                    element: id(5),
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+            record(8, vec![struct_field(8, 99)]),
+            record(9, Vec::new()),
+            record(9, Vec::new()),
+            record(10, vec![struct_field(10, 9)]),
+            record(11, Vec::new()),
+            record(12, vec![struct_field(12, 13)]),
+            record(13, Vec::new()),
+        ]);
+        let layout = layout_plans::LayoutPlanReport {
+            schema_report_fingerprint: 1,
+            entries: vec![layout_plans::LayoutFieldEntryReport {
+                field: "word".into(),
+                member_identity: None,
+                placement: layout_plans::LayoutPlacementReport::At { offset: 0 },
+            }],
+            offsets: None,
+            size: Some(8),
+            align: 8,
+        };
+        let access = access_admission::AccessFields::inaccessible(&layout).unwrap();
+        let placement = access_admission::validate_placement(
+            layout,
+            access,
+            access_vocabulary::BoundaryReach::from_services([]),
+        )
+        .unwrap();
+        module
+            .access
+            .access_view_plans
+            .push(terminal_psi::TerminalAccessViewPlan {
+                carrier: id(11),
+                schema: id(1),
+                view_identity: TerminalIdentityIndex::ABSENT,
+                policy_identity: TerminalIdentityIndex::ABSENT,
+                policy_plan_machine_identity: TerminalIdentityIndex::ABSENT,
+                schema_identity: TerminalIdentityIndex::ABSENT,
+                placement,
+                fields: vec![terminal_psi::TerminalAccessFieldPlan {
+                    access_slot: 0,
+                    view_field: TerminalIdentityIndex::ABSENT,
+                    schema_field: TerminalIdentityIndex::ABSENT,
+                    accessor: id(13),
+                    operations: Vec::new(),
+                }],
+            });
+
+        let analyses = crate::ModuleAnalyses::new(&module).unwrap();
+        for (raw_id, expected) in [
+            (1, false),
+            (2, false),
+            (3, true),
+            (4, true),
+            (5, true),
+            (6, false),
+            (7, true),
+            (8, true),
+            (9, true),
+            (10, true),
+            (11, true),
+            (12, true),
+            (13, true),
+            (99, true),
+        ] {
+            let actual_table = contains_access_carrier_in_analyses(&analyses, id(raw_id));
+            let actual_walk = contains_access_carrier(&module, id(raw_id));
+            assert_eq!(actual_table, expected, "type {raw_id} expected mismatch");
+            assert_eq!(actual_table, actual_walk, "type {raw_id} walk mismatch");
+        }
     }
 }

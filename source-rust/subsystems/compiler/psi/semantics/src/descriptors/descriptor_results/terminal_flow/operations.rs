@@ -20,6 +20,40 @@ impl FlowAdapter<'_> {
         let position = (block.id, u32::try_from(index).ok()?);
         *self.failure_position = Some(position);
 
+        if operation.result.structural().is_none() && is_pure_scalar_operation(&operation.kind) {
+            if let Some(result) = operation.result.scalar_ref() {
+                if let OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                } = operation.kind
+                    && let Ok(index) = u64::try_from(value)
+                {
+                    self.graph.unsigned_index_literals.push((result.id, index));
+                }
+                if self.scalar_premises {
+                    self.graph
+                        .payload_scalar_definitions
+                        .insert(position, ScalarIdList::Single(result.id));
+                }
+            }
+            let mut step = DescriptorFlowStep {
+                successors: Vec::with_capacity(1),
+                ..Default::default()
+            };
+            step.successors.push(DescriptorFlowEdge {
+                borrowed_header_ends: std::sync::Arc::from([]),
+                edge: None,
+                effects: Vec::new(),
+                definitions: Vec::new(),
+                target: (block.id, position.1 + 1),
+                parameters: Vec::new(),
+                bindings: Vec::new(),
+            });
+            if self.graph.flow.insert(position, step).is_some() {
+                return None;
+            }
+            return Some(());
+        }
+
         // An operation falls through to exactly one position. Only
         // terminators need space for a variable number of successors.
         let mut step = DescriptorFlowStep {
@@ -186,11 +220,7 @@ impl FlowAdapter<'_> {
                 );
             }
             OperationKind::BorrowAt { address, .. } => {
-                let origin = crate::storage::native_borrows::address_origin(
-                    self.module,
-                    self.machine,
-                    *address,
-                );
+                let origin = self.address_origin(*address);
                 self.graph.native_address_borrow_indexed(
                     self.zeroed_cases.types(),
                     position,
@@ -336,35 +366,39 @@ impl FlowAdapter<'_> {
                 ..
             } => {
                 let result = result?;
-                let expressions = self.scalar_expressions();
+                let scalar_expressions = &self.scalar_expressions;
+                let machine = self.machine;
                 let scalar_formals = &self.scalar_formals;
                 let selector = |value| {
+                    let expressions = scalar_expressions.get_or_init(|| {
+                        super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+                    });
                     super::super::entry_selector(expressions.expression(value)?, |id| {
                         scalar_formals.binary_search(&id).is_ok()
                     })
                 };
-                self.graph.contents_transfers.insert(
-                    position,
-                    super::super::contents::descriptor_contents_transfers_indexed(
-                        self.zeroed_cases.types(),
-                        self.slot_kind,
-                        DescriptorContentsOperand {
-                            root: *source,
-                            root_type: *self.graph.place_types.get(source)?,
-                            path,
-                            field: *field,
-                        },
-                        DescriptorContentsOperand {
-                            root: result.place,
-                            root_type: result.structural_type,
-                            path: &[],
-                            field: None,
-                        },
-                        result.structural_type,
-                        true,
-                        selector,
-                    )?,
-                );
+                let transfers = super::super::contents::descriptor_contents_transfers_indexed(
+                    self.zeroed_cases.types(),
+                    self.slot_kind,
+                    DescriptorContentsOperand {
+                        root: *source,
+                        root_type: *self.graph.place_types.get(source)?,
+                        path,
+                        field: *field,
+                    },
+                    DescriptorContentsOperand {
+                        root: result.place,
+                        root_type: result.structural_type,
+                        path: &[],
+                        field: None,
+                    },
+                    result.structural_type,
+                    true,
+                    selector,
+                )?;
+                if !transfers.is_empty() {
+                    self.graph.contents_transfers.insert(position, transfers);
+                }
                 if let Some(source) = self.location(*source, path, *field) {
                     let destination = DescriptorLocation::whole(result.place);
                     step.replace_value_inputs([source.clone()]);
@@ -483,35 +517,41 @@ impl FlowAdapter<'_> {
                         obligation: *obligation,
                     });
                     selected.extend_from_slice(path);
-                    let expressions = self.scalar_expressions();
+                    let scalar_expressions = &self.scalar_expressions;
+                    let machine = self.machine;
                     let scalar_formals = &self.scalar_formals;
                     let selector = |value| {
+                        let expressions = scalar_expressions.get_or_init(|| {
+                            super::super::payload_predicates::TerminalScalarExpressions::new(
+                                machine,
+                            )
+                        });
                         super::super::entry_selector(expressions.expression(value)?, |id| {
                             scalar_formals.binary_search(&id).is_ok()
                         })
                     };
-                    self.graph.contents_transfers.insert(
-                        position,
-                        super::super::contents::descriptor_contents_transfers_indexed(
-                            self.zeroed_cases.types(),
-                            self.slot_kind,
-                            DescriptorContentsOperand {
-                                root: source.place,
-                                root_type: *self.graph.place_types.get(&source.place)?,
-                                path: &selected,
-                                field: None,
-                            },
-                            DescriptorContentsOperand {
-                                root: result.place,
-                                root_type: result.structural_type,
-                                path: &[],
-                                field: None,
-                            },
-                            result.structural_type,
-                            false,
-                            selector,
-                        )?,
-                    );
+                    let transfers = super::super::contents::descriptor_contents_transfers_indexed(
+                        self.zeroed_cases.types(),
+                        self.slot_kind,
+                        DescriptorContentsOperand {
+                            root: source.place,
+                            root_type: *self.graph.place_types.get(&source.place)?,
+                            path: &selected,
+                            field: None,
+                        },
+                        DescriptorContentsOperand {
+                            root: result.place,
+                            root_type: result.structural_type,
+                            path: &[],
+                            field: None,
+                        },
+                        result.structural_type,
+                        false,
+                        selector,
+                    )?;
+                    if !transfers.is_empty() {
+                        self.graph.contents_transfers.insert(position, transfers);
+                    }
                 } else if operation.result.scalar_ref().is_none() {
                     return None;
                 }
@@ -674,19 +714,26 @@ impl FlowAdapter<'_> {
             _ => return None,
         };
         terminal_psi::find_structural_case(cases, result_case)?;
-        for slot in self
+        for path in &self
             .slot_kind
-            .inventory_indexed(types, result.place, result.structural_type)?
+            .inventory_template_indexed(types, result.structural_type)?
             .slots
         {
             if matches!(
-                slot.path.first(),
+                path.first(),
                 Some(crate::descriptors::descriptor_lifetimes::DescriptorPathSegment::Case(case))
                     if *case != result_case
             ) {
-                self.graph
-                    .originations
-                    .push(position, (slot, DescriptorCallOrigin::Empty));
+                self.graph.originations.push(
+                    position,
+                    (
+                        DescriptorLocation {
+                            root: result.place,
+                            path: path.clone(),
+                        },
+                        DescriptorCallOrigin::Empty,
+                    ),
+                );
             }
         }
         Some(())
@@ -866,9 +913,13 @@ impl FlowAdapter<'_> {
                 step.copy_value(source, destination.clone());
             }
         } else if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
-            let expressions = self.scalar_expressions();
+            let scalar_expressions = &self.scalar_expressions;
+            let machine = self.machine;
             let scalar_formals = &self.scalar_formals;
             let selector = |value| {
+                let expressions = scalar_expressions.get_or_init(|| {
+                    super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+                });
                 super::super::entry_selector(expressions.expression(value)?, |id| {
                     scalar_formals.binary_search(&id).is_ok()
                 })
@@ -931,35 +982,36 @@ impl FlowAdapter<'_> {
         let destination_root_type = *self.graph.place_types.get(&destination)?;
         let value_type =
             crate::runtime_structural_path_tip(types, value_root_type, &value.path)?.id;
-        let expressions = self.scalar_expressions();
+        let scalar_expressions = &self.scalar_expressions;
+        let machine = self.machine;
         let scalar_formals = &self.scalar_formals;
         let selector = |value| {
+            let expressions = scalar_expressions.get_or_init(|| {
+                super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+            });
             super::super::entry_selector(expressions.expression(value)?, |id| {
                 scalar_formals.binary_search(&id).is_ok()
             })
         };
-        self.graph.contents_transfers.insert(
-            position,
-            super::super::contents::descriptor_contents_transfers_indexed(
-                types,
-                self.slot_kind,
-                DescriptorContentsOperand {
-                    root: value.place,
-                    root_type: value_root_type,
-                    path: &value.path,
-                    field: None,
-                },
-                DescriptorContentsOperand {
-                    root: destination,
-                    root_type: destination_root_type,
-                    path,
-                    field,
-                },
-                value_type,
-                false,
-                selector,
-            )?,
-        );
+        let transfers = super::super::contents::descriptor_contents_transfers_indexed(
+            types,
+            self.slot_kind,
+            DescriptorContentsOperand {
+                root: value.place,
+                root_type: value_root_type,
+                path: &value.path,
+                field: None,
+            },
+            DescriptorContentsOperand {
+                root: destination,
+                root_type: destination_root_type,
+                path,
+                field,
+            },
+            value_type,
+            false,
+            selector,
+        )?;
         if let (Some(destination), Some(source)) = (
             self.location(destination, path, field),
             self.location(value.place, &value.path, None),
@@ -989,13 +1041,16 @@ impl FlowAdapter<'_> {
                     destination_root_type,
                     path,
                     field,
-                    self.graph.contents_transfers.get(&position)?,
+                    &transfers,
                 )?);
             // A runtime index hides the exact destination slot. Storing an
             // owned value without descriptors cannot export the view used to
             // address that slot. Keep its write and any prior escape evidence.
             step.may_escape |= value.access != StructuralAccess::Owned
                 || !plain_owned_shape_indexed(types, value_type);
+        }
+        if !transfers.is_empty() {
+            self.graph.contents_transfers.insert(position, transfers);
         }
         Some(())
     }
@@ -1077,9 +1132,10 @@ impl FlowAdapter<'_> {
         result: Option<&terminal_psi::StructuralOperationResult>,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        let is_package = result.is_some_and(|result| {
-            crate::packages::schema(self.module, result.structural_type).is_ok()
-        });
+        let is_package = !self.module.execution.packages.schemas.is_empty()
+            && result.is_some_and(|result| {
+                crate::packages::schema(self.module, result.structural_type).is_ok()
+            });
         for (field_ordinal, field) in fields.iter().enumerate() {
             let destination = match &operation.kind {
                 OperationKind::EstablishStructuralCase { result_case, .. } => {
@@ -1129,6 +1185,49 @@ impl FlowAdapter<'_> {
         }
         Some(())
     }
+}
+
+// Must remain a strict subset of operations for which
+// `record_payload_invalidations`, `record_scalar_observations`,
+// `record_storage_uses`, and `record_owned_consumption` are all no-ops.
+fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
+    matches!(
+        kind,
+        OperationKind::IntegerConstant { .. }
+            | OperationKind::BooleanConstant { .. }
+            | OperationKind::IeeeFloatConstant { .. }
+            | OperationKind::BooleanNot { .. }
+            | OperationKind::BooleanEqual { .. }
+            | OperationKind::IntegerEqual { .. }
+            | OperationKind::IntegerLessThan { .. }
+            | OperationKind::IntegerLessOrEqual { .. }
+            | OperationKind::IntegerBitwiseNot { .. }
+            | OperationKind::IntegerWiden { .. }
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::IntegerBitwiseAnd { .. }
+            | OperationKind::IntegerBitwiseOr { .. }
+            | OperationKind::IntegerBitwiseXor { .. }
+            | OperationKind::WrappingIntegerShiftLeft { .. }
+            | OperationKind::WrappingIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerAdd { .. }
+            | OperationKind::ExactIntegerSubtract { .. }
+            | OperationKind::ExactIntegerMultiply { .. }
+            | OperationKind::ExactIntegerDivide { .. }
+            | OperationKind::ExactIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerDivide { .. }
+            | OperationKind::WrappingIntegerRemainder { .. }
+            | OperationKind::SaturatingIntegerDivide { .. }
+            | OperationKind::SaturatingIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerAdd { .. }
+            | OperationKind::SaturatingIntegerAdd { .. }
+            | OperationKind::WrappingIntegerSubtract { .. }
+            | OperationKind::SaturatingIntegerSubtract { .. }
+            | OperationKind::WrappingIntegerMultiply { .. }
+            | OperationKind::SaturatingIntegerMultiply { .. }
+            | OperationKind::AtomicFence { .. }
+    )
 }
 
 fn destination_root(kind: &OperationKind) -> Option<&PlaceId> {
