@@ -62,13 +62,6 @@ impl<'a> DescriptorAnalysis<'a> {
         Ok(prepared)
     }
 
-    pub fn flow(
-        &mut self,
-        identity: MachineId,
-    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
-        self.flow_arc(identity).map(|arc| (*arc).clone())
-    }
-
     fn machine_has_parameter_stored_effects(
         &mut self,
         identity: MachineId,
@@ -113,26 +106,25 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
         rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
-    ) -> Result<Option<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>, DescriptorGraphError>
-    {
+    ) -> Result<
+        Option<std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
+        DescriptorGraphError,
+    > {
         let mut formations = std::mem::take(&mut rules.observations);
         formations.extend(
             std::mem::take(&mut rules.captures)
                 .into_iter()
                 .map(|(at, source, destination)| (at, at, source, destination)),
         );
-        // Check for residence formations or parameter stored effects before
-        // building a full canonical flow clone so unaffected machines skip
-        // flow preparation altogether.
+        // Skip flow preparation for machines with no residence work.
         let has_param_stored_effects = self.machine_has_parameter_stored_effects(identity)?;
         if formations.is_empty() && !has_param_stored_effects {
             return Ok(None);
         }
-        let mut flow = if has_param_stored_effects {
-            self.prepare_flow(identity, Some(rules))?
+        let flow = if has_param_stored_effects {
+            std::sync::Arc::new(self.prepare_flow(identity, Some(rules))?)
         } else {
-            let base_flow = self.flow_arc(identity)?;
-            let mut flow = (*base_flow).clone();
+            let flow = self.flow_arc(identity)?;
             let needs_binding_canon = flow.values().any(|step| {
                 step.successors.iter().any(|edge| {
                     edge.bindings.iter().any(|binding| {
@@ -167,7 +159,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         )
                     })
                     .ok_or_else(|| incomplete(None))?;
-                for (position, step) in &mut flow {
+                for (position, step) in flow.iter() {
                     let has_loc_binding = step.successors.iter().any(|edge| {
                         edge.bindings.iter().any(|binding| {
                             matches!(
@@ -187,15 +179,15 @@ impl<'a> DescriptorAnalysis<'a> {
                     let package_homes =
                         self.opened_call_homes(identity, *position, call.map(|call| call.owner));
                     let dataflow = &self.dataflow;
-                    for edge in &mut step.successors {
-                        for binding in &mut edge.bindings {
+                    for (edge_index, edge) in step.successors.iter().enumerate() {
+                        for (binding_index, binding) in edge.bindings.iter().enumerate() {
                             if let crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(source) =
-                                &mut binding.source
+                                &binding.source
                                 && !before.slots.is_direct_storage(source)
                             {
                                 let resolution =
                                     Self::resolved_storage(dataflow, machine, before, source);
-                                *source = dataflow
+                                let canonical = dataflow
                                     .flow_location(
                                         machine,
                                         before,
@@ -205,6 +197,9 @@ impl<'a> DescriptorAnalysis<'a> {
                                         }),
                                     )
                                     .map_err(|error| error.at(identity, *position))?;
+                                if canonical != *source {
+                                    rules.binding_sources.insert((*position, edge_index, binding_index), canonical);
+                                }
                             }
                         }
                     }
@@ -223,14 +218,10 @@ impl<'a> DescriptorAnalysis<'a> {
                 .location(identity, position, &destination)
                 .ok_or_else(|| failed("captured reference has no local destination"))?;
             if let Some(source) = self.location(identity, observed_at, &source) {
-                let edge = (source.clone(), destination.clone());
                 let step = flow
-                    .get_mut(&position)
+                    .get(&position)
                     .ok_or_else(|| failed("captured residence has no flow step"))?;
-                if !step.derivations.contains(&edge) {
-                    step.derivations.push(edge);
-                }
-                rules.insert_capture(position, source, destination);
+                rules.add_step_capture(position, step, source, destination);
                 continue;
             }
             // A block input can borrow an indexed element without a local
@@ -250,14 +241,10 @@ impl<'a> DescriptorAnalysis<'a> {
                     .ok_or_else(|| failed(error))?,
             };
             let step = flow
-                .get_mut(&position)
+                .get(&position)
                 .ok_or_else(|| failed("captured residence has no flow step"))?;
             for location in residences {
-                let edge = (location, destination.clone());
-                if !step.derivations.contains(&edge) {
-                    step.derivations.push(edge.clone());
-                }
-                rules.insert_capture(position, edge.0, edge.1);
+                rules.add_step_capture(position, step, location, destination.clone());
             }
         }
         Ok(Some(flow))
