@@ -3058,7 +3058,7 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, true)
             ),
-        is_logic_ri && (row_len == 4u64 || row_len == 7u64) ->
+        is_logic_ri && (row_len == 4u64 || row_len == 7u64 || (row_len == 6u64 && inst.destination_preg == 0u8 && inst.source_left_preg == 0u8 && byte_at_u8(source, start, 0u64) == 0x48u8 && (byte_at_u8(source, start, 1u64) == 0x25u8 || byte_at_u8(source, start, 1u64) == 0x0du8 || byte_at_u8(source, start, 1u64) == 0x35u8))) ->
             push_x86_row(
                 rows,
                 row_events,

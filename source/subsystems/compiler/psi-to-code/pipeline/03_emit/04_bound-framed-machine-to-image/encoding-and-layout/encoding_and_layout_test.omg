@@ -5279,3 +5279,41 @@ public machine test_aarch64_cfg_liveness_return_and_cbz()
     );
     require_true((live_out[0u64] & |pdl|::AARCH64_LIVE_ALL_MASK) == |pdl|::AARCH64_LIVE_ALL_MASK);
 }
+
+public machine test_aarch64_fuse_zero_extend_u32_and_s2l_twins()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let ubfx_x0_32: u32 = 0xd340_7c00u32; // UBFX X0, X0, #0, #32
+    // 1. ADD X0, X1, X2 -> ADD W0, W1, W2
+    let add_r: |ldp|::OptWord = |aa|::fuse_zero_extend_u32(0x8b02_0020u32, ubfx_x0_32);
+    require_true(add_r.some && add_r.word == 0x0b02_0020u32);
+    // Negative: ADD X0, X1, X2, LSL #32 (shift >= 32)
+    require_true(!|aa|::fuse_zero_extend_u32(0x8b02_8020u32, ubfx_x0_32).some);
+
+    // 2. ADD X0, X1, #16 -> ADD W0, W1, #16
+    let add_i: |ldp|::OptWord = |aa|::fuse_zero_extend_u32(0x9100_4020u32, ubfx_x0_32);
+    require_true(add_i.some && add_i.word == 0x1100_4020u32);
+    // Negative: ADD X0, SP, #16 (rn == 31 is SP, not WZR)
+    require_true(!|aa|::fuse_zero_extend_u32(0x9100_43e0u32, ubfx_x0_32).some);
+
+    // 3. LSL X0, X1, #5 (`UBFM X0, X1, #59, #58` = 0xd37b_e820) -> LSL W0, W1, #5 (`UBFM W0, W1, #27, #26` = 0x531b_6820)
+    let lsl_w: |ldp|::OptWord = |aa|::fuse_zero_extend_u32(0xd37b_e820u32, ubfx_x0_32);
+    require_true(lsl_w.some && lsl_w.word == 0x531b_6820u32);
+
+    // 4. MUL X0, X1, X2 (`0x9b02_7c20`) -> MUL W0, W1, W2 (`0x1b02_7c20`)
+    let mul_w: |ldp|::OptWord = |aa|::fuse_zero_extend_u32(0x9b02_7c20u32, ubfx_x0_32);
+    require_true(mul_w.some && mul_w.word == 0x1b02_7c20u32);
+
+    // 5. Negative: non-in-place UBFX X0, X1, #0, #32
+    require_true(!|aa|::fuse_zero_extend_u32(0x8b02_0020u32, 0xd340_7c20u32).some);
+
+    // 6. Region fold integrates fuse_zero_extend_u32 AND runs fold_store_to_load even when no LDP/STP pair forms.
+    mutable ubfx_region: [u32; 2] = [0x8b02_0020u32, ubfx_x0_32];
+    require_true(|aa|::fold_register_operations(@mutable ubfx_region[..]));
+    require_true(ubfx_region[0u64] == 0x0b02_0020u32 && ubfx_region[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable s2l_only: [u32; 2] = [0xf900_23e5u32, 0xf940_23e6u32]; // str x5,[sp,#0x40]; ldr x6,[sp,#0x40]
+    require_true(|aa|::optimize_aarch64_region_and_forward(@mutable s2l_only[..]));
+    require_true(s2l_only[0u64] == 0xf900_23e5u32 && s2l_only[1u64] == 0xaa05_03e6u32);
+}

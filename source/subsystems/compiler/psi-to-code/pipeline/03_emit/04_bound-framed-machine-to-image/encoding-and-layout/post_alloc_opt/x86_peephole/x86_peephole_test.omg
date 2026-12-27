@@ -1014,3 +1014,132 @@ public machine test_x86_peephole_carry_liveness_rax_logic_and_back_copy()
     assert_true(!|xp|::optimize_x86_64_region_core(@mutable non_rev[..], @bc_evs[..], @bc_live[..], false));
     assert_true(non_rev[0u64].len == 3u8 && non_rev[1u64].len == 3u8);
 }
+
+public machine test_x86_peephole_pass1b_pass1d_and_rax_and_test()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. Pass 1b: `mov rax, rcx; and rcx, 0x7f` (dead rcx) -> `testb 0x7f, al` (f6 c0 7f).
+    mutable p1b_imm: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xc1u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xe1u8, 0x7fu8, 0u8, 0u8, false)
+    ];
+    let evs2: [u8; 2] = [0u8, 1u8];
+    let dead_rcx2: [u16; 2] = [1u16 << 1u16, 0u16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1b_imm[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(p1b_imm[0u64].len == 0u8 && p1b_imm[1u64].len == 3u8);
+    assert_true(p1b_imm[1u64].bytes[0u64] == 0xf6u8 && p1b_imm[1u64].bytes[1u64] == 0xc0u8 && p1b_imm[1u64].bytes[2u64] == 0x7fu8);
+
+    // 1b. Pass 1b: `mov rsi, rcx; and rcx, 0x7f` emits REX 0x40 (`40 f6 c6 7f`); r8 emits REX 0x41 (`41 f6 c0 7f`).
+    mutable p1b_sil: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf1u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xe1u8, 0x7fu8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1b_sil[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(p1b_sil[0u64].len == 0u8 && p1b_sil[1u64].len == 4u8 && p1b_sil[1u64].bytes[0u64] == 0x40u8 && p1b_sil[1u64].bytes[1u64] == 0xf6u8
+        && p1b_sil[1u64].bytes[2u64] == 0xc6u8 && p1b_sil[1u64].bytes[3u64] == 0x7fu8);
+
+    mutable p1b_r8: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x4cu8, 0x89u8, 0xc1u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xe1u8, 0x05u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1b_r8[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(p1b_r8[0u64].len == 0u8 && p1b_r8[1u64].len == 4u8 && p1b_r8[1u64].bytes[0u64] == 0x41u8 && p1b_r8[1u64].bytes[1u64] == 0xf6u8
+        && p1b_r8[1u64].bytes[2u64] == 0xc0u8 && p1b_r8[1u64].bytes[3u64] == 0x05u8);
+
+    // 1c. Pass 1b: `mov rdi, rcx; and rcx, rcx` (self-and) -> `test rdi, rdi` (`48 85 ff`).
+    mutable p1b_rr: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x21u8, 0xc9u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1b_rr[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(p1b_rr[0u64].len == 0u8 && p1b_rr[1u64].len == 3u8 && p1b_rr[1u64].bytes[0u64] == 0x48u8 && p1b_rr[1u64].bytes[1u64] == 0x85u8
+        && p1b_rr[1u64].bytes[2u64] == 0xffu8);
+
+    // 1d. Pass 1b standalone: `and rax, 0x0f` (dead rax) -> `testb 0x0f, al` (`f6 c0 0f`).
+    mutable p1b_solo: [|codec|::PeepholeSpanRow; 1] = [make_row(4u8, 0x48u8, 0x83u8, 0xe0u8, 0x0fu8, 0u8, 0u8, false)];
+    let evs1: [u8; 1] = [1u8];
+    let dead1: [u16; 1] = [0u16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1b_solo[..], @evs1[..], @dead1[..], false));
+    assert_true(p1b_solo[0u64].len == 3u8 && p1b_solo[0u64].bytes[0u64] == 0xf6u8 && p1b_solo[0u64].bytes[1u64] == 0xc0u8 && p1b_solo[0u64].bytes[2u64] == 0x0fu8);
+
+    // 1e. Pass 1b negative twins: live rcx blocks pair; imm >= 128 (`0x81`, 0x100) blocks standalone rewrite.
+    let live_rcx2: [u16; 2] = [1u16 << 1u16, 1u16 << 1u16];
+    mutable p1b_live: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xc1u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xe1u8, 0x7fu8, 0u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable p1b_live[..], @evs2[..], @live_rcx2[..], false));
+    assert_true(p1b_live[0u64].len == 3u8 && p1b_live[1u64].len == 4u8);
+
+    mutable and_big_bytes: [u8; 16];
+    and_big_bytes[0u64] = 0x48u8;
+    and_big_bytes[1u64] = 0x81u8;
+    and_big_bytes[2u64] = 0xe0u8;
+    and_big_bytes[4u64] = 0x01u8;
+    mutable p1b_big: [|codec|::PeepholeSpanRow; 1] = [|codec|::PeepholeSpanRow { len: 7u8, bytes: and_big_bytes, is_vex_simd: false }];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable p1b_big[..], @evs1[..], @dead1[..], false));
+    assert_true(p1b_big[0u64].len == 7u8 && p1b_big[0u64].bytes[1u64] == 0x81u8);
+
+    // 2. Pass 1d: `mov rdi, rax; add rax, 0x100` (`48 05 00 01 00 00`) -> `lea rax, [rdi+0x100]` (7B).
+    mutable p1d_rax: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf8u8, 0u8, 0u8, 0u8, false),
+        make_row(6u8, 0x48u8, 0x05u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, false)
+    ];
+    let live_all2: [u16; 2] = [0xffffu16, 0xffffu16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1d_rax[..], @evs2[..], @live_all2[..], true));
+    assert_true(p1d_rax[0u64].len == 0u8 && p1d_rax[1u64].len == 7u8 && p1d_rax[1u64].bytes[0u64] == 0x48u8 && p1d_rax[1u64].bytes[1u64] == 0x8du8
+        && p1d_rax[1u64].bytes[2u64] == 0x87u8 && p1d_rax[1u64].bytes[4u64] == 0x01u8);
+
+    // 2b. Pass 1d negative twin: `sub rax, i32::MIN` (`48 2d 00 00 00 80`) fails closed (checked_neg).
+    mutable p1d_min: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf8u8, 0u8, 0u8, 0u8, false),
+        make_row(6u8, 0x48u8, 0x2du8, 0x00u8, 0x00u8, 0x00u8, 0x80u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable p1d_min[..], @evs2[..], @live_all2[..], true));
+    assert_true(p1d_min[0u64].len == 3u8 && p1d_min[1u64].len == 6u8);
+
+    // 2c. Pass 1d: `mov rdi, rcx; shl rcx, 3` -> `lea rcx, [0 + rdi*8]` (8B: 48 8d 0c fd 00 00 00 00).
+    mutable p1d_shl: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0xc1u8, 0xe1u8, 0x03u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1d_shl[..], @evs2[..], @live_all2[..], true));
+    assert_true(p1d_shl[0u64].len == 0u8 && p1d_shl[1u64].len == 8u8 && p1d_shl[1u64].bytes[0u64] == 0x48u8 && p1d_shl[1u64].bytes[1u64] == 0x8du8
+        && p1d_shl[1u64].bytes[2u64] == 0x0cu8 && p1d_shl[1u64].bytes[3u64] == 0xfdu8);
+
+    // 2d. Pass 1d: `mov rbp, rcx; add rcx, rsi` -> `lea rcx, [rbp + rsi*1 + 0]` (5B: 48 8d 4c 35 00).
+    mutable p1d_rbp: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xe9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x01u8, 0xf1u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1d_rbp[..], @evs2[..], @live_all2[..], true));
+    assert_true(p1d_rbp[0u64].len == 0u8 && p1d_rbp[1u64].len == 5u8 && p1d_rbp[1u64].bytes[0u64] == 0x48u8 && p1d_rbp[1u64].bytes[1u64] == 0x8du8
+        && p1d_rbp[1u64].bytes[2u64] == 0x4cu8 && p1d_rbp[1u64].bytes[3u64] == 0x35u8 && p1d_rbp[1u64].bytes[4u64] == 0x00u8);
+
+    // 2e. Pass 1d: `mov rdi, rcx; add rcx, rsp` swaps base/index -> `lea rcx, [rsp + rdi*1]` (4B: 48 8d 0c 3c).
+    mutable p1d_rsp: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x01u8, 0xe1u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable p1d_rsp[..], @evs2[..], @live_all2[..], true));
+    assert_true(p1d_rsp[0u64].len == 0u8 && p1d_rsp[1u64].len == 4u8 && p1d_rsp[1u64].bytes[0u64] == 0x48u8 && p1d_rsp[1u64].bytes[1u64] == 0x8du8
+        && p1d_rsp[1u64].bytes[2u64] == 0x0cu8 && p1d_rsp[1u64].bytes[3u64] == 0x3cu8);
+
+    // 2f. Pass 1d negative twin: live flags (`flags_dead_at_end == false`) block `mov + add -> lea`.
+    mutable p1d_live_flags: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xc1u8, 0x05u8, 0u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable p1d_live_flags[..], @evs2[..], @live_all2[..], false));
+    assert_true(p1d_live_flags[0u64].len == 3u8 && p1d_live_flags[1u64].len == 4u8);
+
+    // 3. Direct `optimize_x86_64_region_core`: `and rax, 0x1000; test rax, rax` elides `test rax, rax`.
+    mutable and_rax_test: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(6u8, 0x48u8, 0x25u8, 0x00u8, 0x10u8, 0x00u8, 0x00u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false)
+    ];
+    let and_evs: [u8; 2] = [1u8, 1u8];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable and_rax_test[..], @and_evs[..], @live_all2[..], false));
+    assert_true(and_rax_test[0u64].len == 6u8 && and_rax_test[1u64].len == 0u8);
+}
