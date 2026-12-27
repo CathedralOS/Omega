@@ -211,7 +211,8 @@ machine fuse_aarch64_extended_add_sub_at(
     let cand: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let is_add: bool8 = cand.opcode == |selected_ir|::SEL_OP_ADD_RR;
     let is_sub: bool8 = cand.opcode == |selected_ir|::SEL_OP_SUB_RR;
-    match (is_add || is_sub) && cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !cand.writes_flags {
+    match (is_add || is_sub) && cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !cand.writes_flags && cand.trapping_index == 0u16
+            && cand.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 {
         false -> {},
         true -> {
             let lhs_vreg: u64 = (cand.source_left_vreg as u64);
@@ -330,8 +331,12 @@ machine fuse_aarch64_cmp_rr_at(
 {
     let cand: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let rhs_vreg: u64 = (cand.source_right_vreg as u64);
-    match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS
-            && |ctrack|::imm_def_live(tracks, bv_defined, rhs_vreg) {
+    match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && cand.trapping_index == 0u16
+            && cand.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+            tracks,
+            bv_defined,
+            rhs_vreg
+        ) {
         false -> {},
         true -> {
             let rhs_shift_tag: u8 = match tracks[rhs_vreg].imm_def_opcode {
@@ -340,10 +345,11 @@ machine fuse_aarch64_cmp_rr_at(
                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
                 _ -> |ctrack|::REWRITE_TAG_NONE
             };
-            match rhs_shift_tag != 0u8 {
+            let raw_shift: u8 = tracks[rhs_vreg].imm_def_shift;
+            match rhs_shift_tag != 0u8 && raw_shift < 64u8 {
                 true -> {
                     let inner_vreg: u64 = (tracks[rhs_vreg].imm_def_src as u64);
-                    let shift_amt: u8 = tracks[rhs_vreg].imm_def_shift & 63u8;
+                    let shift_amt: u8 = raw_shift;
                     let ext_opt: u8 = match rhs_shift_tag == 1u8 && shift_amt <= 4u8 {
                         true -> classify_arm64_ext_option(inner_vreg, tracks, bv_defined),
                         false -> 0u8
