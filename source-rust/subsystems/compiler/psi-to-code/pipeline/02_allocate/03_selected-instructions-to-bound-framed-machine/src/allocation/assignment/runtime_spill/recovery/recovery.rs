@@ -36,7 +36,7 @@ use candidates::is_recovery_candidate;
 pub(crate) use candidates::{BatchFunctionIndex, candidates, transformations};
 pub(crate) use selection::FailedDomain;
 use selection::{
-    FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
+    FunctionRoster, admissible_rematerialization, admissible_split,
     select_cold_headroom_candidates, select_spill, step_dominance,
 };
 #[cfg(test)]

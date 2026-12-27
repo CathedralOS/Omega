@@ -743,8 +743,7 @@ fn recover_single_function_pass(
                 batch_index_scratch,
             ));
         }
-        let domain =
-            FailedDomain::of_indexed(&failure, current_facts.range_functions(), batch_indices);
+        let domain = FailedDomain::of(&failure, current_facts.range_functions(), batch_indices);
         let Some(pressured) = domain.as_ref().map(FailedDomain::function).or({
             if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. } =
                 &failure
@@ -954,7 +953,7 @@ fn recover_single_function_pass(
             continue;
         }
         let split = if completed_constants.is_none() && regional.is_none() && batch.is_none() {
-            admissible_split_indexed(
+            admissible_split(
                 domain.as_ref(),
                 scope,
                 roster,
@@ -1172,8 +1171,8 @@ fn recover_single_function_pass(
             if let Some(body) = split.transformed().functions.get(pressured)
                 && let Some(appended) = body.virtual_registers.get(old_vreg_len..)
             {
-                roster.extend_with_function(
-                    body,
+                roster.extend(
+                    Some(body),
                     appended
                         .iter()
                         .filter(|register| is_recovery_candidate(body, register))

@@ -30,7 +30,7 @@ impl<'ranges> FailedDomain<'ranges> {
         }
     }
 
-    pub(crate) fn of_indexed(
+    pub(crate) fn of(
         failure: &crate::allocation::RegisterHomeError,
         range_functions: &'ranges [std::sync::Arc<FunctionLiveRanges>],
         batch_indices: &'ranges [Option<BatchFunctionIndex>],
@@ -57,16 +57,12 @@ impl<'ranges> FailedDomain<'ranges> {
             | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => return None,
         };
         let function_ranges = range_functions.get(function)?;
-        let mut domain = if let Some(index) = batch_indices.get(function).and_then(Option::as_ref) {
-            Self::in_function_indexed(
-                function,
-                function_ranges,
-                index,
-                VirtualRegisterId(register),
-            )
-        } else {
-            Self::in_function(function, function_ranges, VirtualRegisterId(register))
-        };
+        let mut domain = Self::in_function(
+            function,
+            function_ranges,
+            batch_indices.get(function).and_then(Option::as_ref),
+            VirtualRegisterId(register),
+        );
         if intrinsic {
             domain.members = vec![VirtualRegisterId(register)];
             domain.direct_pressure = vec![(VirtualRegisterId(register), 1)];
@@ -75,12 +71,15 @@ impl<'ranges> FailedDomain<'ranges> {
         Some(domain)
     }
 
-    pub(crate) fn in_function_indexed(
+    pub(crate) fn in_function(
         function: usize,
         ranges: &'ranges FunctionLiveRanges,
-        index: &'ranges BatchFunctionIndex,
+        index: Option<&'ranges BatchFunctionIndex>,
         leader: VirtualRegisterId,
     ) -> Self {
+        let Some(index) = index else {
+            return Self::in_function_unindexed(function, ranges, leader);
+        };
         let members = index.components.members(leader);
         let failed_unit_mask = index.component_unit_mask(leader);
         if let [member] = members.as_slice() {
@@ -284,7 +283,7 @@ impl<'ranges> FailedDomain<'ranges> {
         (pressure, direct_pressure)
     }
 
-    pub(crate) fn in_function(
+    fn in_function_unindexed(
         function: usize,
         ranges: &'ranges FunctionLiveRanges,
         leader: VirtualRegisterId,
@@ -833,12 +832,7 @@ impl FunctionRoster {
             } else {
                 roster.mark_split_inadmissible_raw(reg);
             }
-            match rematerializable_kind_indexed(
-                body,
-                roster.architecture,
-                reg,
-                inst_locs.as_deref(),
-            ) {
+            match rematerializable_kind(body, roster.architecture, reg, inst_locs.as_deref()) {
                 Some(RematerializableKind::CheapImmediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
                     remat_count += 1;
@@ -983,7 +977,7 @@ impl FunctionRoster {
                 _ => None,
             };
         }
-        let kind = rematerializable_kind(body, self.architecture, register);
+        let kind = rematerializable_kind(body, self.architecture, register, None);
         if register_index >= self.remat_kind_by_reg.len() {
             self.remat_kind_by_reg
                 .resize(register_index + 1, REMAT_UNCACHED);
@@ -998,25 +992,15 @@ impl FunctionRoster {
         kind
     }
 
-    pub(super) fn extend(&mut self, iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>) {
-        self.remaining_split_candidates = None;
-        self.remaining_remat_candidates = None;
-        for (func, reg) in iter {
-            let position = self.entries.len() as u32;
-            self.entries.push((func, reg));
-            let reg_idx = reg.0 as usize;
-            if reg_idx >= self.pos_by_reg.len() {
-                self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
-            }
-            self.pos_by_reg[reg_idx] = position;
-        }
-    }
-
-    pub(super) fn extend_with_function(
+    pub(super) fn extend(
         &mut self,
-        body: &selected_instructions::SelectedFunction,
+        body: Option<&selected_instructions::SelectedFunction>,
         iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>,
     ) {
+        if body.is_none() {
+            self.remaining_split_candidates = None;
+            self.remaining_remat_candidates = None;
+        }
         for (func, reg) in iter {
             let position = self.entries.len() as u32;
             self.entries.push((func, reg));
@@ -1025,6 +1009,9 @@ impl FunctionRoster {
                 self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
             }
             self.pos_by_reg[reg_idx] = position;
+            let Some(body) = body else {
+                continue;
+            };
             if self.remaining_split_candidates.is_some() {
                 if body.blocks.has_fixed_definition(reg) {
                     if let Some(count) = &mut self.remaining_split_candidates {
@@ -1038,7 +1025,7 @@ impl FunctionRoster {
                 if reg_idx >= self.remat_kind_by_reg.len() {
                     self.remat_kind_by_reg.resize(reg_idx + 1, REMAT_UNCACHED);
                 }
-                match rematerializable_kind(body, self.architecture, reg) {
+                match rematerializable_kind(body, self.architecture, reg, None) {
                     Some(RematerializableKind::CheapImmediate) => {
                         self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_IMMEDIATE;
                         if let Some(count) = &mut self.remaining_remat_candidates {
@@ -1437,7 +1424,7 @@ pub(super) fn step_dominance<'step>(
     built.as_ref().ok_or_else(mismatch)
 }
 
-pub(super) fn admissible_split_indexed(
+pub(super) fn admissible_split(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,
     roster: &mut FunctionRoster,
@@ -1605,7 +1592,7 @@ pub(super) fn admissible_rematerialization_batched(
     Ok(None)
 }
 
-pub(super) fn admissible_rematerialization_indexed(
+pub(super) fn admissible_rematerialization(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,
     roster: &mut FunctionRoster,
@@ -1822,20 +1809,12 @@ pub(super) fn cheap_frame(
     register: VirtualRegisterId,
 ) -> bool {
     matches!(
-        rematerializable_kind(body, architecture, register),
+        rematerializable_kind(body, architecture, register, None),
         Some(RematerializableKind::CheapFrameAddress)
     )
 }
 
 fn rematerializable_kind(
-    body: &selected_instructions::SelectedFunction,
-    architecture: target::Architecture,
-    register: VirtualRegisterId,
-) -> Option<RematerializableKind> {
-    rematerializable_kind_indexed(body, architecture, register, None)
-}
-
-fn rematerializable_kind_indexed(
     body: &selected_instructions::SelectedFunction,
     architecture: target::Architecture,
     register: VirtualRegisterId,

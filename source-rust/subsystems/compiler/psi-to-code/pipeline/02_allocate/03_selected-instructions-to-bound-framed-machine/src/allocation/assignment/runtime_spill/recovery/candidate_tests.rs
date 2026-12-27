@@ -98,7 +98,7 @@ fn empty_common_domain_can_only_rewrite_the_failed_value() {
         None
     );
     let ranges = split_ranges(&[(9, 10)], &[], &[(9, 7)]);
-    let mut domain = FailedDomain::in_function(2, &ranges, VirtualRegisterId(9));
+    let mut domain = FailedDomain::in_function(2, &ranges, None, VirtualRegisterId(9));
     domain.members = vec![VirtualRegisterId(9)];
     domain.intrinsic = true;
     assert_eq!(domain.relief(2, VirtualRegisterId(9)), 1);
@@ -211,13 +211,13 @@ fn split_ranges(
 #[test]
 fn pressure_coalesces_across_tied_split_points() {
     let ranges = split_ranges(&[(0, 1)], &[], &[(1, 7)]);
-    let domain = FailedDomain::in_function(0, &ranges, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, None, VirtualRegisterId(0));
     assert!(domain.relief(0, VirtualRegisterId(7)) > 0);
     assert_eq!(domain.relief(0, VirtualRegisterId(5)), 0);
     assert_eq!(domain.relief(1, VirtualRegisterId(7)), 0);
 
     let ranges = split_ranges(&[(0, 1), (7, 8)], &[(8, 9)], &[(1, 7), (1, 8)]);
-    let domain = FailedDomain::in_function(0, &ranges, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, None, VirtualRegisterId(0));
     assert_eq!(domain.relief(0, VirtualRegisterId(9)), 1);
     assert_eq!(domain.relief(0, VirtualRegisterId(7)), 1);
     assert_eq!(domain.relief(0, VirtualRegisterId(5)), 0);
@@ -245,7 +245,7 @@ fn direct_pressure_precedes_longer_peers_without_excluding_them() {
         lower: VirtualRegisterId(0),
         higher: VirtualRegisterId(10),
     });
-    let domain = FailedDomain::in_function(0, &ranges, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, None, VirtualRegisterId(0));
     let roster = [
         (0, VirtualRegisterId(9)),
         (0, VirtualRegisterId(7)),
@@ -286,7 +286,7 @@ fn direct_pressure_precedes_longer_peers_without_excluding_them() {
 #[test]
 fn relief_counts_membership_alongside_covered_siblings() {
     let ranges = split_ranges(&[(0, 1)], &[(1, 2)], &[(0, 9), (1, 9), (2, 9)]);
-    let domain = FailedDomain::in_function(0, &ranges, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, None, VirtualRegisterId(0));
     assert_eq!(domain.relief(0, VirtualRegisterId(9)), 3);
     assert_eq!(domain.relief(0, VirtualRegisterId(1)), 1);
     assert_eq!(domain.relief(0, VirtualRegisterId(2)), 1);
@@ -295,7 +295,7 @@ fn relief_counts_membership_alongside_covered_siblings() {
 #[test]
 fn pressure_batch_defers_shared_and_interfering_regions_but_keeps_disjoint_ones() {
     let ranges = split_ranges(&[(0, 1), (7, 8)], &[(8, 9)], &[(1, 7), (9, 12)]);
-    let domain = FailedDomain::in_function(2, &ranges, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(2, &ranges, None, VirtualRegisterId(0));
     let mut pending = vec![
         pressure(2, 1),
         pressure(2, 8),
@@ -321,8 +321,8 @@ fn pending_pressure_matches_full_scan_for_unindexed_victims_and_tied_peers() {
     let focus = [0, 3, 5, 6].map(VirtualRegisterId);
     let index =
         BatchFunctionIndex::with_function_depths_and_focus(&ranges, None, None, Some(&focus));
-    let indexed = FailedDomain::in_function_indexed(0, &ranges, &index, focus[0]);
-    let reference = FailedDomain::in_function(0, &ranges, focus[0]);
+    let indexed = FailedDomain::in_function(0, &ranges, Some(&index), focus[0]);
+    let reference = FailedDomain::in_function(0, &ranges, None, focus[0]);
     for victim in [7, 8, 9] {
         let mut actual = vec![pressure(0, 6), pressure(0, 3), pressure(0, 5)];
         let mut expected = actual.clone();
@@ -338,8 +338,8 @@ fn rewriting_unplaced_component_retains_interfering_pressure_in_order() {
     let ranges = split_ranges(&[(0, 1), (7, 8)], &[], &[(1, 7)]);
     let index = BatchFunctionIndex::new(&ranges);
     let domains = [
-        FailedDomain::in_function(2, &ranges, VirtualRegisterId(0)),
-        FailedDomain::in_function_indexed(2, &ranges, &index, VirtualRegisterId(0)),
+        FailedDomain::in_function(2, &ranges, None, VirtualRegisterId(0)),
+        FailedDomain::in_function(2, &ranges, Some(&index), VirtualRegisterId(0)),
     ];
     for domain in domains {
         let mut pending = vec![
@@ -360,7 +360,7 @@ fn rewriting_unplaced_component_retains_interfering_pressure_in_order() {
 #[test]
 fn focused_rewrites_include_every_failed_domain_member_and_leave_neighbors_for_retry() {
     let ranges = split_ranges(&[(9, 10)], &[], &[(7, 9)]);
-    let domain = FailedDomain::in_function(2, &ranges, VirtualRegisterId(9));
+    let domain = FailedDomain::in_function(2, &ranges, None, VirtualRegisterId(9));
     let candidates = |scope| {
         let mut registers = Vec::new();
         domain.visit_rewrite_candidates(scope, |register, _| registers.push(register.0));
@@ -378,7 +378,7 @@ fn focused_rewrites_include_every_failed_domain_member_and_leave_neighbors_for_r
 fn unplaced_component_precedes_neighbors_and_falls_back_after_retirement() {
     use super::{FunctionRoster, select_roster_candidate};
     let ranges = split_ranges(&[(9, 10)], &[], &[(7, 9)]);
-    let domain = FailedDomain::in_function(2, &ranges, VirtualRegisterId(9));
+    let domain = FailedDomain::in_function(2, &ranges, None, VirtualRegisterId(9));
     let mut roster = FunctionRoster::new(
         2,
         vec![
@@ -439,8 +439,8 @@ fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
     let input = VirtualRegisterId(1);
     let result = VirtualRegisterId(2);
     for domain in [
-        FailedDomain::in_function(0, &ranges, input),
-        FailedDomain::in_function_indexed(0, &ranges, &index, input),
+        FailedDomain::in_function(0, &ranges, None, input),
+        FailedDomain::in_function(0, &ranges, Some(&index), input),
     ] {
         let mut roster = FunctionRoster::new(0, vec![(0, input), (0, result)]);
         assert_eq!(
@@ -491,7 +491,7 @@ fn x86_spill_ranking_counts_pressure_relief_between_uses() {
         );
     }
     let index = BatchFunctionIndex::new(&ranges);
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), temporary);
     let roster = FunctionRoster::new(0, vec![(0, temporary), (0, input)])
         .for_target(target::Architecture::X86_64);
     assert_eq!(
@@ -564,7 +564,7 @@ fn loop_victim(architecture: target::Architecture, pointer_uses: &[u32]) -> Virt
         }],
     );
     let index = BatchFunctionIndex::new(&ranges);
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), temporary);
     let roster =
         FunctionRoster::new(0, vec![(0, temporary), (0, pointer)]).for_target(architecture);
     select_roster_candidate(&pressure(0, temporary.0), &roster, Some(&domain))
@@ -719,8 +719,8 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
 
     let index = BatchFunctionIndex::new(&ranges);
     let domains = [
-        FailedDomain::in_function(0, &ranges, VirtualRegisterId(1)),
-        FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1)),
+        FailedDomain::in_function(0, &ranges, None, VirtualRegisterId(1)),
+        FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(1)),
     ];
     for domain in domains {
         let mut roster = FunctionRoster::new(
@@ -828,7 +828,7 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
     }
 
     let index = BatchFunctionIndex::new(&ranges);
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(1));
     // Roster intentionally lists Reg 4 before Reg 3 to verify deterministic VirtualRegisterId tie-break.
     let mut roster = FunctionRoster::new(
         0,
@@ -943,7 +943,7 @@ fn zero_relief_single_step_temp_loses_to_multi_step_loop_value() {
     );
 
     let index = BatchFunctionIndex::new(&ranges);
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(1));
     let roster = FunctionRoster::new(
         0,
         vec![(0, VirtualRegisterId(2)), (0, VirtualRegisterId(3))],
@@ -1024,7 +1024,7 @@ fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() 
     );
 
     let index = BatchFunctionIndex::new(&ranges);
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(1));
     let roster = FunctionRoster::new(
         0,
         vec![(0, VirtualRegisterId(2)), (0, VirtualRegisterId(3))],
@@ -1287,7 +1287,7 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
     topology.depths = vec![0, 1];
     let depths = std::sync::Arc::new(topology);
     let index = BatchFunctionIndex::with_function_and_depths(&ranges, None, Some(&depths));
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     let mut roster = FunctionRoster::new(0, (0..=6).map(|id| (0, VirtualRegisterId(id))).collect());
     roster.remove_register(VirtualRegisterId(0));
     let picked = select_cold_headroom_candidates(&domain, &roster, 4);
@@ -1397,7 +1397,7 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
         None,
         None,
     );
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     assert_eq!(
         domain.direct_pressure,
         [(VirtualRegisterId(0), 1), (VirtualRegisterId(2), 1)]
@@ -1518,7 +1518,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
 
     // Positive: callee-saved GPR failure excludes VECTOR128 (v1), pinned x0 (v2),
     // and FLOAT64 (v5), while retaining overlapping GPR64 (v3) and GPR32 (v4).
-    let gpr_domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let gpr_domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     let gpr_direct: Vec<VirtualRegisterId> =
         gpr_domain.direct_pressure.iter().map(|&(r, _)| r).collect();
     assert_eq!(
@@ -1561,7 +1561,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
 
     // Counterpart: a VECTOR128 failure (v1) excludes GPRs (v0, v3) and includes
     // overlapping FLOAT64 (v5, shares V0 unit with q0).
-    let vec_domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let vec_domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(1));
     let vec_direct: Vec<VirtualRegisterId> =
         vec_domain.direct_pressure.iter().map(|&(r, _)| r).collect();
     assert_eq!(vec_direct, vec![VirtualRegisterId(1), VirtualRegisterId(5)]);
@@ -1663,7 +1663,7 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         None,
         None,
     );
-    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     let roster = FunctionRoster::new(
         0,
         vec![(0, VirtualRegisterId(1)), (0, VirtualRegisterId(2))],
