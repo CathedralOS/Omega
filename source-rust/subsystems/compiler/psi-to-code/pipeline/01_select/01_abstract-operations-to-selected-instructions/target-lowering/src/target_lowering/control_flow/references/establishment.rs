@@ -120,7 +120,7 @@ pub(crate) fn establish_trusted<'a>(
                 psi_operation,
                 result_home: result_home.clone(),
                 source: source.clone(),
-                indices,
+                indices: indices.into(),
             }
         }
         AbstractOperation::BorrowAt {
@@ -218,7 +218,7 @@ pub(crate) fn establish_trusted<'a>(
                 psi_operation,
                 result_home: result_home.clone(),
                 source: pointee,
-                indices,
+                indices: indices.into(),
             }
         }
         _ => return Err(invalid()),
@@ -338,7 +338,7 @@ pub(crate) fn establish<'a>(
         result_home,
         source: source.clone(),
         storage: *storage,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())
@@ -418,7 +418,7 @@ pub(crate) fn establish_fixed_array_view<'a>(
         psi_operation: *psi_operation,
         result_home,
         source: source.clone(),
-        indices,
+        indices: indices.into(),
         length: *length,
         extent: *extent,
         obligation: *obligation,
@@ -522,7 +522,7 @@ pub(crate) fn establish_access<'a>(
         result_home,
         source: source.clone(),
         correspondence,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

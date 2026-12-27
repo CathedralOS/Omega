@@ -470,8 +470,8 @@ pub(crate) fn project<'facts>(
                 arguments: structural_arguments(machine, edge, arguments, facts)?,
                 result_placement: None,
                 structural_result: None,
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
                 crash_continuations: Vec::new(),
             },
         ));
@@ -583,9 +583,9 @@ mod tests {
                     },
                     callee: MachineId::new(2).unwrap(),
                     call_plan: call_plan.clone(),
-                    arguments: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
+                    arguments: Vec::new().into(),
+                    claim_transfers: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
                 },
             }],
             terminator: TargetControlTerminator::Return {

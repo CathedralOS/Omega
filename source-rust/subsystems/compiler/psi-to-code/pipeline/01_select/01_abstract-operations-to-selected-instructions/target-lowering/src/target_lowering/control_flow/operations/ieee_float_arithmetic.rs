@@ -154,7 +154,7 @@ pub(crate) fn lower<'a>(
         execution,
         realization,
         result_home,
-        arguments: sources,
+        arguments: sources.into(),
     });
     Ok(())
 }

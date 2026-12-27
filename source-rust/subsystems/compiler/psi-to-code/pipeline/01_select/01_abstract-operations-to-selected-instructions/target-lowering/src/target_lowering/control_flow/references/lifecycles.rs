@@ -37,7 +37,7 @@ pub(crate) fn release(
     operations.push(TargetUnitOperation::ReleaseReference {
         psi_operation: *psi_operation,
         source: *source,
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

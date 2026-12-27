@@ -67,14 +67,14 @@ pub(crate) fn observe(
         psi_operation: *psi_operation,
         result: *result,
         source: *source,
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         tag_byte_offset,
         tag_byte_size,
         discriminant: layout.discriminant,
         case: *case,
         case_tag,
-        indices,
-        pointer_slots: projection.pointer_slots,
+        indices: indices.into(),
+        pointer_slots: projection.pointer_slots.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

@@ -288,13 +288,13 @@ pub(crate) fn lower_write_only_primitive_store(
     operations.push(TargetUnitOperation::WriteOnlyPrimitiveStore {
         psi_operation: *psi_operation,
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         destination_type: destination_type.clone(),
         destination_storage,
         source,
         byte_offset,
         byte_size: stored.byte_size,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

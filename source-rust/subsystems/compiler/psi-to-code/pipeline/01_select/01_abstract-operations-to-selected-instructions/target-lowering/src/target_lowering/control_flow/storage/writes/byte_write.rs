@@ -243,7 +243,7 @@ pub(crate) fn replace_view_descriptor(
         destination: destination_argument,
         field: *field,
         source: *source,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())
@@ -537,7 +537,7 @@ pub(crate) fn lower(
     operations.push(TargetUnitOperation::ByteSequenceWrite {
         psi_operation: *psi_operation,
         destination: destination.clone(),
-        indices,
+        indices: indices.into(),
         index: index_value.into_target_source(*index),
         value: byte_value.into_target_source(*value),
         length: *length,

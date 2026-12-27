@@ -170,10 +170,10 @@ pub(crate) fn argument_indices<const COUNT: usize>(
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     live: &LiveDefinitions<'_>,
     arguments: [&terminal_psi::StructuralArgument; COUNT],
-) -> Result<[Vec<TargetStructuralRuntimeIndex>; COUNT], LoweringError> {
-    let mut indices = std::array::from_fn(|_| Vec::new());
+) -> Result<[std::sync::Arc<[TargetStructuralRuntimeIndex]>; COUNT], LoweringError> {
+    let mut indices = std::array::from_fn(|_| std::sync::Arc::from([]));
     for (argument, indices) in arguments.into_iter().zip(&mut indices) {
-        *indices = projection_indices(function, types, live, argument)?;
+        *indices = projection_indices(function, types, live, argument)?.into();
     }
     Ok(indices)
 }

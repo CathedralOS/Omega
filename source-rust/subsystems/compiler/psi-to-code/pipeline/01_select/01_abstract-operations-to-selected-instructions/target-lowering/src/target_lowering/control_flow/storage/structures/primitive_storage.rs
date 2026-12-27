@@ -231,7 +231,7 @@ pub(crate) fn lower<'a>(
                     result: *result,
                     source,
                     field: *field,
-                    indices,
+                    indices: indices.into(),
                 },
             )
         }
@@ -292,7 +292,7 @@ pub(crate) fn lower<'a>(
                     result: *result,
                     source: argument,
                     field: *field,
-                    indices,
+                    indices: indices.into(),
                     index: index_value.into_target_source(*index),
                     length: *length,
                     obligation: *obligation,
@@ -523,8 +523,8 @@ pub(crate) fn lower<'a>(
                     psi_operation: *psi_operation,
                     result: *result,
                     source: *source,
-                    path: path.clone(),
-                    indices,
+                    path: std::sync::Arc::from(path.as_slice()),
+                    indices: indices.into(),
                 },
             )
         }
@@ -575,8 +575,8 @@ pub(crate) fn lower<'a>(
                     psi_operation: *psi_operation,
                     result: *result,
                     source: *source,
-                    path: path.clone(),
-                    indices,
+                    path: std::sync::Arc::from(path.as_slice()),
+                    indices: indices.into(),
                 },
             )
         }

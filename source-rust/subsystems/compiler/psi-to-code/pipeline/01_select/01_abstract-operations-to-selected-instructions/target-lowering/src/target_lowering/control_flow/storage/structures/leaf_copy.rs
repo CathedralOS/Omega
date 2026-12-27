@@ -270,7 +270,7 @@ pub(crate) fn copy_extent<'a>(
         source,
         path: path.clone(),
         byte_offset,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(psi_operation);
     Ok(())

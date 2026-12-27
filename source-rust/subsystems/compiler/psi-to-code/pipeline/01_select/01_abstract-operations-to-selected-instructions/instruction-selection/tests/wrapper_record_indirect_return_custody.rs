@@ -262,13 +262,13 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
                     psi_operation: op(3),
                     result_home: inner_home,
                     instantiated: Default::default(),
-                    fields: inner_inits,
+                    fields: inner_inits.into(),
                 },
                 TargetUnitOperation::EstablishRecord {
                     psi_operation: op(4),
                     result_home: wrapper_home.clone(),
                     instantiated: Default::default(),
-                    fields: wrapper_inits,
+                    fields: wrapper_inits.into(),
                 },
             ],
             TargetControlTerminator::ReturnStructural {

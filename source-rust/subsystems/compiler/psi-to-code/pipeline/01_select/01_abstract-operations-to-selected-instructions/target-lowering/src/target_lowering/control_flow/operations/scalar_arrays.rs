@@ -37,7 +37,7 @@ pub(crate) fn establish<'a>(
     operations.push(TargetUnitOperation::EstablishScalarArray {
         psi_operation: *psi_operation,
         result_home,
-        elements: elements.clone(),
+        elements: std::sync::Arc::from(elements.as_slice()),
         storage,
     });
     provenance.operations.push(*psi_operation);

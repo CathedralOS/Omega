@@ -509,12 +509,12 @@ fn lower_call_inner<'a>(
         },
         call_plan: signature.call_plan.clone().into_call_plan(),
         result,
-        scalar_arguments,
-        arguments,
-        access_bindings,
-        claim_transfers: call.claim_transfers.to_vec(),
-        requirement_obligations: call.requirement_obligations.to_vec(),
-        crash_continuations: call.crash_continuations.to_vec(),
+        scalar_arguments: scalar_arguments.into(),
+        arguments: arguments.into(),
+        access_bindings: access_bindings.into(),
+        claim_transfers: std::sync::Arc::from(call.claim_transfers),
+        requirement_obligations: std::sync::Arc::from(call.requirement_obligations),
+        crash_continuations: std::sync::Arc::from(call.crash_continuations),
     });
     provenance.operations.push(call.psi_operation);
     Ok(())
@@ -1224,9 +1224,11 @@ pub(crate) fn lower_cleanup_calls(
                 },
                 callee: cleanup.cleanup_machine,
                 call_plan: signature.call_plan.into_call_plan(),
-                arguments,
-                claim_transfers: cleanup.claim_transfers.clone(),
-                requirement_obligations: cleanup.requirement_obligations.clone(),
+                arguments: arguments.into(),
+                claim_transfers: std::sync::Arc::from(cleanup.claim_transfers.as_slice()),
+                requirement_obligations: std::sync::Arc::from(
+                    cleanup.requirement_obligations.as_slice(),
+                ),
             });
         }
     }

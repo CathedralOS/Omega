@@ -385,7 +385,7 @@ pub(crate) fn lower<'a>(
                 psi_operation: *psi_operation,
                 result_home,
                 instantiated: Default::default(),
-                fields: Vec::new(),
+                fields: std::sync::Arc::from([]),
             });
             site.provenance.operations.push(*psi_operation);
             Ok(())

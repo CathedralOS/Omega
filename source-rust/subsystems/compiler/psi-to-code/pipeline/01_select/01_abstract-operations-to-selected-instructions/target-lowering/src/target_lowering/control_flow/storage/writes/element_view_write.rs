@@ -64,10 +64,10 @@ pub(crate) fn lower(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     operations.push(TargetUnitOperation::ElementViewWrite {
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         psi_operation: *psi_operation,
         destination: destination.clone(),
-        indices,
+        indices: indices.into(),
         index: index_value.into_target_source(*index),
         value: element_value,
         length: *length,

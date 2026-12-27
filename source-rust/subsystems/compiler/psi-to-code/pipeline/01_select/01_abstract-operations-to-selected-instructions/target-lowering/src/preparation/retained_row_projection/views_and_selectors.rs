@@ -112,7 +112,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
     let write_row = |value| TargetUnitOperation::ByteSequenceWrite {
         psi_operation: op(4),
         destination: write_destination.clone(),
-        indices: Vec::new(),
+        indices: Vec::new().into(),
         index: store_index,
         value,
         length: val(2),
@@ -210,7 +210,8 @@ fn retained_byte_field_read_preserves_both_bounds_and_audits_the_field() {
             stride: 32,
             extent: Some(4),
             obligation: selector_bound,
-        }],
+        }]
+        .into(),
         index,
         length: val(3),
         obligation: byte_bound,
@@ -564,7 +565,8 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
             stride: 8,
             extent: Some(2),
             obligation,
-        }],
+        }]
+        .into(),
     };
     target.functions[0].graph.blocks[0]
         .operations
@@ -732,7 +734,7 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
                     shape: crate::preparation::legalization::scalar_graph::scalar_shape(scalar)
                         .unwrap(),
                 },
-                arguments: vec![],
+                arguments: vec![].into(),
             },
         });
     assert!(

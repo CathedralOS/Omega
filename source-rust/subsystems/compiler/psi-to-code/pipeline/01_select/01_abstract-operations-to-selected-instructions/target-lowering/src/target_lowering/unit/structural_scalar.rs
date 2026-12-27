@@ -242,14 +242,14 @@ pub(crate) fn lower_field_store(
     operations.push(TargetUnitOperation::StructuralScalarFieldStore {
         psi_operation: *psi_operation,
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         field: *field,
         storage_scalar,
         destination_storage,
         field_byte_offset,
         field_byte_size,
         source,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

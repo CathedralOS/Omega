@@ -289,7 +289,8 @@ pub(crate) fn lower_operation<'a>(
                     source: source.clone(),
                     indices: super::scalar_sources::projection_indices(
                         function, site.types, site.live, source,
-                    )?,
+                    )?
+                    .into(),
                 });
             site.provenance.operations.push(*psi_operation);
             Ok(())
@@ -305,7 +306,8 @@ pub(crate) fn lower_operation<'a>(
                 source: source.clone(),
                 indices: super::scalar_sources::projection_indices(
                     function, site.types, site.live, source,
-                )?,
+                )?
+                .into(),
             });
             site.provenance.operations.push(*psi_operation);
             Ok(())
@@ -960,8 +962,8 @@ pub(crate) fn lower_operation<'a>(
                     psi_operation: *psi_operation,
                     place: *place,
                     structural_type: structural_type.clone(),
-                    bytes: bytes.clone(),
-                    qualifications: qualifications.clone(),
+                    bytes: std::sync::Arc::from(bytes.as_slice()),
+                    qualifications: std::sync::Arc::from(qualifications.as_slice()),
                 });
             site.provenance.operations.push(*psi_operation);
             Ok(())

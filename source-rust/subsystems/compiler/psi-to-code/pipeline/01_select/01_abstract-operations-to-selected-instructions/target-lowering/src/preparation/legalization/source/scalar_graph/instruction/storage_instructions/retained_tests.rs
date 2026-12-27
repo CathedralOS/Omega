@@ -49,8 +49,8 @@ fn scalar_storage_operands_need_only_target_rows_and_admitted_facts() {
             scalar_type,
         },
         source: place,
-        path: path.clone(),
-        indices: vec![index.clone()],
+        path: path.clone().into(),
+        indices: vec![index.clone()].into(),
     };
     let parameter = terminal_psi::StructuralParameterDeclaration {
         place,
@@ -70,7 +70,7 @@ fn scalar_storage_operands_need_only_target_rows_and_admitted_facts() {
     let store = TargetUnitOperation::StructuralScalarFieldStore {
         psi_operation: operation,
         destination: abstract_operations::StructuralScalarStoreDestination::Parameter(parameter),
-        path: path.clone(),
+        path: path.clone().into(),
         field: StructuralFieldId::new(1).unwrap(),
         storage_scalar: scalar_type,
         destination_storage: target_operations::TargetStructuralArgumentSource::BlockParameter {
@@ -80,7 +80,7 @@ fn scalar_storage_operands_need_only_target_rows_and_admitted_facts() {
         field_byte_offset: 16,
         field_byte_size: 8,
         source: value,
-        indices: vec![index],
+        indices: vec![index].into(),
     };
     let lowered_read =
         project_primitive_scalar_read(machine, std::slice::from_ref(&fact), &read).unwrap();

@@ -42,7 +42,8 @@ fn retained_byte_view_store_projects_and_audits_exact_operands() {
             stride: 16,
             extent: Some(4),
             obligation,
-        }],
+        }]
+        .into(),
     };
     let fact = optimization_unit::AcceptedObligationFact::new(
         psi(),
@@ -125,19 +126,20 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
         psi_operation: op(2),
         result: boolean_result(),
         source: place(1),
-        path: path.clone(),
+        path: path.clone().into(),
         tag_byte_offset: 8,
         tag_byte_size: 4,
         discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
         case: case_id(1),
         case_tag: 0,
-        indices: vec![index.clone()],
+        indices: vec![index.clone()].into(),
         pointer_slots: vec![TargetCasePointerSlot {
             byte_offset: 0,
             index_start: 0,
             index_end: 1,
             scalar_descriptor: false,
-        }],
+        }]
+        .into(),
     };
     let Kind::StructuralCaseMembership {
         indices,
@@ -157,7 +159,9 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
     let TargetUnitOperation::StructuralCaseMembership { pointer_slots, .. } = &mut overlong else {
         panic!("membership");
     };
-    pointer_slots[0].index_end = 2;
+    let mut slots = pointer_slots.to_vec();
+    slots[0].index_end = 2;
+    *pointer_slots = slots.into();
     assert!(project_structural_case_membership(machine(), facts, &overlong).is_err());
 
     let result = structural_result(place(2), ty(1));
@@ -168,7 +172,7 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
         source: place(1),
         path: abstract_operations::StructuralCopyPath::Ordinary(path.clone()),
         byte_offset: 0,
-        indices: vec![index.clone()],
+        indices: vec![index.clone()].into(),
     };
     let Kind::StructuralLeafCopy {
         result: copied,
@@ -194,12 +198,12 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
         streaming: false,
         psi_operation: op(2),
         destination: abstract_operations::StructuralWindowRoot::Parameter(parameter(ty(1))),
-        path,
+        path: path.into(),
         field: None,
         value: place(3),
         value_type: ty(1),
         byte_offset: 0,
-        indices: vec![index],
+        indices: vec![index].into(),
     };
     let Kind::StoreStructuralField { shape, indices, .. } =
         project_structural_field_store(machine(), facts, &geometry, &store).unwrap()
@@ -288,7 +292,7 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
         result,
         source: source.clone(),
         field: StructuralFieldId::new(1).unwrap(),
-        indices: vec![index],
+        indices: vec![index].into(),
     };
     for (row, expected_offset) in [(&byte, Some(0)), (&element, Some(8)), (&field, None)] {
         #[allow(
@@ -586,7 +590,7 @@ fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
     let row = |byte_offset, byte_size, stride| TargetUnitOperation::WriteOnlyPrimitiveStore {
         psi_operation: op(3),
         destination: destination.clone(),
-        path: path.clone(),
+        path: path.clone().into(),
         destination_type: plan.structural_types[2].clone(),
         destination_storage: target_operations::TargetStructuralArgumentSource::Placement(
             parameter.placement.clone(),
@@ -599,7 +603,8 @@ fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
             stride,
             extent: Some(2),
             obligation: bound,
-        }],
+        }]
+        .into(),
     };
     let retained = row(16, 8, 8);
     let fact = optimization_unit::AcceptedObligationFact::new(

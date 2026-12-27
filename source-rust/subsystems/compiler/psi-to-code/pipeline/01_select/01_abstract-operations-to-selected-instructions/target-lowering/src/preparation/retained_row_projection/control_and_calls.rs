@@ -141,9 +141,9 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 },
                 callee: machine(),
                 call_plan: target.functions[0].graph.call_plan.clone(),
-                arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         });
     let failure = crate::preparation::legalization::control::project(
@@ -317,7 +317,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
             path: Vec::new(),
             access: StructuralAccess::Owned,
         },
-        indices: Vec::new(),
+        indices: Vec::new().into(),
         result_home: None,
     };
     let geometry =
@@ -561,12 +561,12 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
         target: target_operations::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
         call_plan: stored.clone(),
         result: target_operations::TargetCallResult::Unit,
-        scalar_arguments: vec![argument(0), argument(1)],
-        arguments: Vec::new(),
-        access_bindings: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        scalar_arguments: vec![argument(0), argument(1)].into(),
+        arguments: Vec::new().into(),
+        access_bindings: Vec::new().into(),
+        claim_transfers: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
     };
     let legalized_operations::LegalizedScalarInstructionKind::Call(call) =
         crate::preparation::legalization::source::scalar_graph::instruction::call_instructions::project_call(
@@ -638,9 +638,9 @@ fn cleanup_passes_its_owned_claim_to_the_selected_call() {
         owner,
         callee: machine(),
         call_plan,
-        arguments: vec![argument],
-        claim_transfers: vec![transfer.clone()],
-        requirement_obligations: Vec::new(),
+        arguments: vec![argument].into(),
+        claim_transfers: vec![transfer.clone()].into(),
+        requirement_obligations: Vec::new().into(),
     };
     let block = block(1, vec![cleanup], return_unit(1));
     let exit = crate::preparation::legalization::control::project(
@@ -804,12 +804,12 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
             reference_results: Vec::new(),
             descriptor_origins: expected.clone(),
         },
-        scalar_arguments: Vec::new(),
-        arguments: Vec::new(),
-        access_bindings: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        scalar_arguments: Vec::new().into(),
+        arguments: Vec::new().into(),
+        access_bindings: Vec::new().into(),
+        claim_transfers: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
     };
     let lowered =
         crate::preparation::legalization::source::scalar_graph::instruction::call_instructions::project_call(
