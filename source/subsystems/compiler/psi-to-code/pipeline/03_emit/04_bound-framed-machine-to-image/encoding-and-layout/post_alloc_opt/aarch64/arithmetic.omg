@@ -653,7 +653,7 @@ public data AnchorSlot [copy] {
     offset: i64;
 }
 
-const ARITH_DEAD_SCAN_WINDOW: u64 = 16u64;
+const ARITH_DEAD_SCAN_WINDOW: u64 = 32u64;
 const ARITH_ZERO_WINDOW: u64 = 8u64;
 const ARITH_ANCHOR_COUNT: u64 = 31u64;
 

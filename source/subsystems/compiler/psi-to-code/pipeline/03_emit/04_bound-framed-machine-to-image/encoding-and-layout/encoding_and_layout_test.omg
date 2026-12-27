@@ -5317,3 +5317,80 @@ public machine test_aarch64_fuse_zero_extend_u32_and_s2l_twins()
     require_true(|aa|::optimize_aarch64_region_and_forward(@mutable s2l_only[..]));
     require_true(s2l_only[0u64] == 0xf900_23e5u32 && s2l_only[1u64] == 0xaa05_03e6u32);
 }
+
+public machine test_aarch64_dead_scan_window_32_twins()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // Positive: `MUL X2, X3, X4; ADD X0, X0, X2` followed by 19 independent `ADD X5, X5, #1`
+    // instructions and an overwrite `MOVZ X2, #0` (20 active instructions after consumer:
+    // outside old window 16, inside aligned window 32) folds into `MADD X0, X3, X4, X0`.
+    let nop_add: u32 = 0x9100_04a5u32; // ADD X5, X5, #1
+    mutable within32: [u32; 22] = [
+        0x9b04_7c62u32, // MUL X2, X3, X4
+        0x8b02_0000u32, // ADD X0, X0, X2
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        0xd280_0002u32 // MOVZ X2, #0 (kills X2 at step 20)
+    ];
+    require_true(|aa|::fold_register_operations(@mutable within32[..]));
+    require_true(within32[0u64] == |ldp|::WORD_ELIDED && within32[1u64] == 0x9b04_0060u32);
+
+    // Negative twin: overwrite at step 33 (32 independent instructions before kill) stays unfolded.
+    mutable beyond32: [u32; 35] = [
+        0x9b04_7c62u32,
+        0x8b02_0000u32,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        nop_add,
+        0xd280_0002u32
+    ];
+    require_true(!|aa|::fold_register_operations(@mutable beyond32[..]));
+    require_true(beyond32[0u64] == 0x9b04_7c62u32 && beyond32[1u64] == 0x8b02_0000u32);
+}

@@ -1496,12 +1496,669 @@ machine run_region_pass1d(
     }
 }
 
+data FoldMovNextResult [copy] {
+    matched: bool8;
+    overwrites_dst: bool8;
+    insn: |codec|::EncodedInsn16;
+}
+
+data MemAddrReplaceResult [copy] {
+    valid: bool8;
+    addr: |codec|::MemAddr;
+}
+
+machine no_fold_mov_next(
+) -> FoldMovNextResult {
+    FoldMovNextResult {
+        matched: false,
+        overwrites_dst: false,
+        insn: empty_encoded_insn16()
+    }
+}
+
+machine encode_mov_r64_r64(
+    source: u8,
+    destination: u8
+) -> |codec|::EncodedInsn16 {
+    let outcome: |codec|::EncodedInsn16 = match source >= 16u8 || destination >= 16u8 {
+        true -> empty_encoded_insn16(),
+        false -> {
+            mutable out: [u8; 16];
+            out[0u64] = 0x48u8 | (((source >> 3u8) & 1u8) <<% 2u8) | ((destination >> 3u8) & 1u8);
+            out[1u64] = 0x89u8;
+            out[2u64] = 0xc0u8 | ((source & 7u8) <<% 3u8) | (destination & 7u8);
+            |codec|::EncodedInsn16 { len: 3u8, bytes: out }
+        }
+    };
+    outcome
+}
+
+// Mirrors `codec.rs::MemAddr::replace_gpr`: substitutes `from -> to` in base/index
+// addressing mode, upgrading `mod=0` `rbp`/`r13` base to `mod=1 disp8=0` and
+// failing closed if `to == 4` (`rsp`) would land in a SIB index.
+machine replace_mem_addr_gpr(
+    addr: |codec|::MemAddr,
+    from: u8,
+    to: u8
+) -> MemAddrReplaceResult {
+    let invalid: MemAddrReplaceResult = MemAddrReplaceResult { valid: false, addr: |codec|::empty_mem_addr() };
+    let outcome: MemAddrReplaceResult = match from >= 16u8 || to >= 16u8 {
+        true -> invalid,
+        false ->
+            match addr.has_sib {
+                true -> replace_sib_addr(addr, from, to, invalid),
+                false -> replace_plain_addr(addr, from, to, invalid)
+            }
+    };
+    outcome
+
+    machine replace_sib_addr(
+        cur: |codec|::MemAddr,
+        old_reg: u8,
+        new_reg: u8,
+        fail: MemAddrReplaceResult
+    ) -> MemAddrReplaceResult {
+        let sib: u8 = cur.sib;
+        let scale: u8 = sib & 0xc0u8;
+        let base_low: u8 = sib & 7u8;
+        let index_low: u8 = (sib >> 3u8) & 7u8;
+        let has_base: bool8 = !(cur.mod_bits == 0u8 && base_low == 5u8);
+        let old_base: u8 = base_low | ((cur.rex_b & 1u8) <<% 3u8);
+        let old_index: u8 = index_low | ((cur.rex_x & 1u8) <<% 3u8);
+        let has_index: bool8 = old_index != 4u8;
+        let rep_base: bool8 = has_base && old_base == old_reg;
+        let rep_index: bool8 = has_index && old_index == old_reg;
+        let outcome: MemAddrReplaceResult = match (!rep_base && !rep_index) || (rep_index && new_reg == 4u8) {
+            true -> fail,
+            false -> {
+                let new_base: u8 = match rep_base {
+                    true -> new_reg,
+                    false -> old_base
+                };
+                let new_index: u8 = match rep_index {
+                    true -> new_reg,
+                    false -> old_index
+                };
+                let new_rex_b: u8 = match has_base {
+                    true -> (new_base >> 3u8) & 1u8,
+                    false -> cur.rex_b & 1u8
+                };
+                let new_rex_x: u8 = match has_index {
+                    true -> (new_index >> 3u8) & 1u8,
+                    false -> 0u8
+                };
+                let new_base_low: u8 = match has_base {
+                    true -> new_base & 7u8,
+                    false -> 5u8
+                };
+                let new_index_low: u8 = match has_index {
+                    true -> new_index & 7u8,
+                    false -> 4u8
+                };
+                let new_sib: u8 = scale | (new_index_low <<% 3u8) | new_base_low;
+                let needs_disp0: bool8 = has_base && new_base_low == 5u8 && cur.mod_bits == 0u8;
+                let out_mod: u8 = match needs_disp0 {
+                    true -> 1u8,
+                    false -> cur.mod_bits
+                };
+                let out_dl: u8 = match needs_disp0 {
+                    true -> 1u8,
+                    false -> cur.disp_len
+                };
+                let out_d0: u8 = match needs_disp0 {
+                    true -> 0u8,
+                    false -> cur.disp0
+                };
+                MemAddrReplaceResult {
+                    valid: true,
+                    addr: |codec|::MemAddr {
+                        rex_x: new_rex_x,
+                        rex_b: new_rex_b,
+                        mod_bits: out_mod,
+                        rm_low: 4u8,
+                        has_sib: true,
+                        sib: new_sib,
+                        disp_len: out_dl,
+                        disp0: out_d0,
+                        disp1: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp1
+                        },
+                        disp2: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp2
+                        },
+                        disp3: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp3
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine replace_plain_addr(
+        cur: |codec|::MemAddr,
+        old_reg: u8,
+        new_reg: u8,
+        fail: MemAddrReplaceResult
+    ) -> MemAddrReplaceResult {
+        let old_base: u8 = cur.rm_low | ((cur.rex_b & 1u8) <<% 3u8);
+        let outcome: MemAddrReplaceResult = match old_base != old_reg {
+            true -> fail,
+            false -> {
+                let new_base_low: u8 = new_reg & 7u8;
+                let new_rex_b: u8 = (new_reg >> 3u8) & 1u8;
+                let need_sib: bool8 = new_base_low == 4u8;
+                let needs_disp0: bool8 = new_base_low == 5u8 && cur.mod_bits == 0u8;
+                MemAddrReplaceResult {
+                    valid: true,
+                    addr: |codec|::MemAddr {
+                        rex_x: 0u8,
+                        rex_b: new_rex_b,
+                        mod_bits: match needs_disp0 {
+                            true -> 1u8,
+                            false -> cur.mod_bits
+                        },
+                        rm_low: new_base_low,
+                        has_sib: need_sib,
+                        sib: match need_sib {
+                            true -> 0x24u8,
+                            false -> 0u8
+                        },
+                        disp_len: match needs_disp0 {
+                            true -> 1u8,
+                            false -> cur.disp_len
+                        },
+                        disp0: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp0
+                        },
+                        disp1: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp1
+                        },
+                        disp2: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp2
+                        },
+                        disp3: match needs_disp0 {
+                            true -> 0u8,
+                            false -> cur.disp3
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ScalarMemKind [copy] {
+    valid: bool8;
+    op_len: u64;
+    is_load_or_lea: bool8;
+    is_mov64_store: bool8;
+    is_8bit_reg: bool8;
+}
+
+machine classify_scalar_mem_op(
+    bytes: @[u8],
+    index: u64,
+    has_66: bool8,
+    rex_w: u8
+) -> ScalarMemKind {
+    let invalid: ScalarMemKind = ScalarMemKind {
+        valid: false,
+        op_len: 0u64,
+        is_load_or_lea: false,
+        is_mov64_store: false,
+        is_8bit_reg: false
+    };
+    let outcome: ScalarMemKind = match index >= bytes.length {
+        true -> invalid,
+        false -> {
+            let op0: u8 = bytes[index];
+            match {
+                op0 == 0x8bu8 || op0 == 0x8du8 || op0 == 0x63u8 ->
+                    ScalarMemKind {
+                        valid: true,
+                        op_len: 1u64,
+                        is_load_or_lea: true,
+                        is_mov64_store: false,
+                        is_8bit_reg: false
+                    },
+                op0 == 0x89u8 -> ScalarMemKind {
+                        valid: true,
+                        op_len: 1u64,
+                        is_load_or_lea: false,
+                        is_mov64_store: !has_66 && rex_w == 1u8,
+                        is_8bit_reg: false
+                    },
+                op0 == 0x88u8 || op0 == 0x8au8 -> ScalarMemKind {
+                        valid: true,
+                        op_len: 1u64,
+                        is_load_or_lea: false,
+                        is_mov64_store: false,
+                        is_8bit_reg: true
+                    },
+                op0 == 0x01u8 || op0 == 0x03u8 || op0 == 0x09u8 || op0 == 0x0bu8 || op0 == 0x21u8 || op0 == 0x23u8 || op0 == 0x29u8 || op0 == 0x2bu8 || op0 == 0x31u8 || op0 == 0x33u8 || op0 == 0x39u8 || op0 == 0x3bu8 ->
+                    ScalarMemKind {
+                        valid: true,
+                        op_len: 1u64,
+                        is_load_or_lea: false,
+                        is_mov64_store: false,
+                        is_8bit_reg: false
+                    },
+                op0 == 0x0fu8 && bytes.length >= 2u64 && index <= bytes.length - 2u64 -> {
+                    let op1: u8 = bytes[index + 1u64];
+                    match op1 == 0xb6u8 || op1 == 0xb7u8 || op1 == 0xbeu8 || op1 == 0xbfu8 {
+                        true -> ScalarMemKind {
+                                valid: true,
+                                op_len: 2u64,
+                                is_load_or_lea: true,
+                                is_mov64_store: false,
+                                is_8bit_reg: false
+                            },
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `memory_folding.rs::try_fold_mov_r64_into_scalar_mem_op`.
+machine try_fold_mov_r64_into_scalar_mem_op(
+    bytes: @[u8],
+    source: u8,
+    destination: u8
+) -> FoldMovNextResult {
+    let fail: FoldMovNextResult = no_fold_mov_next();
+    let has_66: bool8 = bytes.length >= 1u64 && bytes[0u64] == 0x66u8;
+    let after_66: u64 = match has_66 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let had_rex: bool8 = after_66 < bytes.length && (bytes[after_66] & 0xf0u8) == 0x40u8;
+    let rex: u8 = match had_rex {
+        true -> bytes[after_66],
+        false -> 0u8
+    };
+    let op_start: u64 = match had_rex {
+        true -> after_66 + 1u64,
+        false -> after_66
+    };
+    let rex_w: u8 = (rex >> 3u8) & 1u8;
+    let rex_r: u8 = (rex >> 2u8) & 1u8;
+    let rex_x: u8 = (rex >> 1u8) & 1u8;
+    let rex_b: u8 = rex & 1u8;
+    let kind: ScalarMemKind = classify_scalar_mem_op(bytes, op_start, has_66, rex_w);
+    let outcome: FoldMovNextResult = match !kind.valid || op_start >= bytes.length || op_start > 2u64 || kind.op_len < 1u64 || kind.op_len > 2u64
+            || kind.op_len > bytes.length - op_start {
+        true -> fail,
+        false -> finish_scalar_mem_fold(bytes, source, destination, has_66, had_rex, rex_w, rex_r, rex_x, rex_b, op_start, kind, fail)
+    };
+    outcome
+
+    machine finish_scalar_mem_fold(
+        raw: @[u8],
+        src: u8,
+        dst: u8,
+        has_66_pfx: bool8,
+        had_rex_pfx: bool8,
+        rw: u8,
+        rr: u8,
+        rx: u8,
+        rb: u8,
+        op_off: u64,
+        op_kind: ScalarMemKind,
+        no_hit: FoldMovNextResult
+    ) -> FoldMovNextResult
+        requires op_off < raw.length && op_kind.op_len <= raw.length - op_off && op_kind.op_len >= 1u64 && op_kind.op_len <= 2u64 && op_off <= 2u64
+    {
+        let modrm_idx: u64 = op_off + op_kind.op_len;
+        let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(raw, modrm_idx, rx, rb);
+        let outcome: FoldMovNextResult = match !parsed.valid || parsed.end_idx != raw.length {
+            true -> no_hit,
+            false -> {
+                let reg_full: u8 = parsed.reg_low | (rr <<% 3u8);
+                let high_8bit_ah: bool8 = op_kind.is_8bit_reg && !had_rex_pfx && parsed.reg_low >= 4u8;
+                let addr_rep: MemAddrReplaceResult = replace_mem_addr_gpr(parsed.addr, dst, src);
+                let store_val_rep: bool8 = op_kind.is_mov64_store && reg_full == dst;
+                let reg_blocked: bool8 = reg_full == dst && !store_val_rep && (!op_kind.is_load_or_lea || has_66_pfx);
+                match high_8bit_ah || (!addr_rep.valid && !store_val_rep) || reg_blocked {
+                    true -> no_hit,
+                    false -> {
+                        let new_addr: |codec|::MemAddr = match addr_rep.valid {
+                            true -> addr_rep.addr,
+                            false -> parsed.addr
+                        };
+                        let new_reg: u8 = match store_val_rep {
+                            true -> src,
+                            false -> reg_full
+                        };
+                        let overwrites: bool8 = op_kind.is_load_or_lea && !has_66_pfx && new_reg == dst;
+                        let new_rex: u8 = 0x40u8 | (rw <<% 3u8) | (((new_reg >> 3u8) & 1u8) <<% 2u8) | ((new_addr.rex_x & 1u8) <<% 1u8) | (new_addr.rex_b & 1u8);
+                        mutable out: [u8; 16];
+                        let p0: u64 = match has_66_pfx {
+                            true -> {
+                                out[0u64] = 0x66u8;
+                                1u64
+                            },
+                            false -> 0u64
+                        };
+                        let p1: u64 = match new_rex != 0x40u8 || (op_kind.is_8bit_reg && had_rex_pfx) {
+                            true -> {
+                                out[p0] = new_rex;
+                                p0 + 1u64
+                            },
+                            false -> p0
+                        };
+                        out[p1] = raw[op_off];
+                        let p2: u64 = match op_kind.op_len == 2u64 && raw.length >= 2u64 && op_off <= raw.length - 2u64 {
+                            true -> {
+                                out[p1 + 1u64] = raw[op_off + 1u64];
+                                p1 + 2u64
+                            },
+                            false -> p1 + 1u64
+                        };
+                        let end_pos: u64 = |codec|::emit_mem_addr_into(new_addr, new_reg & 7u8, @mutable out[..], p2);
+                        FoldMovNextResult {
+                            matched: true,
+                            overwrites_dst: overwrites,
+                            insn: |codec|::EncodedInsn16 { len: end_pos as u8, bytes: out }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `memory_folding.rs::try_fold_mov_r64_into_next` (scalar/copy/cmp/test/alu/imul).
+machine try_fold_mov_r64_into_next(
+    bytes: @[u8],
+    source: u8,
+    destination: u8
+) -> FoldMovNextResult {
+    let fail: FoldMovNextResult = no_fold_mov_next();
+    let mov_next: RegPairMatch = match_mov_copy_r64(bytes);
+    let outcome: FoldMovNextResult = match {
+        source >= 16u8 || destination >= 16u8 -> fail,
+        mov_next.matched && mov_next.first == destination ->
+            FoldMovNextResult {
+                matched: true,
+                overwrites_dst: false,
+                insn: match source == mov_next.second {
+                    true -> empty_encoded_insn16(),
+                    false -> encode_mov_r64_r64(source, mov_next.second)
+                }
+            },
+        _ -> {
+            let mem_fold: FoldMovNextResult = try_fold_mov_r64_into_scalar_mem_op(bytes, source, destination);
+            match mem_fold.matched {
+                true -> mem_fold,
+                false -> fold_reg_alu_or_cmp(bytes, source, destination, fail)
+            }
+        }
+    };
+    outcome
+
+    machine fold_reg_alu_or_cmp(
+        raw: @[u8],
+        src: u8,
+        dst: u8,
+        no_hit: FoldMovNextResult
+    ) -> FoldMovNextResult {
+        let outcome: FoldMovNextResult = match raw.length < 3u64 {
+            true -> no_hit,
+            false -> {
+                let rex: u8 = raw[0u64];
+                let opcode: u8 = raw[1u64];
+                let modrm: u8 = raw[2u64];
+                match (rex & 0xf8u8) != 0x48u8 || ((rex >> 1u8) & 1u8) != 0u8 {
+                    true -> no_hit,
+                    false -> {
+                        let rex_r: u8 = (rex >> 2u8) & 1u8;
+                        let rex_b: u8 = rex & 1u8;
+                        match {
+                            raw.length == 4u64 && opcode == 0x0fu8 && modrm == 0xafu8 -> fold_imul_rr(rex, rex_r, rex_b, raw[3u64], src, dst, no_hit),
+                            (modrm >> 6u8) == 3u8 -> fold_mod3_ops(raw, rex_r, rex_b, opcode, modrm, src, dst, no_hit),
+                            _ -> no_hit
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fold_imul_rr(
+        rex: u8,
+        rex_r: u8,
+        rex_b: u8,
+        operands: u8,
+        src: u8,
+        dst: u8,
+        no_hit: FoldMovNextResult
+    ) -> FoldMovNextResult {
+        let op_rm: u8 = (operands & 7u8) | (rex_b <<% 3u8);
+        let op_reg: u8 = ((operands >> 3u8) & 7u8) | (rex_r <<% 3u8);
+        let outcome: FoldMovNextResult = match (operands >> 6u8) == 3u8 && op_rm == dst && op_reg != dst {
+            false -> no_hit,
+            true -> {
+                mutable out: [u8; 16];
+                out[0u64] = (rex & 0xfeu8) | ((src >> 3u8) & 1u8);
+                out[1u64] = 0x0fu8;
+                out[2u64] = 0xafu8;
+                out[3u64] = (operands & 0xf8u8) | (src & 7u8);
+                FoldMovNextResult {
+                    matched: true,
+                    overwrites_dst: false,
+                    insn: |codec|::EncodedInsn16 { len: 4u8, bytes: out }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fold_mod3_ops(
+        raw: @[u8],
+        rex_r: u8,
+        rex_b: u8,
+        opcode: u8,
+        modrm: u8,
+        src: u8,
+        dst: u8,
+        no_hit: FoldMovNextResult
+    ) -> FoldMovNextResult
+        requires raw.length >= 3u64
+    {
+        let reg_field: u8 = (modrm >> 3u8) & 7u8;
+        let reg: u8 = reg_field | (rex_r <<% 3u8);
+        let rm: u8 = (modrm & 7u8) | (rex_b <<% 3u8);
+        let is_cmp_test_rr: bool8 = raw.length == 3u64 && (opcode == 0x39u8 || opcode == 0x3bu8 || opcode == 0x85u8) && (reg == dst || rm == dst);
+        let is_cmp_test_imm: bool8 = rex_r == 0u8 && rm == dst && ((opcode == 0x83u8 && raw.length == 4u64 && reg_field == 7u8) || (opcode == 0x81u8
+            && raw.length == 7u64 && reg_field == 7u8) || (opcode == 0xf7u8 && raw.length == 7u64 && reg_field == 0u8));
+        let is_alu_rm: bool8 = raw.length == 3u64 && (opcode == 0x01u8 || opcode == 0x09u8 || opcode == 0x21u8 || opcode == 0x29u8 || opcode == 0x31u8)
+            && reg == dst && rm != dst;
+        let is_alu_reg: bool8 = raw.length == 3u64 && (opcode == 0x03u8 || opcode == 0x0bu8 || opcode == 0x23u8 || opcode == 0x2bu8 || opcode == 0x33u8)
+            && rm == dst && reg != dst;
+        let outcome: FoldMovNextResult = match {
+            is_cmp_test_rr -> {
+                let new_reg: u8 = match reg == dst {
+                    true -> src,
+                    false -> reg
+                };
+                let new_rm: u8 = match rm == dst {
+                    true -> src,
+                    false -> rm
+                };
+                mutable out: [u8; 16];
+                out[0u64] = 0x48u8 | (((new_reg >> 3u8) & 1u8) <<% 2u8) | ((new_rm >> 3u8) & 1u8);
+                out[1u64] = opcode;
+                out[2u64] = 0xc0u8 | ((new_reg & 7u8) <<% 3u8) | (new_rm & 7u8);
+                FoldMovNextResult {
+                    matched: true,
+                    overwrites_dst: false,
+                    insn: |codec|::EncodedInsn16 { len: 3u8, bytes: out }
+                }
+            },
+            is_cmp_test_imm && (raw.length == 4u64 || raw.length == 7u64) -> copy_and_patch_imm_rm(raw, modrm, src),
+            is_alu_rm -> encode_alu_rr(opcode, src, rm),
+            is_alu_reg -> encode_alu_rr(opcode, reg, src),
+            _ -> no_hit
+        };
+        outcome
+    }
+
+    machine encode_alu_rr(
+        opcode: u8,
+        reg: u8,
+        rm: u8
+    ) -> FoldMovNextResult {
+        mutable out: [u8; 16];
+        out[0u64] = 0x48u8 | (((reg >> 3u8) & 1u8) <<% 2u8) | ((rm >> 3u8) & 1u8);
+        out[1u64] = opcode;
+        out[2u64] = 0xc0u8 | ((reg & 7u8) <<% 3u8) | (rm & 7u8);
+        FoldMovNextResult {
+            matched: true,
+            overwrites_dst: false,
+            insn: |codec|::EncodedInsn16 { len: 3u8, bytes: out }
+        }
+    }
+
+    machine copy_and_patch_imm_rm(
+        raw: @[u8],
+        modrm: u8,
+        src: u8
+    ) -> FoldMovNextResult
+        requires raw.length == 4u64 || raw.length == 7u64
+    {
+        mutable out: [u8; 16];
+        out[0u64] = 0x48u8 | ((src >> 3u8) & 1u8);
+        out[1u64] = raw[1u64];
+        out[2u64] = (modrm & 0xf8u8) | (src & 7u8);
+        out[3u64] = raw[3u64];
+        match raw.length == 7u64 {
+            true -> {
+                out[4u64] = raw[4u64];
+                out[5u64] = raw[5u64];
+                out[6u64] = raw[6u64];
+            },
+            false -> {}
+        };
+        FoldMovNextResult {
+            matched: true,
+            overwrites_dst: false,
+            insn: |codec|::EncodedInsn16 { len: raw.length as u8, bytes: out }
+        }
+    }
+}
+
+data Pass1b2Step [copy] {
+    next_idx: u64;
+    changed: bool8;
+}
+
+// Pass 1b2 (`peephole.rs:253-287`): forward `mov %rA, %rB` into the following
+// instruction when `%rB` is dead afterward (or fully overwritten by a load/`lea`).
+machine run_region_pass1b2(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    live_gpr_after: @[u16],
+    idx: u64,
+    changed: bool8
+) -> bool8
+    requires region.length <= live_gpr_after.length && idx <= region.length
+    terminates by region.length - idx
+{
+    let outcome: bool8 = match idx >= region.length {
+        true -> changed,
+        false -> {
+            let row: |codec|::PeepholeSpanRow = region[idx];
+            match row.len == 0u8 || row.len > 16u8 {
+                true -> run_region_pass1b2(region, live_gpr_after, idx + 1u64, changed),
+                false -> {
+                    let mov_m: RegPairMatch = match_mov_copy_r64(@row.bytes[..row.len as u64]);
+                    match !mov_m.matched || mov_m.first == mov_m.second || mov_m.second == 4u8 || mov_m.second >= 16u8 {
+                        true -> run_region_pass1b2(region, live_gpr_after, idx + 1u64, changed),
+                        false -> {
+                            let step: Pass1b2Step = forward_from_mov(region, live_gpr_after, idx, idx + 1u64, mov_m.first, mov_m.second, false);
+                            let safe_next: u64 = match step.next_idx > idx && step.next_idx <= region.length {
+                                true -> step.next_idx,
+                                false -> idx + 1u64
+                            };
+                            run_region_pass1b2(region, live_gpr_after, safe_next, changed || step.changed)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine forward_from_mov(
+        reg: @mutable [|codec|::PeepholeSpanRow],
+        live: @[u16],
+        pos: u64,
+        scan_start: u64,
+        source: u8,
+        destination: u8,
+        did_any: bool8
+    ) -> Pass1b2Step
+        requires reg.length <= live.length && pos < reg.length && scan_start <= reg.length && destination < 16u8
+        terminates by reg.length - scan_start
+    {
+        let next_pos: u64 = next_non_empty_row(@reg[..], scan_start);
+        let outcome: Pass1b2Step = match next_pos < scan_start || next_pos >= reg.length {
+            true -> Pass1b2Step { next_idx: pos + 1u64, changed: did_any },
+            false -> {
+                let next_row: |codec|::PeepholeSpanRow = reg[next_pos];
+                match next_row.len == 0u8 || next_row.len > 16u8 {
+                    true -> Pass1b2Step { next_idx: pos + 1u64, changed: did_any },
+                    false -> {
+                        let rev_m: RegPairMatch = match_mov_copy_r64(@next_row.bytes[..next_row.len as u64]);
+                        match rev_m.matched && rev_m.first == destination && rev_m.second == source {
+                            true -> {
+                                clear_row(reg, next_pos);
+                                forward_from_mov(reg, live, pos, next_pos + 1u64, source, destination, true)
+                            },
+                            false -> {
+                                let fold: FoldMovNextResult = try_fold_mov_r64_into_next(@next_row.bytes[..next_row.len as u64], source, destination);
+                                let dst_dead: bool8 = (live[next_pos] & (1u16 << (destination as u16))) == 0u16;
+                                match fold.matched && fold.insn.len <= 16u8 && (fold.overwrites_dst || dst_dead) {
+                                    false -> Pass1b2Step { next_idx: pos + 1u64, changed: did_any },
+                                    true -> {
+                                        clear_row(reg, pos);
+                                        match fold.insn.len == 0u8 {
+                                            true -> clear_row(reg, next_pos),
+                                            false -> write_encoded_row(reg, next_pos, fold.insn)
+                                        };
+                                        Pass1b2Step { next_idx: next_pos, changed: true }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Region-level x86-64 post-allocation peephole driver mirroring the core passes of
 // `peephole/peephole.rs::optimize_with_branch`: double-negation collapse, redundant
 // `test r64, r64` elision after logical ops and BMI1 `blsr`, `mov 0 -> xor` when
-// flags are dead, Pass 1b `mov+and`/`and imm8 -> test`, Pass 1d `mov+alu -> lea`
-// when flags are dead, stack load-modify-store folding (`memory_folds.omg`), and
-// Rule C load folding (`memory_folding.omg`). Fails closed on short liveness slices.
+// flags are dead, Pass 1b `mov+and`/`and imm8 -> test`, Pass 1b2 `mov` copy-forwarding,
+// Pass 1d `mov+alu -> lea` when flags are dead, stack load-modify-store folding
+// (`memory_folds.omg`), and Rule C load folding (`memory_folding.omg`).
 public machine optimize_x86_64_region_core(
     region: @mutable [|codec|::PeepholeSpanRow],
     flag_events: @[u8],
@@ -1513,9 +2170,10 @@ public machine optimize_x86_64_region_core(
         false -> {
             let c1: bool8 = run_region_pass1(region, flag_events, 0u64, flags_dead_at_end, false);
             let c1b: bool8 = run_region_pass1b(region, live_gpr_after, 0u64, false);
+            let c1b2: bool8 = run_region_pass1b2(region, live_gpr_after, 0u64, false);
             let c1d: bool8 = run_region_pass1d(region, flag_events, 0u64, flags_dead_at_end, false);
             let c2: bool8 = run_region_fold_pass(region, live_gpr_after, 0u64, false);
-            c1 || c1b || c1d || c2
+            c1 || c1b || c1b2 || c1d || c2
         }
     };
     outcome
