@@ -3,18 +3,24 @@
 use super::*;
 
 pub(super) fn payload_contract_at_cut(
-    types: &[StructuralTypeDeclaration],
-    domains: &[terminal_psi::StructuralDomainDeclaration],
-    descriptor: Option<&DescriptorMachine>,
-    incoming: Option<&payload_reachability::IncomingFlow>,
+    inputs: CutInputs<'_>,
     analysis: &mut DescriptorAnalysis<'_>,
-    position: DescriptorPosition,
-    root: PlaceId,
+    query: PayloadCutQuery,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
     entry_snapshots: &[(PlaceId, Vec<PayloadScalarObservation>)],
     dataflow: &mut PayloadDataflow,
-    cut: PayloadMembershipCut,
 ) -> Result<PayloadMembershipContract, &'static str> {
+    let PayloadSchema { types, domains } = inputs.schema;
+    let CutInputs {
+        descriptor,
+        incoming,
+        ..
+    } = inputs;
+    let PayloadCutQuery {
+        position,
+        root,
+        cut,
+    } = query;
     let content_independent = dataflow.content_independent.get_or_insert_with(|| {
         terminal_psi::StructuralDomainDeclaration::content_independent_memberships(domains)
     });

@@ -381,19 +381,26 @@ impl<'input> PayloadMembershipHistory<'input> {
         let mut failure = None;
         let entry_snapshots = self.entry_snapshots.as_deref().unwrap_or(&[]);
         let dataflow = &mut self.dataflow;
+        let inputs = CutInputs {
+            schema: PayloadSchema {
+                types: self.types,
+                domains: self.domains,
+            },
+            descriptor,
+            incoming,
+        };
         let contract = payload_memberships(self.types, self.domains, targets, |place| {
             payload_contract_at_cut(
-                self.types,
-                self.domains,
-                descriptor,
-                incoming,
+                inputs,
                 analysis,
-                position,
-                place,
+                PayloadCutQuery {
+                    position,
+                    root: place,
+                    cut,
+                },
                 &source,
                 entry_snapshots,
                 dataflow,
-                cut,
             )
             .map_err(|reason| failure = Some(reason))
             .ok()
@@ -414,14 +421,21 @@ impl<'input> PayloadMembershipHistory<'input> {
             .incoming
             .get_or_insert_with(|| descriptor.and_then(|machine| incoming_flow(&machine.flow)))
             .as_ref();
-        current_payload_contract_reusing(
-            self.types,
-            self.domains,
-            descriptor,
-            incoming,
+        payload_contract_at_cut(
+            CutInputs {
+                schema: PayloadSchema {
+                    types: self.types,
+                    domains: self.domains,
+                },
+                descriptor,
+                incoming,
+            },
             analysis,
-            position,
-            root,
+            PayloadCutQuery {
+                position,
+                root,
+                cut: PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
+            },
             &|place| sources.contract(place),
             self.entry_snapshots.as_deref().unwrap_or(&[]),
             &mut self.dataflow,
@@ -484,61 +498,80 @@ impl<'input> PayloadMembershipHistory<'input> {
     }
 }
 
-pub(crate) fn current_selected_payload_contract(
-    types: &[StructuralTypeDeclaration],
-    domains: &[terminal_psi::StructuralDomainDeclaration],
-    graph: &[DescriptorMachine],
-    identity: MachineId,
-    position: DescriptorPosition,
-    root: PlaceId,
-    path: &[StructuralPathSegment],
-    source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
-) -> Result<PayloadMembershipContract, &'static str> {
-    selected_payload_contract_in(
-        types,
-        domains,
-        &mut DescriptorAnalysis::new(types, graph),
-        descriptor_machine(graph, identity),
-        identity,
-        position,
-        root,
-        path,
-        source,
-    )
+#[derive(Clone, Copy)]
+pub(crate) struct PayloadSchema<'a> {
+    pub(crate) types: &'a [StructuralTypeDeclaration],
+    pub(crate) domains: &'a [terminal_psi::StructuralDomainDeclaration],
 }
 
-/// The memberships the payload at `root.path` holds just before `position`,
-/// following the calls and stores of `identity` that precede it. `analysis`
-/// reads the descriptor rows that contain `descriptor`.
-pub(crate) fn selected_payload_contract_in(
-    types: &[StructuralTypeDeclaration],
-    domains: &[terminal_psi::StructuralDomainDeclaration],
+#[derive(Clone, Copy)]
+pub(crate) struct PayloadSelection<'a> {
+    pub(crate) identity: MachineId,
+    pub(crate) position: DescriptorPosition,
+    pub(crate) root: PlaceId,
+    pub(crate) path: &'a [StructuralPathSegment],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PayloadMembershipCut {
+    BeforeOperation,
+    BeforeOperationWithDeclaredBytes,
+    NormalCompletion,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PayloadCutQuery {
+    pub(crate) position: DescriptorPosition,
+    pub(crate) root: PlaceId,
+    pub(crate) cut: PayloadMembershipCut,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CutInputs<'a> {
+    pub(super) schema: PayloadSchema<'a>,
+    pub(super) descriptor: Option<&'a DescriptorMachine>,
+    pub(super) incoming: Option<&'a payload_reachability::IncomingFlow>,
+}
+
+/// The memberships the payload at `selection.root.path` holds just before
+/// `selection.position`, following the calls and stores of `selection.identity`
+/// that precede it. `analysis` reads the descriptor rows that contain `descriptor`.
+pub(crate) fn selected_payload_contract(
+    schema: PayloadSchema<'_>,
     analysis: &mut DescriptorAnalysis<'_>,
     descriptor: Option<&DescriptorMachine>,
-    identity: MachineId,
-    position: DescriptorPosition,
-    root: PlaceId,
-    path: &[StructuralPathSegment],
+    selection: PayloadSelection<'_>,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
-    let root_contract = source(root).ok_or("selected payload root is absent")?;
-    let query = descriptor_contents_query(types, root, root_contract.carrier, path, None)
-        .ok_or("selected payload path has no typed coordinate")?;
+    let root_contract = source(selection.root).ok_or("selected payload root is absent")?;
+    let query = descriptor_contents_query(
+        schema.types,
+        selection.root,
+        root_contract.carrier,
+        selection.path,
+        None,
+    )
+    .ok_or("selected payload path has no typed coordinate")?;
     let targets = analysis
-        .payload_targets(identity, position, &query)
+        .payload_targets(selection.identity, selection.position, &query)
         .ok_or("selected payload backing is unresolved")?;
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
     let mut dataflow = PayloadDataflow::default();
     let mut history_failure = None;
-    let contract = payload_memberships(types, domains, targets, |place| {
-        current_payload_contract_reusing(
-            types,
-            domains,
-            descriptor,
-            incoming.as_ref(),
+    let inputs = CutInputs {
+        schema,
+        descriptor,
+        incoming: incoming.as_ref(),
+    };
+    let contract = payload_memberships(schema.types, schema.domains, targets, |place| {
+        payload_contract_at_cut(
+            inputs,
             analysis,
-            position,
-            place,
+            PayloadCutQuery {
+                position: selection.position,
+                root: place,
+                cut: PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
+            },
             source,
             &[],
             &mut dataflow,
@@ -560,81 +593,41 @@ pub(crate) fn current_payload_contract(
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
     let mut analysis = DescriptorAnalysis::new(types, graph);
-    let descriptor = descriptor_machine(graph, identity);
-    let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
-    current_payload_contract_reusing(
-        types,
-        domains,
-        descriptor,
-        incoming.as_ref(),
+    payload_contract_at(
+        PayloadSchema { types, domains },
+        graph,
         &mut analysis,
-        position,
-        root,
+        identity,
+        PayloadCutQuery {
+            position,
+            root,
+            cut: PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
+        },
         source,
-        &[],
-        &mut PayloadDataflow::default(),
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PayloadMembershipCut {
-    BeforeOperation,
-    BeforeOperationWithDeclaredBytes,
-    NormalCompletion,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn completed_payload_contract_with(
-    types: &[StructuralTypeDeclaration],
-    domains: &[terminal_psi::StructuralDomainDeclaration],
+pub(crate) fn payload_contract_at(
+    schema: PayloadSchema<'_>,
     graph: &[DescriptorMachine],
     analysis: &mut DescriptorAnalysis<'_>,
     identity: MachineId,
-    position: DescriptorPosition,
-    root: PlaceId,
+    query: PayloadCutQuery,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
     let descriptor = descriptor_machine(graph, identity);
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
     payload_contract_at_cut(
-        types,
-        domains,
-        descriptor,
-        incoming.as_ref(),
+        CutInputs {
+            schema,
+            descriptor,
+            incoming: incoming.as_ref(),
+        },
         analysis,
-        position,
-        root,
+        query,
         source,
         &[],
         &mut PayloadDataflow::default(),
-        PayloadMembershipCut::NormalCompletion,
-    )
-}
-
-fn current_payload_contract_reusing(
-    types: &[StructuralTypeDeclaration],
-    domains: &[terminal_psi::StructuralDomainDeclaration],
-    descriptor: Option<&DescriptorMachine>,
-    incoming: Option<&payload_reachability::IncomingFlow>,
-    analysis: &mut DescriptorAnalysis<'_>,
-    position: DescriptorPosition,
-    root: PlaceId,
-    source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
-    entry_snapshots: &[(PlaceId, Vec<PayloadScalarObservation>)],
-    dataflow: &mut PayloadDataflow,
-) -> Result<PayloadMembershipContract, &'static str> {
-    payload_contract_at_cut(
-        types,
-        domains,
-        descriptor,
-        incoming,
-        analysis,
-        position,
-        root,
-        source,
-        entry_snapshots,
-        dataflow,
-        PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
     )
 }
 
