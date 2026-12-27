@@ -172,7 +172,7 @@ public machine validate_register_reservation_profile(
     let outcome: ReservationProfileResult = match profile_name.length == 0u64 {
         true -> fail_res(RES_PROF_ERR_EMPTY_NAME, 0u64),
         false -> {
-            match target.architecture > |tp|::ARCH_ALPHA || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
+            match target.architecture > |tp|::ARCH_RISCV64 || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
                 true -> fail_res(RES_PROF_ERR_TARGET_ARCH_MISMATCH, 0u64),
                 false -> {
                     match !active_overlays_strictly_sorted(active_overlays, active_name_pool) {

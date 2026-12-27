@@ -24,6 +24,7 @@ public const FRAME_ABI_SYSTEM_V_AMD64: u8 = 0u8;
 public const FRAME_ABI_MICROSOFT_X64: u8 = 1u8;
 public const FRAME_ABI_AAPCS64: u8 = 2u8;
 public const FRAME_ABI_DARWIN_AAPCS64: u8 = 3u8;
+public const FRAME_ABI_RISCV_LP64D: u8 = 4u8;
 
 // TargetRegisterEnvironmentValidationError codes.
 public const ENV_OK: u8 = 0u8;
@@ -90,7 +91,11 @@ public machine frame_abi_preservation_convention(
                                 _ -> OptU8 { some: false, value: 0u8 }
                             }
                     },
-                _ -> OptU8 { some: false, value: 0u8 }
+                _ ->
+                    match target.architecture == |tp|::ARCH_RISCV64 && target.object_format == |tp|::FMT_ELF {
+                        true -> OptU8 { some: true, value: FRAME_ABI_RISCV_LP64D },
+                        _ -> OptU8 { some: false, value: 0u8 }
+                    }
             }
     };
     outcome

@@ -13,6 +13,7 @@ use {backend_target}/target_profile.omg;
 use {backend_register_model}/register_vocabulary.omg;
 use {backend_register_model}/register_model.omg;
 use {backend_register_model}/preservation_storage.omg;
+use {backend_register_model}/reservation_profiles.omg;
 use {backend_register_environment}/catalog.omg as register_catalog;
 use {backend_register_environment}/register_environment.omg;
 use {backend_register_environment}/targets/riscv64.omg as riscv64_reg_env;
@@ -26,9 +27,8 @@ use {backend_target_aarch64}/model/physical_model.omg as aarch64_physical_model;
 use {backend_target_aarch64}/model/preservation_storage.omg as aarch64_preservation_storage;
 use refusals.omg;
 
-// Driver-local frame ABI tag for RV64 LP64D until `backend_register_environment`
-// defines it alongside `FRAME_ABI_{SYSTEM_V_AMD64,MICROSOFT_X64,AAPCS64,DARWIN_AAPCS64}`.
-public const FRAME_ABI_RISCV_LP64D: u8 = 4u8;
+// Re-export the canonical RV64 LP64D frame ABI tag from `backend_register_environment`.
+public const FRAME_ABI_RISCV_LP64D: u8 = |register_environment|::FRAME_ABI_RISCV_LP64D;
 
 public data RegisterScratch {
     classes: [|register_vocabulary|::RegisterClass; 16];
@@ -290,7 +290,7 @@ public machine assemble_register_environments(
                             force_overlay[index]
                         ),
                     |target_profile|::ARCH_RISCV64 ->
-                        assemble_riscv64_environment(encoder, scratch, digest_scratch, flags_scratch, target, force_overlay[index]),
+                        assemble_riscv64_environment(encoder, scratch, digest_scratch, flags_scratch, name_pool, unit_pool, target, force_overlay[index]),
                     _ -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, target.architecture)
                 };
                 rows[index].target = target;
@@ -769,75 +769,114 @@ machine assemble_riscv64_environment(
     scratch: @mutable RegisterScratch,
     digest_scratch: @mutable [u8],
     flags_scratch: @mutable [bool8],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
     native_target: |target_profile|::NativeTarget,
     force_darwin_platform_overlay: bool8
 ) -> RegisterEnvironmentPlan
-    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64
+    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64
 {
-    let target_ok: bool8 = native_target.object_format == |target_profile|::FMT_ELF && native_target.pointer_size == 8u64 && native_target.pointer_alignment == 8u64;
+    let frame_abi: |register_environment|::OptU8 = |register_environment|::frame_abi_preservation_convention(native_target);
+    let target_ok: bool8 = native_target.object_format == |target_profile|::FMT_ELF && native_target.pointer_size == 8u64 && native_target.pointer_alignment == 8u64
+        && frame_abi.some && frame_abi.value == FRAME_ABI_RISCV_LP64D;
     let outcome: RegisterEnvironmentPlan = match !target_ok {
         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 3u8),
-        false ->
-            match force_darwin_platform_overlay {
-                true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 5u8),
+        false -> {
+            mutable rv_model: |riscv64_reg_env|::Riscv64PhysicalModel;
+            |riscv64_reg_env|::build_riscv64_physical_register_model(@mutable rv_model);
+            match rv_model.name_len > rv_model.name_pool.length {
+                true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 3u8),
                 false -> {
-                    mutable rv_model: |riscv64_reg_env|::Riscv64PhysicalModel;
-                    |riscv64_reg_env|::build_riscv64_physical_register_model(@mutable rv_model);
-                    let counts_ok: bool8 = rv_model.units.length == |riscv64_reg_env|::RISCV64_REGISTER_COUNT && rv_model.views.length == |riscv64_reg_env|::RISCV64_REGISTER_COUNT
-                        && rv_model.convention.stack_alignment == |riscv64_reg_env|::RISCV64_STACK_ALIGNMENT && rv_model.convention.red_zone_bytes == 0u16
-                        && rv_model.name_len <= rv_model.name_pool.length;
-                    let ids_ok: bool8 = check_rv_sequential_units(@rv_model.units[..], 0u64) && check_rv_sequential_views(@rv_model.views[..], 0u64);
-                    let partition_ok: bool8 = verify_rv_partition(flags_scratch, @rv_model.view_unit_pool[..]);
-                    let alloc_ok: bool8 = !|riscv64_reg_env|::riscv64_view_is_allocatable(8u16) && |riscv64_reg_env|::riscv64_view_is_allocatable(9u16);
-                    match !counts_ok || !ids_ok || !partition_ok || !alloc_ok {
-                        true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 3u8),
-                        false -> {
-                            let disp_ok: bool8 = |register_environment|::admits_pointer_displacement(native_target, 16u32, 8u32) && !|register_environment|::admits_pointer_displacement(
-                                native_target,
-                                2048u32,
-                                8u32
-                            );
-                            let imm_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(native_target, 2047u64) && !|register_environment|::admits_scalar_unsigned_immediate(
-                                native_target,
-                                2048u64
-                            );
-                            let add_ok: bool8 = |register_environment|::admits_scalar_add_offset(native_target, -2048i32) && !|register_environment|::admits_scalar_add_offset(
-                                native_target,
-                                2048i32
-                            );
-                            match !disp_ok || !imm_ok || !add_ok {
-                                true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 6u8),
-                                false -> {
-                                    // Reserved/non-allocatable units: x0 (0), sp/x2 (2), gp/x3 (3), tp/x4 (4), fp/s0/x8 (8).
-                                    scratch.reserved_units[0u64] = 0u16;
-                                    scratch.reserved_units[1u64] = 2u16;
-                                    scratch.reserved_units[2u64] = 3u16;
-                                    scratch.reserved_units[3u64] = 4u16;
-                                    scratch.reserved_units[4u64] = 8u16;
+                    // Populate model names + canonical RV64 fixed overlay + Darwin overlay name
+                    // (the latter is only activated when `force_darwin_platform_overlay` is true
+                    // so `assemble_target_register_environment` rejects it fail-closed).
+                    copy_u8_into(@rv_model.name_pool[..], name_pool, 0u64, rv_model.name_len);
+                    let fixed_name: [u8; 13] = "riscv64.fixed";
+                    let darwin_name: [u8; 23] = "darwin.aarch64.platform";
+                    let fixed_start: u64 = rv_model.name_len;
+                    copy_u8_into(@fixed_name[..], name_pool, fixed_start, 13u64);
+                    let fixed_end: u64 = fixed_start + 13u64;
+                    copy_u8_into(@darwin_name[..], name_pool, fixed_end, 23u64);
+                    let darwin_end: u64 = fixed_end + 23u64;
 
-                                    let model_identity: [u8; 32] = digest_rv_physical_model(encoder, @rv_model);
-                                    let pres_identity: [u8; 32] = digest_rv_u16_domain(
-                                        encoder,
-                                        "omega.riscv64-preservation-catalog.v1\0",
-                                        @rv_model.view_unit_pool[88u64..112u64]
-                                    );
-                                    let res_identity: [u8; 32] = digest_rv_u16_domain(
-                                        encoder,
-                                        "omega.riscv64-reservation-profile.v1\0",
-                                        @scratch.reserved_units[0u64..5u64]
-                                    );
-                                    let selected_keys: [u32; 2] = [1u32, 2u32];
-                                    let env_identity: |register_environment|::EnvironmentIdentityResult = |register_environment|::compute_target_register_environment_identity_checked(
-                                        encoder,
-                                        digest_scratch,
+                    // Reserved/non-allocatable units: x0 (0), sp/x2 (2), gp/x3 (3), tp/x4 (4), fp/s0/x8 (8).
+                    copy_rv_u16_into(@rv_model.view_unit_pool[..], unit_pool, 0u64, 148u64);
+                    unit_pool[148u64] = 0u16;
+                    unit_pool[149u64] = 2u16;
+                    unit_pool[150u64] = 3u16;
+                    unit_pool[151u64] = 4u16;
+                    unit_pool[152u64] = 8u16;
+
+                    scratch.conventions[0u64] = rv_model.convention;
+                    scratch.reservations[0u64] = |register_model|::RegisterReservationOverlay {
+                        name: |register_vocabulary|::SliceRange { start: fixed_start, end: fixed_end },
+                        reason: |reservation_profiles|::RES_REASON_ARCHITECTURAL,
+                        units: |register_vocabulary|::SliceRange { start: 148u64, end: 153u64 }
+                    };
+                    let validation: |register_model|::PhysicalModelValidationResult = |register_model|::validate_physical_register_model(
+                        encoder,
+                        digest_scratch,
+                        flags_scratch,
+                        |target_profile|::ARCH_RISCV64,
+                        @rv_model.units[..],
+                        @rv_model.views[..],
+                        @rv_model.classes[..],
+                        @scratch.conventions[0u64..1u64],
+                        @scratch.reservations[0u64..1u64],
+                        @name_pool[0u64..darwin_end],
+                        @unit_pool[0u64..153u64],
+                        @unit_pool[0u64..84u64]
+                    );
+                    let alloc_ok: bool8 = !|riscv64_reg_env|::riscv64_view_is_allocatable(8u16) && |riscv64_reg_env|::riscv64_view_is_allocatable(9u16);
+                    match validation.error != |register_model|::REG_MODEL_OK || !alloc_ok {
+                        true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, validation.error),
+                        false -> {
+                            scratch.active_overlays[0u64] = match force_darwin_platform_overlay {
+                                true -> |register_vocabulary|::SliceRange { start: fixed_end, end: darwin_end },
+                                false -> |register_vocabulary|::SliceRange { start: fixed_start, end: fixed_end }
+                            };
+                            let pres_identity: [u8; 32] = digest_rv_u16_domain(
+                                encoder,
+                                "omega.riscv64-preservation-catalog.v1\0",
+                                @rv_model.view_unit_pool[88u64..112u64]
+                            );
+                            let selected_keys: [u32; 2] = [1u32, 2u32];
+                            let assembled: |register_environment|::EnvironmentAssemblyResult = |register_environment|::assemble_target_register_environment(
+                                encoder,
+                                digest_scratch,
+                                @mutable scratch.reserved_units[..],
+                                native_target,
+                                |target_profile|::ARCH_RISCV64,
+                                @validation.identity,
+                                |target_profile|::ARCH_RISCV64,
+                                @validation.identity,
+                                @pres_identity,
+                                |register_catalog|::conservative_baseline_profile_name(),
+                                @scratch.active_overlays[0u64..1u64],
+                                @name_pool[0u64..darwin_end],
+                                @scratch.reservations[0u64..1u64],
+                                @name_pool[0u64..darwin_end],
+                                @unit_pool[0u64..153u64],
+                                @selected_keys[..]
+                            );
+                            match assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count != 5u64 {
+                                true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
+                                false -> {
+                                    let disp_ok: bool8 = |register_environment|::admits_pointer_displacement(native_target, 16u32, 8u32) && !|register_environment|::admits_pointer_displacement(
                                         native_target,
-                                        @model_identity,
-                                        @pres_identity,
-                                        @res_identity,
-                                        @selected_keys[..]
+                                        2048u32,
+                                        8u32
                                     );
-                                    match !env_identity.ok {
-                                        true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 7u8),
+                                    let imm_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(native_target, 2047u64) && !|register_environment|::admits_scalar_unsigned_immediate(
+                                        native_target,
+                                        2048u64
+                                    );
+                                    let add_ok: bool8 = |register_environment|::admits_scalar_add_offset(native_target, -2048i32) && !|register_environment|::admits_scalar_add_offset(
+                                        native_target,
+                                        2048i32
+                                    );
+                                    match !disp_ok || !imm_ok || !add_ok {
+                                        true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 6u8),
                                         false ->
                                             RegisterEnvironmentPlan {
                                                 ok: true,
@@ -848,14 +887,14 @@ machine assemble_riscv64_environment(
                                                 class_count: 2u64,
                                                 preservation_group_count: |riscv64_reg_env|::RISCV64_CALLEE_SAVED_COUNT,
                                                 preservation_total_bytes: |riscv64_reg_env|::RISCV64_CALLEE_SAVED_COUNT * 8u64,
-                                                frame_abi_tag: FRAME_ABI_RISCV_LP64D,
+                                                frame_abi_tag: frame_abi.value,
                                                 active_overlay_count: 1u64,
-                                                reserved_unit_count: 5u64,
+                                                reserved_unit_count: assembled.reserved_unit_count,
                                                 reserves_platform_register: false,
-                                                physical_model_identity: model_identity,
+                                                physical_model_identity: validation.identity,
                                                 preservation_catalog_identity: pres_identity,
-                                                reservation_identity: res_identity,
-                                                environment_identity: env_identity.identity
+                                                reservation_identity: assembled.reservation_identity,
+                                                environment_identity: assembled.environment_identity
                                             }
                                     }
                                 }
@@ -864,113 +903,68 @@ machine assemble_riscv64_environment(
                     }
                 }
             }
+        }
     };
     outcome
 
-    machine check_rv_sequential_units(
-        unit_slice: @[|register_vocabulary|::RegisterUnit],
-        unit_index: u64
-    ) -> bool8
-        requires unit_index <= unit_slice.length
-        terminates by unit_slice.length - unit_index
-    {
-        let outcome: bool8 = match unit_index >= unit_slice.length {
-            true -> true,
-            false ->
-                match (unit_slice[unit_index].id as u64) == unit_index && unit_slice[unit_index].bits == 64u16 {
-                    true -> check_rv_sequential_units(unit_slice, unit_index + 1u64),
-                    false -> false
-                }
-        };
-        outcome
-    }
-
-    machine check_rv_sequential_views(
-        view_slice: @[|register_vocabulary|::RegisterView],
-        view_index: u64
-    ) -> bool8
-        requires view_index <= view_slice.length
-        terminates by view_slice.length - view_index
-    {
-        let outcome: bool8 = match view_index >= view_slice.length {
-            true -> true,
-            false ->
-                match (view_slice[view_index].id as u64) == view_index && view_slice[view_index].bits == 64u16 {
-                    true -> check_rv_sequential_views(view_slice, view_index + 1u64),
-                    false -> false
-                }
-        };
-        outcome
-    }
-
-    machine clear_rv_flags(
-        flags: @mutable [bool8],
-        flag_index: u64
+    machine copy_u8_into(
+        source: @[u8],
+        destination: @mutable [u8],
+        dest_offset: u64,
+        count: u64
     )
-        requires flag_index <= 64u64 && flags.length == 128u64
-        terminates by 64u64 - flag_index
+        requires count <= source.length && dest_offset <= destination.length && count <= destination.length - dest_offset
     {
-        match flag_index >= 64u64 {
-            true -> {},
-            false -> {
-                flags[flag_index] = false;
-                clear_rv_flags(flags, flag_index + 1u64)
-            }
-        };
-    }
+        step(source, destination, dest_offset, count, 0u64);
 
-    machine mark_rv_partition(
-        flags: @mutable [bool8],
-        pool: @[u16],
-        pool_index: u64,
-        pool_end: u64
-    ) -> bool8
-        requires flags.length == 128u64 && pool_end <= pool.length && pool_index <= pool_end
-        terminates by pool_end - pool_index
-    {
-        let outcome: bool8 = match pool_index >= pool_end {
-            true -> true,
-            false -> {
-                let unit_id: u64 = pool[pool_index] as u64;
-                match unit_id >= 64u64 || flags[unit_id] {
-                    true -> false,
-                    false -> {
-                        flags[unit_id] = true;
-                        mark_rv_partition(flags, pool, pool_index + 1u64, pool_end)
-                    }
+        machine step(
+            src: @[u8],
+            dst: @mutable [u8],
+            offset: u64,
+            total: u64,
+            index: u64
+        )
+            requires total <= src.length && offset <= dst.length && total <= dst.length - offset && index <= total
+            terminates by total - index
+        {
+            match index >= total {
+                true -> {},
+                false -> {
+                    dst[offset + index] = src[index];
+                    step(src, dst, offset, total, index + 1u64)
                 }
-            }
-        };
-        outcome
+            };
+        }
     }
 
-    machine all_rv_flags_set(
-        flags: @[bool8],
-        flag_index: u64
-    ) -> bool8
-        requires flags.length == 128u64 && flag_index <= 64u64
-        terminates by 64u64 - flag_index
+    machine copy_rv_u16_into(
+        source: @[u16],
+        destination: @mutable [u16],
+        dest_offset: u64,
+        count: u64
+    )
+        requires count <= source.length && dest_offset <= destination.length && count <= destination.length - dest_offset
     {
-        let outcome: bool8 = match flag_index >= 64u64 {
-            true -> true,
-            false ->
-                match flags[flag_index] {
-                    true -> all_rv_flags_set(flags, flag_index + 1u64),
-                    false -> false
+        step(source, destination, dest_offset, count, 0u64);
+
+        machine step(
+            src: @[u16],
+            dst: @mutable [u16],
+            offset: u64,
+            total: u64,
+            index: u64
+        )
+            requires total <= src.length && offset <= dst.length && total <= dst.length - offset && index <= total
+            terminates by total - index
+        {
+            match index >= total {
+                true -> {},
+                false -> {
+                    dst[offset + index] = src[index];
+                    step(src, dst, offset, total, index + 1u64)
                 }
-        };
-        outcome
-    }
-
-    machine verify_rv_partition(
-        flags: @mutable [bool8],
-        pool: @[u16]
-    ) -> bool8
-        requires flags.length == 128u64 && pool.length == 148u64
-    {
-        clear_rv_flags(flags, 0u64);
-        // fixed [84..88], callee_saved [88..112], caller_saved [112..148] partition all 64 units.
-        mark_rv_partition(flags, pool, 84u64, 148u64) && all_rv_flags_set(@flags[..], 0u64)
+            };
+        }
     }
 
     machine feed_rv_u16_slice(
@@ -998,24 +992,6 @@ machine assemble_riscv64_environment(
         |digest_encoder|::dde_init(enc, domain);
         |digest_encoder|::dde_u64(enc, values.length);
         feed_rv_u16_slice(enc, values, 0u64);
-        |digest_encoder|::dde_finish(enc)
-    }
-
-    machine digest_rv_physical_model(
-        enc: @mutable |digest_encoder|::DomainDigestEncoder,
-        model: @|riscv64_reg_env|::Riscv64PhysicalModel
-    ) -> [u8; 32]
-        requires model.name_len <= model.name_pool.length
-    {
-        |digest_encoder|::dde_init(enc, "omega.physical-register-model-identity.v1\0");
-        |digest_encoder|::dde_byte(enc, |target_profile|::ARCH_RISCV64);
-        |digest_encoder|::dde_u64(enc, model.units.length);
-        |digest_encoder|::dde_u64(enc, model.views.length);
-        |digest_encoder|::dde_u64(enc, model.classes.length);
-        |digest_encoder|::dde_u64(enc, model.convention.stack_alignment as u64);
-        |digest_encoder|::dde_bytes(enc, @model.name_pool[0u64..model.name_len]);
-        feed_rv_u16_slice(enc, @model.view_unit_pool[..], 0u64);
-        feed_rv_u16_slice(enc, @model.class_view_pool[..], 0u64);
         |digest_encoder|::dde_finish(enc)
     }
 }

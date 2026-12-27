@@ -136,6 +136,53 @@ public machine test_vocabulary_and_physical_model_validation(
     require_true(ok1.error == |rm|::REG_MODEL_OK && !|af|::digest32_eq(@ok1.identity, @zero));
     require_true(|rv|::view_footprints_overlap(views[0u64], views[1u64], @unit_pool[..]));
 
+    let ok_rv64: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_RISCV64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @outcome[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(ok_rv64.error == |rm|::REG_MODEL_OK && !|af|::digest32_eq(@ok_rv64.identity, @zero));
+    require_true(!|af|::digest32_eq(@ok_rv64.identity, @ok1.identity));
+
+    let bad_arch_tag: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_RISCV64 + 1u8,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @outcome[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_arch_tag.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_arch_tag.bad_id == 6u16);
+    let bad_id_tag: |rm|::PhysicalModelValidationResult = |rm|::compute_physical_register_model_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        |tp|::ARCH_RISCV64 + 1u8,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @outcome[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_id_tag.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_id_tag.bad_id == 6u16);
+
     // Rejects false ZeroExtendsParent when write_units == units.
     mutable bad_views: [|rv|::RegisterView; 2] = views;
     bad_views[1u64].write_units = |rv|::slice_range(0u64, 1u64);
@@ -307,6 +354,38 @@ public machine test_reservation_profiles(
         @unit_pool[..]
     );
     require_true(bad_arch.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let ok_rv64_res: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "hosted",
+        @active[..],
+        model_names,
+        |tp|::target_linux_riscv64(),
+        |tp|::ARCH_RISCV64,
+        @phys_id,
+        @model_res[..],
+        model_names,
+        @unit_pool[..]
+    );
+    require_true(ok_rv64_res.error == |rp|::RES_PROF_OK && ok_rv64_res.reserved_count == 2u64);
+
+    let bad_rv64_plus: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "hosted",
+        @active[..],
+        model_names,
+        |tp|::native_target(|tp|::ARCH_RISCV64 + 1u8, |tp|::FMT_ELF, 8u64, 8u64),
+        |tp|::ARCH_RISCV64 + 1u8,
+        @phys_id,
+        @model_res[..],
+        model_names,
+        @unit_pool[..]
+    );
+    require_true(bad_rv64_plus.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
 
     let unsorted: [|rv|::SliceRange; 2] = [|rv|::slice_range(9u64, 8u64), |rv|::slice_range(0u64, 9u64)];
     let bad_ord: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
@@ -1147,6 +1226,52 @@ public machine test_register_model_fail_closed(
         @empty_units[..]
     );
     require_true(cc_bad_arch.error == |cc|::CCAT_ERR_ARCH_MISMATCH);
+
+    let cc_rv64_ok: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_RISCV64,
+        |tp|::ARCH_RISCV64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_rv64_ok.error == |cc|::CCAT_OK);
+
+    let cc_rv64_bad: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_RISCV64 + 1u8,
+        |tp|::ARCH_RISCV64 + 1u8,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_rv64_bad.error == |cc|::CCAT_ERR_ARCH_MISMATCH);
+
+    let cc_id_bad: |cc|::ConstraintCatalogResult = |cc|::compute_register_constraint_catalog_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_RISCV64 + 1u8,
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_id_bad.error == |cc|::CCAT_ERR_ARCH_MISMATCH);
 
     // Single-element invalid key.family must fail closed.
     let req_bad_fam: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(99u8, 0u32)];
