@@ -1,0 +1,173 @@
+// Format 330 frames each table with its exact expanded size. Small tables
+// are literal. Every larger table uses independent dictionary pages, even
+// when its final page is short. The caller budgets the expanded slice.
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/writer.omg;
+use {omega_record_storage}/limits.omg;
+use {wire}/codec_bytes.omg as wire;
+use codecs/tables/page.omg;
+use codecs/tables/dictionary.omg as dict;
+
+const INLINE: u64 = 128;
+
+public machine get(
+    input: @[u8],
+    at: u64
+) -> |reader|::ReadU64Res {
+    mutable cursor: |reader|::RecordReader = |reader|::RecordReader {
+        position: at,
+        limits: |limits|::RecordLimits { bytes: input.length, .. },
+        ..
+    };
+    |reader|::rr_read_var_u64(@mutable cursor, input)
+}
+
+public machine put(
+    output: @mutable [u8],
+    at: u64,
+    value: u64
+) -> |wire|::WriteResult {
+    mutable cursor: |writer|::RecordWriter = |writer|::RecordWriter {
+        pos: at,
+        limits: |limits|::RecordLimits { bytes: output.length, .. },
+        ..
+    };
+    let result: |limits|::RecordStatus = |writer|::rw_write_var_u64(@mutable cursor, output, value);
+    |wire|::WriteResult {
+        ok: result.code == |limits|::REC_OK,
+        next_pos: result.position
+    }
+}
+
+machine page_end(
+    at: u64,
+    length: u64
+) -> u64 {
+    let end: u64 = at +| |dict|::PAGE;
+    match end < length {
+        true -> end,
+        false -> length
+    }
+}
+
+// Make room for the size only after the page writer knows its exact
+// length. The caller may supply an output buffer of precisely that size.
+machine shift_right(
+    output: @mutable [u8],
+    start: u64,
+    count: u64,
+    distance: u64
+) -> bool8
+    terminates by count
+{
+    let from: u64 = start +| (count -| 1);
+    let to: u64 = from +| distance;
+    transition {
+        count == 0 -> true,
+        from >= output.length || to >= output.length -> false,
+        _ -> {
+            output[to] = output[from];
+            shift_right(output, start, count - 1, distance)
+        }
+    }
+}
+
+public machine write(
+    output: @mutable [u8],
+    at: u64,
+    bytes: @[u8],
+    model: @mutable [u16],
+    table: @mutable [u32]
+) -> |wire|::WriteResult {
+    let header: |wire|::WriteResult = put(output, at, bytes.length);
+    transition {
+        !header.ok -> header,
+        bytes.length <= INLINE -> |wire|::write_bytes(output, header.next_pos, bytes),
+        _ -> pages(output, header.next_pos, bytes, 0, model, table)
+    }
+
+    machine pages(
+        output: @mutable [u8],
+        at: u64,
+        bytes: @[u8],
+        start: u64,
+        model: @mutable [u16],
+        table: @mutable [u32]
+    ) -> |wire|::WriteResult
+        requires start <= bytes.length
+        terminates by bytes.length - start
+    {
+        let end: u64 = page_end(start, bytes.length);
+        let bad: |wire|::WriteResult = |wire|::WriteResult { .. };
+        transition {
+            start == bytes.length -> |wire|::WriteResult { ok: true, next_pos: at },
+            at >= output.length || end <= start || end > bytes.length -> bad,
+            _ -> {
+                let count: u64 = |page|::write(@bytes[start..end], @mutable output[at..], model, table);
+                let prefix: u64 = |writer|::rw_var_u64_len(count);
+                transition {
+                    count == 0 || !shift_right(output, at, count, prefix) -> bad,
+                    _ -> {
+                        let header: |wire|::WriteResult = put(output, at, count);
+                        let next: u64 = header.next_pos +| count;
+                        transition !header.ok || next > output.length {
+                            true -> bad,
+                            false -> pages(output, next, bytes, end, model, table)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    input: @[u8],
+    at: u64,
+    bytes: @mutable [u8],
+    model: @mutable [u16],
+    table: @mutable [u32]
+) -> |wire|::WriteResult {
+    let header: |reader|::ReadU64Res = get(input, at);
+    let start: u64 = header.status.position;
+    let end: u64 = start +| bytes.length;
+    let bad: |wire|::WriteResult = |wire|::WriteResult { .. };
+    transition {
+        header.status.code != |limits|::REC_OK || header.value != bytes.length -> bad,
+        bytes.length > INLINE -> pages(input, start, bytes, 0, model, table),
+        start > end || end > input.length -> bad,
+        _ -> {
+            let copied: |wire|::WriteResult = |wire|::write_bytes(bytes, 0, @input[start..end]);
+            |wire|::WriteResult { ok: copied.ok, next_pos: end }
+        }
+    }
+
+    machine pages(
+        input: @[u8],
+        at: u64,
+        bytes: @mutable [u8],
+        start: u64,
+        model: @mutable [u16],
+        table: @mutable [u32]
+    ) -> |wire|::WriteResult
+        requires start <= bytes.length
+        terminates by bytes.length - start
+    {
+        let end: u64 = page_end(start, bytes.length);
+        let bad: |wire|::WriteResult = |wire|::WriteResult { .. };
+        transition {
+            start == bytes.length -> |wire|::WriteResult { ok: true, next_pos: at },
+            end <= start || end > bytes.length -> bad,
+            _ -> {
+                let size: |reader|::ReadU64Res = get(input, at);
+                let offset: u64 = size.status.position;
+                let next: u64 = offset +| size.value;
+                transition {
+                    size.status.code != |limits|::REC_OK || next <= offset || next > input.length -> bad,
+                    !|page|::read(@input[offset..next], @mutable bytes[start..end], model, table) -> bad,
+                    _ -> pages(input, next, bytes, end, model, table)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,298 @@
+// Canonical packing of one page. No model state crosses a page boundary.
+use codecs/tables/interval.omg as model;
+use codecs/tables/dictionary.omg as dict;
+
+const LITERALS: u64 = 272;
+const COPIES: u64 = 275;
+const DISTANCES: u64 = 278;
+
+machine token_context(
+    last: u64,
+    position: u64,
+    emitted: u64
+) -> u64 {
+    match position / 128 > emitted {
+        true -> |model|::UNIFORM,
+        false -> 256 +| last
+    }
+}
+
+machine distance_context(
+    extra: u64
+) -> u64 {
+    match extra < 7 {
+        true -> DISTANCES + 3 * extra,
+        false -> DISTANCES + 21
+    }
+}
+
+machine nibble(
+    value: u64
+) -> u64 {
+    match value < 15 {
+        true -> value,
+        false -> 15
+    }
+}
+
+machine write_literals(
+    stream: @mutable |model|::Stream,
+    compare: @[u8],
+    output: @mutable [u8],
+    model: @mutable [u16],
+    bytes: @[u8],
+    at: u64,
+    end: u64
+)
+    requires at <= end && end <= bytes.length
+    terminates by end - at
+{
+    transition {
+        at == end || stream.failed -> {},
+        _ -> {
+            let context: u64 = match at == 0 {
+                true -> 0,
+                false -> bytes[at - 1] as u64
+            };
+            _ = |model|::symbol(stream, compare, output, model, context, bytes[at]);
+            write_literals(stream, compare, output, model, bytes, at + 1, end)
+        }
+    }
+}
+
+machine sequence(
+    stream: @mutable |model|::Stream,
+    compare: @[u8],
+    output: @mutable [u8],
+    model: @mutable [u16],
+    bytes: @[u8],
+    start: u64,
+    at: u64,
+    last: u64,
+    hit: |dict|::Hit
+) -> u64
+    requires start <= at && at <= bytes.length
+{
+    let extra: u64 = hit.length -| 4;
+    let literals: u64 = at - start;
+    let token: u8 = ((((nibble(literals) & 15) << 4) | (nibble(extra) & 15)) & 255) as u8;
+    let context: u64 = token_context(last, start, stream.cursor);
+    _ = |model|::symbol(stream, compare, output, model, context, token);
+    match literals >= 15 {
+        true -> {
+            _ = |model|::number(stream, compare, output, model, LITERALS, literals - 15);
+        },
+        false -> {}
+    };
+    write_literals(stream, compare, output, model, bytes, start, at);
+    match hit.length > 0 {
+        true -> {
+            match extra >= 15 {
+                true -> {
+                    _ = |model|::number(stream, compare, output, model, COPIES, extra - 15);
+                },
+                false -> {}
+            };
+            _ = |model|::number(stream, compare, output, model, distance_context(extra), hit.code);
+        },
+        false -> {}
+    };
+    nibble(extra)
+}
+
+machine encode(
+    stream: @mutable |model|::Stream,
+    compare: @[u8],
+    output: @mutable [u8],
+    model: @mutable [u16],
+    table: @mutable [u32],
+    bytes: @[u8]
+) -> bool8 {
+    let bits: u64 = |dict|::width(bytes.length);
+    transition {
+        stream.failed || bytes.length == 0 || bytes.length > |dict|::PAGE || !|dict|::reset(table, bits) -> false,
+        _ -> scan(stream, compare, output, model, table, bits, bytes, 0, 0, 0, |dict|::initial())
+    }
+
+    machine scan(
+        stream: @mutable |model|::Stream,
+        compare: @[u8],
+        output: @mutable [u8],
+        model: @mutable [u16],
+        table: @mutable [u32],
+        bits: u64,
+        bytes: @[u8],
+        start: u64,
+        at: u64,
+        last: u64,
+        recent: |dict|::Recent
+    ) -> bool8
+        requires start <= at && at <= bytes.length
+        terminates by bytes.length - at
+    {
+        transition {
+            stream.failed -> false,
+            at >= bytes.length || bytes.length - at < 8 -> {
+                match start < bytes.length {
+                    true -> {
+                        _ = sequence(stream, compare, output, model, bytes, start, bytes.length, last, |dict|::Hit { .. });
+                    },
+                    false -> {}
+                };
+                |model|::finish(stream, compare, output)
+            },
+            _ -> {
+                let hit: |dict|::Hit = |dict|::select_copy(bytes, table, bits, at, recent);
+                let end: u64 = at +| hit.length;
+                transition {
+                    hit.length == 0 -> scan(stream, compare, output, model, table, bits, bytes, start, at + 1, last, recent),
+                    end <= at || end > bytes.length -> false,
+                    _ -> {
+                        let next: u64 = sequence(stream, compare, output, model, bytes, start, at, last, hit);
+                        scan(stream, compare, output, model, table, bits, bytes, end, end, next, |dict|::remember(recent, hit.code))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero denotes a failed write. Even the shortest encoded page has a
+// four-byte final interval endpoint.
+public machine write(
+    bytes: @[u8],
+    output: @mutable [u8],
+    model: @mutable [u16],
+    table: @mutable [u32]
+) -> u64 {
+    mutable stream: |model|::Stream = |model|::begin(|model|::Mode::Write, bytes, model);
+    transition encode(@mutable stream, bytes, output, model, table, bytes) {
+        true -> stream.cursor,
+        false -> 0
+    }
+}
+
+machine read_literals(
+    stream: @mutable |model|::Stream,
+    input: @[u8],
+    unused: @mutable [u8],
+    model: @mutable [u16],
+    bytes: @mutable [u8],
+    at: u64,
+    end: u64
+)
+    requires at <= end && end <= bytes.length
+    terminates by end - at
+{
+    transition {
+        at == end || stream.failed -> {},
+        _ -> {
+            let context: u64 = match at == 0 {
+                true -> 0,
+                false -> bytes[at - 1] as u64
+            };
+            bytes[at] = |model|::symbol(stream, input, unused, model, context, 0);
+            read_literals(stream, input, unused, model, bytes, at + 1, end)
+        }
+    }
+}
+
+// The source may include bytes produced by this very copy.
+machine repeat(
+    bytes: @mutable [u8],
+    at: u64,
+    end: u64,
+    delta: u64
+)
+    requires delta <= at && at <= end && end <= bytes.length
+    terminates by end - at
+{
+    transition {
+        at == end -> {},
+        _ -> {
+            let source: u64 = at - delta;
+            bytes[at] = bytes[source];
+            repeat(bytes, at + 1, end, delta)
+        }
+    }
+}
+
+machine decode(
+    stream: @mutable |model|::Stream,
+    input: @[u8],
+    unused: @mutable [u8],
+    model: @mutable [u16],
+    bytes: @mutable [u8],
+    at: u64,
+    last: u64,
+    recent: |dict|::Recent
+) -> bool8
+    requires at <= bytes.length
+    terminates by bytes.length - at
+{
+    transition {
+        stream.failed -> false,
+        at == bytes.length -> true,
+        _ -> {
+            let context: u64 = token_context(last, at, stream.cursor -| 4);
+            let token: u64 = |model|::symbol(stream, input, unused, model, context, 0) as u64;
+            let low: u64 = token & 15;
+            let high: u64 = token >> 4;
+            let count: u64 = match high == 15 {
+                true -> 15u64 +| |model|::number(stream, input, unused, model, LITERALS, 0),
+                false -> high
+            };
+            let base: u64 = at +| count;
+            transition {
+                stream.failed || base < at || base > bytes.length -> false,
+                _ -> {
+                    read_literals(stream, input, unused, model, bytes, at, base);
+                    transition {
+                        stream.failed -> false,
+                        base == bytes.length -> true,
+                        _ -> {
+                            let extra: u64 = match low == 15 {
+                                true -> 15u64 +| |model|::number(stream, input, unused, model, COPIES, 0),
+                                false -> low
+                            };
+                            let code: u64 = |model|::number(stream, input, unused, model, distance_context(low), 0);
+                            let delta: u64 = |dict|::distance(recent, code);
+                            let length: u64 = 4u64 +| extra;
+                            let end: u64 = base +| length;
+                            transition {
+                                stream.failed || delta == 0 || delta > base || length > |dict|::MAX_COPY || end <= at || end <= base || end > bytes.length ->
+                                    false,
+                                _ -> {
+                                    repeat(bytes, base, end, delta);
+                                    decode(stream, input, unused, model, bytes, end, low, |dict|::remember(recent, code))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    input: @[u8],
+    bytes: @mutable [u8],
+    model: @mutable [u16],
+    table: @mutable [u32]
+) -> bool8 {
+    mutable unused: [u8; 1];
+    transition {
+        bytes.length == 0 || bytes.length > |dict|::PAGE || input.length < ((bytes.length +| 255) / 256) -> false,
+        _ -> {
+            mutable reader: |model|::Stream = |model|::begin(|model|::Mode::Read, input, model);
+            transition decode(@mutable reader, input, @mutable unused[..], model, bytes, 0, 0, |dict|::initial()) {
+                false -> false,
+                true -> {
+                    mutable check: |model|::Stream = |model|::begin(|model|::Mode::Compare, input, model);
+                    encode(@mutable check, input, @mutable unused[..], model, table, bytes)
+                }
+            }
+        }
+    }
+}

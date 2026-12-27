@@ -1,0 +1,301 @@
+// Positions in the page dictionary are one-based. The two buckets for
+// each position hold the four newest hits on its four- and eight-byte keys.
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+public const PAGE: u64 = 1048576;
+public const MAX_COPY: u64 = 256;
+public const MAX_SLOTS: u64 = 1048576;
+
+public data Recent [copy] {
+    first: u64;
+    second: u64;
+    third: u64;
+    fourth: u64;
+}
+
+public machine initial(
+) -> Recent {
+    Recent { first: 1, second: 2, third: 3, fourth: 4 }
+}
+
+public machine distance(
+    recent: Recent,
+    code: u64
+) -> u64 {
+    match {
+        code == 0 -> recent.first,
+        code == 1 -> recent.second,
+        code == 2 -> recent.third,
+        code == 3 -> recent.fourth,
+        _ -> code - 3
+    }
+}
+
+public machine remember(
+    recent: Recent,
+    code: u64
+) -> Recent {
+    Recent {
+        first: distance(recent, code),
+        second: match code == 0 {
+            true -> recent.second,
+            false -> recent.first
+        },
+        third: match code < 2 {
+            true -> recent.third,
+            false -> recent.second
+        },
+        fourth: match code < 3 {
+            true -> recent.fourth,
+            false -> recent.third
+        }
+    }
+}
+
+machine code_of(
+    recent: Recent,
+    delta: u64
+) -> u64 {
+    transition {
+        delta == recent.first -> 0,
+        delta == recent.second -> 1,
+        delta == recent.third -> 2,
+        delta == recent.fourth -> 3,
+        _ -> delta +| 3
+    }
+}
+
+public data Hit [copy] {
+    length: u64;
+    code: u64;
+}
+
+public machine width(
+    count: u64
+) -> u64 {
+    grow(count, 4)
+
+    machine grow(
+        count: u64,
+        bits: u64
+    ) -> u64
+        requires bits <= 17
+        terminates by 17 - bits
+    {
+        transition {
+            bits == 17 || (1u64 << bits) >= count -> bits,
+            _ -> grow(count, bits + 1)
+        }
+    }
+}
+
+public machine reset(
+    table: @mutable [u32],
+    bits: u64
+) -> bool8 {
+    transition {
+        bits < 4 || bits > 17 -> false,
+        _ -> {
+            let limit: u64 = 8u64 << bits;
+            transition limit <= table.length {
+                false -> false,
+                true -> {
+                    clear(table, limit);
+                    true
+                }
+            }
+        }
+    }
+
+    machine clear(
+        table: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= table.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> {},
+            _ -> {
+                table[remaining - 1] = 0;
+                clear(table, remaining - 1)
+            }
+        }
+    }
+}
+
+data Buckets [copy] {
+    short: u64;
+    full: u64;
+}
+
+machine hash(
+    key: u64,
+    bits: u64
+) -> u64
+    requires bits >= 4 && bits <= 17
+{
+    let left: u64 in |numeric_policy|::Wrapping = key as + |numeric_policy|::Wrapping;
+    let right: u64 in |numeric_policy|::Wrapping = 0x9e3779b97f4a7c15u64 as + |numeric_policy|::Wrapping;
+    let product: u64 in |numeric_policy|::Wrapping = left * right;
+    (product as - |numeric_policy|::Wrapping) >>(64u64 - bits)
+}
+
+machine buckets(
+    bytes: @[u8],
+    at: u64,
+    bits: u64
+) -> Buckets
+    requires bits >= 4 && bits <= 17
+{
+    transition {
+        bytes.length < 8 || at > bytes.length - 8 -> Buckets { .. },
+        _ -> {
+            let word: u64 = |byte_obs|::load_u64_le(bytes, at);
+            let low: u64 = word & 0xffffffffu64;
+            Buckets {
+                short: hash(low, bits) *| 4,
+                full: (hash(word, bits) +| (1u64 << bits)) *| 4
+            }
+        }
+    }
+}
+
+machine insert(
+    table: @mutable [u32],
+    start: u64,
+    next: u64
+) {
+    transition {
+        table.length < 4 || start > table.length - 4 || next > PAGE -> {},
+        _ -> {
+            table[start + 3] = table[start + 2];
+            table[start + 2] = table[start + 1];
+            table[start + 1] = table[start];
+            table[start] = next as u32;
+        }
+    }
+}
+
+machine common(
+    bytes: @[u8],
+    at: u64,
+    delta: u64,
+    length: u64
+) -> u64
+    requires length <= MAX_COPY
+    terminates by MAX_COPY - length
+{
+    let offset: u64 = at +| length;
+    transition {
+        delta == 0 || delta > at || length == MAX_COPY || offset >= bytes.length || offset < delta -> length,
+        offset - delta >= bytes.length -> length,
+        MAX_COPY - length >= 8 && bytes.length >= 8 && offset <= bytes.length - 8 && offset - delta <= bytes.length - 8 && |byte_obs|::load_u64_le(bytes, offset) == |byte_obs|::load_u64_le(bytes, offset - delta) ->
+            common(bytes, at, delta, length + 8),
+        bytes[offset] != bytes[offset - delta] -> length,
+        _ -> common(bytes, at, delta, length + 1)
+    }
+}
+
+machine recent_hit(
+    bytes: @[u8],
+    at: u64,
+    recent: Recent,
+    index: u64,
+    best: Hit
+) -> Hit
+    requires index <= 4
+    terminates by 4 - index
+{
+    transition {
+        index == 4 || best.length == MAX_COPY -> best,
+        _ -> {
+            let count: u64 = common(bytes, at, distance(recent, index), 0);
+            let next: Hit = match count > best.length {
+                true -> Hit { length: count, code: index },
+                false -> best
+            };
+            recent_hit(bytes, at, recent, index + 1, next)
+        }
+    }
+}
+
+// Prefer the recent distance when a dictionary hit is just one byte
+// longer. The lookahead probe uses raw lengths instead.
+machine probe(
+    bytes: @[u8],
+    table: @[u32],
+    start: u64,
+    at: u64,
+    recent: Recent,
+    index: u64,
+    best: Hit,
+    prefer_recent: bool8
+) -> Hit
+    requires index <= 4
+    terminates by 4 - index
+{
+    let slot: u64 = start +| index;
+    transition {
+        index == 4 || best.length == MAX_COPY || slot >= table.length -> best,
+        table[slot] == 0 -> best,
+        _ -> {
+            let delta: u64 = (at +| 1) -| (table[slot] as u64);
+            let count: u64 = common(bytes, at, delta, 0);
+            let threshold: u64 = match prefer_recent && best.length >= 4 && best.code < 4 {
+                true -> best.length +| 1,
+                false -> best.length
+            };
+            let next: Hit = match count > threshold {
+                true -> Hit { length: count, code: code_of(recent, delta) },
+                false -> best
+            };
+            probe(bytes, table, start, at, recent, index + 1, next, prefer_recent)
+        }
+    }
+}
+
+machine find(
+    bytes: @[u8],
+    table: @[u32],
+    keys: Buckets,
+    at: u64,
+    recent: Recent,
+    best: Hit,
+    prefer_recent: bool8
+) -> Hit {
+    let short: Hit = probe(bytes, table, keys.short, at, recent, 0, best, prefer_recent);
+    probe(bytes, table, keys.full, at, recent, 0, short, prefer_recent)
+}
+
+public machine select_copy(
+    bytes: @[u8],
+    table: @mutable [u32],
+    bits: u64,
+    at: u64,
+    recent: Recent
+) -> Hit {
+    let literal: Hit = Hit { .. };
+    transition {
+        bits < 4 || bits > 17 || bytes.length < 8 || at > bytes.length - 8 -> literal,
+        _ -> {
+            let keys: Buckets = buckets(bytes, at, bits);
+            let best: Hit = find(bytes, table, keys, at, recent, recent_hit(bytes, at, recent, 0, literal), true);
+            insert(table, keys.short, at + 1);
+            insert(table, keys.full, at + 1);
+            let end: u64 = at +| best.length;
+            transition {
+                best.length < 4 -> literal,
+                best.length < 32 && at < bytes.length - 8 && find(bytes, table, buckets(bytes, at + 1, bits), at + 1, recent, literal, false).length > best.length + 1 ->
+                    literal,
+                end > 0 && end <= bytes.length - 7 -> {
+                    let tail: Buckets = buckets(bytes, end - 1, bits);
+                    insert(table, tail.short, end);
+                    insert(table, tail.full, end);
+                    best
+                },
+                _ -> best
+            }
+        }
+    }
+}

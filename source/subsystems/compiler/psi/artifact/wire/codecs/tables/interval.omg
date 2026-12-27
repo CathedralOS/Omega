@@ -1,0 +1,245 @@
+// Each independent Psi page starts with an inclusive 32-bit interval.
+// Both directions update the same context tree and normalize on each bit.
+public const UNIFORM: u64 = 302;
+public const MODEL_SIZE: u64 = 303 * 256;
+const MASK: u64 = 0xffffffffu64;
+
+public data Mode [copy] {
+    case Write;
+    case Read;
+    case Compare;
+}
+
+public data Stream [copy] {
+    mode: Mode;
+    low: u64;
+    high: u64;
+    code: u64;
+    cursor: u64;
+    failed: bool8;
+}
+
+// Compare sends the writer's bytes straight to the original page. A
+// canonicality check needs no second compressed page buffer.
+machine transfer(
+    stream: @mutable Stream,
+    input: @[u8],
+    output: @mutable [u8],
+    byte: u8
+) {
+    let at: u64 = stream.cursor;
+    transition {
+        stream.failed -> {},
+        stream.mode in Mode::Write -> {
+            transition at < output.length {
+                true -> {
+                    output[at] = byte;
+                    stream.cursor = at + 1;
+                },
+                false -> {
+                    stream.failed = true;
+                }
+            }
+        },
+        at >= input.length -> {
+            stream.failed = true;
+        },
+        _ -> {
+            let stored: u8 = input[at];
+            match stream.mode in Mode::Read {
+                true -> {
+                    stream.code = (((stream.code & 0xffffffu64) << 8)) | (stored as u64);
+                },
+                false -> {
+                    stream.failed = byte != stored;
+                }
+            };
+            stream.cursor = at + 1;
+        }
+    }
+}
+
+public machine begin(
+    mode: Mode,
+    input: @[u8],
+    probabilities: @mutable [u16]
+) -> Stream {
+    let valid: bool8 = probabilities.length >= MODEL_SIZE;
+    mutable stream: Stream = Stream { mode: mode, high: MASK, failed: !valid, .. };
+    match {
+        !valid -> {},
+        _ -> {
+            reset(probabilities, 0);
+            match {
+                !(mode in Mode::Read) -> {},
+                input.length < 4 -> {
+                    stream.failed = true;
+                },
+                _ -> {
+                    stream.code = ((input[0] as u64) << 24) | ((input[1] as u64) << 16) | ((input[2] as u64) << 8) | (input[3] as u64);
+                    stream.cursor = 4;
+                }
+            };
+        }
+    };
+    stream
+
+    machine reset(
+        probabilities: @mutable [u16],
+        index: u64
+    )
+        requires index <= MODEL_SIZE && MODEL_SIZE <= probabilities.length
+        terminates by MODEL_SIZE - index
+    {
+        transition {
+            index == MODEL_SIZE -> {},
+            _ -> {
+                probabilities[index] = 2048u16;
+                reset(probabilities, index + 1)
+            }
+        }
+    }
+}
+
+public machine finish(
+    stream: @mutable Stream,
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool8 {
+    let low: u64 = stream.low;
+    transfer(stream, input, output, ((low >> 24) & 255) as u8);
+    transfer(stream, input, output, ((low >> 16) & 255) as u8);
+    transfer(stream, input, output, ((low >> 8) & 255) as u8);
+    transfer(stream, input, output, (low & 255) as u8);
+    !stream.failed && (!(stream.mode in Mode::Compare) || stream.cursor == input.length)
+}
+
+machine normalize(
+    stream: @mutable Stream,
+    input: @[u8],
+    output: @mutable [u8],
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition {
+        stream.failed || (stream.low ^ stream.high) >= 0x1000000u64 -> {},
+        remaining == 0 -> {
+            stream.failed = true;
+        },
+        _ -> {
+            let byte: u8 = ((stream.low >> 24) & 255) as u8;
+            stream.low = ((stream.low & 0xffffffu64) << 8);
+            stream.high = (((stream.high & 0xffffffu64) << 8)) | 255;
+            transfer(stream, input, output, byte);
+            normalize(stream, input, output, remaining - 1)
+        }
+    }
+}
+
+public machine symbol(
+    stream: @mutable Stream,
+    input: @[u8],
+    output: @mutable [u8],
+    probabilities: @mutable [u16],
+    context: u64,
+    value: u8
+) -> u8 {
+    bits(stream, input, output, probabilities, context, value as u64, 1, 8)
+
+    machine bits(
+        stream: @mutable Stream,
+        input: @[u8],
+        output: @mutable [u8],
+        probabilities: @mutable [u16],
+        context: u64,
+        value: u64,
+        node: u64,
+        remaining: u64
+    ) -> u8
+        terminates by remaining
+    {
+        let index: u64 = (context *| 256) +| node;
+        transition {
+            stream.failed -> 0,
+            remaining == 0 -> (node & 255) as u8,
+            index >= probabilities.length || remaining > 8 -> {
+                stream.failed = true;
+                0
+            },
+            _ -> {
+                let p: u64 = probabilities[index] as u64;
+                let width: u64 = stream.high -| stream.low;
+                let part: u64 = match context == UNIFORM {
+                    true -> width >> 1,
+                    false -> (width *| p) >> 12
+                };
+                let split: u64 = stream.low +| part;
+                let one: bool8 = match stream.mode in Mode::Read {
+                    true -> stream.code > split,
+                    false -> ((value >>(remaining - 1)) & 1) != 0
+                };
+                let branch: u64 = match one {
+                    true -> {
+                        stream.low = split +| 1;
+                        probabilities[index] = ((p -| (p >> 5)) & 65535) as u16;
+                        1
+                    },
+                    false -> {
+                        stream.high = split;
+                        probabilities[index] = ((p +| ((4096u64 -| p) >> 5)) & 65535) as u16;
+                        0
+                    }
+                };
+                normalize(stream, input, output, 4);
+                bits(stream, input, output, probabilities, context, value, ((node & 255u64) << 1) | branch, remaining - 1)
+            }
+        }
+    }
+}
+
+// Page offsets and run lengths fit in three base-128 groups. Each group
+// has a distinct context. Only a final group may end the number.
+public machine number(
+    stream: @mutable Stream,
+    input: @[u8],
+    output: @mutable [u8],
+    probabilities: @mutable [u16],
+    context: u64,
+    value: u64
+) -> u64 {
+    let first: u8 = symbol(stream, input, output, probabilities, context, digit(value));
+    transition first < 128 {
+        true -> first as u64,
+        false -> {
+            let second: u8 = symbol(stream, input, output, probabilities, context +| 1, digit(value >> 7));
+            let prefix: u64 = ((first as u64) & 127) | (((second as u64) & 127) << 7);
+            transition {
+                second == 0 -> {
+                    stream.failed = true;
+                    0
+                },
+                second < 128 -> prefix,
+                _ -> {
+                    let third: u8 = symbol(stream, input, output, probabilities, context +| 2, digit(value >> 14));
+                    transition third == 0 || third >= 128 {
+                        true -> {
+                            stream.failed = true;
+                            0
+                        },
+                        false -> prefix | ((third as u64) << 14)
+                    }
+                }
+            }
+        }
+    }
+
+    machine digit(
+        value: u64
+    ) -> u8 {
+        match value < 128 {
+            true -> value as u8,
+            false -> ((value & 127) | 128) as u8
+        }
+    }
+}
