@@ -4311,10 +4311,20 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
                             disjunction.operator = |exprs|::BinaryOperator::Or;
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disjunction });
                             check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
+                            |rside|::expr_syms_set(@mutable resolved, 1, left_value);
+                            check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
+                            |rside|::expr_syms_set(@mutable resolved, 1, second);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: guard });
+                            // A third case keeps the false edge ambiguous, even if only one
+                            // remaining variant has this field.
+                            let other: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
+                            _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, other, true, 2, 0, 0);
+                            |rside|::expr_syms_set(@mutable resolved, 1, left_value);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disjunction });
+                            check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
+                            |rside|::expr_syms_set(@mutable resolved, 1, second);
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: guard });
                             _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, left_value, name, true, 1, 0, 0);
-                            // When multiple variants share a payload field name, a guarded conjunction still selects the guarded variant's field,
-                            // while an unguarded disjunction remains refused.
                             check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disjunction });
                             check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
@@ -13126,6 +13136,18 @@ public machine test_unbounded_computational_integers_distinct_from_math_twins()
     };
 }
 
+data ProjectionFixture [copy] {
+    owner: u32;
+    var_a: u32;
+    var_b: u32;
+    field_a: u32;
+    field_b: u32;
+    fn_sym: u32;
+    bits: u32;
+    leaf: u32;
+    parameter: u32;
+}
+
 public trait GuardedResultContractTests {
     machine run()
         crashes? Trap;
@@ -13153,7 +13175,16 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
             let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, choice_name, true, 0u32, 0u64, 0u64);
             let var_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, first_name, true, 0u32, 0u64, 0u64);
             let var_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, last_name, true, 1u32, 0u64, 0u64);
-            let field_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_a, field_name, true, 0u32, 0u64, 0u64);
+            let value_name: u32 = |rside|::intern_name(@mutable resolved.names, "value");
+            let parameter_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+            let parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, parameter_name, false, 0, 0, 0);
+            match owner > 0 && (owner as u64) <= resolved.type_parameters.length {
+                true -> |rside|::type_parameters_set(@mutable resolved, (owner - 1) as u64, make_span(0, 1)),
+                false -> {
+                    crash Trap;
+                }
+            };
+            let field_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_a, value_name, true, 0u32, 0u64, 0u64);
             let field_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_b, field_name, true, 1u32, 0u64, 0u64);
             let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 2u32, 0u64, 0u64);
 
@@ -13252,14 +13283,74 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             );
                             clauses.used = 1u32;
 
+                            let bits_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bits");
+                            let bits: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, bits_name, true, 3, 0, 0);
+                            let leaf: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
+                            let fixture: ProjectionFixture = ProjectionFixture {
+                                owner: owner,
+                                var_a: var_a,
+                                var_b: var_b,
+                                field_a: field_a,
+                                field_b: field_b,
+                                fn_sym: fn_sym,
+                                bits: bits,
+                                leaf: leaf,
+                                parameter: parameter
+                            };
                             // Positive twin: `(result in Choice::Last) && result.ready` selects `Last::ready`.
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, true);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_b, 0, true);
 
-                            // Negative twin: disjunction `(result in Choice::Last) || result.ready` refuses UNKNOWN_FIELD.
+                            // On the false edge only First remains. Its value: Item becomes Bits.
                             mutable disj: |exprs|::TableBinaryExpression = guard;
                             disj.operator = |exprs|::BinaryOperator::Or;
-                            |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disj });
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, false);
+                            // A second projection reads the payload on the same short-circuit edge.
+                            |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last || result.value.ready");
+                            tables.expressions.count = 6u64;
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                4,
+                                |exprs|::ExpressionNode::Member {
+                                    slot: |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression {
+                                            receiver: make_handle(3u64),
+                                            member: make_ident(39u64, 44u64),
+                                            ..
+                                        }
+                                    )
+                                }
+                            );
+                            disj.right = make_handle(4u64);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 5, |exprs|::ExpressionNode::Binary { expression: disj });
+                            |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: make_handle(5u64) });
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, true);
+                            // Excluding the payload case itself cannot justify the read.
+                            |rside|::expr_syms_set(@mutable resolved, 1, var_a);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
+                            |rside|::expr_syms_set(@mutable resolved, 1, var_b);
+
+                            // Ordinary expression on a parameter with the same specialization.
+                            let sample_name: u32 = |rside|::intern_name(@mutable resolved.names, "sample");
+                            let sample: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, sample_name, false, 0, 0, 0);
+                            |fixtures|::prepare(@mutable tables.spellings, "sample in Choice::Last || sample.value.ready");
+                            |rside|::expr_syms_set(@mutable resolved, 0, sample);
+                            |rside|::expr_syms_set(@mutable resolved, 2, sample);
+                            |rside|::result_owner_set(@mutable resolved, 0, 0);
+                            |rside|::result_owner_set(@mutable resolved, 2, 0);
+                            |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Expression { expression: make_handle(5) });
+                            |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+                            tables.statements.count = 1;
+                            tables.statements.handle_count = 1;
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, true);
+                            // A second declaration defeats unique-name lookup in both contexts.
+                            _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_b, value_name, true, 2, 0, 0);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, false);
+                            |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last || result.value.ready");
+                            |rside|::expr_syms_set(@mutable resolved, 0, fn_sym);
+                            |rside|::expr_syms_set(@mutable resolved, 2, fn_sym);
+                            |rside|::result_owner_set(@mutable resolved, 0, fn_sym);
+                            |rside|::result_owner_set(@mutable resolved, 2, fn_sym);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
 
                             |trees|::syntax_tree_tables_release(move tables);
                             |machines|::clause_page_release(move clauses);
@@ -13271,17 +13362,13 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         }
     };
 
-    machine check_result_contract(
+    machine check_projection(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
-        owner: u32,
-        var_a: u32,
-        var_b: u32,
-        field_a: u32,
-        field_b: u32,
-        fn_sym: u32,
+        fixture: ProjectionFixture,
         expected_field: u32,
+        sample: u32,
         accepted: bool8
     )
         crashes? Trap {
@@ -13295,17 +13382,39 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                 _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
                 _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
-                let sum_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0u32, 0u32);
-                let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, sum_ty);
-                |type_declarations|::set_sym_type(@mutable typed, var_a, sum_ty);
-                |type_declarations|::set_sym_type(@mutable typed, var_b, sum_ty);
-                |type_declarations|::set_sym_type(@mutable typed, field_a, |tside|::TYPE_BOOL);
-                |type_declarations|::set_sym_type(@mutable typed, field_b, |tside|::TYPE_BOOL);
-                |type_declarations|::set_sym_type(@mutable typed, fn_sym, fn_ty);
-                match var_a > 0u32 && var_b > 0u32 && (var_a as u64) <= typed.variant_owner.length && (var_b as u64) <= typed.variant_owner.length {
+                let declared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, fixture.owner, 0, 0);
+                let item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, fixture.parameter, 0, 0);
+                let argument: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, fixture.bits, 0, 0);
+                let first: u32 = typed.pool.args_count;
+                _ = |tside|::append_type_arg(@mutable typed.pool, argument);
+                let sum_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, fixture.owner, first, 1);
+                let fn_ty: u32 = match sample == 0 {
+                    true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty),
+                    false -> {
+                        |type_declarations|::set_sym_type(@mutable typed, sample, sum_ty);
+                        let offset: u32 = typed.pool.args_count;
+                        _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
+                        |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL)
+                    }
+                };
+                match fixture.owner > 0 && (fixture.owner as u64) <= typed.data_parameters.length {
+                    true -> |tside|::data_parameters_set(@mutable typed, (fixture.owner - 1) as u64, |tside|::DataParameters { arguments: 1,.. }),
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                |type_declarations|::set_sym_type(@mutable typed, fixture.owner, declared);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.parameter, item);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.var_a, declared);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.var_b, declared);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.leaf, |tside|::TYPE_BOOL);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.field_a, item);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.field_b, |tside|::TYPE_BOOL);
+                |type_declarations|::set_sym_type(@mutable typed, fixture.fn_sym, fn_ty);
+                match fixture.var_a > 0u32 && fixture.var_b > 0u32 && (fixture.var_a as u64) <= typed.variant_owner.length && (fixture.var_b as u64) <= typed.variant_owner.length {
                     true -> {
-                        |tside|::variant_owner_set(@mutable typed, (var_a - 1u32) as u64, owner);
-                        |tside|::variant_owner_set(@mutable typed, (var_b - 1u32) as u64, owner);
+                        |tside|::variant_owner_set(@mutable typed, (fixture.var_a - 1u32) as u64, fixture.owner);
+                        |tside|::variant_owner_set(@mutable typed, (fixture.var_b - 1u32) as u64, fixture.owner);
                     },
                     false -> {
                         crash Trap;
@@ -13318,14 +13427,28 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                     |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                         mutable parameters: |machines|::ParameterPage = move parameters_init;
                         shrink_test_parameters(@mutable parameters);
-                        let declaration: |machines|::Machine = |machines|::Machine { clauses: make_span(0u64, 1u64), .. };
-                        |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fn_sym, @mutable typed);
+                        let declaration: |machines|::Machine = match sample == 0 {
+                            true -> |machines|::Machine { clauses: make_span(0, 1), .. },
+                            false -> {
+                                |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
+                                parameters.used = 1;
+                                |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. }
+                            }
+                        };
+                        |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fixture.fn_sym, @mutable typed);
                         match accepted {
                             true ->
-                                require_ok(|tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && |tside|::expr_types_get(
-                                    @typed,
-                                    4
-                                ) == |tside|::TYPE_BOOL),
+                                require_ok(
+                                    |tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && (expected_field != fixture.field_a
+                                        || (|tside|::expr_types_get(@typed, 3) == argument && |tside|::member_fields_get(@typed, 4) == fixture.leaf))
+                                        && |tside|::expr_types_get(
+                                        @typed,
+                                        match expected_field == fixture.field_a {
+                                            true -> 5u64,
+                                            false -> 4u64
+                                        }
+                                    ) == |tside|::TYPE_BOOL
+                                ),
                             false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
                         };
                         |tside|::typed_syntax_side_table_release(move typed);
