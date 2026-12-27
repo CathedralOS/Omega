@@ -133,7 +133,7 @@ impl PreparedAffinities {
         &mut self,
         function: &SelectedFunction,
         physical: &ValidatedPhysicalRegisterModel,
-        domains: &[AllocationDomain<'_>],
+        domains: &[AllocationDomain],
         domain_of: &[u32],
         conflicts: &PreparedConflicts,
     ) {
@@ -200,6 +200,10 @@ impl PreparedAffinities {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub(super) fn covers_all_domains(&self) -> bool {
+        !self.entries.is_empty() && self.offsets.windows(2).all(|pair| pair[0] < pair[1])
     }
 
     pub(crate) fn get_domain_affinities(&self, domain: usize) -> &[DomainAffinity] {

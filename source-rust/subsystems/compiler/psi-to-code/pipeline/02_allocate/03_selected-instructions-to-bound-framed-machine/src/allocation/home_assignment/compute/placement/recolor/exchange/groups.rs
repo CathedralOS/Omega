@@ -8,7 +8,7 @@ use crate::register_mask::RegisterMask;
 const MAX_GROUP: usize = 64;
 
 pub(in crate::allocation::home_assignment::compute) fn refine(
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     conflicts: &PreparedConflicts,
     copies: &PreparedAffinities,
     preference: &PreservationPreference,
@@ -41,7 +41,7 @@ pub(in crate::allocation::home_assignment::compute) fn refine(
     colors.copy_from_slice(&scratch.colors);
 }
 
-impl Trial<'_, '_, '_> {
+impl Trial<'_, '_> {
     fn available(&mut self, index: usize, view: RegisterViewId) -> Option<bool> {
         for (peer, pair) in self.conflicts.get_constrained_neighbors_with_pair(index) {
             self.charge()?;

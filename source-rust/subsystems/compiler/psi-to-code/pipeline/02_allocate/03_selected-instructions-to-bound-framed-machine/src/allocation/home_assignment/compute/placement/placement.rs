@@ -55,13 +55,13 @@ pub(crate) struct ViableViewPool {
 
 impl ViableViewPool {
     #[cfg(test)]
-    pub(super) fn from_domains(domains: &[AllocationDomain<'_>]) -> Self {
+    pub(super) fn from_domains(domains: &[AllocationDomain]) -> Self {
         let mut pool = Self::default();
         pool.reset(domains);
         pool
     }
 
-    pub(super) fn reset(&mut self, domains: &[AllocationDomain<'_>]) {
+    pub(super) fn reset(&mut self, domains: &[AllocationDomain]) {
         self.ranges.clear();
         self.views.clear();
         self.ranges.reserve(domains.len());
@@ -120,7 +120,7 @@ impl ViableViewPool {
 pub(super) struct PlacementContext<'a> {
     pub(super) function: usize,
     pub(super) legality: &'a FunctionAllocationLegality,
-    pub(super) domains: &'a [AllocationDomain<'a>],
+    pub(super) domains: &'a [AllocationDomain],
     pub(super) max_reg_id: usize,
     pub(super) physical: &'a ValidatedPhysicalRegisterModel,
     pub(super) preference: &'a PreservationPreference,
@@ -148,7 +148,7 @@ pub(super) struct BitmaskPlacementState<'a> {
 }
 
 pub(super) struct PlacementReadState<'a> {
-    pub(super) domains: &'a [AllocationDomain<'a>],
+    pub(super) domains: &'a [AllocationDomain],
     pub(super) active: &'a [bool],
     pub(super) homes: &'a [Option<RegisterViewId>],
     pub(super) physical: &'a ValidatedPhysicalRegisterModel,
@@ -247,22 +247,42 @@ pub(super) fn assign_with_scratch(
         function,
         legality,
         ranges,
+        ..
+    } = inputs;
+    if legality.virtual_registers.len() != ranges.virtual_registers.len() {
+        return Err(RegisterHomeError::FunctionMismatch { function });
+    }
+    // Keep the domain arena independent of the mutable coloring tables.
+    // Reclaim it on both successful placement and recoverable pressure.
+    let mut storage = std::mem::take(&mut scratch.domain_scratch);
+    let result = build_domains_reusing(function, legality, ranges, &mut storage)
+        .and_then(|domains| assign_domains(inputs, pressure, scratch, domains));
+    scratch.domain_scratch = storage;
+    result
+}
+
+fn assign_domains(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+    domains: &[AllocationDomain],
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let PlacementInputs {
+        function,
+        legality,
+        ranges,
         selected,
         physical,
         avoid_mask,
         avoid_views,
     } = inputs;
-    if legality.virtual_registers.len() != ranges.virtual_registers.len() {
-        return Err(RegisterHomeError::FunctionMismatch { function });
-    }
-    let domains = build_domains_reusing(function, legality, ranges, &mut scratch.domain_scratch)?;
     if domains.is_empty() {
         return Ok(FunctionRegisterHomes {
             machine: legality.machine,
             assignments: Vec::new(),
         });
     }
-    fill_domain_indices(legality, &domains, &mut scratch.domain_of);
+    fill_domain_indices(legality, domains, &mut scratch.domain_of);
     let max_reg_id = scratch.domain_of.len() - 1;
     let architecture = physical.model().architecture;
     let needs_two_address_depths = selected.is_some_and(|body| body.blocks.len() > 1)
@@ -299,7 +319,7 @@ pub(super) fn assign_with_scratch(
     );
     scratch.conflicts.reset(
         function,
-        &domains,
+        domains,
         &scratch.domain_of,
         ranges,
         physical,
@@ -312,7 +332,7 @@ pub(super) fn assign_with_scratch(
         scratch.affinities.prefer_aarch64_arguments(
             function,
             physical,
-            &domains,
+            domains,
             &scratch.domain_of,
             &scratch.conflicts,
         );
@@ -330,7 +350,7 @@ pub(super) fn assign_with_scratch(
         let context = PlacementContext {
             function,
             legality,
-            domains: &domains,
+            domains,
             max_reg_id,
             physical,
             preference: &preference,
@@ -346,7 +366,7 @@ pub(super) fn assign_with_scratch(
     scratch
         .used_preserved
         .resize(physical.model().views.len(), false);
-    scratch.viable_pool.reset(&domains);
+    scratch.viable_pool.reset(domains);
     scratch.domain_metrics.clear();
     scratch.domain_metrics.extend(
         (0..domains.len()).map(|domain_index| DomainPlacementMetrics {
@@ -360,13 +380,13 @@ pub(super) fn assign_with_scratch(
             domain_index,
             &scratch.viable_pool,
             &scratch.domain_metrics,
-            &domains,
+            domains,
         )
     });
     while let Some(domain_index) = unassigned.pop_first() {
         scratch.active[domain_index] = false;
         let read_state = PlacementReadState {
-            domains: &domains,
+            domains,
             active: &scratch.active,
             homes: &scratch.homes,
             physical,
@@ -389,7 +409,7 @@ pub(super) fn assign_with_scratch(
             },
         );
         let Some(view) = view else {
-            unplaced.record(function, &domains, domain_index)?;
+            unplaced.record(function, domains, domain_index)?;
             for remaining in scratch.conflicts.get_constrained_neighbors(domain_index) {
                 if scratch.active[remaining] {
                     scratch.domain_metrics[remaining].degree -= 1;
@@ -399,7 +419,7 @@ pub(super) fn assign_with_scratch(
                             remaining,
                             &scratch.viable_pool,
                             &scratch.domain_metrics,
-                            &domains,
+                            domains,
                         ),
                     );
                 }
@@ -407,9 +427,9 @@ pub(super) fn assign_with_scratch(
             continue;
         };
         preference.mark_used(view, &mut scratch.used_preserved);
-        scratch.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        scratch.homes[domains[domain_index].leader().0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
-            scratch.homes[member.virtual_register.0 as usize] = Some(view);
+            scratch.homes[member.0 as usize] = Some(view);
         }
         for (remaining, pair) in scratch
             .conflicts
@@ -433,15 +453,15 @@ pub(super) fn assign_with_scratch(
                     remaining,
                     &scratch.viable_pool,
                     &scratch.domain_metrics,
-                    &domains,
+                    domains,
                 ),
             );
         }
     }
-    unplaced.resolve(function, &domains, &scratch.conflicts, &mut scratch.homes)?;
+    unplaced.resolve(function, domains, &scratch.conflicts, &mut scratch.homes)?;
     if scratch.post_coloring_coalescing {
         recolor::coalesce(
-            &domains,
+            domains,
             &scratch.conflicts,
             &mut scratch.homes,
             &scratch.affinities,
@@ -454,7 +474,7 @@ pub(super) fn assign_with_scratch(
 
 pub(super) fn fill_domain_indices(
     legality: &FunctionAllocationLegality,
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     domain_of: &mut Vec<u32>,
 ) {
     let max_reg_id = legality
@@ -466,16 +486,16 @@ pub(super) fn fill_domain_indices(
     domain_of.clear();
     domain_of.resize(max_reg_id + 1, u32::MAX);
     for (domain_index, domain) in domains.iter().enumerate() {
-        domain_of[domain.leader_member.virtual_register.0 as usize] = domain_index as u32;
+        domain_of[domain.leader().0 as usize] = domain_index as u32;
         for &member in &domain.extra_members {
-            domain_of[member.virtual_register.0 as usize] = domain_index as u32;
+            domain_of[member.0 as usize] = domain_index as u32;
         }
     }
 }
 
 pub(super) fn domain_indices(
     legality: &FunctionAllocationLegality,
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
 ) -> Vec<u32> {
     let mut domain_of = Vec::new();
     fill_domain_indices(legality, domains, &mut domain_of);
@@ -507,18 +527,18 @@ pub(crate) fn reuse_caller_scratch(
     if domains.is_empty() || domains.len() > recolor::exchange::MAX_DOMAINS {
         return Ok(());
     }
-    let domain_of = domain_indices(legality, &domains);
+    let domain_of = domain_indices(legality, domains);
     let mut assigned = vec![None; domain_of.len()];
     for home in &homes.assignments {
         assigned[home.virtual_register.0 as usize] = Some(home.view);
     }
     let copies = PreparedAffinities::new(domains.len(), &domain_of, &[]);
     let conflicts =
-        PreparedConflicts::new(function, &domains, &domain_of, ranges, physical, &copies)?;
+        PreparedConflicts::new(function, domains, &domain_of, ranges, physical, &copies)?;
     // A singly occupied view cannot be part of an inter-domain match.
     // Leave every other domain alone, including every existing matched pair.
     let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
-    recolor::exchange::improve(&domains, &conflicts, &mut assigned, &copies, &preference);
+    recolor::exchange::improve(domains, &conflicts, &mut assigned, &copies, &preference);
     for home in &mut homes.assignments {
         home.view = assigned[home.virtual_register.0 as usize].unwrap();
     }
@@ -529,9 +549,9 @@ pub(super) fn assemble_homes(
     legality: &FunctionAllocationLegality,
     homes: &[Option<RegisterViewId>],
 ) -> FunctionRegisterHomes {
-    FunctionRegisterHomes {
-        machine: legality.machine,
-        assignments: legality
+    let mut assignments = Vec::with_capacity(legality.virtual_registers.len());
+    assignments.extend(
+        legality
             .virtual_registers
             .iter()
             .filter(|register| !register.spans.is_empty())
@@ -540,8 +560,11 @@ pub(super) fn assemble_homes(
                 class: register.class,
                 view: homes[register.virtual_register.0 as usize]
                     .expect("active register has assigned home"),
-            })
-            .collect(),
+            }),
+    );
+    FunctionRegisterHomes {
+        machine: legality.machine,
+        assignments,
     }
 }
 

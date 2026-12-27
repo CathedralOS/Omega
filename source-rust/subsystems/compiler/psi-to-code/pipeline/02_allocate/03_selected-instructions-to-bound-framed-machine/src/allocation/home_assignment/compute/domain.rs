@@ -12,18 +12,32 @@ use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegali
 use selected_instructions::{FunctionLiveRanges, LiveRangePoint};
 
 #[derive(Debug)]
-pub(crate) struct AllocationDomain<'a> {
-    pub(crate) leader_member: &'a VirtualRegisterAllocationLegality, // Always the lowest VirtualRegisterId in the component.
-    pub(crate) extra_members: Vec<&'a VirtualRegisterAllocationLegality>, // Remaining members sorted by VirtualRegisterId.
+pub(crate) struct AllocationDomain {
+    pub(crate) leader: VirtualRegisterId, // Always the lowest VirtualRegisterId in the component.
+    pub(crate) class: register_model::RegisterClassId,
+    pub(crate) extra_members: Vec<VirtualRegisterId>, // Remaining members sorted by VirtualRegisterId.
     pub(crate) first_point: LiveRangePoint, // Earliest live-range start point across all members.
     pub(crate) candidates_mask: RegisterMask, // Common candidates when all view IDs fit inline.
     pub(crate) candidates: Vec<RegisterViewId>, // Complete sorted candidate set when any ID exceeds the inline range.
 }
 
-impl<'a> AllocationDomain<'a> {
+impl Default for AllocationDomain {
+    fn default() -> Self {
+        Self {
+            leader: VirtualRegisterId(0),
+            class: register_model::RegisterClassId(0),
+            extra_members: Vec::new(),
+            first_point: LiveRangePoint(0),
+            candidates_mask: RegisterMask::EMPTY,
+            candidates: Vec::new(),
+        }
+    }
+}
+
+impl AllocationDomain {
     #[inline]
     pub(crate) fn leader(&self) -> VirtualRegisterId {
-        self.leader_member.virtual_register
+        self.leader
     }
 
     pub(crate) fn push_candidates_into(&self, out: &mut Vec<RegisterViewId>) {
@@ -49,30 +63,23 @@ impl DomainCandidates {
 
 use selected_instructions::scratch::StampMap;
 
-/// Reusable stamped position table for `build_domains_reusing` so repeated
-/// placement probes avoid reallocating the `VirtualRegisterId -> index` table
-/// on every function.
+/// The stamped virtual register positions and dense domain rows are local
+/// to one worker. Only IDs survive construction, so reusing the arena never
+/// retains references to the previous function's legality records.
 #[derive(Default)]
 pub(crate) struct DomainScratch {
     positions: StampMap<u32>,
-}
-
-#[cfg(test)]
-pub(crate) fn build_domains<'a>(
-    function: usize,
-    legality: &'a FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-) -> Result<Vec<AllocationDomain<'a>>, RegisterHomeError> {
-    let mut scratch = DomainScratch::default();
-    build_domains_reusing(function, legality, ranges, &mut scratch)
+    domains: arena::Arena<AllocationDomain>,
 }
 
 pub(crate) fn build_domains_reusing<'a>(
     function: usize,
-    legality: &'a FunctionAllocationLegality,
+    legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
-    scratch: &mut DomainScratch,
-) -> Result<Vec<AllocationDomain<'a>>, RegisterHomeError> {
+    scratch: &'a mut DomainScratch,
+) -> Result<&'a [AllocationDomain], RegisterHomeError> {
+    scratch.domains.reset_retain_capacity();
+    scratch.domains.reserve(legality.virtual_registers.len());
     let referenced = legality
         .virtual_registers
         .iter()
@@ -104,7 +111,7 @@ pub(crate) fn build_domains_reusing<'a>(
                 });
             }
         }
-        let mut domains = Vec::with_capacity(legality.virtual_registers.len());
+
         for register in &legality.virtual_registers {
             if register.spans.is_empty() {
                 continue;
@@ -118,17 +125,18 @@ pub(crate) fn build_domains_reusing<'a>(
             }
             let (first_point, _) = interval_bounds(function, legality, register)?;
             let cands = common_candidates_repr(function, legality, register)?;
-            domains.push(AllocationDomain {
-                leader_member: register,
+            scratch.domains.append(AllocationDomain {
+                leader: register.virtual_register,
+                class: register.class,
                 extra_members: Vec::new(),
                 first_point,
                 candidates_mask: cands.mask,
                 candidates: cands.overflow,
             });
         }
-        return Ok(domains);
+        return Ok(scratch.domains.storage_slice());
     }
-    let mut domains = Vec::with_capacity(legality.virtual_registers.len());
+
     let (member_head, member_next) =
         validate_and_group_tied_components(function, legality, ranges, scratch)?;
     let vregs = &legality.virtual_registers;
@@ -147,13 +155,19 @@ pub(crate) fn build_domains_reusing<'a>(
             continue;
         }
         match build_domain(function, legality, &mut leader, &mut extra) {
-            Ok((first_point, cands)) => domains.push(AllocationDomain {
-                leader_member: leader,
-                extra_members: extra,
-                first_point,
-                candidates_mask: cands.mask,
-                candidates: cands.overflow,
-            }),
+            Ok((first_point, cands)) => {
+                scratch.domains.append(AllocationDomain {
+                    leader: leader.virtual_register,
+                    class: leader.class,
+                    extra_members: extra
+                        .into_iter()
+                        .map(|member| member.virtual_register)
+                        .collect(),
+                    first_point,
+                    candidates_mask: cands.mask,
+                    candidates: cands.overflow,
+                });
+            }
             Err(error) => {
                 let edge = || {
                     ranges.edge_transfers.iter().find(|edge| {
@@ -175,7 +189,7 @@ pub(crate) fn build_domains_reusing<'a>(
             }
         }
     }
-    Ok(domains)
+    Ok(scratch.domains.storage_slice())
 }
 
 fn validate_and_group_tied_components(
@@ -843,7 +857,8 @@ mod fast_path_tests {
             consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         };
-        let domains = build_domains(0, &legality, &ranges).unwrap();
+        let mut scratch = DomainScratch::default();
+        let domains = build_domains_reusing(0, &legality, &ranges, &mut scratch).unwrap();
         assert_eq!(domains.len(), 1);
         assert_eq!(domains[0].leader(), VirtualRegisterId(0));
         assert_eq!(domains[0].candidates_mask, RegisterMask::bit(1));
@@ -918,7 +933,8 @@ mod fast_path_tests {
         // Negative 1: tied component with no edge transfers collides on early-clobber def/use.
         let tied_conflict = base_ranges(true, mk_early(1, 0));
         assert_eq!(
-            build_domains(0, &legality, &tied_conflict).unwrap_err(),
+            build_domains_reusing(0, &legality, &tied_conflict, &mut DomainScratch::default())
+                .unwrap_err(),
             RegisterHomeError::TiedRegistersInterfere {
                 function: 0,
                 lower: 0,
@@ -929,7 +945,8 @@ mod fast_path_tests {
         // Negative 2: singleton fast-path (no ties or edge transfers) rejects self-early-clobber.
         let self_conflict = base_ranges(false, mk_early(0, 0));
         assert_eq!(
-            build_domains(0, &legality, &self_conflict).unwrap_err(),
+            build_domains_reusing(0, &legality, &self_conflict, &mut DomainScratch::default())
+                .unwrap_err(),
             RegisterHomeError::TiedRegistersInterfere {
                 function: 0,
                 lower: 0,
@@ -939,7 +956,8 @@ mod fast_path_tests {
 
         // Positive: early-clobber between distinct domains (v2 vs tied {v0, v1}) succeeds.
         let disjoint = base_ranges(true, mk_early(2, 0));
-        let domains = build_domains(0, &legality, &disjoint).unwrap();
+        let mut scratch = DomainScratch::default();
+        let domains = build_domains_reusing(0, &legality, &disjoint, &mut scratch).unwrap();
         assert_eq!(domains.len(), 2);
     }
 }

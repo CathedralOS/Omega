@@ -1310,6 +1310,37 @@ mod tests {
     }
 
     #[test]
+    fn independent_home_plans_match_across_worker_counts_and_reuse() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::windows_x64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let functions = (1..=32)
+                .map(|index| make_leaf_fn(MachineId::new(index).unwrap(), &environment))
+                .collect();
+            let program = make_program(target, functions);
+            let (_, legality, ranges) = allocation_inputs(&environment, &program);
+            let serial = worker_budget::ExecutionBudget::with_workers(1)
+                .unwrap()
+                .run(|| assign_register_homes(&legality, &ranges, &environment).unwrap());
+            worker_budget::ExecutionBudget::with_workers(4)
+                .unwrap()
+                .run(|| {
+                    let mut reuse = super::super::FunctionHomeReuse::default();
+                    for _round in 0..2 {
+                        let concurrent =
+                            crate::allocation::home_assignment::assign_register_homes_reusing(
+                                &legality,
+                                &ranges,
+                                &environment,
+                                Some(&mut reuse),
+                            )
+                            .unwrap();
+                        assert_eq!(serial.plan().functions, concurrent.plan().functions);
+                    }
+                });
+        }
+    }
+
+    #[test]
     fn recovery_uses_only_known_callee_writes_for_live_across_call_values() {
         use crate::allocation::home_assignment::compute::FunctionHomeReuse;
         for target in [NativeTarget::macos_arm64(), NativeTarget::windows_x64()] {

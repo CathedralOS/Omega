@@ -17,14 +17,15 @@ fn copy(id: u32, source: u32, destination: u32) -> CopyAffinity {
     }
 }
 
-fn setup_domains<'a>(
-    leg: &'a [VirtualRegisterAllocationLegality],
+fn setup_domains(
+    leg: &[VirtualRegisterAllocationLegality],
     masks: &[RegisterMask],
-) -> Vec<AllocationDomain<'a>> {
+) -> Vec<AllocationDomain> {
     leg.iter()
         .zip(masks)
         .map(|(register, &candidates_mask)| AllocationDomain {
-            leader_member: register,
+            leader: register.virtual_register,
+            class: register.class,
             extra_members: Vec::new(),
             first_point: LiveRangePoint(0),
             candidates_mask,

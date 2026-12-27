@@ -48,7 +48,7 @@ pub(super) fn selection_key(
     domain_index: usize,
     viable: &ViableViewPool,
     metrics: &[DomainPlacementMetrics],
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
 ) -> SelectionKey {
     let domain = &domains[domain_index];
     SelectionKey {
@@ -139,6 +139,31 @@ pub(super) fn allocation_plan_switches_sizes_without_stale_keys() {
     assert_eq!(plan.overflow.capacity(), capacity);
 }
 
+#[test]
+fn priority_updates_match_sorted_keys_across_worker_reuse() {
+    let mut tree = PackedSelectionTree::<u64>::default();
+    for count in [65, 1, 33, 0, 7, 8, 9] {
+        let mut keys: Vec<_> = (0..count)
+            .map(|index| u64::pack(8, index % 6, index as u64))
+            .collect();
+        tree.reset_from_fn(count, |index| keys[index]);
+        for (index, key) in keys.iter_mut().enumerate() {
+            if index % 3 == 0 {
+                *key = u64::pack(7, 0, index as u64);
+                tree.decrease_key(index, *key);
+            } else {
+                *key = u64::pack(9, 0, index as u64);
+                tree.set_key_increased(index, *key);
+            }
+        }
+        keys.sort_unstable();
+        for key in keys {
+            assert_eq!(tree.pop_first(), Some(key.domain_index()));
+        }
+        assert_eq!(tree.pop_first(), None);
+    }
+}
+
 impl<K: SelectionOrder> Default for PackedSelectionTree<K> {
     fn default() -> Self {
         Self {
@@ -156,8 +181,8 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
     ) {
         let base = domain_count.next_power_of_two().max(1);
         self.base = base;
-        self.tree.clear();
         self.tree.resize(2 * base, K::EMPTY);
+        self.tree[base + domain_count..].fill(K::EMPTY);
         for domain_index in 0..domain_count {
             self.tree[base + domain_index] = key_for(domain_index);
         }
@@ -178,6 +203,20 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
             }
             self.tree[node_index] = winner;
             node_index >>= 1;
+        }
+    }
+
+    // Losing a viable view strictly decreases the packed key, even when
+    // degree also drops. The new key is the only possible new winner.
+    #[inline]
+    fn decrease_key(&mut self, domain_index: usize, key: K) {
+        let mut node = self.base + domain_index;
+        debug_assert!(key < self.tree[node]);
+        self.tree[node] = key;
+        node >>= 1;
+        while node != 0 && key < self.tree[node] {
+            self.tree[node] = key;
+            node >>= 1;
         }
     }
 
@@ -207,7 +246,16 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
             return None;
         }
         let domain_index = best.domain_index();
-        self.set_key(domain_index, K::EMPTY);
+        // The popped leaf won every ancestor. Only its sibling at each
+        // level competes with the replacement carried up from below.
+        let mut node = self.base + domain_index;
+        let mut replacement = K::EMPTY;
+        self.tree[node] = replacement;
+        while node > 1 {
+            replacement = replacement.min(self.tree[node ^ 1]);
+            node >>= 1;
+            self.tree[node] = replacement;
+        }
         Some(domain_index)
     }
 }
@@ -376,9 +424,9 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
         };
         colorable_remaining -= 1;
         used_preserved_mask |= context.preference.aliases_of(view);
-        state.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        state.homes[domains[domain_index].leader().0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
-            state.homes[member.virtual_register.0 as usize] = Some(view);
+            state.homes[member.0 as usize] = Some(view);
         }
         if !state.assigned_partner_mask.is_empty() {
             let bit = RegisterMask::bit(usize::from(view.0));
@@ -409,7 +457,7 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
                     colorable_remaining -= 1;
                 }
                 metrics.viable_count = viable_count;
-                unassigned.set_key(
+                unassigned.decrease_key(
                     remaining,
                     K::pack(viable_count, new_degree, static_keys[remaining]),
                 );

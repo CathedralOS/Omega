@@ -26,15 +26,15 @@ pub(in crate::allocation::home_assignment::compute::placement) struct ExchangeSc
     membership: StampSet,
 }
 
-struct Trial<'data, 'rows, 'scratch> {
-    domains: &'data [AllocationDomain<'rows>],
+struct Trial<'data, 'scratch> {
+    domains: &'data [AllocationDomain],
     conflicts: &'data PreparedConflicts,
     copies: &'data PreparedAffinities,
     scratch: &'scratch mut ExchangeScratch,
     remaining: usize, // Shared step budget across all coalescing scans and view retirements.
 }
 
-impl Trial<'_, '_, '_> {
+impl Trial<'_, '_> {
     fn charge(&mut self) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
         Some(())
@@ -245,7 +245,7 @@ impl Trial<'_, '_, '_> {
 }
 
 pub(in crate::allocation::home_assignment::compute) fn improve(
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     conflicts: &PreparedConflicts,
     homes: &mut [Option<RegisterViewId>],
     copies: &PreparedAffinities,
@@ -256,7 +256,7 @@ pub(in crate::allocation::home_assignment::compute) fn improve(
 }
 
 pub(in crate::allocation::home_assignment::compute::placement) fn improve_reusing(
-    domains: &[AllocationDomain<'_>],
+    domains: &[AllocationDomain],
     conflicts: &PreparedConflicts,
     homes: &mut [Option<RegisterViewId>],
     copies: &PreparedAffinities,
