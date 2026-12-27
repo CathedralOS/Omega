@@ -625,7 +625,6 @@ machine fill(
     }
 }
 
-
 // A native binding implements the declaration directly. Its callable
 // path and requirement refer to the same qualified name in the pool.
 public machine retain_native_source(

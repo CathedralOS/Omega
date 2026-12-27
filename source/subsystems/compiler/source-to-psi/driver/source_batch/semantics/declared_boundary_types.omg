@@ -35,8 +35,14 @@ public machine retain(
         _ -> {
             let result: bool8 = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
             let end: u64 = pool.used;
-            match !result || start > 4294967295u64 || end > 4294967295u64 || !spellings(source, roots, pool, at, count, false)
-                    || !spellings(source, roots, pool, declaration.service_reaches.start.arena_index as u64, reach_count, true) {
+            match !result || start > 4294967295u64 || end > 4294967295u64 || !spellings(source, roots, pool, at, count, false) || !spellings(
+                    source,
+                    roots,
+                    pool,
+                    declaration.service_reaches.start.arena_index as u64,
+                    reach_count,
+                    true
+                ) {
                 true -> {
                     // An unsupported declaration only matters when selected.
                     pool.count = first;
@@ -77,14 +83,15 @@ machine spellings(
     remaining: u64,
     service: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = pool.count;
     let start: u64 = pool.used;
     transition {
         remaining == 0 -> true,
         at == 0 || index >= pool.spellings.length -> false,
         service && (at > roots.tables.type_references.argument_count || at > roots.tables.type_references.arguments.length) -> false,
-        !service && (at > (roots.parameters.used as u64) || at > roots.parameters.items.length) -> false,
+        !service && (at >(roots.parameters.used as u64) || at > roots.parameters.items.length) -> false,
         _ -> {
             let reference: |rel|::PageHandle = match service {
                 true -> |refs|::tref_arguments_get(@roots.tables.type_references, at - 1),
@@ -117,7 +124,8 @@ machine append(
         index: u64
     ) -> bool8
         requires index <= text.length
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         let at: u64 = pool.used;
         transition {
             index == text.length -> true,
@@ -164,7 +172,8 @@ machine name(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             index >= page.names.length || !identifier(source, |refs|::tref_names_get(page, index), pool) -> false,
             remaining <= 1 -> true,
@@ -233,7 +242,8 @@ machine render(
         node: |rel|::PageHandle,
         pool: @mutable |types|::BoundaryTypes
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let initial_cap: u64 = match roots.tables.type_references.count >= 256u64 {
             true -> roots.tables.type_references.count,
             false -> 256u64
@@ -264,7 +274,8 @@ machine render(
         attempts_left: u64
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by attempts_left {
+        terminates by attempts_left
+    {
         let saved_used: u64 = pool.used;
         let stack_mut: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(stack);
         transition stack_mut.length == 0u64 {
@@ -300,7 +311,8 @@ machine render(
         depth: u64,
         remaining: u64
     ) -> RenderAttempt
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             depth == 0 -> RenderAttempt::Ok,
             depth > stack.length || remaining == 0 -> RenderAttempt::Failed,
