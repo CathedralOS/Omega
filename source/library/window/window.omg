@@ -70,7 +70,37 @@ public data WaylandCursor {
     applied: u32;
 }
 
+// Opt in before open_hidden to draw a title bar in the client area.
+// The native window manager owns interactive movement, sizing and state.
+public data WindowAction [copy] {
+    case Minimize;
+    case ToggleMaximize;
+    case Move;
+    case ResizeLeft;
+    case ResizeRight;
+    case ResizeTop;
+    case ResizeBottom;
+    case ResizeTopLeft;
+    case ResizeTopRight;
+    case ResizeBottomLeft;
+    case ResizeBottomRight;
+}
+
+public boundary trait WindowControls {
+    machine request(
+        window: @mutable Window,
+        action: WindowAction
+    ) -> bool8
+        reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+        terminates?;
+}
+
 public data Window {
+    client_frame: bool8;
+    wayland_button_serial: u32;
+    wayland_maximized: bool8;
+    wayland_pending_maximized: bool8;
+    x11_pointer_root: u64;
     selection: WaylandSelection;
     scale: WaylandScale;
     // Optional Linux startup hints in client coordinates. Zero leaves an axis unrestricted.
