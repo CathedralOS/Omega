@@ -391,6 +391,16 @@ machine peel_same_carrier_cast(
     }
 }
 
+// Element writes through a slice or array parameter leave its length fixed.
+machine stable_length_parameter(
+    facts: @|types|::LoweredTypes,
+    row: |ir|::LoweredLocal
+) -> bool8 {
+    let referent: u32 = |types|::type_data_a(@facts.pool, row.type_id);
+    let kind: u8 = |types|::type_kind(@facts.pool, referent);
+    row.is_param && |types|::type_kind(@facts.pool, row.type_id) == |types|::TY_KIND_REFERENCE && (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY)
+}
+
 public machine stable_collection_local(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -404,8 +414,7 @@ public machine stable_collection_local(
             let row: |ir|::LoweredLocal = |ir|::locals_at(program, slot - 1);
             match {
                 !row.is_mutable -> canonical_immutable_local(program, local, 4u64),
-                row.is_param && |types|::type_kind(@facts.pool, row.type_id as u32) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id as u32)) == |types|::TY_KIND_SLICE || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id as u32)) == |types|::TY_KIND_ARRAY) ->
-                    local,
+                stable_length_parameter(facts, row) -> local,
                 _ -> 0u32
             }
         }
@@ -780,41 +789,50 @@ machine build_diff_alt(
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     sub_id: u32,
-    const_val: i128,
+    compared: Operand,
     sub_on_left: bool8
 ) -> AltOperands {
     let sub_index: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
-    transition sub_index == 0u64 || sub_index > program.insts.length || const_val < -DELTA_LIMIT || const_val > DELTA_LIMIT {
+    transition sub_index == 0u64 || sub_index > program.insts.length || !compared.range.known || compared.float_kind != FLOAT_NONE || compared.range.minimum < -DELTA_LIMIT
+            || compared.range.maximum > DELTA_LIMIT || compared.range.minimum > compared.range.maximum {
         true -> AltOperands { .. },
         false -> {
-            let sub: |ir|::LoweredInst = |ir|::insts_at(program, sub_index - 1u64);
-            let a_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
-            let b_op: Operand = affine_operand(program, facts, verdict, sub.arg_b);
-            // A literal trim is also an exact subtrahend. For example,
-            // n - 1 > 1 narrows n above 2 on that branch.
-            transition a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || !a_op.range.known || !b_op.range.known || (b_op.local == 0u32
-                    && !singleton(b_op)) || (a_op.local == 0u32 && !singleton(a_op)) || a_op.local == b_op.local || b_op.delta < -DELTA_LIMIT
-                    || b_op.delta > DELTA_LIMIT || b_op.range.minimum < -DELTA_LIMIT || b_op.range.minimum > DELTA_LIMIT || b_op.range.maximum < -DELTA_LIMIT
-                    || b_op.range.maximum > DELTA_LIMIT {
+            let difference: |ir|::LoweredInst = |ir|::insts_at(program, sub_index - 1u64);
+            let end: Operand = affine_operand(program, facts, verdict, difference.arg_a);
+            let offset: Operand = affine_operand(program, facts, verdict, difference.arg_b);
+            transition !end.range.known || !offset.range.known || end.float_kind != FLOAT_NONE || offset.float_kind != FLOAT_NONE || offset.range.minimum < -DELTA_LIMIT
+                    || offset.range.maximum > DELTA_LIMIT || offset.range.minimum > offset.range.maximum || (end.local == 0u32 && !singleton(end))
+                    || offset.delta < -DELTA_LIMIT || offset.delta > DELTA_LIMIT {
                 true -> AltOperands { .. },
                 false -> {
-                    let shifted_delta: i128 = b_op.delta + const_val;
-                    transition shifted_delta < -DELTA_LIMIT || shifted_delta > DELTA_LIMIT {
+                    // Translate count <= end - offset to count + offset <= end
+                    // in mathematical integers. Only a singleton count leaves
+                    // the sum equal to the offset local plus a fixed shift.
+                    let fixed: bool8 = singleton(compared);
+                    let local: u32 = match fixed {
+                        true -> offset.local,
+                        false -> 0u32
+                    };
+                    let delta: i128 = match fixed {
+                        true -> offset.delta + compared.range.minimum,
+                        false -> 0i128
+                    };
+                    transition end.local == local || delta < -DELTA_LIMIT || delta > DELTA_LIMIT {
                         true -> AltOperands { .. },
                         false -> {
-                            let shifted_b: Operand = Operand {
-                                local: b_op.local,
-                                delta: shifted_delta,
+                            let sum: Operand = Operand {
+                                local: local,
+                                delta: delta,
                                 range: |checks|::Interval {
                                     known: true,
-                                    minimum: b_op.range.minimum + const_val,
-                                    maximum: b_op.range.maximum + const_val
+                                    minimum: offset.range.minimum + compared.range.minimum,
+                                    maximum: offset.range.maximum + compared.range.maximum
                                 },
-                                float_kind: FLOAT_NONE
+                                ..
                             };
                             match sub_on_left {
-                                true -> AltOperands { valid: true, left: a_op, right: shifted_b },
-                                false -> AltOperands { valid: true, left: shifted_b, right: a_op }
+                                true -> AltOperands { valid: true, left: end, right: sum },
+                                false -> AltOperands { valid: true, left: sum, right: end }
                             }
                         }
                     }
@@ -833,14 +851,12 @@ machine alternate_comparison(
     left_op: Operand,
     right_op: Operand
 ) -> AltOperands {
-    transition {
-        singleton(right_op) && right_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, left_id, right_op.range.minimum, true),
-        singleton(left_op) && left_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, right_id, left_op.range.minimum, false),
-        left_op.local == 0 || right_op.local == 0 || left_op.float_kind != FLOAT_NONE || right_op.float_kind != FLOAT_NONE -> AltOperands { .. },
-        _ -> {
-            // Preserve the named locals for range refinement. Also expose
-            // their exact initializers so a guard on j = i + 1 can be
-            // matched against a use of the same affine expression.
+    // Keep named affine relations when both initializers can be
+    // represented. Otherwise translate the exact difference on either side.
+    let named: AltOperands = match left_op.local != 0u32 && right_op.local != 0u32 && !singleton(left_op) && !singleton(right_op) && left_op.float_kind == FLOAT_NONE
+            && right_op.float_kind == FLOAT_NONE {
+        false -> AltOperands { .. },
+        true -> {
             let left: Operand = affine_operand(program, facts, verdict, left_id);
             let right: Operand = affine_operand(program, facts, verdict, right_id);
             let changed: bool8 = left.local != left_op.local || right.local != right_op.local || left.delta != left_op.delta || right.delta != right_op.delta;
@@ -848,6 +864,16 @@ machine alternate_comparison(
                 valid: changed && left.local != 0 && right.local != 0,
                 left: left,
                 right: right
+            }
+        }
+    };
+    transition named.valid || left_op.float_kind != FLOAT_NONE || right_op.float_kind != FLOAT_NONE {
+        true -> named,
+        false -> {
+            let left: AltOperands = build_diff_alt(program, facts, verdict, left_id, right_op, true);
+            match left.valid {
+                true -> left,
+                false -> build_diff_alt(program, facts, verdict, right_id, left_op, false)
             }
         }
     }

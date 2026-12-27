@@ -4727,9 +4727,14 @@ machine check_instruction(
                             let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32));
                             match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
+                                    let existing_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
                                     let seed_len: |cverdict|::Interval = match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
-                                        true -> fact,
-                                        false -> |check_workspace|::collection_length_at(workspace, inst_slot)
+                                        true ->
+                                            match existing_len.known {
+                                                true -> |scalar_facts|::intersect_intervals(fact, existing_len),
+                                                false -> fact
+                                            },
+                                        false -> existing_len
                                     };
                                     let tightened_len: |cverdict|::Interval = |index_bounds|::tighten_collection_length(
                                         program,
@@ -4780,9 +4785,14 @@ machine check_instruction(
                             let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32));
                             match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
+                                    let existing_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
                                     let seed_len: |cverdict|::Interval = match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
-                                        true -> fact,
-                                        false -> |check_workspace|::collection_length_at(workspace, inst_slot)
+                                        true ->
+                                            match existing_len.known {
+                                                true -> |scalar_facts|::intersect_intervals(fact, existing_len),
+                                                false -> fact
+                                            },
+                                        false -> existing_len
                                     };
                                     let tightened_len: |cverdict|::Interval = |index_bounds|::tighten_collection_length(
                                         program,

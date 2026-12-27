@@ -695,6 +695,7 @@ machine refine_correlated_dominators_in_place(
 
 machine narrow_local_by_branch(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     local_start: u64,
     local_end: u64,
     branch: |branch_bounds|::Branch,
@@ -704,7 +705,10 @@ machine narrow_local_by_branch(
 ) {
     let slot: u64 = (local_id as u64) -| 1u64;
     match local_id != 0u32 && slot >= local_start && slot < local_end && slot < program.locals.length && |check_workspace|::state_slot_in_window(states, slot)
-            && |check_workspace|::state_init_at(states, slot) && !|lpir|::locals_at(program, slot).is_mutable {
+            && |check_workspace|::state_init_at(states, slot) && (!|lpir|::locals_at(program, slot).is_mutable || |branch_bounds|::stable_length_parameter(
+            facts,
+            |lpir|::locals_at(program, slot)
+        )) {
         true -> {
             |check_workspace|::set_state_range(
                 states,
@@ -718,18 +722,19 @@ machine narrow_local_by_branch(
 
 machine narrow_locals_from_branch(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     local_start: u64,
     local_end: u64,
     branch: |branch_bounds|::Branch,
     target: u64,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    narrow_local_by_branch(program, local_start, local_end, branch, target, branch.left.local, states);
-    narrow_local_by_branch(program, local_start, local_end, branch, target, branch.right.local, states);
+    narrow_local_by_branch(program, facts, local_start, local_end, branch, target, branch.left.local, states);
+    narrow_local_by_branch(program, facts, local_start, local_end, branch, target, branch.right.local, states);
     match branch.alt_valid {
         true -> {
-            narrow_local_by_branch(program, local_start, local_end, branch, target, branch.alt_left.local, states);
-            narrow_local_by_branch(program, local_start, local_end, branch, target, branch.alt_right.local, states);
+            narrow_local_by_branch(program, facts, local_start, local_end, branch, target, branch.alt_left.local, states);
+            narrow_local_by_branch(program, facts, local_start, local_end, branch, target, branch.alt_right.local, states);
         },
         false -> {}
     };
@@ -737,6 +742,7 @@ machine narrow_locals_from_branch(
 
 machine narrow_correlated_locals_step(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     local_start: u64,
     local_end: u64,
     pos_set: @|branch_bounds|::BlockSet,
@@ -754,14 +760,14 @@ machine narrow_correlated_locals_step(
         false -> {
             let branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
             match |branch_bounds|::has_block(pos_set, slot) {
-                true -> narrow_locals_from_branch(program, local_start, local_end, branch, branch.positive, states),
+                true -> narrow_locals_from_branch(program, facts, local_start, local_end, branch, branch.positive, states),
                 false -> {}
             };
             match |branch_bounds|::has_block(neg_set, slot) {
-                true -> narrow_locals_from_branch(program, local_start, local_end, branch, branch.negative, states),
+                true -> narrow_locals_from_branch(program, facts, local_start, local_end, branch, branch.negative, states),
                 false -> {}
             };
-            narrow_correlated_locals_step(program, local_start, local_end, pos_set, neg_set, workspace, states, slot + 1u64, limit)
+            narrow_correlated_locals_step(program, facts, local_start, local_end, pos_set, neg_set, workspace, states, slot + 1u64, limit)
         }
     }
 }
@@ -1432,12 +1438,11 @@ machine apply_bool_phi_leaves_to_locals(
             true -> {},
             false -> {
                 let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, slot);
-                let carrier_ty: u32 = match !row.is_mutable && |check_workspace|::state_slot_in_window(states, slot) && |check_workspace|::state_init_at(
-                        states,
-                        slot
-                    ) {
-                    true -> |branch_bounds|::unwrap_integer_carrier(facts, row.type_id as u32),
-                    false -> |lowered_types|::TYPE_NONE
+                let carrier_ty: u32 = match {
+                    !|check_workspace|::state_slot_in_window(states, slot) || !|check_workspace|::state_init_at(states, slot) -> |lowered_types|::TYPE_NONE,
+                    |branch_bounds|::stable_length_parameter(facts, row) -> |lowered_types|::TYPE_U64,
+                    row.is_mutable -> |lowered_types|::TYPE_NONE,
+                    _ -> |branch_bounds|::unwrap_integer_carrier(facts, row.type_id)
                 };
                 match carrier_ty != |lowered_types|::TYPE_NONE {
                     false -> {},
@@ -1453,7 +1458,7 @@ machine apply_bool_phi_leaves_to_locals(
                             true -> join_over_leaves(slot + 1u64, base, leaves, workspace, 0u64, |cverdict|::Interval { .. }),
                             false -> |cverdict|::Interval { .. }
                         };
-                        match joined.known {
+                        match joined.known && (cur.known || joined.minimum > base.minimum || joined.maximum < base.maximum) {
                             true -> {
                                 |check_workspace|::set_state_range(states, slot, intersect_interval(cur, joined));
                             },
@@ -1514,7 +1519,7 @@ machine apply_returned_truths(
                             };
                             let first: u64 = caller.local_start as u64;
                             let end: u64 = first + (caller.local_count as u64);
-                            narrow_locals_from_branch(program, first, end, branch, target, states);
+                            narrow_locals_from_branch(program, facts, first, end, branch, target, states);
                             apply_bool_phi_branch_narrowing(
                                 program,
                                 facts,
@@ -1811,6 +1816,7 @@ machine narrow_correlated_locals(
             };
             narrow_correlated_locals_step(
                 program,
+                facts,
                 local_start,
                 local_end,
                 @s06_dom_block_local_slot.positive,
