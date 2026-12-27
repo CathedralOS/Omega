@@ -365,6 +365,17 @@ impl From<CodecError> for InterfaceSummaryError {
     }
 }
 
+fn digest_table<T>(
+    digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    items: &[T],
+    mut push: impl FnMut(&mut crate::digest_encoder::DomainDigestEncoder, &T),
+) {
+    digest.raw(&(items.len() as u64).to_le_bytes());
+    for item in items {
+        push(digest, item);
+    }
+}
+
 /// Computes the canonical section-level `abi_hash` over the public interface tables.
 pub fn compute_interface_abi_hash(
     identities: &[std::sync::Arc<str>],
@@ -374,37 +385,22 @@ pub fn compute_interface_abi_hash(
     machine_summaries: &[MachineSummary],
 ) -> InterfaceAbiDigest {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(ABI_HASH_DOMAIN);
-    digest.raw(&(identities.len() as u64).to_le_bytes());
-    for entry in identities {
+    digest_table(&mut digest, identities, |digest, entry| {
         digest.raw(&(entry.len() as u64).to_le_bytes());
         digest.raw(entry.as_bytes());
-    }
-    digest.raw(&(public_decls.len() as u64).to_le_bytes());
-    for decl in public_decls {
-        digest.raw(&declaration_bytes(decl));
-    }
-    digest.raw(&(public_types.len() as u64).to_le_bytes());
-    for ty in public_types {
-        digest.raw(&ty.type_id.to_le_bytes());
-        digest.raw(&[ty.kind as u8, ty.flags]);
-        digest.raw(&ty.bit_width.to_le_bytes());
-        digest.raw(&ty.name_index.to_le_bytes());
-        digest.raw(&ty.byte_size.to_le_bytes());
-        digest.raw(&ty.align.to_le_bytes());
-    }
-    digest.raw(&(public_fields.len() as u64).to_le_bytes());
-    for field in public_fields {
-        digest.raw(&field.field_id.to_le_bytes());
-        digest.raw(&field.name_index.to_le_bytes());
-        digest.raw(&field.type_id.to_le_bytes());
-        digest.raw(&field.byte_offset.to_le_bytes());
-        digest.raw(&field.byte_size.to_le_bytes());
-        digest.raw(&field.flags.to_le_bytes());
-    }
-    digest.raw(&(machine_summaries.len() as u64).to_le_bytes());
-    for summary in machine_summaries {
-        digest.raw(&machine_bytes(summary));
-    }
+    });
+    digest_table(&mut digest, public_decls, |digest, decl| {
+        digest.raw(&declaration_bytes(decl))
+    });
+    digest_table(&mut digest, public_types, |digest, ty| {
+        digest.raw(&type_bytes(ty))
+    });
+    digest_table(&mut digest, public_fields, |digest, field| {
+        digest.raw(&field_bytes(field))
+    });
+    digest_table(&mut digest, machine_summaries, |digest, summary| {
+        digest.raw(&machine_bytes(summary))
+    });
     InterfaceAbiDigest::from_bytes(digest.finish())
 }
 
@@ -449,87 +445,54 @@ pub fn derive_interface_summary_from_encoded(
     for structural_type in &module.types.structural_types {
         let type_id = structural_type.id.get();
         let name_index = structural_type.identity.0;
-        let (kind, field_count) = match &structural_type.shape {
-            StructuralTypeShape::Record { fields, .. } => (PublicTypeKind::Record, fields.len()),
-            StructuralTypeShape::Sum { cases } => (PublicTypeKind::Sum, cases.len()),
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                (PublicTypeKind::Sum, fields.len() + cases.len())
-            }
-            StructuralTypeShape::FixedArray { .. } => (PublicTypeKind::Array, 0),
-            StructuralTypeShape::Reference { .. } => (PublicTypeKind::Ref, 0),
-            StructuralTypeShape::ElementView { .. } | StructuralTypeShape::ByteSequence(_) => {
-                (PublicTypeKind::Slice, 0)
-            }
-            StructuralTypeShape::PrimitiveScalar(_) => (PublicTypeKind::Int, 0),
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => (PublicTypeKind::Record, 0),
+        let first_member_index = public_fields.len();
+        let first_member = u32::try_from(first_member_index).unwrap_or(u32::MAX);
+        let mut push_member = |field_id, raw_name| {
+            let name_index = ensure_identity(&mut identities, raw_name);
+            public_fields.push(PublicFieldSummary {
+                field_id,
+                name_index,
+                type_id: 0,
+                byte_offset: 0,
+                byte_size: 0,
+                flags: 0,
+            });
         };
-        let first_member = u32::try_from(public_fields.len()).unwrap_or(u32::MAX);
-        match &structural_type.shape {
+        let kind = match &structural_type.shape {
             StructuralTypeShape::Record { fields, .. } => {
                 for field in fields {
-                    let field_name_index = ensure_identity(&mut identities, field.identity.0);
-                    public_fields.push(PublicFieldSummary {
-                        field_id: field.id.get(),
-                        name_index: field_name_index,
-                        type_id: 0,
-                        byte_offset: 0,
-                        byte_size: 0,
-                        flags: 0,
-                    });
+                    push_member(field.id.get(), field.identity.0);
                 }
+                PublicTypeKind::Record
             }
             StructuralTypeShape::Sum { cases } => {
                 for case in cases {
-                    let case_name_index = ensure_identity(&mut identities, case.identity.0);
-                    public_fields.push(PublicFieldSummary {
-                        field_id: case.id.get(),
-                        name_index: case_name_index,
-                        type_id: 0,
-                        byte_offset: 0,
-                        byte_size: 0,
-                        flags: 0,
-                    });
+                    push_member(case.id.get(), case.identity.0);
                 }
+                PublicTypeKind::Sum
             }
             StructuralTypeShape::Mixed { fields, cases }
             | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 for field in fields {
-                    let field_name_index = ensure_identity(&mut identities, field.identity.0);
-                    public_fields.push(PublicFieldSummary {
-                        field_id: field.id.get(),
-                        name_index: field_name_index,
-                        type_id: 0,
-                        byte_offset: 0,
-                        byte_size: 0,
-                        flags: 0,
-                    });
+                    push_member(field.id.get(), field.identity.0);
                 }
                 for case in cases {
-                    let case_name_index = ensure_identity(&mut identities, case.identity.0);
-                    public_fields.push(PublicFieldSummary {
-                        field_id: case.id.get(),
-                        name_index: case_name_index,
-                        type_id: 0,
-                        byte_offset: 0,
-                        byte_size: 0,
-                        flags: 0,
-                    });
+                    push_member(case.id.get(), case.identity.0);
                 }
+                PublicTypeKind::Sum
             }
+            StructuralTypeShape::FixedArray { .. } => PublicTypeKind::Array,
+            StructuralTypeShape::Reference { .. } => PublicTypeKind::Ref,
+            StructuralTypeShape::ElementView { .. } | StructuralTypeShape::ByteSequence(_) => {
+                PublicTypeKind::Slice
+            }
+            StructuralTypeShape::PrimitiveScalar(_) => PublicTypeKind::Int,
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::PrimitiveScalar(_)
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::ElementView { .. }
-            | StructuralTypeShape::FixedArray { .. }
             | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => {}
-        }
+            | StructuralTypeShape::TypeParameter => PublicTypeKind::Record,
+        };
+        let field_count = public_fields.len() - first_member_index;
         let decl_name_index = ensure_identity(&mut identities, name_index);
         public_types.push(PublicTypeSummary {
             type_id,
@@ -702,16 +665,41 @@ pub fn derive_interface_summary_from_encoded(
         machine_content_digests,
     };
     validate_identities(&section.identities)?;
-    if section.semantic.program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
+    require_nonzero_commitments(
+        section.semantic.program_fingerprint,
+        section.abi_hash,
+        section.content_sha256,
+    )?;
+    Ok(section)
+}
+
+fn require_nonzero_commitments(
+    program_fingerprint: SemanticFingerprint,
+    abi_hash: InterfaceAbiDigest,
+    content_sha256: InterfaceContentDigest,
+) -> Result<(), InterfaceSummaryError> {
+    if program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
         return Err(InterfaceSummaryError::ZeroCommitment("program_fingerprint"));
     }
-    if section.abi_hash.is_zero() {
+    if abi_hash.is_zero() {
         return Err(InterfaceSummaryError::ZeroCommitment("abi_hash"));
     }
-    if section.content_sha256.is_zero() {
+    if content_sha256.is_zero() {
         return Err(InterfaceSummaryError::ZeroCommitment("content_sha256"));
     }
-    Ok(section)
+    Ok(())
+}
+
+fn check_known_bits(
+    label: &'static str,
+    value: u32,
+    known: u32,
+) -> Result<(), InterfaceSummaryError> {
+    let unknown = value & !known;
+    if unknown != 0 {
+        return Err(InterfaceSummaryError::ReservedBits(label, unknown));
+    }
+    Ok(())
 }
 
 /// Validates canonical structure, ordering, references, and `abi_hash` consistency of a decoded
@@ -719,15 +707,11 @@ pub fn derive_interface_summary_from_encoded(
 pub fn validate_interface_summary(
     summary: &InterfaceSummarySection,
 ) -> Result<(), InterfaceSummaryError> {
-    if summary.semantic.program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
-        return Err(InterfaceSummaryError::ZeroCommitment("program_fingerprint"));
-    }
-    if summary.abi_hash.is_zero() {
-        return Err(InterfaceSummaryError::ZeroCommitment("abi_hash"));
-    }
-    if summary.content_sha256.is_zero() {
-        return Err(InterfaceSummaryError::ZeroCommitment("content_sha256"));
-    }
+    require_nonzero_commitments(
+        summary.semantic.program_fingerprint,
+        summary.abi_hash,
+        summary.content_sha256,
+    )?;
     validate_identities(&summary.identities)?;
     if summary.machine_summaries.len() != summary.machine_content_digests.len() {
         return Err(InterfaceSummaryError::DigestCountMismatch {
@@ -816,20 +800,16 @@ pub fn validate_interface_summary(
                 "MachineSummary.decl_id",
             ));
         }
-        let unknown_flags = machine.flags & !MACHINE_SUMMARY_KNOWN_FLAGS;
-        if unknown_flags != 0 {
-            return Err(InterfaceSummaryError::ReservedBits(
-                "MachineSummary.flags",
-                unknown_flags,
-            ));
-        }
-        let unknown_crashes = machine.crashes_mask & !CRASH_MASK_KNOWN;
-        if unknown_crashes != 0 {
-            return Err(InterfaceSummaryError::ReservedBits(
-                "MachineSummary.crashes_mask",
-                unknown_crashes,
-            ));
-        }
+        check_known_bits(
+            "MachineSummary.flags",
+            machine.flags,
+            MACHINE_SUMMARY_KNOWN_FLAGS,
+        )?;
+        check_known_bits(
+            "MachineSummary.crashes_mask",
+            machine.crashes_mask,
+            CRASH_MASK_KNOWN,
+        )?;
         if digest.is_zero() {
             return Err(InterfaceSummaryError::ZeroCommitment(
                 "machine_content_digests",
@@ -978,11 +958,14 @@ pub fn decode_interface_summary_within(
     // bounded_count proved that the entire table fits, including each digest.
     let table = reader.take(machine_count * MACHINE_SUMMARY_WIRE_BYTES)?;
     for row in table.as_chunks::<MACHINE_SUMMARY_WIRE_BYTES>().0 {
-        let (slot, digest) = row.split_first_chunk::<64>().unwrap();
+        let (slot, digest) = row
+            .split_first_chunk::<64>()
+            .ok_or(InterfaceSummaryError::UnexpectedEnd)?;
+        let digest = digest
+            .try_into()
+            .map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
         machine_summaries.push(read_machine_summary(slot));
-        machine_content_digests.push(InterfaceContentDigest::from_bytes(
-            digest.try_into().unwrap(),
-        ));
+        machine_content_digests.push(InterfaceContentDigest::from_bytes(digest));
     }
 
     if reader.remaining() != 0 {
@@ -1015,6 +998,38 @@ pub fn decode_interface_summary_within(
     Ok(summary)
 }
 
+fn authorize_host_trust(
+    policy: &InterfaceSummaryTrustPolicy,
+    semantic: TerminalPsiIdentity,
+    abi_hash: InterfaceAbiDigest,
+    content_sha256: InterfaceContentDigest,
+) -> Result<(), InterfaceSummaryError> {
+    let mut matching_semantic = None;
+    for trusted in &policy.trusted_artifacts {
+        if trusted.semantic == semantic {
+            matching_semantic = Some(*trusted);
+            if trusted.expected_abi_hash == abi_hash
+                && trusted.expected_content_sha256 == content_sha256
+            {
+                return Ok(());
+            }
+        }
+    }
+    if let Some(trusted) = matching_semantic {
+        if trusted.expected_abi_hash != abi_hash {
+            return Err(InterfaceSummaryError::AbiHashMismatch {
+                expected: trusted.expected_abi_hash,
+                actual: abi_hash,
+            });
+        }
+        return Err(InterfaceSummaryError::ContentDigestMismatch {
+            expected: trusted.expected_content_sha256,
+            actual: content_sha256,
+        });
+    }
+    Err(InterfaceSummaryError::UntrustedArtifact(semantic))
+}
+
 /// Admits a decoded Section 6 interface summary under an explicit receiving-host trust policy
 /// (`stage_trust.md`).
 ///
@@ -1025,30 +1040,13 @@ pub fn admit_interface_summary(
     policy: &InterfaceSummaryTrustPolicy,
 ) -> Result<AdmittedInterfaceSummary, InterfaceSummaryError> {
     validate_interface_summary(&summary)?;
-    let mut matching_semantic = None;
-    for trusted in &policy.trusted_artifacts {
-        if trusted.semantic == summary.semantic {
-            matching_semantic = Some(*trusted);
-            if trusted.expected_abi_hash == summary.abi_hash
-                && trusted.expected_content_sha256 == summary.content_sha256
-            {
-                return Ok(AdmittedInterfaceSummary { section: summary });
-            }
-        }
-    }
-    if let Some(trusted) = matching_semantic {
-        if trusted.expected_abi_hash != summary.abi_hash {
-            return Err(InterfaceSummaryError::AbiHashMismatch {
-                expected: trusted.expected_abi_hash,
-                actual: summary.abi_hash,
-            });
-        }
-        return Err(InterfaceSummaryError::ContentDigestMismatch {
-            expected: trusted.expected_content_sha256,
-            actual: summary.content_sha256,
-        });
-    }
-    Err(InterfaceSummaryError::UntrustedArtifact(summary.semantic))
+    authorize_host_trust(
+        policy,
+        summary.semantic,
+        summary.abi_hash,
+        summary.content_sha256,
+    )?;
+    Ok(AdmittedInterfaceSummary { section: summary })
 }
 
 /// Encodes a modular container with its required Section 6 summary and semantic module.
@@ -1210,13 +1208,17 @@ impl AlignedMachineSummaryBuffer {
     }
 }
 
+fn digest_bytes(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(domain);
+    digest.raw(&(bytes.len() as u64).to_le_bytes());
+    digest.raw(bytes);
+    digest.finish()
+}
+
 /// Computes the canonical domain-separated digest over the raw 64-byte-aligned `MachineSummary`
 /// table bytes with zero heap allocations.
 pub fn compute_aligned_table_abi_hash(table_bytes: &[u8]) -> InterfaceAbiDigest {
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(ALIGNED_TABLE_ABI_DOMAIN);
-    digest.raw(&(table_bytes.len() as u64).to_le_bytes());
-    digest.raw(table_bytes);
-    InterfaceAbiDigest::from_bytes(digest.finish())
+    InterfaceAbiDigest::from_bytes(digest_bytes(ALIGNED_TABLE_ABI_DOMAIN, table_bytes))
 }
 
 /// Encodes a validated [`InterfaceSummarySection`]'s `machine_summaries` into a naturally
@@ -1302,17 +1304,9 @@ impl<'a> AlignedMachineSummaryView<'a> {
         )?;
         let machine_count = header.row_count as usize;
         let program_fingerprint = SemanticFingerprint::from_bytes(cursor.array()?);
-        if program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
-            return Err(InterfaceSummaryError::ZeroCommitment("program_fingerprint"));
-        }
         let abi_hash = InterfaceAbiDigest::from_bytes(cursor.array()?);
-        if abi_hash.is_zero() {
-            return Err(InterfaceSummaryError::ZeroCommitment("abi_hash"));
-        }
         let content_sha256 = InterfaceContentDigest::from_bytes(cursor.array()?);
-        if content_sha256.is_zero() {
-            return Err(InterfaceSummaryError::ZeroCommitment("content_sha256"));
-        }
+        require_nonzero_commitments(program_fingerprint, abi_hash, content_sha256)?;
         let table_byte_len_u64 = cursor.u64()?;
         if cursor.u64()? != 0 {
             return Err(InterfaceSummaryError::InvalidAlignedHeader(
@@ -1340,34 +1334,7 @@ impl<'a> AlignedMachineSummaryView<'a> {
         };
 
         // Explicit host trust verification (`stage_trust.md`) before exposing any record.
-        let mut matching_semantic = None;
-        let mut authorized = false;
-        for trusted in &policy.trusted_artifacts {
-            if trusted.semantic == semantic {
-                matching_semantic = Some(*trusted);
-                if trusted.expected_abi_hash == abi_hash
-                    && trusted.expected_content_sha256 == content_sha256
-                {
-                    authorized = true;
-                    break;
-                }
-            }
-        }
-        if !authorized {
-            if let Some(trusted) = matching_semantic {
-                if trusted.expected_abi_hash != abi_hash {
-                    return Err(InterfaceSummaryError::AbiHashMismatch {
-                        expected: trusted.expected_abi_hash,
-                        actual: abi_hash,
-                    });
-                }
-                return Err(InterfaceSummaryError::ContentDigestMismatch {
-                    expected: trusted.expected_content_sha256,
-                    actual: content_sha256,
-                });
-            }
-            return Err(InterfaceSummaryError::UntrustedArtifact(semantic));
-        }
+        authorize_host_trust(policy, semantic, abi_hash, content_sha256)?;
 
         let computed_abi_hash = compute_aligned_table_abi_hash(table_bytes);
         if computed_abi_hash != abi_hash {
@@ -1394,21 +1361,13 @@ impl<'a> AlignedMachineSummaryView<'a> {
             previous_decl_id = decl_id;
             let crashes_mask =
                 u32::from_le_bytes(slot[48..52].try_into().expect("4-byte crashes_mask"));
-            let unknown_crashes = crashes_mask & !CRASH_MASK_KNOWN;
-            if unknown_crashes != 0 {
-                return Err(InterfaceSummaryError::ReservedBits(
-                    "MachineSummary.crashes_mask",
-                    unknown_crashes,
-                ));
-            }
+            check_known_bits(
+                "MachineSummary.crashes_mask",
+                crashes_mask,
+                CRASH_MASK_KNOWN,
+            )?;
             let flags = u32::from_le_bytes(slot[52..56].try_into().expect("4-byte flags"));
-            let unknown_flags = flags & !MACHINE_SUMMARY_KNOWN_FLAGS;
-            if unknown_flags != 0 {
-                return Err(InterfaceSummaryError::ReservedBits(
-                    "MachineSummary.flags",
-                    unknown_flags,
-                ));
-            }
+            check_known_bits("MachineSummary.flags", flags, MACHINE_SUMMARY_KNOWN_FLAGS)?;
         }
 
         Ok(Self {
@@ -1511,6 +1470,29 @@ fn declaration_bytes(decl: &PublicDeclSummary) -> [u8; PUBLIC_DECL_WIRE_BYTES] {
     row
 }
 
+fn type_bytes(ty: &PublicTypeSummary) -> [u8; PUBLIC_TYPE_WIRE_BYTES] {
+    let mut row = [0; PUBLIC_TYPE_WIRE_BYTES];
+    row[..8].copy_from_slice(&ty.type_id.to_le_bytes());
+    row[8] = ty.kind as u8;
+    row[9] = ty.flags;
+    row[10..12].copy_from_slice(&ty.bit_width.to_le_bytes());
+    row[12..16].copy_from_slice(&ty.name_index.to_le_bytes());
+    row[16..20].copy_from_slice(&ty.byte_size.to_le_bytes());
+    row[20..].copy_from_slice(&ty.align.to_le_bytes());
+    row
+}
+
+fn field_bytes(field: &PublicFieldSummary) -> [u8; PUBLIC_FIELD_WIRE_BYTES] {
+    let mut row = [0; PUBLIC_FIELD_WIRE_BYTES];
+    row[..8].copy_from_slice(&field.field_id.to_le_bytes());
+    row[8..12].copy_from_slice(&field.name_index.to_le_bytes());
+    row[12..20].copy_from_slice(&field.type_id.to_le_bytes());
+    row[20..24].copy_from_slice(&field.byte_offset.to_le_bytes());
+    row[24..28].copy_from_slice(&field.byte_size.to_le_bytes());
+    row[28..].copy_from_slice(&field.flags.to_le_bytes());
+    row
+}
+
 #[inline]
 fn machine_bytes(machine: &MachineSummary) -> [u8; 64] {
     let mut slot = [0; 64];
@@ -1545,48 +1527,26 @@ fn read_machine_summary(slot: &[u8; 64]) -> MachineSummary {
     }
 }
 
-pub(crate) fn decode_presence_flag(
-    reader: &mut Reader<'_>,
-) -> Result<InterfaceSummaryPresence, InterfaceSummaryError> {
-    match reader.u8()? {
-        1 => Ok(InterfaceSummaryPresence::Present),
-        tag => Err(InterfaceSummaryError::InvalidTag(
-            "InterfaceSummaryPresence",
-            tag,
-        )),
-    }
+macro_rules! decode_summary_enum {
+    ($($fn_name:ident -> $ty:ident, $label:literal { $($tag:literal => $variant:ident),* $(,)? })*) => {$(
+        pub(crate) fn $fn_name(reader: &mut Reader<'_>) -> Result<$ty, InterfaceSummaryError> {
+            match reader.u8()? {
+                $($tag => Ok($ty::$variant),)*
+                tag => Err(InterfaceSummaryError::InvalidTag($label, tag)),
+            }
+        }
+    )*};
 }
 
-pub(crate) fn decode_public_decl_kind(
-    reader: &mut Reader<'_>,
-) -> Result<PublicDeclKind, InterfaceSummaryError> {
-    match reader.u8()? {
-        1 => Ok(PublicDeclKind::Data),
-        2 => Ok(PublicDeclKind::Machine),
-        3 => Ok(PublicDeclKind::Trait),
-        4 => Ok(PublicDeclKind::Conformance),
-        5 => Ok(PublicDeclKind::Domain),
-        6 => Ok(PublicDeclKind::Const),
-        7 => Ok(PublicDeclKind::Proposition),
-        tag => Err(InterfaceSummaryError::InvalidTag("PublicDeclKind", tag)),
+decode_summary_enum! {
+    decode_presence_flag -> InterfaceSummaryPresence, "InterfaceSummaryPresence" {
+        1 => Present,
     }
-}
-
-pub(crate) fn decode_public_type_kind(
-    reader: &mut Reader<'_>,
-) -> Result<PublicTypeKind, InterfaceSummaryError> {
-    match reader.u8()? {
-        1 => Ok(PublicTypeKind::Unit),
-        2 => Ok(PublicTypeKind::Bool),
-        3 => Ok(PublicTypeKind::Int),
-        4 => Ok(PublicTypeKind::Float),
-        5 => Ok(PublicTypeKind::Ref),
-        6 => Ok(PublicTypeKind::Array),
-        7 => Ok(PublicTypeKind::Slice),
-        8 => Ok(PublicTypeKind::Record),
-        9 => Ok(PublicTypeKind::Sum),
-        10 => Ok(PublicTypeKind::Callable),
-        tag => Err(InterfaceSummaryError::InvalidTag("PublicTypeKind", tag)),
+    decode_public_decl_kind -> PublicDeclKind, "PublicDeclKind" {
+        1 => Data, 2 => Machine, 3 => Trait, 4 => Conformance, 5 => Domain, 6 => Const, 7 => Proposition,
+    }
+    decode_public_type_kind -> PublicTypeKind, "PublicTypeKind" {
+        1 => Unit, 2 => Bool, 3 => Int, 4 => Float, 5 => Ref, 6 => Array, 7 => Slice, 8 => Record, 9 => Sum, 10 => Callable,
     }
 }
 
@@ -1628,23 +1588,12 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
 
     writer.len("public types", summary.public_types.len())?;
     for ty in &summary.public_types {
-        writer.u64(ty.type_id);
-        writer.u8(ty.kind as u8);
-        writer.u8(ty.flags);
-        writer.u16(ty.bit_width);
-        writer.u32(ty.name_index);
-        writer.u32(ty.byte_size);
-        writer.u32(ty.align);
+        writer.bytes(&type_bytes(ty));
     }
 
     writer.len("public fields", summary.public_fields.len())?;
     for field in &summary.public_fields {
-        writer.u64(field.field_id);
-        writer.u32(field.name_index);
-        writer.u64(field.type_id);
-        writer.u32(field.byte_offset);
-        writer.u32(field.byte_size);
-        writer.u32(field.flags);
+        writer.bytes(&field_bytes(field));
     }
 
     writer.len("machine summaries", summary.machine_summaries.len())?;
@@ -1710,10 +1659,7 @@ fn ensure_identity(identities: &mut Vec<std::sync::Arc<str>>, candidate: u32) ->
 }
 
 fn hash_content(domain: &[u8], bytes: &[u8]) -> InterfaceContentDigest {
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(domain);
-    digest.raw(&(bytes.len() as u64).to_le_bytes());
-    digest.raw(bytes);
-    InterfaceContentDigest::from_bytes(digest.finish())
+    InterfaceContentDigest::from_bytes(digest_bytes(domain, bytes))
 }
 
 fn short_digest(domain: &[u8], chunks: &[&[u8]]) -> u64 {
