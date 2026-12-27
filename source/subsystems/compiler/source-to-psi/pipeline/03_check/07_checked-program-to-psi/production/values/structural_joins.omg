@@ -375,6 +375,7 @@ public machine receive(
                 _ -> {
                     entries[start] = place.id as u32;
                     roots.inherited = kept;
+                    roots.received_place = place.id;
                     flow.entry_used = start +| kept.count;
                     true
                 }

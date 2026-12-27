@@ -138,6 +138,11 @@ public data BlockRoots [copy] {
     // The last argument belongs to the successor. The join reconciles
     // these transfers across its incoming paths after all arms arrive.
     structural_jump: bool8;
+    // Block parameter created at entry to this join block (stored at slot 0 of
+    // `inherited`). Once cleanly whole-moved inside this block (directly by the
+    // structural jump or into an op before jumping), it is settled and never
+    // carried to sibling predecessors.
+    received_place: u64;
     parameters: ParameterState;
 }
 
@@ -505,12 +510,29 @@ public machine carry(
         false -> {
             let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
             let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
-            intact(entries, places, roots, input.struct_arg_count, roots.inherited.count) && carry_edge(
+            let received_slot_matches: bool8 = roots.received_place != 0u64 && roots.inherited.count > 0u64 && roots.inherited.start < entries.length
+                && (entries[roots.inherited.start] as u64) == roots.received_place && roots.received_place <= places.length;
+            let drop_received: bool8 = match received_slot_matches {
+                false -> false,
+                true -> {
+                    let received_mark: PlaceUse = places[roots.received_place - 1u64];
+                    received_mark.owned > roots.first_arg && received_mark.previous <= roots.first_arg && received_mark.owned <= input.struct_arg_count
+                        && received_mark.owned <= input.struct_args.length && input.struct_args[received_mark.owned - 1u64].seg_count == 0u32
+                }
+            };
+            let carried: InheritedLocals = match drop_received {
+                true -> InheritedLocals {
+                        start: roots.inherited.start + 1u64,
+                        count: roots.inherited.count - 1u64
+                    },
+                false -> roots.inherited
+            };
+            intact(entries, places, carried, roots.first_arg, roots.structural_jump, input.struct_arg_count, carried.count) && carry_edge(
                 input,
                 next,
                 flow,
                 target,
-                roots.inherited,
+                carried,
                 input.structural_param_count -| roots.first_param
             )
         }
@@ -520,13 +542,15 @@ public machine carry(
     machine intact(
         entries: @[u32],
         places: @[PlaceUse],
-        roots: @BlockRoots,
+        inherited: InheritedLocals,
+        first_arg: u64,
+        structural_jump: bool8,
         end: u64,
         left: u64
     ) -> bool8
         terminates by left
     {
-        let slot: u64 = (roots.inherited.start +| left) -| 1;
+        let slot: u64 = (inherited.start +| left) -| 1;
         let outcome: bool8 = match {
             left == 0 -> true,
             slot >= entries.length -> false,
@@ -535,15 +559,15 @@ public machine carry(
                 let key: u64 = place -| 1;
                 match {
                     place == 0 -> false,
-                    key >= places.length -> intact(entries, places, roots, end, left - 1),
+                    key >= places.length -> intact(entries, places, inherited, first_arg, structural_jump, end, left - 1),
                     _ -> {
                         let mark: PlaceUse = places[key];
-                        let last: u64 = match roots.structural_jump && mark.owned == end {
+                        let last: u64 = match structural_jump && mark.owned == end {
                             true -> mark.previous,
                             false -> mark.owned
                         };
-                        match last <= roots.first_arg {
-                            true -> intact(entries, places, roots, end, left - 1),
+                        match last <= first_arg {
+                            true -> intact(entries, places, inherited, first_arg, structural_jump, end, left - 1),
                             false -> false
                         }
                     }
