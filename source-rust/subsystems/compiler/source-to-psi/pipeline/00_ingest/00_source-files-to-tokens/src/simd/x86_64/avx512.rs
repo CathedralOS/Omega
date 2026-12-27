@@ -369,27 +369,25 @@ unsafe fn scan_clean_run_avx512<const WITH_NON_TRIVIA: bool>(
 
             // `0b`/`0B`/`0o`/`0O` always has a following `CLS_IDENT` byte, so gating with
             // `(id >> 1) | (1 << 63)` skips ~99% of standalone `0` literals (`0,`, `0)`, `0;`).
-            if fa != 0 {
-                let zero_starts = starts_mask
-                    & _mm512_cmpeq_epi8_mask(chunk_vec, zero_char_vec)
-                    & ((id >> 1) | (1u64 << 63));
-                if zero_starts != 0 {
-                    let lower = _mm512_or_si512(chunk_vec, case_bit_vec);
-                    let bo = _mm512_cmpeq_epi8_mask(lower, b_char_vec)
-                        | _mm512_cmpeq_epi8_mask(lower, o_char_vec);
-                    if (zero_starts & ((bo >> 1) | (1u64 << 63))) != 0 {
-                        *chunk_idx = cidx;
-                        *token_count = tcnt;
-                        *non_trivia_count = ncnt;
-                        *previous_byte_class = restore_exit_prev_cls(
-                            chunk_ptr,
-                            cidx,
-                            entry_cidx,
-                            entry_prev_cls,
-                            boundary_op_cont,
-                        );
-                        return CleanExit::CheckRadix;
-                    }
+            let zero_starts = starts_mask
+                & _mm512_cmpeq_epi8_mask(chunk_vec, zero_char_vec)
+                & ((id >> 1) | (1u64 << 63));
+            if zero_starts != 0 {
+                let lower = _mm512_or_si512(chunk_vec, case_bit_vec);
+                let bo = _mm512_cmpeq_epi8_mask(lower, b_char_vec)
+                    | _mm512_cmpeq_epi8_mask(lower, o_char_vec);
+                if (zero_starts & ((bo >> 1) | (1u64 << 63))) != 0 {
+                    *chunk_idx = cidx;
+                    *token_count = tcnt;
+                    *non_trivia_count = ncnt;
+                    *previous_byte_class = restore_exit_prev_cls(
+                        chunk_ptr,
+                        cidx,
+                        entry_cidx,
+                        entry_prev_cls,
+                        boundary_op_cont,
+                    );
+                    return CleanExit::CheckRadix;
                 }
             }
 
@@ -1491,7 +1489,7 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
     mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
     starts.clear();
-    starts.reserve(token_count + 17);
+    starts.reserve(token_count + 32);
     kinds.clear();
     // Reserve 64 slack bytes so `_mm512_storeu_si512` at `tok_base < token_count` never overruns.
     kinds.reserve(token_count + 64);
@@ -1540,9 +1538,26 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
         let v_kind_comment_line = _mm512_set1_epi8(fast_simd_kinds.comment_line as i8);
         let identifier_kind = fast_simd_kinds.identifier;
 
-        let step_16 = _mm512_set1_epi32(16);
-        let step_64 = _mm512_set1_epi32(64);
-        let mut offsets = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+        use std::arch::x86_64::{
+            _mm512_add_epi8, _mm512_castsi512_si128, _mm512_cvtepu8_epi32,
+            _mm512_extracti32x4_epi32, _mm512_mask_permutexvar_epi8, _mm512_permutexvar_epi8,
+            _mm512_set1_epi32,
+        };
+        const LANES: [u8; 64] = {
+            let mut lanes = [0; 64];
+            let mut lane = 0;
+            while lane < lanes.len() {
+                lanes[lane] = lane as u8;
+                lane += 1;
+            }
+            lanes
+        };
+        let positions = _mm512_loadu_si512(LANES.as_ptr().cast());
+        let successors = _mm512_add_epi8(positions, _mm512_set1_epi8(1));
+        let length_groups =
+            _mm512_loadu_si512(crate::compact_prefixes::LENGTH_GROUPS.as_ptr().cast());
+        let prefix_lengths =
+            _mm512_loadu_si512(crate::compact_prefixes::PREFIX_LENGTHS.as_ptr().cast());
 
         let bytes_ptr = bytes.as_ptr();
         let masks_ptr = starts_masks.as_ptr();
@@ -1550,18 +1565,14 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
         let mut starts_out = starts_base;
         let kinds_ptr = kinds.as_mut_ptr();
 
-        // L1-resident tile buffers (~2.5 KiB total): packs ~14-token 64-byte chunks into
-        // full 64-token ZMM vectors (`4.5x` fewer `vpermi2b` / SIMD classifier iterations)
-        // while keeping the tile's `starts` slice hot in L1d.
+        // Pack 64-token batches. Each chunk can append up to 64 lanes before the flush.
         const TILE_FLUSH_THRESHOLD: usize = 960;
         let mut tile_first = [0u8; 1024 + 64];
         let mut tile_second = [0u8; 1024 + 64];
-        let mut tile_wide_bits = [0u64; 18];
-        let mut tile_w2_bits = [0u64; 18];
+        let mut tile_width = [0u8; 1024 + 64];
         let tile_first_ptr = tile_first.as_mut_ptr();
         let tile_second_ptr = tile_second.as_mut_ptr();
-        let tile_wide_ptr = tile_wide_bits.as_mut_ptr();
-        let tile_w2_ptr = tile_w2_bits.as_mut_ptr();
+        let tile_width_ptr = tile_width.as_mut_ptr();
 
         let mut tile_tok_start = 0usize;
         let mut tile_len = 0usize;
@@ -1569,7 +1580,6 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
         macro_rules! flush_tile {
             () => {{
                 let mut local = 0usize;
-                let mut word_idx = 0usize;
                 while local < tile_len {
                     let remaining = tile_len - local;
                     let valid_mask = if remaining >= 64 {
@@ -1580,8 +1590,11 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
                     let tok_base = tile_tok_start + local;
                     let first_bytes = _mm512_loadu_si512(tile_first_ptr.add(local).cast());
                     let second_bytes = _mm512_loadu_si512(tile_second_ptr.add(local).cast());
-                    let wide_in_tokens = *tile_wide_ptr.add(word_idx) & valid_mask;
-                    let width2_in_tokens = *tile_w2_ptr.add(word_idx) & valid_mask;
+                    let widths = _mm512_loadu_si512(tile_width_ptr.add(local).cast());
+                    let wide_in_tokens =
+                        !_mm512_cmpeq_epi8_mask(widths, _mm512_set1_epi8(1)) & valid_mask;
+                    let width2_in_tokens =
+                        _mm512_cmpeq_epi8_mask(widths, _mm512_set1_epi8(2)) & valid_mask;
 
                     let base_kinds = _mm512_permutex2var_epi8(kind_lo, first_bytes, kind_hi);
                     let wide_kinds =
@@ -1625,35 +1638,21 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
 
                     let kw1 = _mm512_permutex2var_epi8(kw1_lo, first_bytes, kw1_hi);
                     let kw2 = _mm512_permutex2var_epi8(kw2_lo, second_bytes, kw2_hi);
-                    let mut prefix_fixup =
-                        (_mm512_test_epi8_mask(kw1, kw2) & wide_in_tokens) & !arrow_fast;
+                    let lengths = _mm512_permutexvar_epi8(first_bytes, prefix_lengths);
+                    let groups = _mm512_permutexvar_epi8(widths, length_groups);
+                    let mut prefix_fixup = _mm512_test_epi8_mask(kw1, kw2)
+                        & _mm512_test_epi8_mask(lengths, groups)
+                        & wide_in_tokens
+                        & !arrow_fast;
                     while prefix_fixup != 0 {
-                        let i0 = prefix_fixup.trailing_zeros() as usize;
-                        let remaining_fixup = prefix_fixup & (prefix_fixup - 1);
-                        if remaining_fixup != 0 {
-                            let i1 = remaining_fixup.trailing_zeros() as usize;
-                            prefix_fixup = remaining_fixup & (remaining_fixup - 1);
-                            let t0 = tok_base + i0;
-                            let t1 = tok_base + i1;
-                            let s0 = *starts_base.add(t0) as usize;
-                            let e0 = *starts_base.add(t0 + 1) as usize;
-                            let s1 = *starts_base.add(t1) as usize;
-                            let e1 = *starts_base.add(t1 + 1) as usize;
-                            let w0 =
-                                std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>()).to_le();
-                            let w1 =
-                                std::ptr::read_unaligned(bytes_ptr.add(s1).cast::<u64>()).to_le();
-                            *kinds_ptr.add(t0) = resolve_fast(w0, s0, e0 - s0, identifier_kind);
-                            *kinds_ptr.add(t1) = resolve_fast(w1, s1, e1 - s1, identifier_kind);
-                        } else {
-                            prefix_fixup = 0;
-                            let t0 = tok_base + i0;
-                            let s0 = *starts_base.add(t0) as usize;
-                            let e0 = *starts_base.add(t0 + 1) as usize;
-                            let w0 =
-                                std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>()).to_le();
-                            *kinds_ptr.add(t0) = resolve_fast(w0, s0, e0 - s0, identifier_kind);
-                        }
+                        let token = tok_base + prefix_fixup.trailing_zeros() as usize;
+                        prefix_fixup &= prefix_fixup - 1;
+                        let start = *starts_base.add(token) as usize;
+                        let end = *starts_base.add(token + 1) as usize;
+                        let word =
+                            std::ptr::read_unaligned(bytes_ptr.add(start).cast::<u64>()).to_le();
+                        *kinds_ptr.add(token) =
+                            resolve_fast(word, start, end - start, identifier_kind);
                     }
 
                     let special_handled = dec_suffix_fast
@@ -1675,7 +1674,6 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
                     }
 
                     local += 64;
-                    word_idx += 1;
                 }
                 tile_tok_start += tile_len;
             }};
@@ -1684,69 +1682,55 @@ pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
         for chunk_idx in 0..safe_chunks {
             let mask = *masks_ptr.add(chunk_idx);
             if mask == 0 {
-                offsets = _mm512_add_epi32(offsets, step_64);
                 continue;
             }
 
-            // Compact `u32` byte offsets for this chunk first so `starts[tile_tok_start + tile_len]`
-            // (the sentinel end for the previous tile's last token) is guaranteed valid before flush.
-            let prev_out = starts_out;
-            let m0 = mask as u16;
-            let c0 = _mm512_maskz_compress_epi32(m0, offsets);
-            _mm512_storeu_si512(starts_out.cast(), c0);
-            starts_out = starts_out.add(m0.count_ones() as usize);
+            // Compact once in byte lanes, then widen and rebase. The two unconditional
+            // stores need at most 31 spare offsets for a one-token chunk.
+            let count = mask.count_ones() as usize;
+            let packed = _mm512_maskz_compress_epi8(mask, positions);
+            let base = _mm512_set1_epi32((chunk_idx * 64) as i32);
+            let write_offsets = |group: usize, lanes| {
+                let absolute = _mm512_add_epi32(base, _mm512_cvtepu8_epi32(lanes));
+                _mm512_storeu_si512(starts_out.add(group * 16).cast(), absolute);
+            };
+            write_offsets(0, _mm512_castsi512_si128(packed));
+            write_offsets(1, _mm512_extracti32x4_epi32::<1>(packed));
+            if count > 32 {
+                write_offsets(2, _mm512_extracti32x4_epi32::<2>(packed));
+                write_offsets(3, _mm512_extracti32x4_epi32::<3>(packed));
+            }
+            starts_out = starts_out.add(count);
 
-            let o1 = _mm512_add_epi32(offsets, step_16);
-            let m1 = (mask >> 16) as u16;
-            let c1 = _mm512_maskz_compress_epi32(m1, o1);
-            _mm512_storeu_si512(starts_out.cast(), c1);
-            starts_out = starts_out.add(m1.count_ones() as usize);
-
-            let o2 = _mm512_add_epi32(o1, step_16);
-            let m2 = (mask >> 32) as u16;
-            let c2 = _mm512_maskz_compress_epi32(m2, o2);
-            _mm512_storeu_si512(starts_out.cast(), c2);
-            starts_out = starts_out.add(m2.count_ones() as usize);
-
-            let o3 = _mm512_add_epi32(o2, step_16);
-            let m3 = (mask >> 48) as u16;
-            let c3 = _mm512_maskz_compress_epi32(m3, o3);
-            _mm512_storeu_si512(starts_out.cast(), c3);
-            starts_out = starts_out.add(m3.count_ones() as usize);
-
-            offsets = _mm512_add_epi32(o3, step_16);
-            let count = starts_out.offset_from(prev_out) as usize;
-
+            // The next chunk's first offset terminates the preceding tile.
             if tile_len >= TILE_FLUSH_THRESHOLD {
                 flush_tile!();
                 tile_len = 0;
-                *tile_wide_ptr = 0;
-                *tile_w2_ptr = 0;
             }
 
             let chunk_ptr = bytes_ptr.add(chunk_idx * 64);
             let chunk_bytes = _mm512_loadu_si512(chunk_ptr.cast());
             let chunk_bytes_1 = _mm512_loadu_si512(chunk_ptr.add(1).cast());
-            let first_bytes = _mm512_maskz_compress_epi8(mask, chunk_bytes);
-            let second_bytes = _mm512_maskz_compress_epi8(mask, chunk_bytes_1);
-            _mm512_storeu_si512(tile_first_ptr.add(tile_len).cast(), first_bytes);
-            _mm512_storeu_si512(tile_second_ptr.add(tile_len).cast(), second_bytes);
+            let first_bytes = _mm512_permutexvar_epi8(packed, chunk_bytes);
+            let second_bytes = _mm512_permutexvar_epi8(packed, chunk_bytes_1);
 
             let next_mask = *masks_ptr.add(chunk_idx + 1);
-            let sm1 = (mask >> 1) | ((next_mask & 1) << 63);
-            let sm2 = (mask >> 2) | ((next_mask & 3) << 62);
-            let wide_in_chunk = mask & !sm1;
-            let width2_in_chunk = wide_in_chunk & sm2;
-            let wide_in_tokens = _pext_u64(wide_in_chunk, mask);
-            let width2_in_tokens = _pext_u64(width2_in_chunk, mask);
-
-            let word_idx = tile_len >> 6;
-            let bit_off = tile_len & 63;
-            *tile_wide_ptr.add(word_idx) |= wide_in_tokens << bit_off;
-            *tile_wide_ptr.add(word_idx + 1) = (wide_in_tokens >> 1) >> (63 - bit_off);
-            *tile_w2_ptr.add(word_idx) |= width2_in_tokens << bit_off;
-            *tile_w2_ptr.add(word_idx + 1) = (width2_in_tokens >> 1) >> (63 - bit_off);
-
+            // Clamp the next start to EOF or the end of the next chunk.
+            // A token crossing two boundaries is longer than any keyword.
+            // Literal decoding always uses the exact stream offsets.
+            let boundary = _mm512_set1_epi8(
+                (64 + next_mask.trailing_zeros() as usize).min(source_len - chunk_idx * 64) as i8,
+            );
+            let ends = _mm512_mask_permutexvar_epi8(
+                boundary,
+                (1u64 << (count - 1)) - 1,
+                successors,
+                packed,
+            );
+            let widths = _mm512_sub_epi8(ends, packed);
+            _mm512_storeu_si512(tile_first_ptr.add(tile_len).cast(), first_bytes);
+            _mm512_storeu_si512(tile_second_ptr.add(tile_len).cast(), second_bytes);
+            _mm512_storeu_si512(tile_width_ptr.add(tile_len).cast(), widths);
             tile_len += count;
         }
 

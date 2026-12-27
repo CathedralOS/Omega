@@ -4,12 +4,10 @@
 // (`simd_compact`)—plus a stack-buffered `PullTokenCursor` (`pull_cursor`) for streaming
 // declaration batches directly into Stage 01 parsing.
 //
-// All three representations share the same Stage 1 SIMD scanner (`bitmask_index::scan_unit_bitmask_into`),
-// which emits exact 64-byte chunk token-start bitmasks at 6+ GiB/s (AVX-512 VBMI / AVX2 / NEON).
-// `SimdCompactOffsets` and `TokenStream` then compact those bitmasks into `u32` byte offsets via
-// hoisted `simd::compact_masks_into` (register `vpcompressd` on AVX-512, LUT shuffle on SSSE3/NEON),
-// and `TokenStream` populates its 1-byte `CompactTokenKind` column in a 4-wide zero-bounds-check pass
-// (`simd::fill_kinds_from_starts`) backed by `FAST_TOKEN_KIND_U8` and `compact_prefixes`.
+// Stage 1 emits one token-start mask per 64 source bytes. For full streams,
+// simd::compact_and_fill_kinds selects the host kernel. On AVX-512 VBMI2 it
+// compacts lane positions once, then uses them for both the u32 start column
+// and byte lookups. The final partial chunk uses exact source bounds.
 
 // Scope boundary: source loading has already refused non-UTF-8 bytes, so this crate operates
 // strictly on `&str`. We recognize token boundaries, decode quoted byte escapes, and reject
@@ -318,7 +316,9 @@ pub fn lex_unit_reusing<'source>(
     STAGE1_START_MASKS.with(|cell| {
         let mut starts_masks = cell.borrow_mut();
         let token_count = bitmask_index::scan_unit_bitmask_into(source, &mut starts_masks)?;
-        let mut tokens = TokenStream::with_scratch(source, token_count, scratch);
+        // Include the SIMD store slack on first allocation to avoid immediately
+        // growing both columns again during compaction.
+        let mut tokens = TokenStream::with_scratch(source, token_count + 64, scratch);
         tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
             populate_stream_from_bitmask(
                 source,

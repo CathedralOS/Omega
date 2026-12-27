@@ -1277,3 +1277,38 @@ fn only_initial_bom_is_trivia_and_offsets_remain_file_relative() {
         assert!(index_unit_bitmask_reusing(invalid, &mut BitmaskTokenScratch::default()).is_err());
     }
 }
+
+#[test]
+fn compact_stream_matches_oracle_at_every_chunk_density() {
+    let mut scratch = TokenScratch::default();
+    let mut reference = TokenScratch::default();
+    let mut check = |source: &str| {
+        let actual = lex_unit_reusing(source, &mut scratch).unwrap();
+        let expected = lex_unit_scalar_oracle(source, &mut reference).unwrap();
+        assert_eq!(actual, expected);
+        actual.recycle(&mut scratch);
+        expected.recycle(&mut reference);
+    };
+    for count in 1..=64 {
+        // Exactly count starts, including the identifier spanning the rest of the chunk.
+        let chunk = format!("{}{}", ";".repeat(count - 1), "a".repeat(65 - count));
+        check(&format!(
+            "{}{}",
+            format!("{chunk}{}", " ".repeat(64)).repeat(20),
+            ";".repeat(72)
+        ));
+    }
+    for lane in 0..64 {
+        for keyword in tokens::KeywordKind::IN_CODE_ORDER {
+            check(&format!("{}{}", ";".repeat(960 + lane), keyword.lexeme()));
+        }
+    }
+    // Exercise consecutive operator and literal fixups and cross tiles with a single long literal.
+    check(&format!(
+        "{}{}\"{}\"{}",
+        "+%".repeat(1024),
+        "\"\"".repeat(1024),
+        "x".repeat(4097),
+        "if iffy 99 0u8 -> <= // end\n".repeat(128)
+    ));
+}
