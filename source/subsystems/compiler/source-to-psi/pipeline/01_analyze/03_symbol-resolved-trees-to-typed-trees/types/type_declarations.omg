@@ -1032,6 +1032,25 @@ machine atomic_element(
     }
 }
 
+machine builtin_generic_type(
+    tables: @|trees|::SyntaxTreeTables,
+    base_sym: u32,
+    arguments: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let builtin_ty: u32 = get_sym_type(typed, base_sym);
+    transition builtin_ty != |tside|::TYPE_NONE {
+        true -> builtin_ty,
+        false -> {
+            let arg_idx: u64 = arguments.start.arena_index as u64;
+            transition arguments.count == 1u32 && arg_idx > 0u64 && arg_idx <= tables.type_references.arguments.length {
+                true -> atomic_element(tables, |types|::tref_arguments_get(@tables.type_references, arg_idx - 1u64), typed),
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
 public machine boolean_family(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
@@ -1078,8 +1097,11 @@ machine instance_type(
         },
         false -> public_count
     };
+    let scalar_sign: u8 = integer_family(resolved, symbol);
+    let is_bool_family: bool8 = boolean_family(resolved, symbol);
     let applied: u32 = match {
         !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
+        scalar_sign != 255u8 || is_bool_family -> scalar_family_static_instance(resolved, symbol, scalar_sign, is_bool_family, start, public_count, typed),
         expected != public_count -> {
             typed.pool.args_count = start;
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, public_count);
@@ -1131,6 +1153,63 @@ machine instance_type(
                         false -> {}
                     };
                     target
+                }
+            }
+        }
+    }
+}
+
+machine scalar_family_static_instance(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    sign: u8,
+    is_bool: bool8,
+    start: u32,
+    public_count: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition {
+        public_count != 1u32 -> {
+            typed.pool.args_count = start;
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0u64, 0u64, 1u32, public_count);
+            |tside|::TYPE_NONE
+        },
+        (start as u64) + 1u64 != (typed.pool.args_count as u64) || (start as u64) >= typed.pool.args.length -> {
+            typed.pool.args_count = start;
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol, 0u32);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let arg_id: u32 = |tside|::pool_args_get(@typed.pool, start as u64);
+            match |tside|::argument_extent(@typed.pool, arg_id) {
+                |tside|::FixedArrayLength::Literal { value } -> {
+                    typed.pool.args_count = start;
+                    transition {
+                        value == 0u64 -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0u64, 0u64, |tside|::TYPE_U64, arg_id);
+                            |tside|::TYPE_NONE
+                        },
+                        is_bool -> fixed_boolean_type(value, typed),
+                        _ -> fixed_integer_type(|carrier|::FixedInteger { sign: sign, width: value }, typed)
+                    }
+                },
+                _ -> {
+                    let param_sym: u32 = |tside|::type_data_a(@typed.pool, arg_id);
+                    let param_idx: u64 = param_sym as u64;
+                    let is_value_param: bool8 = |tside|::type_kind(@typed.pool, arg_id) == |tside|::TY_KIND_GENERIC_PARAM && param_sym != 0u32
+                        && param_idx <= resolved.parameter_role.length && |rside|::parameter_role_get(resolved, param_idx - 1u64) == |rside|::PARAMETER_VALUE
+                        && lookup_symbol_kind(resolved, param_sym) == |rside|::KIND_GENERIC_PARAM && |tside|::is_int_type(
+                        @typed.pool,
+                        get_sym_type(typed, param_sym)
+                    );
+                    transition is_value_param {
+                        true -> finish_instance(symbol, start, 1u32, typed),
+                        false -> {
+                            typed.pool.args_count = start;
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0u64, 0u64, |tside|::TYPE_U64, arg_id);
+                            |tside|::TYPE_NONE
+                        }
+                    }
                 }
             }
         }
@@ -1192,7 +1271,8 @@ machine lower_static_type(
                         |exprs|::StaticMachineArgument::Name { application,.. } -> type_arguments(tables, application.arguments, STATIC_EXPAND, stack, typed),
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> push_type_work(stack, TYPE_PHASE_EXPAND, type_reference, typed),
                         |exprs|::StaticMachineArgument::ConstLiteral { .. } -> {},
-                        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                        |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                 },
                 false -> {
@@ -1209,7 +1289,7 @@ machine lower_static_type(
                                 true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
                                 false -> |tside|::TYPE_NONE
                             },
-                        _ -> |tside|::TYPE_NONE
+                        |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> |tside|::TYPE_NONE
                     };
                     match ty == |tside|::TYPE_NONE {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, symbol, 0),
@@ -1965,24 +2045,7 @@ machine lower_type_worklist(
                                                         match {
                                                             integer_family(resolved, base_sym) != 255 || boolean_family(resolved, base_sym) ->
                                                                 open_const_application(tables, resolved, base_sym, arguments, typed),
-                                                            base_kind == |rside|::KIND_BUILTIN_TYPE -> {
-                                                                let builtin_ty: u32 = get_sym_type(typed, base_sym);
-                                                                match builtin_ty != |tside|::TYPE_NONE {
-                                                                    true -> builtin_ty,
-                                                                    false -> {
-                                                                        let arg_idx: u64 = arguments.start.arena_index as u64;
-                                                                        match arguments.count == 1u32 && arg_idx > 0u64 && arg_idx <= tables.type_references.arguments.length {
-                                                                            true ->
-                                                                                atomic_element(
-                                                                                    tables,
-                                                                                    |types|::tref_arguments_get(@tables.type_references, arg_idx - 1u64),
-                                                                                    typed
-                                                                                ),
-                                                                            false -> |tside|::TYPE_NONE
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
+                                                            base_kind == |rside|::KIND_BUILTIN_TYPE -> builtin_generic_type(tables, base_sym, arguments, typed),
                                                             base_sym == |rside|::SYMBOL_NONE -> undeclared_type(@tables.type_references, base_name, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count == 0 && stored_index(typed, base_sym) in |tside|::IndexValue::Literal ->
                                                                 apply_array_alias(tables, resolved, base_sym, arguments, typed),
