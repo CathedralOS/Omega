@@ -56,7 +56,8 @@ public data AlphaTestFn = machine(bufs: @mutable AlphaTestBufs) reaches |vm|::Os
 
 public machine with_alpha_driver_bufs<const Test: AlphaTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<AlphaTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -91,7 +92,8 @@ machine compile_with_test_bufs(
     bufs: @mutable AlphaTestBufs,
     image_output: @mutable [u8]
 ) -> |driver|::AlphaNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |driver|::compile_psiart_v4_to_alpha_with_bufs(
         artifact_bytes,
         @mutable bufs.workspace,
@@ -135,7 +137,8 @@ machine check(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -195,7 +198,8 @@ public machine test_workspace_after_refusals(
 )
     satisfies AlphaDriverTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable artifact: [u8; 65536];
     mutable tape: [u8; 4096];
     let publication_result: |publication|::CanonicalPublishResult = publish_constant(@mutable artifact[..]);
@@ -244,7 +248,8 @@ public machine test_decode_identity_tier_boundaries(
     _bufs: @mutable AlphaTestBufs
 )
     satisfies AlphaDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(is_small_tier(|driver|::alpha_decode_identity_tier(0u64)));
     check(is_small_tier(|driver|::alpha_decode_identity_tier(1u64)));
     check(is_small_tier(|driver|::alpha_decode_identity_tier(4096u64)));
@@ -260,7 +265,8 @@ machine publish_external_completion(
     output: @mutable [u8],
     exit_code: u64
 ) -> |publication|::CanonicalPublishResult
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |publication|::CanonicalPublishInput;
     mutable scratch: |publication|::CanonicalPublishScratch;
     |publication|::reset_publish_input(@mutable input);
@@ -268,7 +274,20 @@ machine publish_external_completion(
     let main_name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
     let svc_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit");
     let bm_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit::exit_process");
-    check(bm_name < |publication|::CANONICAL_MAX_NAMES);
+    let never_name: u64 = |publication|::push_name_bytes(@mutable input, "Never");
+    check(never_name < |publication|::CANONICAL_MAX_NAMES);
+    input.structural_types[0] = |publication|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: never_name,
+        name_len: 5u64,
+        shape_tag: 1u8,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    input.structural_type_count = 1u64;
+    check(|publication|::push_empty_domain(@mutable input, 1u64));
     input.services[0] = |publication|::PublishedServiceSpec {
         id: 1u64,
         name_start: svc_name,
@@ -283,8 +302,12 @@ machine publish_external_completion(
     input.boundary_param_order_count = 1u64;
     input.boundary_service_ids[0] = 1u64;
     input.boundary_service_id_count = 1u64;
-    mutable unit_res: |acall|::BoundaryCallResultWire;
-    unit_res.tag = |decl_tags|::CALL_RESULT_UNIT;
+    let never_res: |acall|::BoundaryCallResultWire = |acall|::BoundaryCallResultWire {
+        tag: |decl_tags|::CALL_RESULT_STRUCTURAL,
+        structural_type: 1u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
     input.boundary_machines[0] = |publication|::PublishedBoundaryMachineSpec {
         id: 1u64,
         name_start: bm_name,
@@ -303,7 +326,7 @@ machine publish_external_completion(
         scalar_param_count: 1u64,
         first_struct_param: 0u64,
         struct_param_count: 0u64,
-        result: unit_res,
+        result: never_res,
         first_require: 0u64,
         require_count: 0u64,
         first_fixed_reach: 0u64,
@@ -383,7 +406,8 @@ public machine test_alpha_external_completion_lowers_to_process_exit(
 )
     satisfies AlphaDriverTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable artifact: [u8; 65536];
     mutable tape: [u8; 4096];
     let published: |publication|::CanonicalPublishResult = publish_external_completion(@mutable artifact[..], 42u64);
@@ -398,7 +422,8 @@ machine fill_alpha_symbols(
     cursor: u64
 )
     requires cursor <= symbols.length
-    terminates by symbols.length -| cursor {
+    terminates by symbols.length -| cursor
+{
     transition cursor >= symbols.length {
         true -> {},
         false -> {
@@ -420,7 +445,8 @@ machine fill_alpha_patches(
     cursor: u64
 )
     requires symbol_count >= 1u64 && cursor <= patches.length
-    terminates by patches.length -| cursor {
+    terminates by patches.length -| cursor
+{
     transition cursor >= patches.length {
         true -> {},
         false -> {
@@ -441,7 +467,8 @@ machine read_le_u64(
     bytes: @[u8],
     offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+{
     (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
 }
 
@@ -450,7 +477,8 @@ public machine test_alpha_link_patch_beyond_4096_symbols_and_patches(
 )
     satisfies AlphaDriverTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let symbol_count: u64 = 4200u64;
     let patch_count: u64 = 200u64;
     let tape_bytes: u64 = |tape|::ENTRY_STUB_BYTES +| (patch_count *| 8u64) +| 16u64;
