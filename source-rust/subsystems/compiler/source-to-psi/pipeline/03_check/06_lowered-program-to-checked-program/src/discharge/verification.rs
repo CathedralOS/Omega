@@ -768,41 +768,6 @@ pub(super) fn verify_indexed(
     )
 }
 
-pub(super) fn verify_indexed_capturing_hint(
-    context: &PropositionContext,
-    id: MachineId,
-    obligation: ObligationId,
-    goal: Proposition,
-    mut hypotheses: Hypotheses<&Proposition>,
-    mut proof_evidence: ProofEvidenceEnvelope,
-) -> Checked<(Evidence, super::PassOneProofHint)> {
-    compact_for_verification(&mut hypotheses, &mut proof_evidence);
-    let assumptions: Vec<Proposition> = hypotheses.assumptions.iter().copied().cloned().collect();
-    let fact = verify_proof_evidence(
-        context,
-        id,
-        obligation,
-        &goal,
-        &assumptions,
-        &hypotheses.axioms_for(&goal),
-        &proof_evidence,
-    )?;
-    let hint = super::PassOneProofHint::with_proof(
-        goal.clone(),
-        assumptions,
-        hypotheses.axioms,
-        proof_evidence.clone(),
-    );
-    let evidence = Evidence {
-        goal,
-        assumptions: std::sync::Arc::from(hypotheses.assumption_rows),
-        axioms: std::sync::Arc::from(hypotheses.axiom_rows),
-        proof_evidence,
-        fact,
-    };
-    Ok((evidence, hint))
-}
-
 // Materialize borrowed assumptions only after the proof selects its premises.
 fn verify_with<Assumption>(
     context: &PropositionContext,

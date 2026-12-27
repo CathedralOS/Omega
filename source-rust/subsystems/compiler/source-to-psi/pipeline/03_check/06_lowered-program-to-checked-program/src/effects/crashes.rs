@@ -694,7 +694,6 @@ fn narrow_undeclared_machine<'module>(
                 &elaboration.nominal_calls,
             )
         })),
-        None,
         id,
         &mut scratch,
         inhabitation,
@@ -712,7 +711,6 @@ fn narrow_undeclared_machine<'module>(
                     identities: None,
                 },
                 true,
-                None,
                 None,
                 activity,
             )?;
@@ -785,7 +783,6 @@ fn narrow_undeclared_machine<'module>(
                             knowledge: &mut knowledge,
                             id,
                             activity,
-                            proof_hints: None,
                             verified_goals: None,
                         },
                         crate::discharge::ObligationTarget {

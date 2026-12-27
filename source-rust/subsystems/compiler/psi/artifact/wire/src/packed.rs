@@ -42,58 +42,36 @@ fn size(reader: &mut Reader<'_>) -> Result<usize, CodecError> {
 }
 
 pub(crate) fn write(writer: &mut Writer, bytes: &[u8]) -> Result<(), CodecError> {
-    put(writer, bytes.len() as u64);
-    if bytes.len() <= INLINE {
-        writer.bytes(bytes);
-        return Ok(());
-    }
-    if bytes.len() <= PAGE {
-        encode_page(writer, bytes);
-        return Ok(());
-    }
-    ordered_pages(
-        bytes.chunks(PAGE).map(Ok),
-        |page| {
-            let mut buffer = Writer::default();
-            encode_page(&mut buffer, page);
-            Ok(buffer.finish())
-        },
-        |page| {
-            writer.bytes(&page);
-            Ok(())
-        },
-    )
+    write_tables(writer, &[bytes]);
+    Ok(())
 }
 
-// Keep at most one batch of independent page buffers live. Joining in input
-// order also selects the same first malformed page on every host.
-fn ordered_pages<Input: Send>(
-    mut pages: impl ExactSizeIterator<Item = Result<Input, CodecError>>,
-    transform: impl Fn(Input) -> Result<Vec<u8>, CodecError> + Sync,
-    mut append: impl FnMut(Vec<u8>) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let workers = std::thread::available_parallelism()
-        .map_err(|_| INVALID)?
-        .get()
-        .min(8);
-    let transform = &transform;
-    std::thread::scope(|scope| {
-        while pages.len() > 0 {
-            let mut batch = Vec::with_capacity(workers);
-            for page in pages.by_ref().take(workers) {
-                let page = page?;
-                batch.push(
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, move || transform(page))
-                        .map_err(|_| INVALID)?,
-                );
-            }
-            for worker in batch {
-                append(worker.join().map_err(|_| INVALID)??)?;
+/// Schedule pages across column boundaries. The dictionary and interval
+/// model restart on each page. Only the table length and the order of the
+/// resulting page streams enter the wire image.
+pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
+    let pages = tables
+        .iter()
+        .filter(|table| table.len() > INLINE)
+        .flat_map(|table| table.chunks(PAGE))
+        .collect();
+    let mut packed = terminal_semantics::ordered_work::map_batches(pages, |page| {
+        let mut buffer = Writer::default();
+        encode_page(&mut buffer, page);
+        buffer.finish()
+    })
+    .into_iter();
+    for table in tables {
+        put(writer, table.len() as u64);
+        if table.len() <= INLINE {
+            writer.bytes(table);
+        } else {
+            for page in packed.by_ref().take(table.len().div_ceil(PAGE)) {
+                writer.bytes(&page);
             }
         }
-        Ok(())
-    })
+    }
+    debug_assert_eq!(packed.len(), 0);
 }
 
 pub(crate) fn read(
@@ -117,11 +95,16 @@ pub(crate) fn read(
         return checked_page(pages.next().ok_or(INVALID)??);
     }
     let mut output = Vec::new();
-    ordered_pages(pages, checked_page, |page| {
-        output.try_reserve(page.len()).map_err(|_| INVALID)?;
-        output.extend_from_slice(&page);
-        Ok(())
-    })?;
+    // Bound expanded scratch independently of the declared table length.
+    // Reassemble in input order so a malformed page still fails deterministically.
+    while pages.len() != 0 {
+        let batch = pages.by_ref().take(8).collect::<Result<Vec<_>, _>>()?;
+        for page in terminal_semantics::ordered_work::map_batches(batch, checked_page) {
+            let page = page?;
+            output.try_reserve(page.len()).map_err(|_| INVALID)?;
+            output.extend_from_slice(&page);
+        }
+    }
     Ok(output)
 }
 

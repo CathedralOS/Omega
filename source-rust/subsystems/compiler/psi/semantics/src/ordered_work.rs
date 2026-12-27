@@ -21,7 +21,30 @@ pub(crate) fn map_in_order<Item: Send, Worker, Output: Send>(
     new_worker: impl Fn() -> Worker + Sync,
     check: impl Fn(&mut Worker, Item) -> Output + Sync,
 ) -> Vec<Output> {
-    if workers_for(items.len()) > 1 {
+    map_with_workers(items, new_worker, check, workers_for)
+}
+
+/// Map independent, already batched work such as Psi wire pages in input
+/// order. Each batch is large enough to schedule even with few siblings.
+pub fn map_batches<Item: Send, Output: Send>(
+    items: Vec<Item>,
+    work: impl Fn(Item) -> Output + Sync,
+) -> Vec<Output> {
+    map_with_workers(
+        items,
+        || (),
+        |(), item| work(item),
+        |count| worker_budget::current_workers().min(count),
+    )
+}
+
+fn map_with_workers<Item: Send, Worker, Output: Send>(
+    items: Vec<Item>,
+    new_worker: impl Fn() -> Worker + Sync,
+    check: impl Fn(&mut Worker, Item) -> Output + Sync,
+    workers: impl FnOnce(usize) -> usize,
+) -> Vec<Output> {
+    if workers(items.len()) > 1 {
         use worker_budget::prelude::*;
         return items.into_par_iter().map_init(new_worker, check).collect();
     }

@@ -80,9 +80,7 @@ pub(super) fn check_affine(
                             return false;
                         }
                         if let Some(reuse) = pass_one_reuse
-                            && (reuse.machine_changed(*slot) == Some(false)
-                                || (reuse.cfg_or_non_scalar_changed(*slot) == Some(false)
-                                    && reuse.has_runtime_index(*slot) == Some(false)))
+                            && reuse.machine_changed(*slot) == Some(false)
                             && reuse.has_affine_entry(*slot)
                         {
                             return false;
@@ -315,9 +313,7 @@ fn plan_affine_machines(
         if let (Some(reuse), Some(cands)) = (pass_one_reuse, candidates)
             && cands.is_empty()
             && let Ok(slot) = usize::try_from(machine.get() - 1)
-            && (reuse.machine_changed(slot) == Some(false)
-                || (reuse.cfg_or_non_scalar_changed(slot) == Some(false)
-                    && reuse.has_runtime_index(slot) == Some(false)))
+            && reuse.machine_changed(slot) == Some(false)
             && let Some(entry) = reuse.take_affine_entry(slot)
         {
             return Ok(VerifiedMachineAffine {

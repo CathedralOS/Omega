@@ -63,23 +63,18 @@ impl<'artifact> TerminalArtifactView<'artifact> {
     }
 }
 
-/// The original checked input can be released on its first fingerprint request.
+/// A rewrite commits to the checked input before its storage is released.
+/// Binding the output later requires only this identity and the selections.
 #[derive(Clone, Debug)]
 pub struct PendingOptimization {
     selections: optimization::PsiOptimizationSelections,
-    input: std::sync::Arc<std::sync::Mutex<OptimizationInput>>,
-}
-
-#[derive(Debug)]
-enum OptimizationInput {
-    Module(Box<ClosedTerminalModule>),
-    Identity(terminal_psi::TerminalPsiIdentity),
+    input: terminal_psi::TerminalPsiIdentity,
 }
 
 impl PendingOptimization {
     pub fn new(
         selections: optimization::PsiOptimizationSelections,
-        input: ClosedTerminalModule,
+        input: TerminalModule,
     ) -> Result<Self, CodecError> {
         if selections.is_empty() {
             return Err(CodecError::MalformedStructuralFoundation(
@@ -88,22 +83,8 @@ impl PendingOptimization {
         }
         Ok(Self {
             selections,
-            input: std::sync::Arc::new(std::sync::Mutex::new(OptimizationInput::Module(Box::new(
-                input,
-            )))),
+            input: terminal_wire::terminal_psi_identity(&input)?,
         })
-    }
-
-    fn input_identity(&self) -> terminal_psi::TerminalPsiIdentity {
-        let mut input = self.input.lock().expect("optimization input");
-        match &*input {
-            OptimizationInput::Identity(identity) => *identity,
-            OptimizationInput::Module(module) => {
-                let identity = module.identity();
-                *input = OptimizationInput::Identity(identity);
-                identity
-            }
-        }
     }
 }
 
@@ -258,7 +239,7 @@ impl CanonicalTerminalArtifact {
         self.headers.get_or_init(|| {
             let output = self.semantic_module.identity();
             let (selections, input) = match &self.pending {
-                Some(pending) => (pending.selections.clone(), pending.input_identity()),
+                Some(pending) => (pending.selections.clone(), pending.input),
                 None => (Default::default(), output),
             };
             let record = PsiOptimizationExecutionRecord::new(selections, input, output)

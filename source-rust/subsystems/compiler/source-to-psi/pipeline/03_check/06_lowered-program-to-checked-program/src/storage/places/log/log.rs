@@ -240,18 +240,6 @@ impl<'a> Storage<'a> {
         let package_sites = std::cell::OnceCell::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
-                if !self.field_overlaps.is_empty()
-                    && matches!(operation.kind, OperationKind::EstablishRecord { .. })
-                    && let Some(result) = operation.result.as_structural()
-                    && self
-                        .module
-                        .layouts
-                        .target_layout_applications
-                        .iter()
-                        .any(|app| app.record == result.structural_type)
-                {
-                    self.forming().uses_overlay_literal = true;
-                }
                 let mut writes = self.stored_by(references, tables, operation, value_types)?;
                 self.package_field_moves(operation, &package_sites, &mut writes)?;
                 for (lineage, stored) in writes {

@@ -403,19 +403,6 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     let form = |id: MachineId, tables: &terminal_check_tables::MachineTables| {
         let _guard = monitor.machine("machine_structure", id, tables.obligations.len(), 0);
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
-        if let Some(reuse) = pass_one_reuse
-            && let Ok(slot) = usize::try_from(id.get() - 1)
-            && reuse.structure_changed(slot) == Some(false)
-            && (reuse.machine_changed(slot) == Some(false) || machine.ranked_scc.is_none())
-            && let Some(reused) = reuse.structure_for(slot)
-            && reused.types.len() == tables.values.len()
-        {
-            reused.join_plan.release_caches();
-            return Ok(crate::FormedMachine {
-                structure: std::sync::Arc::clone(reused),
-                inputs: Default::default(),
-            });
-        }
         crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
             .map(|structure| crate::FormedMachine {
                 structure: std::sync::Arc::new(structure),

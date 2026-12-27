@@ -1,7 +1,7 @@
 // Checks one prepared machine end to end: populates body and contract facts, discharges obligations, and tracks storage uses and invariant windows.
 
 use super::goals::{
-    SealHintMode, decide_case_goal, decide_identity, decide_indexed, decide_indexed_discharged,
+    EvidenceMode, decide_case_goal, decide_identity, decide_indexed, decide_indexed_discharged,
     goal, unproved_conservation,
 };
 use super::knowledge_index::KnowledgeIndex;
@@ -46,13 +46,10 @@ struct DeferredObligation {
     obligation: ObligationId,
     point: ProgramPoint,
     goal: Proposition,
-    mode: SealHintMode,
+    mode: EvidenceMode,
 }
 
-type DeferredVerdict = (
-    usize,
-    Checked<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)>,
-);
+type DeferredVerdict = (usize, Checked<Discharged>);
 
 /// Run a bounded window of independent searches with the same initial budget.
 /// Publish only the serially valid prefix, including the batch that first
@@ -122,10 +119,6 @@ pub(super) fn machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    proof_hints: Option<super::MachineProofHints<'_>>,
-    body_storage: Option<super::PassOneBodyStorageFlow<'_>>,
-    precomputed_conditions: Option<super::PrecomputedMachineConditions>,
-    reuse_loans: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -144,7 +137,6 @@ pub(super) fn machine(
         formed,
         owned_formed,
         None,
-        body_storage,
         id,
         tables,
         inhabitation,
@@ -164,9 +156,6 @@ pub(super) fn machine(
                 borrow_ends,
                 retention,
                 allow_nested_parallel,
-                proof_hints,
-                precomputed_conditions,
-                reuse_loans,
                 activity,
                 monitor,
             )
@@ -195,43 +184,40 @@ fn check_prepared_machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    proof_hints: Option<super::MachineProofHints<'_>>,
-    precomputed_conditions: Option<super::PrecomputedMachineConditions>,
-    reuse_loans: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
-    fn seal_hint_mode(
+    fn evidence_mode(
         retention: DischargeRetention,
         tables: &MachineTables,
         obligation: ObligationId,
         kind: &ObligationKind,
-    ) -> SealHintMode {
+    ) -> EvidenceMode {
         match retention {
-            DischargeRetention::RetainAll => SealHintMode::Retained,
+            DischargeRetention::RetainAll => EvidenceMode::Retained,
             DischargeRetention::ReleaseProofEvidence {
                 fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
                 ..
-            } => SealHintMode::Retained,
+            } => EvidenceMode::Retained,
             DischargeRetention::ReleaseProofEvidence {
                 seal_operations: false,
                 ..
-            } => SealHintMode::None,
+            } => EvidenceMode::None,
             DischargeRetention::ReleaseProofEvidence {
                 seal_operations: true,
                 fact_accounting: crate::FactAccountingMode::Disabled,
                 ..
             } => match kind {
-                ObligationKind::OperationSafety { .. } => SealHintMode::OperationSafety,
+                ObligationKind::OperationSafety { .. } => EvidenceMode::OperationSafety,
                 ObligationKind::CollectionRequirement { contract, .. } => {
                     if tables
                         .collection_contracts
                         .get(*contract)
                         .is_some_and(|row| row.terminal_obligation == Some(obligation))
                     {
-                        SealHintMode::CollectionRequirement
+                        EvidenceMode::CollectionRequirement
                     } else {
-                        SealHintMode::None
+                        EvidenceMode::None
                     }
                 }
                 ObligationKind::Claim { .. }
@@ -252,7 +238,7 @@ fn check_prepared_machine(
                 | ObligationKind::PublishedGuarantee { .. }
                 | ObligationKind::CrashCoverage { .. }
                 | ObligationKind::WellFoundedness { .. }
-                | ObligationKind::RankComparison { .. } => SealHintMode::None,
+                | ObligationKind::RankComparison { .. } => EvidenceMode::None,
             },
         }
     }
@@ -306,24 +292,8 @@ fn check_prepared_machine(
     }
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
-    let mut reused_seals: Vec<terminal_codec::ObligationEvidenceSeal> = Vec::new();
     let verified_goals = super::goals::VerifiedGoalTable::default();
     let (module, id) = (prepared.module, prepared.id);
-    // Verify the Pass 1 `PropositionContext` once per machine instead of
-    // re-running full structural equality on every arrival and obligation.
-    let proof_hints = match proof_hints {
-        Some(super::MachineProofHints::Reuse { hints, .. })
-            if !hints.context_matches(prepared.context) =>
-        {
-            None
-        }
-        other => other,
-    };
-    if let Some(super::MachineProofHints::Capture(sink)) = proof_hints
-        && let Ok(mut guard) = sink.lock()
-    {
-        guard.context = Some(prepared.context.clone());
-    }
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
@@ -349,7 +319,6 @@ fn check_prepared_machine(
         unreached,
         law_instances,
         allow_nested_parallel,
-        proof_hints,
         Some(&verified_goals),
         activity,
     )?;
@@ -383,58 +352,41 @@ fn check_prepared_machine(
         || lowered
             .boundary_invocations()
             .any(|call| !call.requirement_obligations.is_empty());
-    let conditions = if let Some(precomputed) = precomputed_conditions {
-        precomputed
-    } else {
-        let layout_calls_vec = if has_call_requirements {
-            terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Machine,
-                    detail,
-                )
-            })?
-        } else {
-            Vec::new()
-        };
-        let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
-            .map_err(|detail| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Machine,
-                    detail,
-                )
-            })?;
-        let content_returns =
-            terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                analyses, lowered,
+    let layout_calls_vec = if has_call_requirements {
+        terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Machine,
+                detail,
             )
-            .map_err(|failure| match failure.unproved {
-                Some(obligation) => unproved_conservation(id, obligation, failure.detail),
-                None => refusal(
-                    RefusalReason::Unestablished,
-                    id,
-                    Construct::Machine,
-                    failure.detail,
-                ),
-            })?;
-        super::PrecomputedMachineConditions::new(
-            layout_calls_vec,
-            return_conditions,
-            content_returns,
-        )
+        })?
+    } else {
+        Vec::new()
     };
-    let layout_calls_slice: &[(ObligationId, terminal_psi::ScalarPredicateCondition)] =
-        if has_call_requirements {
-            conditions.layout_calls.as_ref()
-        } else {
-            &[]
-        };
-    let return_conditions = conditions.layout_returns.as_ref();
-    let content_returns = conditions.content_returns.as_ref();
-    let mut layout_conditions = layout_calls_slice.iter().peekable();
+    let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
+        .map_err(|detail| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Machine,
+                detail,
+            )
+        })?;
+    let content_returns =
+        terminal_semantics::content_transformations::forwarding::checked_returns_in(
+            analyses, lowered,
+        )
+        .map_err(|failure| match failure.unproved {
+            Some(obligation) => unproved_conservation(id, obligation, failure.detail),
+            None => refusal(
+                RefusalReason::Unestablished,
+                id,
+                Construct::Machine,
+                failure.detail,
+            ),
+        })?;
+    let mut layout_conditions = layout_calls_vec.iter().peekable();
     let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
         .map_err(|detail| {
             refusal(
@@ -451,36 +403,24 @@ fn check_prepared_machine(
         None => KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?,
     };
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
-    let (lent, conflicts) = if reuse_loans {
-        let lent = tables
-            .obligations
-            .iter()
-            .filter_map(|(obligation, row)| {
-                matches!(row.kind, ObligationKind::Loan { .. }).then_some((obligation, Ok(())))
-            })
-            .collect();
-        (lent, Vec::new())
-    } else {
-        storage.loans_with_index_proof(
-            references,
-            analyses,
-            tables,
-            borrow_ends,
-            &mut super::goals::StorageIndexOracle::new(
-                super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
-                    id,
-                    activity,
-                    proof_hints: None,
-                    verified_goals: Some(&verified_goals),
-                },
-                Construct::Machine,
-            ),
-        )?
-    };
+    let (lent, conflicts) = storage.loans_with_index_proof(
+        references,
+        analyses,
+        tables,
+        borrow_ends,
+        &mut super::goals::StorageIndexOracle::new(
+            super::goals::DecisionContext {
+                context,
+                graph,
+                tables,
+                knowledge: &mut knowledge,
+                id,
+                activity,
+                verified_goals: Some(&verified_goals),
+            },
+            Construct::Machine,
+        ),
+    )?;
     for (obligation, verdict) in lent {
         let slot = decided
             .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
@@ -542,26 +482,6 @@ fn check_prepared_machine(
             );
             continue;
         }
-        if matches!(row.kind, ObligationKind::RankComparison { .. })
-            && let Some(super::MachineProofHints::Reuse {
-                hints,
-                allow_collection_seal_reuse: true,
-                use_settled_joins: true,
-                ..
-            }) = proof_hints
-            && hints
-                .settled_preserving
-                .as_deref()
-                .is_some_and(|ids| ids.binary_search(&obligation).is_ok())
-        {
-            decided[index] = Some(Err(refusal(
-                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
-                id,
-                Construct::Obligation(obligation),
-                "prior pass settled this rank edge to preserving",
-            )));
-            continue;
-        }
         if layout_conditions
             .peek()
             .is_some_and(|(target, _)| *target == obligation)
@@ -602,8 +522,8 @@ fn check_prepared_machine(
             && let Ok(index_in_returns) =
                 content_returns.binary_search_by_key(&(clause as usize), |&(ordinal, _)| ordinal)
         {
-            decided[index] = Some(Ok(Discharged::ConservedContent(std::sync::Arc::clone(
-                &content_returns[index_in_returns].1,
+            decided[index] = Some(Ok(Discharged::ConservedContent(std::sync::Arc::from(
+                content_returns[index_in_returns].1.as_slice(),
             ))));
             continue;
         }
@@ -665,7 +585,6 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
-                        proof_hints,
                         verified_goals: Some(&verified_goals),
                     },
                     super::goals::ObligationTarget {
@@ -698,7 +617,6 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
-                    proof_hints,
                     verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
@@ -764,7 +682,7 @@ fn check_prepared_machine(
                     obligation,
                     point: discharge_point,
                     goal,
-                    mode: seal_hint_mode(retention, tables, obligation, &row.kind),
+                    mode: evidence_mode(retention, tables, obligation, &row.kind),
                 });
                 continue;
             }
@@ -772,9 +690,9 @@ fn check_prepared_machine(
         };
         let verdict = formed_goal.and_then(|goal| {
             let expansion_terms = activity.index_expansion_terms();
-            let seal_mode = seal_hint_mode(retention, tables, obligation, &row.kind);
+            let seal_mode = evidence_mode(retention, tables, obligation, &row.kind);
             let mut certify = |goal| {
-                let (discharged, maybe_seal) = decide_indexed_discharged(
+                decide_indexed_discharged(
                     &mut super::goals::DecisionContext {
                         context,
                         graph,
@@ -782,7 +700,6 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
-                        proof_hints,
                         verified_goals: Some(&verified_goals),
                     },
                     super::goals::ObligationTarget {
@@ -794,11 +711,7 @@ fn check_prepared_machine(
                     call_witnesses,
                     Some(&mut counterexamples),
                     seal_mode,
-                )?;
-                if let Some(seal) = maybe_seal {
-                    reused_seals.push(seal);
-                }
-                Ok(discharged)
+                )
             };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
@@ -1252,7 +1165,6 @@ fn check_prepared_machine(
     let check_deferred = |item: DeferredObligation,
                           knowledge: &mut KnowledgeIndex,
                           activity: &mut ProofSearchActivity,
-                          proof_hints: Option<super::MachineProofHints<'_>>,
                           counterexamples: &mut Vec<_>| {
         let verdict = decide_indexed_discharged(
             &mut super::goals::DecisionContext {
@@ -1262,7 +1174,6 @@ fn check_prepared_machine(
                 knowledge,
                 id,
                 activity,
-                proof_hints,
                 verified_goals: Some(&verified_goals),
             },
             super::goals::ObligationTarget {
@@ -1278,20 +1189,15 @@ fn check_prepared_machine(
         (item.index, verdict)
     };
     let mut record = |(index, verdict): DeferredVerdict| {
-        decided[index] = Some(verdict.map(|(discharged, maybe_seal)| {
-            if let Some(seal) = maybe_seal {
-                reused_seals.push(seal);
-            }
-            discharged
-        }));
+        decided[index] = Some(verdict);
     };
     // Sealed operations never read or populate the cache of verified-only
-    // goals. Keep their hints, counterexamples and seals private until commit.
+    // goals. Keep counterexamples private until commit.
     let committed = if allow_nested_parallel
         && deferred.len() >= MIN_PARALLEL_OPERATIONS
         && deferred
             .iter()
-            .all(|item| item.mode == SealHintMode::OperationSafety)
+            .all(|item| item.mode == EvidenceMode::OperationSafety)
     {
         let shared = knowledge.shared_handle();
         check_operation_batches(
@@ -1300,34 +1206,15 @@ fn check_prepared_machine(
             |chunk, local| {
                 let mut scratch = KnowledgeIndex::from_shared(shared.clone());
                 let mut examples = Vec::new();
-                let capture = Default::default();
-                let hints = match proof_hints {
-                    Some(super::MachineProofHints::Capture(_)) => {
-                        Some(super::MachineProofHints::Capture(&capture))
-                    }
-                    other => other,
-                };
                 let results: Vec<_> = chunk
                     .iter()
                     .cloned()
-                    .map(|item| check_deferred(item, &mut scratch, local, hints, &mut examples))
+                    .map(|item| check_deferred(item, &mut scratch, local, &mut examples))
                     .collect();
-                (
-                    results,
-                    examples,
-                    capture
-                        .into_inner()
-                        .expect("private proof hints")
-                        .proof_hints,
-                )
+                (results, examples)
             },
-            |(results, examples, hints)| {
+            |(results, examples)| {
                 counterexamples.extend(examples);
-                if let Some(super::MachineProofHints::Capture(sink)) = proof_hints
-                    && let Ok(mut guard) = sink.lock()
-                {
-                    guard.proof_hints.extend(hints);
-                }
                 results.into_iter().for_each(&mut record);
             },
         )
@@ -1339,7 +1226,6 @@ fn check_prepared_machine(
             item,
             &mut knowledge,
             activity,
-            proof_hints,
             &mut counterexamples,
         ));
     }
@@ -1354,21 +1240,6 @@ fn check_prepared_machine(
             ))));
         }
     }
-    let prior_rank_failures: Vec<(usize, ObligationId)> =
-        if matches!(proof_hints, Some(super::MachineProofHints::Capture(_))) {
-            tables
-                .obligations
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (obligation, row))| {
-                    (matches!(row.kind, ObligationKind::RankComparison { .. })
-                        && matches!(&decided[index], Some(Err(_))))
-                    .then_some((index, obligation))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
     rankings::settle_comparisons(
         lowered,
         ranking_bindings,
@@ -1382,7 +1253,6 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
-                    proof_hints,
                     verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
@@ -1396,24 +1266,6 @@ fn check_prepared_machine(
             )
         },
     )?;
-    if !prior_rank_failures.is_empty()
-        && let Some(super::MachineProofHints::Capture(sink)) = proof_hints
-    {
-        let mut settled: Vec<ObligationId> = prior_rank_failures
-            .into_iter()
-            .filter_map(|(index, obligation)| {
-                matches!(&decided[index], Some(Ok(Discharged::ProofEvidence(_))))
-                    .then_some(obligation)
-            })
-            .collect();
-        if !settled.is_empty() {
-            settled.sort_unstable();
-            settled.dedup();
-            if let Ok(mut guard) = sink.lock() {
-                guard.settled_preserving = Some(std::sync::Arc::from(settled));
-            }
-        }
-    }
     monitor.set_subphase("storage_checks", tables.knowledge.len());
     for (created_at, captured, operation_id, maybe_goal) in
         storage.proof_gated_boolean_view_goals(references, tables)?
@@ -1452,7 +1304,6 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
-                    proof_hints,
                     verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
@@ -1694,7 +1545,6 @@ fn check_prepared_machine(
                                 knowledge: &mut knowledge,
                                 id,
                                 activity,
-                                proof_hints: None,
                                 verified_goals: None,
                             };
                             super::goals::decide_storage_predicate(
@@ -1766,7 +1616,6 @@ fn check_prepared_machine(
                         knowledge: &mut knowledge,
                         id,
                         activity,
-                        proof_hints: None,
                         verified_goals: None,
                     };
                     super::goals::decide_storage_predicate(
@@ -1850,7 +1699,6 @@ fn check_prepared_machine(
         knowledge: &mut knowledge,
         id,
         activity,
-        proof_hints: None,
         verified_goals: None,
     };
     for judged in
@@ -1888,7 +1736,6 @@ fn check_prepared_machine(
                     knowledge: &mut knowledge,
                     id,
                     activity,
-                    proof_hints,
                     verified_goals: Some(&verified_goals),
                 },
                 super::goals::ObligationTarget {
@@ -1959,7 +1806,7 @@ fn check_prepared_machine(
         conflicts,
         counterexamples,
         branch_warnings: branch_warnings::Deferred::default(),
-        reused_seals,
+        reused_seals: Vec::new(),
     })
 }
 
