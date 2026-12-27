@@ -88,7 +88,8 @@ machine record_expression_result(
     node: |exprs|::ExpressionNode,
     computed: u32
 )
-    requires slot < |tside|::MAX_EXPR_TYPES {
+    requires slot < |tside|::PAGE_ROW_LIMIT
+{
     |tside|::expr_types_set(typed, slot, computed);
     match computed != |tside|::TYPE_NONE {
         true -> {
@@ -172,7 +173,7 @@ machine finish_expression_type(
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::MAX_EXPR_TYPES {
+            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::PAGE_ROW_LIMIT {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let span_start: u64 = |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64;
@@ -265,18 +266,6 @@ machine finish_expression_type(
                                 |rside|::result_owner_get(resolved, slot) != 0 ->
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, |rside|::result_owner_get(resolved, slot))),
                                 sym == |rside|::SYMBOL_NONE -> |tside|::TYPE_NONE,
-                                sym_kind == |rside|::KIND_LOCAL && local_ctx.table.row_count > 0u64 -> {
-                                    let local_lookup: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
-                                        @local_ctx.table,
-                                        @local_ctx.rows[..],
-                                        @local_ctx.slots[..],
-                                        |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
-                                    );
-                                    match local_lookup.found {
-                                        true -> local_lookup.type_ref,
-                                        false -> |type_declarations|::get_sym_type(typed, sym)
-                                    }
-                                },
                                 sym_kind == |rside|::KIND_BUILTIN_FUNCTION ->
                                     match |rside|::root_builtin_named(resolved, sym, "address_of") {
                                         true -> |tside|::TYPE_ADDRESS,
@@ -1346,7 +1335,8 @@ machine push_unique_lifetime_ident(
         target: |ids|::Identifier,
         entry_index: u64
     ) -> bool8
-        terminates by limit -| entry_index {
+        terminates by limit -| entry_index
+    {
         transition {
             entry_index >= limit || entry_index >= items.length -> false,
             lifetime_ident_equals(source, items[entry_index], target) -> true,
@@ -1369,7 +1359,8 @@ machine lifetime_ident_list_contains(
         target: |ids|::Identifier,
         entry_index: u64
     ) -> bool8
-        terminates by limit -| entry_index {
+        terminates by limit -| entry_index
+    {
         transition {
             entry_index >= limit || entry_index >= items.length -> false,
             lifetime_ident_equals(source, items[entry_index], target) -> true,
@@ -1400,7 +1391,8 @@ public machine push_unique_ordinal(
         target: u32,
         entry_index: u64
     ) -> bool8
-        terminates by list.count -| entry_index {
+        terminates by list.count -| entry_index
+    {
         let entries: @[u32] = lifetime_values::<u32>(list);
         transition {
             entry_index >= list.count || entry_index >= entries.length -> false,
@@ -1432,7 +1424,8 @@ machine find_enclosing_lifetime_ordinal(
         target: |ids|::Identifier
     ) -> u32
         requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
-        terminates by total - offset {
+        terminates by total - offset
+    {
         transition {
             offset >= total || offset >= 4294967295u64 -> |sig_life|::NO_LIFETIME_ORDINAL,
             lifetime_ident_equals(source, lifetimes[base + offset], target) -> offset as u32,
@@ -1463,7 +1456,8 @@ machine find_lifetime_param_position(
         target: |ids|::Identifier
     ) -> u64
         requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
-        terminates by total - offset {
+        terminates by total - offset
+    {
         transition {
             offset >= total -> total,
             lifetime_ident_equals(source, lifetimes[base + offset], target) -> offset,
@@ -1477,7 +1471,8 @@ machine peel_constrained_type_ref(
     type_ref: |rel|::PageHandle,
     remaining_steps: u64
 ) -> |rel|::PageHandle
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let slot: u64 = (type_ref.arena_index -| 1u32) as u64;
     transition {
         remaining_steps == 0u64 || type_ref.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
@@ -1505,7 +1500,8 @@ machine unwrap_transparent_expr(
     expression: |rel|::PageHandle,
     remaining_steps: u64
 ) -> |rel|::PageHandle
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let slot: u64 = (expression.arena_index -| 1u32) as u64;
     transition {
         remaining_steps == 0u64 || expression.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> expression,
@@ -1594,7 +1590,8 @@ machine type_ref_pins_lifetime_behind_writable(
             target: |ids|::Identifier
         ) -> bool8
             requires base <= items.length && total <= items.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition {
                 offset >= total -> false,
                 lifetime_ident_equals(source, items[base + offset], target) -> true,
@@ -1625,7 +1622,8 @@ machine type_ref_pins_lifetime_behind_writable(
             target: |ids|::Identifier
         ) -> bool8
             requires base <= items.length && total <= items.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition {
                 offset >= total -> false,
                 lifetime_ident_equals(source, items[base + offset], target) -> true,
@@ -1685,7 +1683,8 @@ machine type_ref_pins_lifetime_behind_writable(
             writable: bool8
         ) -> u64
             requires offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition {
                 offset >= total || offset > 4294967295u64 || first > 4294967295u64 - offset -> len,
                 _ -> {
@@ -1721,7 +1720,8 @@ machine type_ref_pins_lifetime_behind_writable(
             writable: bool8
         ) -> u64
             requires base <= arguments.length && total <= arguments.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition {
                 offset >= total -> len,
                 _ -> {
@@ -1740,7 +1740,8 @@ machine type_ref_pins_lifetime_behind_writable(
         target: |ids|::Identifier,
         remaining_steps: u64
     ) -> bool8
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         match remaining_steps == 0u64 && len != 0u64 {
             true -> {
                 stack.failed = true;
@@ -1897,7 +1898,8 @@ machine collect_written_lifetimes_in_type_ref(
             offset: u64
         ) -> u64
             requires base <= arguments.length && total <= arguments.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition {
                 offset >= total -> len,
                 _ -> loop_args(arguments, stack, push_handle(stack, len, arguments[base + offset]), base, total, offset + 1u64)
@@ -1927,7 +1929,8 @@ machine collect_written_lifetimes_in_type_ref(
             out: @mutable LifetimeScratch<|ids|::Identifier>
         )
             requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
-            terminates by total - offset {
+            terminates by total - offset
+        {
             transition offset < total {
                 false -> {},
                 true -> {
@@ -1946,7 +1949,8 @@ machine collect_written_lifetimes_in_type_ref(
         out: @mutable LifetimeScratch<|ids|::Identifier>,
         remaining_steps: u64
     )
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         match remaining_steps == 0u64 && len != 0u64 {
             true -> {
                 stack.failed = true;
@@ -2053,7 +2057,8 @@ machine collect_written_parameter_lifetimes(
         entry_index: u64,
         out: @mutable LifetimeScratch<u32>
     )
-        terminates by names.count -| entry_index {
+        terminates by names.count -| entry_index
+    {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(names);
         transition entry_index < names.count && entry_index < entries.length {
             false -> {},
@@ -2126,21 +2131,13 @@ machine resolve_callee_signature_info(
 
 machine find_local_type_ref(
     local_ctx: @|work|::LocalTypeContext,
+    typed: @|tside|::TypedSyntaxSideTable,
     binding_symbol: u32
 ) -> |rel|::PageHandle {
-    scan(@local_ctx.local_type_refs[..], local_ctx.local_type_refs_count, binding_symbol)
-
-    machine scan(
-        entries: @[|work|::LocalTypeRefEntry],
-        remaining: u64,
-        target_symbol: u32
-    ) -> |rel|::PageHandle
-        terminates by remaining {
-        transition {
-            remaining == 0u64 || remaining > entries.length -> |rel|::PageHandle { .. },
-            entries[remaining - 1u64].binding_symbol == target_symbol -> entries[remaining - 1u64].type_reference,
-            _ -> scan(entries, remaining - 1u64, target_symbol)
-        }
+    let index: u64 = |work|::local_position(typed, local_ctx.local_count, binding_symbol);
+    match index < local_ctx.local_count && index < typed.local_bindings.length {
+        true -> |dyn|::as_slice::<|tside|::LocalBinding>(@typed.local_bindings)[index].type_reference,
+        false -> |rel|::PageHandle { .. }
     }
 }
 
@@ -2151,7 +2148,8 @@ machine copy_binding_ordinals(
     index: u64,
     out: @mutable LifetimeScratch<u32>
 )
-    terminates by count -| index {
+    terminates by count -| index
+{
     transition index < count && index < entries.length {
         false -> {},
         true -> {
@@ -2242,7 +2240,8 @@ machine collect_expression_carried_lifetimes(
                 && remaining <= parameters.length - param_base
                 && arg_base <= tables.expressions.expression_handles.length
                 && remaining <= tables.expressions.expression_handles.length - arg_base
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 {
                 true -> len,
                 false -> {
@@ -2309,7 +2308,8 @@ machine collect_expression_carried_lifetimes(
             result_lifetimes: @LifetimeScratch<|ids|::Identifier>,
             entry_index: u64
         ) -> bool8
-            terminates by candidate_names.count -| entry_index {
+            terminates by candidate_names.count -| entry_index
+        {
             let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(candidate_names);
             transition {
                 entry_index >= candidate_names.count || entry_index >= entries.length -> false,
@@ -2344,7 +2344,8 @@ machine collect_expression_carried_lifetimes(
             len: u64
         ) -> u64
             requires arg_base <= tables.expressions.expression_handles.length && remaining <= tables.expressions.expression_handles.length - arg_base
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 {
                 true -> len,
                 false -> {
@@ -2380,7 +2381,8 @@ machine collect_expression_carried_lifetimes(
             len: u64
         ) -> u64
             requires base <= fields.length && remaining <= fields.length - base
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 {
                 true -> len,
                 false -> {
@@ -2479,7 +2481,8 @@ machine collect_expression_carried_lifetimes(
         on_outer_reference: bool8,
         result_lifetimes: @mutable LifetimeScratch<|ids|::Identifier>
     )
-        requires ret_slot < tables.type_references.nodes.length {
+        requires ret_slot < tables.type_references.nodes.length
+    {
         match on_outer_reference {
             true ->
                 match |types|::tref_nodes_get(@tables.type_references, ret_slot) {
@@ -2528,7 +2531,8 @@ machine collect_expression_carried_lifetimes(
         out: @mutable LifetimeScratch<u32>,
         remaining_steps: u64
     )
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         match remaining_steps == 0u64 && len != 0u64 {
             true -> {
                 pending.failed = true;
@@ -2573,7 +2577,7 @@ machine collect_expression_carried_lifetimes(
                                                     false -> |rel|::PageHandle { .. }
                                                 }
                                             },
-                                            false -> find_local_type_ref(local_ctx, binding_sym)
+                                            false -> find_local_type_ref(local_ctx, typed, binding_sym)
                                         };
                                         match explicit_ref.arena_index != 0u32 {
                                             true ->
@@ -2590,7 +2594,7 @@ machine collect_expression_carried_lifetimes(
                                         match out.count == before_count && kind != |rside|::KIND_PARAMETER {
                                             true -> {
                                                 copy_binding_ordinals(
-                                                    @local_ctx.local_carried_entries[..],
+                                                    |dyn|::as_slice::<|tside|::LocalCarriedLifetimeEntry>(@typed.local_carried_entries),
                                                     local_ctx.local_carried_table.count,
                                                     binding_sym,
                                                     0u64,
@@ -2746,7 +2750,8 @@ machine check_explicit_binding_carried_lifetimes(
         entry_index: u64,
         out: @mutable LifetimeScratch<u32>
     )
-        terminates by names.count -| entry_index {
+        terminates by names.count -| entry_index
+    {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(names);
         transition entry_index < names.count && entry_index < entries.length {
             false -> {},
@@ -2775,21 +2780,11 @@ machine record_local_binding_lifetimes(
         true -> {},
         false -> {
             let effective_ref: |rel|::PageHandle = match is_assignment {
-                true -> find_local_type_ref(local_ctx, local_sym),
+                true -> find_local_type_ref(local_ctx, typed, local_sym),
                 false -> type_reference
             };
             match !is_assignment && type_reference.arena_index != 0u32 {
-                true ->
-                    match local_ctx.local_type_refs_count < local_ctx.local_type_refs.length {
-                        true -> {
-                            local_ctx.local_type_refs[local_ctx.local_type_refs_count] = |work|::LocalTypeRefEntry {
-                                binding_symbol: local_sym,
-                                type_reference: type_reference
-                            };
-                            local_ctx.local_type_refs_count = local_ctx.local_type_refs_count + 1u64;
-                        },
-                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, 0u32)
-                    },
+                true -> |work|::record_local(local_ctx, local_sym, type_reference, false, typed),
                 false -> {}
             };
             mutable carried: LifetimeScratch<u32> = lifetime_list::<u32>();
@@ -2816,14 +2811,17 @@ machine record_local_binding_lifetimes(
         entry_index: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        terminates by carried.count -| entry_index {
+        terminates by carried.count -| entry_index
+    {
         let entries: @[u32] = lifetime_values::<u32>(carried);
-        transition entry_index >= carried.count || entry_index >= entries.length || !|tside|::is_ok(typed) {
-            true -> {},
-            false -> {
+        transition {
+            entry_index >= carried.count || entry_index >= entries.length || !|tside|::is_ok(typed) -> {},
+            local_ctx.local_carried_table.count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.local_carried_entries, local_ctx.local_carried_table.count + 1) ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, local_sym, 0),
+            _ -> {
                 let status: u8 = |tside|::local_carried_lifetimes_record(
                     @mutable local_ctx.local_carried_table,
-                    @mutable local_ctx.local_carried_entries[..],
+                    |dyn|::as_mut_slice::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.local_carried_entries),
                     local_sym,
                     entries[entry_index]
                 );
@@ -2938,7 +2936,8 @@ machine check_shared_call_lifetimes(
         out: @mutable LifetimeScratch<|ids|::Identifier>
     )
         requires param_base <= parameters.length && total <= parameters.length - param_base && offset <= total
-        terminates by total - offset {
+        terminates by total - offset
+    {
         transition offset >= total {
             true -> {},
             false -> {
@@ -2969,7 +2968,8 @@ machine check_shared_call_lifetimes(
             && param_count <= parameters.length - param_base
             && arg_base <= tables.expressions.expression_handles.length
             && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by distinct_lifetimes.count -| lt_index {
+        terminates by distinct_lifetimes.count -| lt_index
+    {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(distinct_lifetimes);
         transition lt_index >= distinct_lifetimes.count || lt_index >= entries.length || !|tside|::is_ok(typed) {
             true -> {},
@@ -3079,7 +3079,8 @@ machine check_shared_call_lifetimes(
             && arg_base <= tables.expressions.expression_handles.length
             && param_count <= tables.expressions.expression_handles.length - arg_base
             && offset <= param_count
-        terminates by param_count - offset {
+        terminates by param_count - offset
+    {
         transition offset >= param_count {
             true -> accumulated_pinned,
             false -> {

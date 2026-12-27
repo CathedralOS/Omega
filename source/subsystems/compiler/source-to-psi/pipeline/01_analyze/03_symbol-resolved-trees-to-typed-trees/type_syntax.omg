@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 checks declaration bodies against the signatures in the shared typed side table.
 // The batch driver enters here. The worklist schedules statements and finishes expressions.
@@ -38,7 +39,8 @@ public machine complete_stored_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = resolved.symbol_count as u64;
     let limit: u64 = typed.pool.count as u64;
     transition {
@@ -55,7 +57,8 @@ public machine complete_stored_fields(
         limit: u64
     )
         requires limit <= |tside|::MAX_TYPES
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |tside|::storedargumentclosure_create() {
             |tside|::StoredArgumentClosureCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             |tside|::StoredArgumentClosureCreateOutcome::Ok { value as closure_init } -> {
@@ -75,7 +78,8 @@ public machine complete_stored_fields(
         wave: u64
     )
         requires slot <= |tside|::MAX_TYPES && limit <= |tside|::MAX_TYPES
-        terminates by |tside|::MAX_TYPES - slot {
+        terminates by |tside|::MAX_TYPES - slot
+    {
         transition slot < (typed.pool.count as u64) && slot < |tside|::MAX_TYPES && |tside|::is_ok(typed) {
             false -> {},
             true -> {
@@ -133,7 +137,8 @@ public machine complete_stored_fields(
         first: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             first >= pool.args.length || first >= (pool.args_count as u64) -> false,
@@ -151,7 +156,8 @@ public machine complete_stored_fields(
         member: u32,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (member as u64) -| 1;
         transition {
             member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
@@ -191,7 +197,8 @@ public machine complete_stored_fields(
         member: u32,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (member as u64) -| 1;
         transition {
             member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
@@ -227,8 +234,7 @@ machine intern_erased_field_refs(
     };
 }
 
-// Reusable per-file typing scratch so checking many machines, constants,
-// domains, and measures avoids allocating and zeroing 41 KiB work stacks per item.
+// Cursors into the typed table's reusable body buffers.
 public data TypeScratch {
     stack: |work|::ExprWorkStack;
     locals: |work|::LocalTypeContext;
@@ -367,7 +373,8 @@ machine type_ranking_list(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
     requires offset <= span.count
-    terminates by span.count - offset {
+    terminates by span.count - offset
+{
     transition offset < span.count && |tside|::is_ok(typed) {
         false -> |tside|::TYPE_NONE,
         true -> {
@@ -445,7 +452,7 @@ machine type_declaration_expression(
     let expected: u32 = |type_declarations|::get_sym_type(typed, constant);
     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, term, expected, 0u32, typed);
     mutable pending: [PendingConstant; 0];
-    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
+    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::expression_steps(tables));
 }
 
 // Infer open declarations before checking bodies that can refer to them.
@@ -467,7 +474,8 @@ public machine infer_unannotated_types_in_cohort(
         index: u64
     ) -> bool8
         requires index <= pending.length
-        terminates by pending.length - index {
+        terminates by pending.length - index
+    {
         transition index < pending.length {
             false -> false,
             true ->
@@ -501,7 +509,8 @@ public machine infer_unannotated_types_in_cohort(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires root <= pending.length
-        terminates by pending.length - root {
+        terminates by pending.length - root
+    {
         transition root < pending.length && |tside|::is_ok(typed) {
             false -> {},
             true -> {
@@ -521,7 +530,7 @@ public machine infer_unannotated_types_in_cohort(
                             locals,
                             pending,
                             typed,
-                            |work|::EXPR_WORKLIST_FUEL + |exprs|::EXPRESSION_CAPACITY
+                            |work|::expression_steps(tables) +| pending.length
                         );
                     },
                     false -> {}
@@ -655,7 +664,7 @@ public machine type_machine_body_reusing(
                 @mutable scratch.stack,
                 @mutable scratch.locals,
                 typed,
-                |type_declarations|::TYPE_WORKLIST_FUEL
+                tables.nested_machines.items.length
             );
         }
     }
@@ -674,7 +683,8 @@ public machine type_machine_body_reusing(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset {
+        terminates by span.count - offset
+    {
         transition offset < span.count && |tside|::is_ok(typed) {
             false -> {},
             true -> {
@@ -808,7 +818,7 @@ public machine type_machine_body_reusing(
         local_ctx.machine_parameters = declaration.parameters;
         local_ctx.return_type = declaration.return_type;
         mutable pending: [PendingConstant; 0];
-        |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
+        |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::expression_steps(tables));
         match !|tside|::is_ok(typed) {
             true -> {
                 typed.refusal.body_symbol = machine_sym;
@@ -829,15 +839,17 @@ public machine type_machine_body_reusing(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel {
-        transition fuel == 0u64 || body_stack.len == 0u64 || !|tside|::is_ok(typed) {
-            true -> {},
-            false -> {
+        terminates by fuel
+    {
+        transition {
+            body_stack.len == 0u64 || !|tside|::is_ok(typed) -> {},
+            fuel == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
                 let top_idx: u64 = body_stack.len - 1u64;
                 body_stack.len = top_idx;
-                match top_idx < |type_declarations|::TYPE_WORKLIST_CAP {
+                match top_idx < typed.machine_work.length {
                     true -> {
-                        let item: |type_declarations|::MachineBodyItem = body_stack.items[top_idx];
+                        let item: |tside|::MachineBodyItem = |dyn|::as_slice::<|tside|::MachineBodyItem>(@typed.machine_work)[top_idx];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
@@ -850,7 +862,7 @@ public machine type_machine_body_reusing(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                         };
                     },
-                    false -> {}
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, stack, local_ctx, typed, fuel - 1u64)
             }

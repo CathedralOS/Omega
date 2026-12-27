@@ -49,6 +49,9 @@ public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
 public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
 
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
+// Syntax-page defaults used by existing page clients. Typed columns can
+// extend beyond them up to the one-based page handle representation.
+public const PAGE_ROW_LIMIT: u64 = 4294967294u64;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
 
@@ -167,6 +170,34 @@ public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = 34u8;
 public const CARRIED_LIFETIME_OK: u8 = 0u8;
 public const CARRIED_LIFETIME_CAPACITY: u8 = 1u8;
 
+public data ExprWorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    expected_type: u32;
+    expected_domain: u32;
+    // Index in the statement, arm or pattern page selected by kind.
+    // A constant finish carries the symbol whose type it publishes.
+    // A return check carries the base of a direct record cast run.
+    // Expression expansion and finish carry the selected contract embed
+    // symbol instead, only down binary operators of a machine fact.
+    index: u32;
+    // An assignment uses the target type when expanding the RHS.
+    // An exclusive loan invalidates its target when the borrow finishes.
+    write_target: |rel|::PageHandle;
+    direct_callee: u32;
+    position: u32;
+}
+
+public data MachineBodyItem [copy] {
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+public data LocalBinding [copy] {
+    binding_symbol: u32;
+    type_reference: |rel|::PageHandle;
+}
+
 public data LocalCarriedLifetimeEntry [copy] {
     binding_symbol: u32;
     lifetime_ordinal: u32;
@@ -197,7 +228,8 @@ public machine local_carried_lifetimes_contains(
         lifetime_ordinal: u32,
         entry_index: u64
     ) -> bool8
-        terminates by limit -| entry_index {
+        terminates by limit -| entry_index
+    {
         transition {
             entry_index >= limit || entry_index >= entries.length -> false,
             entries[entry_index].binding_symbol == binding_symbol && entries[entry_index].lifetime_ordinal == lifetime_ordinal -> true,
@@ -240,7 +272,8 @@ public machine local_carried_lifetimes_has_unrelated(
         target_ordinal: u32,
         allowed_index: u64
     ) -> bool8
-        terminates by allowed_ordinals.length -| allowed_index {
+        terminates by allowed_ordinals.length -| allowed_index
+    {
         transition {
             allowed_index >= allowed_ordinals.length -> false,
             allowed_ordinals[allowed_index] == target_ordinal -> true,
@@ -255,7 +288,8 @@ public machine local_carried_lifetimes_has_unrelated(
         allowed_ordinals: @[u32],
         entry_index: u64
     ) -> bool8
-        terminates by limit -| entry_index {
+        terminates by limit -| entry_index
+    {
         transition {
             entry_index >= limit || entry_index >= entries.length -> false,
             entries[entry_index].binding_symbol == binding_symbol && !contains_ordinal(allowed_ordinals, entries[entry_index].lifetime_ordinal, 0u64) -> true,
@@ -284,7 +318,8 @@ public machine local_carried_lifetimes_copy_from_binding(
         ordinal: u32,
         index: u64
     ) -> bool8
-        terminates by count -| index {
+        terminates by count -| index
+    {
         transition {
             index >= count || index >= destination.length -> false,
             destination[index] == ordinal -> true,
@@ -300,7 +335,8 @@ public machine local_carried_lifetimes_copy_from_binding(
         count: u64,
         entry_index: u64
     ) -> CopyCarriedLifetimesResult
-        terminates by limit -| entry_index {
+        terminates by limit -| entry_index
+    {
         transition {
             entry_index >= limit || entry_index >= entries.length -> CopyCarriedLifetimesResult { status: CARRIED_LIFETIME_OK, count: count },
             entries[entry_index].binding_symbol != binding_symbol -> scan(entries, limit, binding_symbol, destination, count, entry_index + 1u64),
@@ -331,7 +367,8 @@ machine grow_buckets(
     buckets: @mutable |dyn|::DynamicBuffer<u64>,
     used: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition used <= MAX_TYPES {
         false -> false,
         true -> {
@@ -345,7 +382,8 @@ machine grow_buckets(
         size: u64
     ) -> u64
         requires size > 0u64 && size <= 8589934592u64
-        terminates by 8589934592u64 - size {
+        terminates by 8589934592u64 - size
+    {
         transition size < needed && size <= 4294967296u64 {
             true -> bucket_count(needed, size + size),
             false -> size
@@ -699,7 +737,7 @@ machine clear_expressions(
     match typed.expression_extent {
         |symbols|::ExpressionExtent::Unknown -> clear_expression_columns(typed),
         |symbols|::ExpressionExtent::Rows { count } ->
-            match count < MAX_EXPR_TYPES {
+            match count <= PAGE_ROW_LIMIT {
                 true -> clear_expression_rows(typed, count),
                 false -> clear_expression_columns(typed)
             }
@@ -711,7 +749,8 @@ public machine clear_expression_rows(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
 )
-    requires count <= MAX_EXPR_TYPES {
+    requires count <= PAGE_ROW_LIMIT
+{
     let dirty: u32 = typed.expr_dirty;
     clear_u32_col(expr_types_mut_slice(typed), count);
     clear_u32_col(call_targets_mut_slice(typed), count);
@@ -770,7 +809,8 @@ public machine clear_expression_rows(
         limit: u64
     )
         requires index <= limit && limit <= rows.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index < limit {
             false -> {},
             true -> {
@@ -808,7 +848,8 @@ public machine clear_expression_range(
     from: u64,
     to: u64
 )
-    requires from <= to && to <= MAX_EXPR_TYPES {
+    requires from <= to && to <= PAGE_ROW_LIMIT
+{
     transition from < to {
         false -> {},
         true -> {
@@ -831,7 +872,8 @@ public machine clear_u32_range(
     from: u64,
     to: u64
 )
-    requires from <= to {
+    requires from <= to
+{
     let limit: u64 = match to <= rows.length {
         true -> to,
         false -> rows.length
@@ -847,7 +889,8 @@ public machine clear_u8_range(
     from: u64,
     to: u64
 )
-    requires from <= to {
+    requires from <= to
+{
     let limit: u64 = match to <= rows.length {
         true -> to,
         false -> rows.length
@@ -862,7 +905,8 @@ public machine clear_expression(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64
 )
-    requires slot < MAX_EXPR_TYPES {
+    requires slot < PAGE_ROW_LIMIT
+{
     expr_types_set(typed, slot, 0);
     member_fields_set(typed, slot, 0);
     initializer_fields_set(typed, slot, 0);
@@ -922,7 +966,8 @@ public machine clear_u8_rows(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
+    terminates by end
+{
     transition end > 0u64 {
         false -> {},
         true -> {
@@ -1177,7 +1222,8 @@ machine clear_expr_result_routes(
 public machine ensure_type_buckets(
     pool: @mutable TypePool
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let previous_types: u64 = pool.buckets.length;
     let previous_lengths: u64 = pool.length_buckets.length;
     let ok_types: bool8 = grow_buckets(@mutable pool.buckets, pool.count as u64);
@@ -1201,7 +1247,8 @@ public machine ensure_type_buckets(
 public machine ensure_typed_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ok_fields: bool8 = grow_buckets(@mutable typed.field_application_buckets, typed.field_application_count);
     let ok_bounds: bool8 = grow_buckets(@mutable typed.boundary_buckets, typed.boundary_count);
     ok_fields && ok_bounds
@@ -1211,7 +1258,8 @@ public machine ensure_pool_rows(
     pool: @mutable TypePool,
     min_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ok_kind: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.kind, min_len);
     let ok_a: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_a, min_len);
     let ok_b: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_b, min_len);
@@ -1224,7 +1272,8 @@ public machine ensure_pool_lengths(
     pool: @mutable TypePool,
     min_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, min_len)
 }
 
@@ -1232,7 +1281,8 @@ public machine ensure_type_args(
     pool: @mutable TypePool,
     min_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, min_len)
 }
 
@@ -1240,7 +1290,8 @@ public machine ensure_symbol_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.sym_types, needed) && |dyn|::ensure_len_zeroed_in_place::<u32>(
         @mutable typed.binding_domains,
         needed
@@ -1284,7 +1335,8 @@ public machine ensure_expr_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.expr_types, needed) && |dyn|::ensure_len_zeroed_in_place::<u32>(
         @mutable typed.member_fields,
         needed
@@ -1307,7 +1359,8 @@ public machine ensure_static_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.static_types, needed) && |dyn|::ensure_len_zeroed_in_place::<u32>(
         @mutable typed.static_fields,
         needed
@@ -1318,7 +1371,8 @@ public machine ensure_type_ref_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.type_ref_types, needed)
 }
 
@@ -1326,7 +1380,8 @@ public machine ensure_fact_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.fact_targets, needed) && |dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(
         @mutable typed.fact_values,
         needed
@@ -1337,7 +1392,8 @@ public machine ensure_boundary_application_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable typed.boundary_applications, needed)
 }
 
@@ -1345,14 +1401,16 @@ public machine ensure_field_application_len(
     typed: @mutable TypedSyntaxSideTable,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable typed.field_applications, needed)
 }
 
 public machine begin_field_selection(
     selection: @mutable FieldSelection
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match selection.epoch == 4294967295u32 {
         true -> {
             clear_field_epochs(selection);
@@ -1560,6 +1618,13 @@ public data TypedSyntaxSideTable [linear] {
     domain_indices: |dyn|::DynamicBuffer<DomainIndex>;
     field_applications: |dyn|::DynamicBuffer<FieldApplication>;
     boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>;
+    // Stage 03 reuses these columns across bodies. Only the active prefixes
+    // tracked by the work stacks and local context are live.
+    expression_work: |dyn|::DynamicBuffer<ExprWorkItem>;
+    machine_work: |dyn|::DynamicBuffer<MachineBodyItem>;
+    local_positions: |dyn|::DynamicBuffer<u32>;
+    local_bindings: |dyn|::DynamicBuffer<LocalBinding>;
+    local_carried_entries: |dyn|::DynamicBuffer<LocalCarriedLifetimeEntry>;
 }
 
 // --- DynamicBuffer lifecycle & accessors (generated) ---
@@ -1583,7 +1648,8 @@ data TsidePoolACreateOutcome {
 
 machine tsidepoola_create(
 ) -> TsidePoolACreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<FixedArrayLength>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsidePoolACreateOutcome::Failed
@@ -1644,7 +1710,8 @@ machine tsidepoola_create(
 machine tsidepoola_release(
     value: TsidePoolA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { lengths, length_buckets, kind, data_a, data_b, .. } = move value;
     |dyn|::release::<u32>(move data_b);
     |dyn|::release::<u32>(move data_a);
@@ -1660,7 +1727,8 @@ data TsidePoolBCreateOutcome {
 
 machine tsidepoolb_create(
 ) -> TsidePoolBCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsidePoolBCreateOutcome::Failed
@@ -1709,7 +1777,8 @@ machine tsidepoolb_create(
 machine tsidepoolb_release(
     value: TsidePoolB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { data_c, hashes, buckets, args, .. } = move value;
     |dyn|::release::<u32>(move args);
     |dyn|::release::<u64>(move buckets);
@@ -1724,7 +1793,8 @@ public data TypePoolCreateOutcome {
 
 public machine type_pool_create(
 ) -> TypePoolCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition tsidepoola_create() {
         TsidePoolACreateOutcome::Failed -> TypePoolCreateOutcome::Failed,
         TsidePoolACreateOutcome::Ok { value as pa } -> {
@@ -1759,7 +1829,8 @@ public machine type_pool_create(
 public machine type_pool_release(
     pool: TypePool
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         lengths,
         length_buckets,
@@ -1787,7 +1858,8 @@ public machine pool_lengths_slice(
     pool: @TypePool
 ) -> @[FixedArrayLength]
     ensures result.length == pool.lengths.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<FixedArrayLength>(@pool.lengths)
 }
 
@@ -1795,7 +1867,8 @@ public machine pool_lengths_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [FixedArrayLength]
     ensures result.length == pool.lengths.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths)
 }
 
@@ -1805,7 +1878,8 @@ public machine pool_lengths_set(
     value: FixedArrayLength
 )
     ensures pool.lengths.length == old(pool.lengths.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [FixedArrayLength] = |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths);
     match slot < rows.length {
         true -> {
@@ -1819,7 +1893,8 @@ public machine pool_lengths_get(
     pool: @TypePool,
     slot: u64
 ) -> FixedArrayLength
-    reaches none {
+    reaches none
+{
     let rows: @[FixedArrayLength] = |dyn|::as_slice::<FixedArrayLength>(@pool.lengths);
     transition slot < rows.length {
         true -> rows[slot],
@@ -1831,7 +1906,8 @@ public machine pool_length_buckets_slice(
     pool: @TypePool
 ) -> @[u64]
     ensures result.length == pool.length_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u64>(@pool.length_buckets)
 }
 
@@ -1839,7 +1915,8 @@ public machine pool_length_buckets_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u64]
     ensures result.length == pool.length_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u64>(@mutable pool.length_buckets)
 }
 
@@ -1849,7 +1926,8 @@ public machine pool_length_buckets_set(
     value: u64
 )
     ensures pool.length_buckets.length == old(pool.length_buckets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pool.length_buckets);
     match slot < rows.length {
         true -> {
@@ -1863,7 +1941,8 @@ public machine pool_length_buckets_get(
     pool: @TypePool,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rows: @[u64] = |dyn|::as_slice::<u64>(@pool.length_buckets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -1875,7 +1954,8 @@ public machine pool_kind_slice(
     pool: @TypePool
 ) -> @[u8]
     ensures result.length == pool.kind.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@pool.kind)
 }
 
@@ -1883,7 +1963,8 @@ public machine pool_kind_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u8]
     ensures result.length == pool.kind.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable pool.kind)
 }
 
@@ -1893,7 +1974,8 @@ public machine pool_kind_set(
     value: u8
 )
     ensures pool.kind.length == old(pool.kind.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.kind);
     match slot < rows.length {
         true -> {
@@ -1907,7 +1989,8 @@ public machine pool_kind_get(
     pool: @TypePool,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@pool.kind);
     transition slot < rows.length {
         true -> rows[slot],
@@ -1919,7 +2002,8 @@ public machine pool_data_a_slice(
     pool: @TypePool
 ) -> @[u32]
     ensures result.length == pool.data_a.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@pool.data_a)
 }
 
@@ -1927,7 +2011,8 @@ public machine pool_data_a_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u32]
     ensures result.length == pool.data_a.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable pool.data_a)
 }
 
@@ -1937,7 +2022,8 @@ public machine pool_data_a_set(
     value: u32
 )
     ensures pool.data_a.length == old(pool.data_a.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_a);
     match slot < rows.length {
         true -> {
@@ -1951,7 +2037,8 @@ public machine pool_data_a_get(
     pool: @TypePool,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.data_a);
     transition slot < rows.length {
         true -> rows[slot],
@@ -1963,7 +2050,8 @@ public machine pool_data_b_slice(
     pool: @TypePool
 ) -> @[u32]
     ensures result.length == pool.data_b.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@pool.data_b)
 }
 
@@ -1971,7 +2059,8 @@ public machine pool_data_b_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u32]
     ensures result.length == pool.data_b.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable pool.data_b)
 }
 
@@ -1981,7 +2070,8 @@ public machine pool_data_b_set(
     value: u32
 )
     ensures pool.data_b.length == old(pool.data_b.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_b);
     match slot < rows.length {
         true -> {
@@ -1995,7 +2085,8 @@ public machine pool_data_b_get(
     pool: @TypePool,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.data_b);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2007,7 +2098,8 @@ public machine pool_data_c_slice(
     pool: @TypePool
 ) -> @[u32]
     ensures result.length == pool.data_c.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@pool.data_c)
 }
 
@@ -2015,7 +2107,8 @@ public machine pool_data_c_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u32]
     ensures result.length == pool.data_c.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable pool.data_c)
 }
 
@@ -2025,7 +2118,8 @@ public machine pool_data_c_set(
     value: u32
 )
     ensures pool.data_c.length == old(pool.data_c.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_c);
     match slot < rows.length {
         true -> {
@@ -2039,7 +2133,8 @@ public machine pool_data_c_get(
     pool: @TypePool,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.data_c);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2051,7 +2146,8 @@ public machine pool_hashes_slice(
     pool: @TypePool
 ) -> @[u32]
     ensures result.length == pool.hashes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@pool.hashes)
 }
 
@@ -2059,7 +2155,8 @@ public machine pool_hashes_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u32]
     ensures result.length == pool.hashes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable pool.hashes)
 }
 
@@ -2069,7 +2166,8 @@ public machine pool_hashes_set(
     value: u32
 )
     ensures pool.hashes.length == old(pool.hashes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.hashes);
     match slot < rows.length {
         true -> {
@@ -2083,7 +2181,8 @@ public machine pool_hashes_get(
     pool: @TypePool,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.hashes);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2095,7 +2194,8 @@ public machine pool_buckets_slice(
     pool: @TypePool
 ) -> @[u64]
     ensures result.length == pool.buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u64>(@pool.buckets)
 }
 
@@ -2103,7 +2203,8 @@ public machine pool_buckets_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u64]
     ensures result.length == pool.buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u64>(@mutable pool.buckets)
 }
 
@@ -2113,7 +2214,8 @@ public machine pool_buckets_set(
     value: u64
 )
     ensures pool.buckets.length == old(pool.buckets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pool.buckets);
     match slot < rows.length {
         true -> {
@@ -2127,7 +2229,8 @@ public machine pool_buckets_get(
     pool: @TypePool,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rows: @[u64] = |dyn|::as_slice::<u64>(@pool.buckets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2139,7 +2242,8 @@ public machine pool_args_slice(
     pool: @TypePool
 ) -> @[u32]
     ensures result.length == pool.args.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@pool.args)
 }
 
@@ -2147,7 +2251,8 @@ public machine pool_args_mut_slice(
     pool: @mutable TypePool
 ) -> @mutable [u32]
     ensures result.length == pool.args.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable pool.args)
 }
 
@@ -2157,7 +2262,8 @@ public machine pool_args_set(
     value: u32
 )
     ensures pool.args.length == old(pool.args.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
     match slot < rows.length {
         true -> {
@@ -2171,7 +2277,8 @@ public machine pool_args_get(
     pool: @TypePool,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2186,7 +2293,8 @@ public data BoundaryTypesCreateOutcome {
 
 public machine boundarytypes_create(
 ) -> BoundaryTypesCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<DeclaredBoundary>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             BoundaryTypesCreateOutcome::Failed
@@ -2224,7 +2332,8 @@ public machine boundarytypes_create(
 public machine boundarytypes_release(
     value: BoundaryTypes
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { methods, parameters, bytes, .. } = move value;
     |dyn|::release::<u8>(move bytes);
     |dyn|::release::<|rel|::SyntaxSpan>(move parameters);
@@ -2235,7 +2344,8 @@ public machine bnd_methods_slice(
     boundary: @BoundaryTypes
 ) -> @[DeclaredBoundary]
     ensures result.length == boundary.methods.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DeclaredBoundary>(@boundary.methods)
 }
 
@@ -2243,7 +2353,8 @@ public machine bnd_methods_mut_slice(
     boundary: @mutable BoundaryTypes
 ) -> @mutable [DeclaredBoundary]
     ensures result.length == boundary.methods.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DeclaredBoundary>(@mutable boundary.methods)
 }
 
@@ -2252,7 +2363,8 @@ public machine bnd_methods_set(
     slot: u64,
     value: DeclaredBoundary
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<DeclaredBoundary>(@mutable boundary.methods, slot + 1u64) {
         true -> {
             let rows: @mutable [DeclaredBoundary] = |dyn|::as_mut_slice::<DeclaredBoundary>(@mutable boundary.methods);
@@ -2271,7 +2383,8 @@ public machine bnd_methods_get(
     boundary: @BoundaryTypes,
     slot: u64
 ) -> DeclaredBoundary
-    reaches none {
+    reaches none
+{
     let rows: @[DeclaredBoundary] = |dyn|::as_slice::<DeclaredBoundary>(@boundary.methods);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2283,7 +2396,8 @@ public machine bnd_parameters_slice(
     boundary: @BoundaryTypes
 ) -> @[|rel|::SyntaxSpan]
     ensures result.length == boundary.parameters.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.parameters)
 }
 
@@ -2291,7 +2405,8 @@ public machine bnd_parameters_mut_slice(
     boundary: @mutable BoundaryTypes
 ) -> @mutable [|rel|::SyntaxSpan]
     ensures result.length == boundary.parameters.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.parameters)
 }
 
@@ -2300,7 +2415,8 @@ public machine bnd_parameters_set(
     slot: u64,
     value: |rel|::SyntaxSpan
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable boundary.parameters, slot + 1u64) {
         true -> {
             let rows: @mutable [|rel|::SyntaxSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.parameters);
@@ -2319,7 +2435,8 @@ public machine bnd_parameters_get(
     boundary: @BoundaryTypes,
     slot: u64
 ) -> |rel|::SyntaxSpan
-    reaches none {
+    reaches none
+{
     let rows: @[|rel|::SyntaxSpan] = |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.parameters);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2331,7 +2448,8 @@ public machine bnd_bytes_slice(
     boundary: @BoundaryTypes
 ) -> @[u8]
     ensures result.length == boundary.bytes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@boundary.bytes)
 }
 
@@ -2339,7 +2457,8 @@ public machine bnd_bytes_mut_slice(
     boundary: @mutable BoundaryTypes
 ) -> @mutable [u8]
     ensures result.length == boundary.bytes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable boundary.bytes)
 }
 
@@ -2348,7 +2467,8 @@ public machine bnd_bytes_set(
     slot: u64,
     value: u8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable boundary.bytes, slot + 1u64) {
         true -> {
             let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable boundary.bytes);
@@ -2367,7 +2487,8 @@ public machine bnd_bytes_get(
     boundary: @BoundaryTypes,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@boundary.bytes);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2382,7 +2503,8 @@ public data FieldSelectionCreateOutcome {
 
 public machine fieldselection_create(
 ) -> FieldSelectionCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             FieldSelectionCreateOutcome::Failed
@@ -2406,7 +2528,8 @@ public machine fieldselection_create(
 public machine fieldselection_release(
     value: FieldSelection
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { epochs, words, .. } = move value;
     |dyn|::release::<u64>(move words);
     |dyn|::release::<u32>(move epochs);
@@ -2416,7 +2539,8 @@ public machine fsel_epochs_slice(
     selection: @FieldSelection
 ) -> @[u32]
     ensures result.length == selection.epochs.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@selection.epochs)
 }
 
@@ -2424,7 +2548,8 @@ public machine fsel_epochs_mut_slice(
     selection: @mutable FieldSelection
 ) -> @mutable [u32]
     ensures result.length == selection.epochs.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable selection.epochs)
 }
 
@@ -2434,7 +2559,8 @@ public machine fsel_epochs_set(
     value: u32
 )
     ensures selection.epochs.length == old(selection.epochs.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable selection.epochs);
     match slot < rows.length {
         true -> {
@@ -2448,7 +2574,8 @@ public machine fsel_epochs_get(
     selection: @FieldSelection,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@selection.epochs);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2460,7 +2587,8 @@ public machine fsel_words_slice(
     selection: @FieldSelection
 ) -> @[u64]
     ensures result.length == selection.words.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u64>(@selection.words)
 }
 
@@ -2468,7 +2596,8 @@ public machine fsel_words_mut_slice(
     selection: @mutable FieldSelection
 ) -> @mutable [u64]
     ensures result.length == selection.words.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u64>(@mutable selection.words)
 }
 
@@ -2478,7 +2607,8 @@ public machine fsel_words_set(
     value: u64
 )
     ensures selection.words.length == old(selection.words.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable selection.words);
     match slot < rows.length {
         true -> {
@@ -2492,7 +2622,8 @@ public machine fsel_words_get(
     selection: @FieldSelection,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rows: @[u64] = |dyn|::as_slice::<u64>(@selection.words);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2507,7 +2638,8 @@ public data StoredArgumentClosureCreateOutcome {
 
 public machine storedargumentclosure_create(
 ) -> StoredArgumentClosureCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             StoredArgumentClosureCreateOutcome::Failed
@@ -2521,7 +2653,8 @@ public machine storedargumentclosure_create(
 public machine storedargumentclosure_release(
     value: StoredArgumentClosure
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { closed, .. } = move value;
     |dyn|::release::<bool8>(move closed);
 }
@@ -2530,7 +2663,8 @@ public machine clos_closed_slice(
     closure: @StoredArgumentClosure
 ) -> @[bool8]
     ensures result.length == closure.closed.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<bool8>(@closure.closed)
 }
 
@@ -2538,7 +2672,8 @@ public machine clos_closed_mut_slice(
     closure: @mutable StoredArgumentClosure
 ) -> @mutable [bool8]
     ensures result.length == closure.closed.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<bool8>(@mutable closure.closed)
 }
 
@@ -2548,7 +2683,8 @@ public machine clos_closed_set(
     value: bool8
 )
     ensures closure.closed.length == old(closure.closed.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable closure.closed);
     match slot < rows.length {
         true -> {
@@ -2562,7 +2698,8 @@ public machine clos_closed_get(
     closure: @StoredArgumentClosure,
     slot: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let rows: @[bool8] = |dyn|::as_slice::<bool8>(@closure.closed);
     transition slot < rows.length {
         true -> rows[slot],
@@ -2586,7 +2723,8 @@ data TsideColGroup0CreateOutcome {
 
 machine tsidecolgroup0_create(
 ) -> TsideColGroup0CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup0CreateOutcome::Failed
@@ -2674,7 +2812,8 @@ machine tsidecolgroup0_create(
 machine tsidecolgroup0_release(
     value: TsideColGroup0
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         empty_data,
         erased_data,
@@ -2710,7 +2849,8 @@ data TsideColGroup1CreateOutcome {
 
 machine tsidecolgroup1_create(
 ) -> TsideColGroup1CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup1CreateOutcome::Failed
@@ -2798,7 +2938,8 @@ machine tsidecolgroup1_create(
 machine tsidecolgroup1_release(
     value: TsideColGroup1
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         member_fields,
         initializer_fields,
@@ -2834,7 +2975,8 @@ data TsideColGroup2CreateOutcome {
 
 machine tsidecolgroup2_create(
 ) -> TsideColGroup2CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<|rel|::PageHandleSpan>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup2CreateOutcome::Failed
@@ -2922,7 +3064,8 @@ machine tsidecolgroup2_create(
 machine tsidecolgroup2_release(
     value: TsideColGroup2
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         fact_indices,
         fact_values,
@@ -2958,7 +3101,8 @@ data TsideColGroup3CreateOutcome {
 
 machine tsidecolgroup3_create(
 ) -> TsideColGroup3CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup3CreateOutcome::Failed
@@ -3046,7 +3190,8 @@ machine tsidecolgroup3_create(
 machine tsidecolgroup3_release(
     value: TsideColGroup3
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         provider_alias_targets,
         direct_provider_targets,
@@ -3082,7 +3227,8 @@ data TsideColGroup4CreateOutcome {
 
 machine tsidecolgroup4_create(
 ) -> TsideColGroup4CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup4CreateOutcome::Failed
@@ -3170,7 +3316,8 @@ machine tsidecolgroup4_create(
 machine tsidecolgroup4_release(
     value: TsideColGroup4
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         boundary_crashes,
         variant_owner,
@@ -3206,7 +3353,8 @@ data TsideColGroup5CreateOutcome {
 
 machine tsidecolgroup5_create(
 ) -> TsideColGroup5CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<CallableContract>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup5CreateOutcome::Failed
@@ -3294,7 +3442,8 @@ machine tsidecolgroup5_create(
 machine tsidecolgroup5_release(
     value: TsideColGroup5
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         callable_contracts,
         selections,
@@ -3330,7 +3479,8 @@ data TsideColGroup6CreateOutcome {
 
 machine tsidecolgroup6_create(
 ) -> TsideColGroup6CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup6CreateOutcome::Failed
@@ -3418,7 +3568,8 @@ machine tsidecolgroup6_create(
 machine tsidecolgroup6_release(
     value: TsideColGroup6
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         domain_index_param_symbols,
         access_policies,
@@ -3440,6 +3591,11 @@ machine tsidecolgroup6_release(
 
 data TsideColGroup7 [linear] {
     boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>;
+    expression_work: |dyn|::DynamicBuffer<ExprWorkItem>;
+    machine_work: |dyn|::DynamicBuffer<MachineBodyItem>;
+    local_positions: |dyn|::DynamicBuffer<u32>;
+    local_bindings: |dyn|::DynamicBuffer<LocalBinding>;
+    local_carried_entries: |dyn|::DynamicBuffer<LocalCarriedLifetimeEntry>;
 }
 data TsideColGroup7CreateOutcome {
     case Ok(value: TsideColGroup7);
@@ -3448,14 +3604,72 @@ data TsideColGroup7CreateOutcome {
 
 machine tsidecolgroup7_create(
 ) -> TsideColGroup7CreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<BoundaryApplication>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             TsideColGroup7CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as boundary_applications } -> {
-            TsideColGroup7CreateOutcome::Ok {
-                value: TsideColGroup7 { boundary_applications: move boundary_applications, .. }
+            transition |dyn|::allocate::<ExprWorkItem>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<BoundaryApplication>(move boundary_applications);
+                    TsideColGroup7CreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as expression_work } -> {
+                    transition |dyn|::allocate::<MachineBodyItem>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<ExprWorkItem>(move expression_work);
+                            |dyn|::release::<BoundaryApplication>(move boundary_applications);
+                            TsideColGroup7CreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as machine_work } -> {
+                            transition |dyn|::allocate::<u32>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<MachineBodyItem>(move machine_work);
+                                    |dyn|::release::<ExprWorkItem>(move expression_work);
+                                    |dyn|::release::<BoundaryApplication>(move boundary_applications);
+                                    TsideColGroup7CreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as local_positions } -> {
+                                    transition |dyn|::allocate::<LocalBinding>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u32>(move local_positions);
+                                            |dyn|::release::<MachineBodyItem>(move machine_work);
+                                            |dyn|::release::<ExprWorkItem>(move expression_work);
+                                            |dyn|::release::<BoundaryApplication>(move boundary_applications);
+                                            TsideColGroup7CreateOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as local_bindings } -> {
+                                            transition |dyn|::allocate::<LocalCarriedLifetimeEntry>(0u64) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<LocalBinding>(move local_bindings);
+                                                    |dyn|::release::<u32>(move local_positions);
+                                                    |dyn|::release::<MachineBodyItem>(move machine_work);
+                                                    |dyn|::release::<ExprWorkItem>(move expression_work);
+                                                    |dyn|::release::<BoundaryApplication>(move boundary_applications);
+                                                    TsideColGroup7CreateOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as local_carried_entries } -> {
+                                                    TsideColGroup7CreateOutcome::Ok {
+                                                        value: TsideColGroup7 {
+                                                            boundary_applications: move boundary_applications,
+                                                            expression_work: move expression_work,
+                                                            machine_work: move machine_work,
+                                                            local_positions: move local_positions,
+                                                            local_bindings: move local_bindings,
+                                                            local_carried_entries: move local_carried_entries
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -3464,8 +3678,21 @@ machine tsidecolgroup7_create(
 machine tsidecolgroup7_release(
     value: TsideColGroup7
 )
-    reaches |vm|::OsPageMemory {
-    let { boundary_applications, .. } = move value;
+    reaches |vm|::OsPageMemory
+{
+    let {
+        boundary_applications,
+        expression_work,
+        machine_work,
+        local_positions,
+        local_bindings,
+        local_carried_entries
+    } = move value;
+    |dyn|::release::<LocalCarriedLifetimeEntry>(move local_carried_entries);
+    |dyn|::release::<LocalBinding>(move local_bindings);
+    |dyn|::release::<u32>(move local_positions);
+    |dyn|::release::<MachineBodyItem>(move machine_work);
+    |dyn|::release::<ExprWorkItem>(move expression_work);
     |dyn|::release::<BoundaryApplication>(move boundary_applications);
 }
 
@@ -3482,7 +3709,8 @@ data TsideHalfACreateOutcome {
 
 machine tsidehalfa_create(
 ) -> TsideHalfACreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition tsidecolgroup0_create() {
         TsideColGroup0CreateOutcome::Failed -> {
             TsideHalfACreateOutcome::Failed
@@ -3530,7 +3758,8 @@ machine tsidehalfa_create(
 machine tsidehalfa_release(
     half: TsideHalfA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         tsidecolgroup0,
         tsidecolgroup1,
@@ -3556,7 +3785,8 @@ data TsideHalfBCreateOutcome {
 
 machine tsidehalfb_create(
 ) -> TsideHalfBCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition tsidecolgroup4_create() {
         TsideColGroup4CreateOutcome::Failed -> {
             TsideHalfBCreateOutcome::Failed
@@ -3604,7 +3834,8 @@ machine tsidehalfb_create(
 machine tsidehalfb_release(
     half: TsideHalfB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         tsidecolgroup4,
         tsidecolgroup5,
@@ -3624,7 +3855,8 @@ public data TypedSyntaxSideTableCreateOutcome {
 
 public machine typed_syntax_side_table_create(
 ) -> TypedSyntaxSideTableCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition type_pool_create() {
         TypePoolCreateOutcome::Failed -> TypedSyntaxSideTableCreateOutcome::Failed,
         TypePoolCreateOutcome::Ok { pool } -> {
@@ -3665,7 +3897,8 @@ machine create_tside_halves(
     boundary_types: BoundaryTypes,
     selection_names: |symbols|::NamePool
 ) -> TypedSyntaxSideTableCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition tsidehalfa_create() {
         TsideHalfACreateOutcome::Failed -> {
             |symbols|::name_pool_release(move selection_names);
@@ -3776,7 +4009,14 @@ machine assemble_tside(
         domain_indices,
         field_applications
     } = move tsidecolgroup6;
-    let { boundary_applications } = move tsidecolgroup7;
+    let {
+        boundary_applications,
+        expression_work,
+        machine_work,
+        local_positions,
+        local_bindings,
+        local_carried_entries
+    } = move tsidecolgroup7;
     TypedSyntaxSideTable {
         pool: move pool,
         selected_fields: move selected_fields,
@@ -3832,6 +4072,11 @@ machine assemble_tside(
         domain_indices: move domain_indices,
         field_applications: move field_applications,
         boundary_applications: move boundary_applications,
+        expression_work: move expression_work,
+        machine_work: move machine_work,
+        local_positions: move local_positions,
+        local_bindings: move local_bindings,
+        local_carried_entries: move local_carried_entries,
         ..
     }
 }
@@ -3839,7 +4084,8 @@ machine assemble_tside(
 public machine typed_syntax_side_table_release(
     typed: TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         pool,
         selected_fields,
@@ -3895,8 +4141,18 @@ public machine typed_syntax_side_table_release(
         domain_indices,
         field_applications,
         boundary_applications,
+        expression_work,
+        machine_work,
+        local_positions,
+        local_bindings,
+        local_carried_entries,
         ..
     } = move typed;
+    |dyn|::release::<LocalCarriedLifetimeEntry>(move local_carried_entries);
+    |dyn|::release::<LocalBinding>(move local_bindings);
+    |dyn|::release::<u32>(move local_positions);
+    |dyn|::release::<MachineBodyItem>(move machine_work);
+    |dyn|::release::<ExprWorkItem>(move expression_work);
     |dyn|::release::<BoundaryApplication>(move boundary_applications);
     |dyn|::release::<FieldApplication>(move field_applications);
     |dyn|::release::<DomainIndex>(move domain_indices);
@@ -3957,7 +4213,8 @@ public machine empty_data_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.empty_data.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.empty_data)
 }
 
@@ -3965,7 +4222,8 @@ public machine empty_data_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.empty_data.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.empty_data)
 }
 
@@ -3975,7 +4233,8 @@ public machine empty_data_set(
     value: u32
 )
     ensures typed.empty_data.length == old(typed.empty_data.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.empty_data);
     match slot < rows.length {
         true -> {
@@ -3989,7 +4248,8 @@ public machine empty_data_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.empty_data);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4001,7 +4261,8 @@ public machine erased_data_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.erased_data.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.erased_data)
 }
 
@@ -4009,7 +4270,8 @@ public machine erased_data_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.erased_data.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.erased_data)
 }
 
@@ -4019,7 +4281,8 @@ public machine erased_data_set(
     value: u32
 )
     ensures typed.erased_data.length == old(typed.erased_data.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.erased_data);
     match slot < rows.length {
         true -> {
@@ -4033,7 +4296,8 @@ public machine erased_data_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.erased_data);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4045,7 +4309,8 @@ public machine selection_ids_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.selection_ids.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.selection_ids)
 }
 
@@ -4053,7 +4318,8 @@ public machine selection_ids_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.selection_ids.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.selection_ids)
 }
 
@@ -4063,7 +4329,8 @@ public machine selection_ids_set(
     value: u32
 )
     ensures typed.selection_ids.length == old(typed.selection_ids.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.selection_ids);
     match slot < rows.length {
         true -> {
@@ -4078,7 +4345,8 @@ public machine selection_ids_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.selection_ids);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4090,7 +4358,8 @@ public machine static_types_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.static_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.static_types)
 }
 
@@ -4098,7 +4367,8 @@ public machine static_types_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.static_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.static_types)
 }
 
@@ -4108,7 +4378,8 @@ public machine static_types_set(
     value: u32
 )
     ensures typed.static_types.length == old(typed.static_types.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.static_types);
     match slot < rows.length {
         true -> {
@@ -4122,7 +4393,8 @@ public machine static_types_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.static_types);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4134,7 +4406,8 @@ public machine static_fields_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.static_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.static_fields)
 }
 
@@ -4142,7 +4415,8 @@ public machine static_fields_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.static_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.static_fields)
 }
 
@@ -4152,7 +4426,8 @@ public machine static_fields_set(
     value: u32
 )
     ensures typed.static_fields.length == old(typed.static_fields.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.static_fields);
     match slot < rows.length {
         true -> {
@@ -4166,7 +4441,8 @@ public machine static_fields_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.static_fields);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4178,7 +4454,8 @@ public machine type_ref_types_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.type_ref_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.type_ref_types)
 }
 
@@ -4186,7 +4463,8 @@ public machine type_ref_types_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.type_ref_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types)
 }
 
@@ -4196,7 +4474,8 @@ public machine type_ref_types_set(
     value: u32
 )
     ensures typed.type_ref_types.length == old(typed.type_ref_types.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types);
     match slot < rows.length {
         true -> {
@@ -4210,7 +4489,8 @@ public machine type_ref_types_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.type_ref_types);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4222,7 +4502,8 @@ public machine expr_types_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.expr_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.expr_types)
 }
 
@@ -4230,7 +4511,8 @@ public machine expr_types_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.expr_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.expr_types)
 }
 
@@ -4240,7 +4522,8 @@ public machine expr_types_set(
     value: u32
 )
     ensures typed.expr_types.length == old(typed.expr_types.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.expr_types);
     match slot < rows.length {
         true -> {
@@ -4254,7 +4537,8 @@ public machine expr_types_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.expr_types);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4266,7 +4550,8 @@ public machine member_fields_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.member_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.member_fields)
 }
 
@@ -4274,7 +4559,8 @@ public machine member_fields_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.member_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.member_fields)
 }
 
@@ -4284,7 +4570,8 @@ public machine member_fields_set(
     value: u32
 )
     ensures typed.member_fields.length == old(typed.member_fields.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.member_fields);
     match slot < rows.length {
         true -> {
@@ -4299,7 +4586,8 @@ public machine member_fields_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.member_fields);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4311,7 +4599,8 @@ public machine initializer_fields_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.initializer_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.initializer_fields)
 }
 
@@ -4319,7 +4608,8 @@ public machine initializer_fields_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.initializer_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.initializer_fields)
 }
 
@@ -4329,7 +4619,8 @@ public machine initializer_fields_set(
     value: u32
 )
     ensures typed.initializer_fields.length == old(typed.initializer_fields.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.initializer_fields);
     match slot < rows.length {
         true -> {
@@ -4344,7 +4635,8 @@ public machine initializer_fields_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.initializer_fields);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4356,7 +4648,8 @@ public machine call_targets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.call_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.call_targets)
 }
 
@@ -4364,7 +4657,8 @@ public machine call_targets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.call_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.call_targets)
 }
 
@@ -4374,7 +4668,8 @@ public machine call_targets_set(
     value: u32
 )
     ensures typed.call_targets.length == old(typed.call_targets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.call_targets);
     match slot < rows.length {
         true -> {
@@ -4388,7 +4683,8 @@ public machine call_targets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.call_targets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4400,7 +4696,8 @@ public machine inferred_calls_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.inferred_calls.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.inferred_calls)
 }
 
@@ -4408,7 +4705,8 @@ public machine inferred_calls_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.inferred_calls.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.inferred_calls)
 }
 
@@ -4418,7 +4716,8 @@ public machine inferred_calls_set(
     value: u32
 )
     ensures typed.inferred_calls.length == old(typed.inferred_calls.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.inferred_calls);
     match slot < rows.length {
         true -> {
@@ -4433,7 +4732,8 @@ public machine inferred_calls_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.inferred_calls);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4445,7 +4745,8 @@ public machine default_trait_applications_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.default_trait_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.default_trait_applications)
 }
 
@@ -4453,7 +4754,8 @@ public machine default_trait_applications_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.default_trait_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.default_trait_applications)
 }
 
@@ -4463,7 +4765,8 @@ public machine default_trait_applications_set(
     value: u32
 )
     ensures typed.default_trait_applications.length == old(typed.default_trait_applications.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.default_trait_applications);
     match slot < rows.length {
         true -> {
@@ -4478,7 +4781,8 @@ public machine default_trait_applications_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.default_trait_applications);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4490,7 +4794,8 @@ public machine expr_meaning_kinds_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u8]
     ensures result.length == typed.expr_meaning_kinds.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@typed.expr_meaning_kinds)
 }
 
@@ -4498,7 +4803,8 @@ public machine expr_meaning_kinds_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u8]
     ensures result.length == typed.expr_meaning_kinds.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable typed.expr_meaning_kinds)
 }
 
@@ -4508,7 +4814,8 @@ public machine expr_meaning_kinds_set(
     value: u8
 )
     ensures typed.expr_meaning_kinds.length == old(typed.expr_meaning_kinds.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable typed.expr_meaning_kinds);
     match slot < rows.length {
         true -> {
@@ -4522,7 +4829,8 @@ public machine expr_meaning_kinds_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@typed.expr_meaning_kinds);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4534,7 +4842,8 @@ public machine expr_result_routes_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u8]
     ensures result.length == typed.expr_result_routes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@typed.expr_result_routes)
 }
 
@@ -4542,7 +4851,8 @@ public machine expr_result_routes_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u8]
     ensures result.length == typed.expr_result_routes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable typed.expr_result_routes)
 }
 
@@ -4552,7 +4862,8 @@ public machine expr_result_routes_set(
     value: u8
 )
     ensures typed.expr_result_routes.length == old(typed.expr_result_routes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable typed.expr_result_routes);
     match slot < rows.length {
         true -> {
@@ -4566,7 +4877,8 @@ public machine expr_result_routes_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@typed.expr_result_routes);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4578,7 +4890,8 @@ public machine fact_indices_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[|rel|::PageHandleSpan]
     ensures result.length == typed.fact_indices.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|rel|::PageHandleSpan>(@typed.fact_indices)
 }
 
@@ -4586,7 +4899,8 @@ public machine fact_indices_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [|rel|::PageHandleSpan]
     ensures result.length == typed.fact_indices.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices)
 }
 
@@ -4596,7 +4910,8 @@ public machine fact_indices_set(
     value: |rel|::PageHandleSpan
 )
     ensures typed.fact_indices.length == old(typed.fact_indices.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|rel|::PageHandleSpan] = |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices);
     match slot < rows.length {
         true -> {
@@ -4610,7 +4925,8 @@ public machine fact_indices_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> |rel|::PageHandleSpan
-    reaches none {
+    reaches none
+{
     let rows: @[|rel|::PageHandleSpan] = |dyn|::as_slice::<|rel|::PageHandleSpan>(@typed.fact_indices);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4622,7 +4938,8 @@ public machine fact_values_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[|rel|::PageHandle]
     ensures result.length == typed.fact_values.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|rel|::PageHandle>(@typed.fact_values)
 }
 
@@ -4630,7 +4947,8 @@ public machine fact_values_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [|rel|::PageHandle]
     ensures result.length == typed.fact_values.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values)
 }
 
@@ -4640,7 +4958,8 @@ public machine fact_values_set(
     value: |rel|::PageHandle
 )
     ensures typed.fact_values.length == old(typed.fact_values.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values);
     match slot < rows.length {
         true -> {
@@ -4654,7 +4973,8 @@ public machine fact_values_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> |rel|::PageHandle
-    reaches none {
+    reaches none
+{
     let rows: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@typed.fact_values);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4666,7 +4986,8 @@ public machine fact_targets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.fact_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.fact_targets)
 }
 
@@ -4674,7 +4995,8 @@ public machine fact_targets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.fact_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets)
 }
 
@@ -4684,7 +5006,8 @@ public machine fact_targets_set(
     value: u32
 )
     ensures typed.fact_targets.length == old(typed.fact_targets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets);
     match slot < rows.length {
         true -> {
@@ -4698,7 +5021,8 @@ public machine fact_targets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.fact_targets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4710,7 +5034,8 @@ public machine sym_types_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.sym_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.sym_types)
 }
 
@@ -4718,7 +5043,8 @@ public machine sym_types_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.sym_types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.sym_types)
 }
 
@@ -4728,7 +5054,8 @@ public machine sym_types_set(
     value: u32
 )
     ensures typed.sym_types.length == old(typed.sym_types.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.sym_types);
     match slot < rows.length {
         true -> {
@@ -4742,7 +5069,8 @@ public machine sym_types_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.sym_types);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4754,7 +5082,8 @@ public machine binding_domains_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.binding_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.binding_domains)
 }
 
@@ -4762,7 +5091,8 @@ public machine binding_domains_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.binding_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.binding_domains)
 }
 
@@ -4772,7 +5102,8 @@ public machine binding_domains_set(
     value: u32
 )
     ensures typed.binding_domains.length == old(typed.binding_domains.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.binding_domains);
     match slot < rows.length {
         true -> {
@@ -4793,7 +5124,8 @@ public machine binding_domains_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.binding_domains);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4805,7 +5137,8 @@ public machine receiver_captures_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.receiver_captures.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.receiver_captures)
 }
 
@@ -4813,7 +5146,8 @@ public machine receiver_captures_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.receiver_captures.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.receiver_captures)
 }
 
@@ -4823,7 +5157,8 @@ public machine receiver_captures_set(
     value: u32
 )
     ensures typed.receiver_captures.length == old(typed.receiver_captures.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.receiver_captures);
     match slot < rows.length {
         true -> {
@@ -4844,7 +5179,8 @@ public machine receiver_captures_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.receiver_captures);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4856,7 +5192,8 @@ public machine scalar_alias_targets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.scalar_alias_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.scalar_alias_targets)
 }
 
@@ -4864,7 +5201,8 @@ public machine scalar_alias_targets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.scalar_alias_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.scalar_alias_targets)
 }
 
@@ -4874,7 +5212,8 @@ public machine scalar_alias_targets_set(
     value: u32
 )
     ensures typed.scalar_alias_targets.length == old(typed.scalar_alias_targets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.scalar_alias_targets);
     match slot < rows.length {
         true -> {
@@ -4895,7 +5234,8 @@ public machine scalar_alias_targets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.scalar_alias_targets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4907,7 +5247,8 @@ public machine provider_alias_targets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.provider_alias_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.provider_alias_targets)
 }
 
@@ -4915,7 +5256,8 @@ public machine provider_alias_targets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.provider_alias_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.provider_alias_targets)
 }
 
@@ -4925,7 +5267,8 @@ public machine provider_alias_targets_set(
     value: u32
 )
     ensures typed.provider_alias_targets.length == old(typed.provider_alias_targets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.provider_alias_targets);
     match slot < rows.length {
         true -> {
@@ -4946,7 +5289,8 @@ public machine provider_alias_targets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.provider_alias_targets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -4958,7 +5302,8 @@ public machine direct_provider_targets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.direct_provider_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.direct_provider_targets)
 }
 
@@ -4966,7 +5311,8 @@ public machine direct_provider_targets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.direct_provider_targets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.direct_provider_targets)
 }
 
@@ -4976,7 +5322,8 @@ public machine direct_provider_targets_set(
     value: u32
 )
     ensures typed.direct_provider_targets.length == old(typed.direct_provider_targets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.direct_provider_targets);
     match slot < rows.length {
         true -> {
@@ -4997,7 +5344,8 @@ public machine direct_provider_targets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.direct_provider_targets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5009,7 +5357,8 @@ public machine byte_field_domains_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.byte_field_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.byte_field_domains)
 }
 
@@ -5017,7 +5366,8 @@ public machine byte_field_domains_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.byte_field_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.byte_field_domains)
 }
 
@@ -5027,7 +5377,8 @@ public machine byte_field_domains_set(
     value: u32
 )
     ensures typed.byte_field_domains.length == old(typed.byte_field_domains.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.byte_field_domains);
     match slot < rows.length {
         true -> {
@@ -5048,7 +5399,8 @@ public machine byte_field_domains_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.byte_field_domains);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5060,7 +5412,8 @@ public machine atomic_domains_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.atomic_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.atomic_domains)
 }
 
@@ -5068,7 +5421,8 @@ public machine atomic_domains_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.atomic_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.atomic_domains)
 }
 
@@ -5078,7 +5432,8 @@ public machine atomic_domains_set(
     value: u32
 )
     ensures typed.atomic_domains.length == old(typed.atomic_domains.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.atomic_domains);
     match slot < rows.length {
         true -> {
@@ -5099,7 +5454,8 @@ public machine atomic_domains_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.atomic_domains);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5111,7 +5467,8 @@ public machine plain_scalar_fields_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[bool8]
     ensures result.length == typed.plain_scalar_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<bool8>(@typed.plain_scalar_fields)
 }
 
@@ -5119,7 +5476,8 @@ public machine plain_scalar_fields_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [bool8]
     ensures result.length == typed.plain_scalar_fields.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<bool8>(@mutable typed.plain_scalar_fields)
 }
 
@@ -5129,7 +5487,8 @@ public machine plain_scalar_fields_set(
     value: bool8
 )
     ensures typed.plain_scalar_fields.length == old(typed.plain_scalar_fields.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable typed.plain_scalar_fields);
     match slot < rows.length {
         true -> {
@@ -5150,7 +5509,8 @@ public machine plain_scalar_fields_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let rows: @[bool8] = |dyn|::as_slice::<bool8>(@typed.plain_scalar_fields);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5162,7 +5522,8 @@ public machine numeric_policy_modules_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[bool8]
     ensures result.length == typed.numeric_policy_modules.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<bool8>(@typed.numeric_policy_modules)
 }
 
@@ -5170,7 +5531,8 @@ public machine numeric_policy_modules_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [bool8]
     ensures result.length == typed.numeric_policy_modules.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<bool8>(@mutable typed.numeric_policy_modules)
 }
 
@@ -5180,7 +5542,8 @@ public machine numeric_policy_modules_set(
     value: bool8
 )
     ensures typed.numeric_policy_modules.length == old(typed.numeric_policy_modules.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable typed.numeric_policy_modules);
     match slot < rows.length {
         true -> {
@@ -5201,7 +5564,8 @@ public machine numeric_policy_modules_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let rows: @[bool8] = |dyn|::as_slice::<bool8>(@typed.numeric_policy_modules);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5213,7 +5577,8 @@ public machine boundary_owner_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.boundary_owner.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.boundary_owner)
 }
 
@@ -5221,7 +5586,8 @@ public machine boundary_owner_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.boundary_owner.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.boundary_owner)
 }
 
@@ -5231,7 +5597,8 @@ public machine boundary_owner_set(
     value: u32
 )
     ensures typed.boundary_owner.length == old(typed.boundary_owner.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.boundary_owner);
     match slot < rows.length {
         true -> {
@@ -5252,7 +5619,8 @@ public machine boundary_owner_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.boundary_owner);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5264,7 +5632,8 @@ public machine boundary_crashes_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u8]
     ensures result.length == typed.boundary_crashes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@typed.boundary_crashes)
 }
 
@@ -5272,7 +5641,8 @@ public machine boundary_crashes_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u8]
     ensures result.length == typed.boundary_crashes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable typed.boundary_crashes)
 }
 
@@ -5282,7 +5652,8 @@ public machine boundary_crashes_set(
     value: u8
 )
     ensures typed.boundary_crashes.length == old(typed.boundary_crashes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable typed.boundary_crashes);
     match slot < rows.length {
         true -> {
@@ -5303,7 +5674,8 @@ public machine boundary_crashes_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@typed.boundary_crashes);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5315,7 +5687,8 @@ public machine variant_owner_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.variant_owner.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.variant_owner)
 }
 
@@ -5323,7 +5696,8 @@ public machine variant_owner_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.variant_owner.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.variant_owner)
 }
 
@@ -5333,7 +5707,8 @@ public machine variant_owner_set(
     value: u32
 )
     ensures typed.variant_owner.length == old(typed.variant_owner.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.variant_owner);
     match slot < rows.length {
         true -> {
@@ -5354,7 +5729,8 @@ public machine variant_owner_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.variant_owner);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5366,7 +5742,8 @@ public machine variant_arity_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.variant_arity.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.variant_arity)
 }
 
@@ -5374,7 +5751,8 @@ public machine variant_arity_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.variant_arity.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.variant_arity)
 }
 
@@ -5384,7 +5762,8 @@ public machine variant_arity_set(
     value: u32
 )
     ensures typed.variant_arity.length == old(typed.variant_arity.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.variant_arity);
     match slot < rows.length {
         true -> {
@@ -5405,7 +5784,8 @@ public machine variant_arity_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.variant_arity);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5417,7 +5797,8 @@ public machine sym_storage_usage_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u8]
     ensures result.length == typed.sym_storage_usage.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@typed.sym_storage_usage)
 }
 
@@ -5425,7 +5806,8 @@ public machine sym_storage_usage_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u8]
     ensures result.length == typed.sym_storage_usage.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable typed.sym_storage_usage)
 }
 
@@ -5435,7 +5817,8 @@ public machine sym_storage_usage_set(
     value: u8
 )
     ensures typed.sym_storage_usage.length == old(typed.sym_storage_usage.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable typed.sym_storage_usage);
     match slot < rows.length {
         true -> {
@@ -5456,7 +5839,8 @@ public machine sym_storage_usage_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let rows: @[u8] = |dyn|::as_slice::<u8>(@typed.sym_storage_usage);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5468,7 +5852,8 @@ public machine membership_domains_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.membership_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.membership_domains)
 }
 
@@ -5476,7 +5861,8 @@ public machine membership_domains_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.membership_domains.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.membership_domains)
 }
 
@@ -5486,7 +5872,8 @@ public machine membership_domains_set(
     value: u32
 )
     ensures typed.membership_domains.length == old(typed.membership_domains.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.membership_domains);
     match slot < rows.length {
         true -> {
@@ -5501,7 +5888,8 @@ public machine membership_domains_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.membership_domains);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5513,7 +5901,8 @@ public machine data_parameters_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[DataParameters]
     ensures result.length == typed.data_parameters.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DataParameters>(@typed.data_parameters)
 }
 
@@ -5521,7 +5910,8 @@ public machine data_parameters_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [DataParameters]
     ensures result.length == typed.data_parameters.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DataParameters>(@mutable typed.data_parameters)
 }
 
@@ -5531,7 +5921,8 @@ public machine data_parameters_set(
     value: DataParameters
 )
     ensures typed.data_parameters.length == old(typed.data_parameters.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [DataParameters] = |dyn|::as_mut_slice::<DataParameters>(@mutable typed.data_parameters);
     match slot < rows.length {
         true -> {
@@ -5552,7 +5943,8 @@ public machine data_parameters_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> DataParameters
-    reaches none {
+    reaches none
+{
     let rows: @[DataParameters] = |dyn|::as_slice::<DataParameters>(@typed.data_parameters);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5564,7 +5956,8 @@ public machine waiting_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[WaitingContract]
     ensures result.length == typed.waiting.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<WaitingContract>(@typed.waiting)
 }
 
@@ -5572,7 +5965,8 @@ public machine waiting_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [WaitingContract]
     ensures result.length == typed.waiting.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<WaitingContract>(@mutable typed.waiting)
 }
 
@@ -5582,7 +5976,8 @@ public machine waiting_set(
     value: WaitingContract
 )
     ensures typed.waiting.length == old(typed.waiting.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [WaitingContract] = |dyn|::as_mut_slice::<WaitingContract>(@mutable typed.waiting);
     match slot < rows.length {
         true -> {
@@ -5603,7 +5998,8 @@ public machine waiting_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> WaitingContract
-    reaches none {
+    reaches none
+{
     let rows: @[WaitingContract] = |dyn|::as_slice::<WaitingContract>(@typed.waiting);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5615,7 +6011,8 @@ public machine callable_contracts_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[CallableContract]
     ensures result.length == typed.callable_contracts.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<CallableContract>(@typed.callable_contracts)
 }
 
@@ -5623,7 +6020,8 @@ public machine callable_contracts_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [CallableContract]
     ensures result.length == typed.callable_contracts.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<CallableContract>(@mutable typed.callable_contracts)
 }
 
@@ -5633,7 +6031,8 @@ public machine callable_contracts_set(
     value: CallableContract
 )
     ensures typed.callable_contracts.length == old(typed.callable_contracts.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [CallableContract] = |dyn|::as_mut_slice::<CallableContract>(@mutable typed.callable_contracts);
     match slot < rows.length {
         true -> {
@@ -5654,7 +6053,8 @@ public machine callable_contracts_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> CallableContract
-    reaches none {
+    reaches none
+{
     let rows: @[CallableContract] = |dyn|::as_slice::<CallableContract>(@typed.callable_contracts);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5666,7 +6066,8 @@ public machine selections_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[BuildSelection]
     ensures result.length == typed.selections.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<BuildSelection>(@typed.selections)
 }
 
@@ -5674,7 +6075,8 @@ public machine selections_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [BuildSelection]
     ensures result.length == typed.selections.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<BuildSelection>(@mutable typed.selections)
 }
 
@@ -5682,7 +6084,8 @@ public machine reserve_selection(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     slot < 4294967295u64 && |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable typed.selections, slot + 1u64)
 }
 
@@ -5691,7 +6094,8 @@ public machine selections_set(
     slot: u64,
     value: BuildSelection
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition reserve_selection(typed, slot) {
         true -> {
             let rows: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable typed.selections);
@@ -5710,7 +6114,8 @@ public machine selections_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> BuildSelection
-    reaches none {
+    reaches none
+{
     let rows: @[BuildSelection] = |dyn|::as_slice::<BuildSelection>(@typed.selections);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5722,7 +6127,8 @@ public machine policy_operators_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[PolicyOperator]
     ensures result.length == typed.policy_operators.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<PolicyOperator>(@typed.policy_operators)
 }
 
@@ -5730,7 +6136,8 @@ public machine policy_operators_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [PolicyOperator]
     ensures result.length == typed.policy_operators.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<PolicyOperator>(@mutable typed.policy_operators)
 }
 
@@ -5740,7 +6147,8 @@ public machine policy_operators_set(
     value: PolicyOperator
 )
     ensures typed.policy_operators.length == old(typed.policy_operators.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [PolicyOperator] = |dyn|::as_mut_slice::<PolicyOperator>(@mutable typed.policy_operators);
     match slot < rows.length {
         true -> {
@@ -5761,7 +6169,8 @@ public machine policy_operators_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> PolicyOperator
-    reaches none {
+    reaches none
+{
     let rows: @[PolicyOperator] = |dyn|::as_slice::<PolicyOperator>(@typed.policy_operators);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5773,7 +6182,8 @@ public machine result_lifetime_deps_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[ResultLifetimeDeps]
     ensures result.length == typed.result_lifetime_deps.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<ResultLifetimeDeps>(@typed.result_lifetime_deps)
 }
 
@@ -5781,7 +6191,8 @@ public machine result_lifetime_deps_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [ResultLifetimeDeps]
     ensures result.length == typed.result_lifetime_deps.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<ResultLifetimeDeps>(@mutable typed.result_lifetime_deps)
 }
 
@@ -5791,7 +6202,8 @@ public machine result_lifetime_deps_set(
     value: ResultLifetimeDeps
 )
     ensures typed.result_lifetime_deps.length == old(typed.result_lifetime_deps.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [ResultLifetimeDeps] = |dyn|::as_mut_slice::<ResultLifetimeDeps>(@mutable typed.result_lifetime_deps);
     match slot < rows.length {
         true -> {
@@ -5812,7 +6224,8 @@ public machine result_lifetime_deps_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> ResultLifetimeDeps
-    reaches none {
+    reaches none
+{
     let rows: @[ResultLifetimeDeps] = |dyn|::as_slice::<ResultLifetimeDeps>(@typed.result_lifetime_deps);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5824,7 +6237,8 @@ public machine index_values_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[IndexValue]
     ensures result.length == typed.index_values.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<IndexValue>(@typed.index_values)
 }
 
@@ -5832,7 +6246,8 @@ public machine index_values_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [IndexValue]
     ensures result.length == typed.index_values.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<IndexValue>(@mutable typed.index_values)
 }
 
@@ -5842,7 +6257,8 @@ public machine index_values_set(
     value: IndexValue
 )
     ensures typed.index_values.length == old(typed.index_values.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [IndexValue] = |dyn|::as_mut_slice::<IndexValue>(@mutable typed.index_values);
     match slot < rows.length {
         true -> {
@@ -5863,7 +6279,8 @@ public machine index_values_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> IndexValue
-    reaches none {
+    reaches none
+{
     let rows: @[IndexValue] = |dyn|::as_slice::<IndexValue>(@typed.index_values);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5875,7 +6292,8 @@ public machine domain_predicates_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[DomainPredicate]
     ensures result.length == typed.domain_predicates.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DomainPredicate>(@typed.domain_predicates)
 }
 
@@ -5883,7 +6301,8 @@ public machine domain_predicates_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [DomainPredicate]
     ensures result.length == typed.domain_predicates.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DomainPredicate>(@mutable typed.domain_predicates)
 }
 
@@ -5893,7 +6312,8 @@ public machine domain_predicates_set(
     value: DomainPredicate
 )
     ensures typed.domain_predicates.length == old(typed.domain_predicates.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [DomainPredicate] = |dyn|::as_mut_slice::<DomainPredicate>(@mutable typed.domain_predicates);
     match slot < rows.length {
         true -> {
@@ -5914,7 +6334,8 @@ public machine domain_predicates_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> DomainPredicate
-    reaches none {
+    reaches none
+{
     let rows: @[DomainPredicate] = |dyn|::as_slice::<DomainPredicate>(@typed.domain_predicates);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5926,7 +6347,8 @@ public machine domain_index_param_owners_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[DomainIndexParamSpan]
     ensures result.length == typed.domain_index_param_owners.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DomainIndexParamSpan>(@typed.domain_index_param_owners)
 }
 
@@ -5934,7 +6356,8 @@ public machine domain_index_param_owners_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [DomainIndexParamSpan]
     ensures result.length == typed.domain_index_param_owners.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DomainIndexParamSpan>(@mutable typed.domain_index_param_owners)
 }
 
@@ -5944,7 +6367,8 @@ public machine domain_index_param_owners_set(
     value: DomainIndexParamSpan
 )
     ensures typed.domain_index_param_owners.length == old(typed.domain_index_param_owners.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [DomainIndexParamSpan] = |dyn|::as_mut_slice::<DomainIndexParamSpan>(@mutable typed.domain_index_param_owners);
     match slot < rows.length {
         true -> {
@@ -5958,7 +6382,8 @@ public machine domain_index_param_owners_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> DomainIndexParamSpan
-    reaches none {
+    reaches none
+{
     let rows: @[DomainIndexParamSpan] = |dyn|::as_slice::<DomainIndexParamSpan>(@typed.domain_index_param_owners);
     transition slot < rows.length {
         true -> rows[slot],
@@ -5970,7 +6395,8 @@ public machine domain_index_param_symbols_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u32]
     ensures result.length == typed.domain_index_param_symbols.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u32>(@typed.domain_index_param_symbols)
 }
 
@@ -5978,7 +6404,8 @@ public machine domain_index_param_symbols_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u32]
     ensures result.length == typed.domain_index_param_symbols.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u32>(@mutable typed.domain_index_param_symbols)
 }
 
@@ -5988,7 +6415,8 @@ public machine domain_index_param_symbols_set(
     value: u32
 )
     ensures typed.domain_index_param_symbols.length == old(typed.domain_index_param_symbols.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.domain_index_param_symbols);
     match slot < rows.length {
         true -> {
@@ -6002,7 +6430,8 @@ public machine domain_index_param_symbols_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.domain_index_param_symbols);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6014,7 +6443,8 @@ public machine access_policies_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[AccessPolicySelection]
     ensures result.length == typed.access_policies.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<AccessPolicySelection>(@typed.access_policies)
 }
 
@@ -6022,7 +6452,8 @@ public machine access_policies_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [AccessPolicySelection]
     ensures result.length == typed.access_policies.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<AccessPolicySelection>(@mutable typed.access_policies)
 }
 
@@ -6032,7 +6463,8 @@ public machine access_policies_set(
     value: AccessPolicySelection
 )
     ensures typed.access_policies.length == old(typed.access_policies.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [AccessPolicySelection] = |dyn|::as_mut_slice::<AccessPolicySelection>(@mutable typed.access_policies);
     match slot < rows.length {
         true -> {
@@ -6053,7 +6485,8 @@ public machine access_policies_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> AccessPolicySelection
-    reaches none {
+    reaches none
+{
     let rows: @[AccessPolicySelection] = |dyn|::as_slice::<AccessPolicySelection>(@typed.access_policies);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6065,7 +6498,8 @@ public machine ranking_expression_custody_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[RankingExpressionCustody]
     ensures result.length == typed.ranking_expression_custody.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<RankingExpressionCustody>(@typed.ranking_expression_custody)
 }
 
@@ -6073,7 +6507,8 @@ public machine ranking_expression_custody_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [RankingExpressionCustody]
     ensures result.length == typed.ranking_expression_custody.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<RankingExpressionCustody>(@mutable typed.ranking_expression_custody)
 }
 
@@ -6083,7 +6518,8 @@ public machine ranking_expression_custody_set(
     value: RankingExpressionCustody
 )
     ensures typed.ranking_expression_custody.length == old(typed.ranking_expression_custody.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [RankingExpressionCustody] = |dyn|::as_mut_slice::<RankingExpressionCustody>(@mutable typed.ranking_expression_custody);
     match slot < rows.length {
         true -> {
@@ -6104,7 +6540,8 @@ public machine ranking_expression_custody_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> RankingExpressionCustody
-    reaches none {
+    reaches none
+{
     let rows: @[RankingExpressionCustody] = |dyn|::as_slice::<RankingExpressionCustody>(@typed.ranking_expression_custody);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6116,7 +6553,8 @@ public machine field_application_buckets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u64]
     ensures result.length == typed.field_application_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u64>(@typed.field_application_buckets)
 }
 
@@ -6124,7 +6562,8 @@ public machine field_application_buckets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u64]
     ensures result.length == typed.field_application_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u64>(@mutable typed.field_application_buckets)
 }
 
@@ -6134,7 +6573,8 @@ public machine field_application_buckets_set(
     value: u64
 )
     ensures typed.field_application_buckets.length == old(typed.field_application_buckets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable typed.field_application_buckets);
     match slot < rows.length {
         true -> {
@@ -6148,7 +6588,8 @@ public machine field_application_buckets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rows: @[u64] = |dyn|::as_slice::<u64>(@typed.field_application_buckets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6160,7 +6601,8 @@ public machine boundary_buckets_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[u64]
     ensures result.length == typed.boundary_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u64>(@typed.boundary_buckets)
 }
 
@@ -6168,7 +6610,8 @@ public machine boundary_buckets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [u64]
     ensures result.length == typed.boundary_buckets.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u64>(@mutable typed.boundary_buckets)
 }
 
@@ -6178,7 +6621,8 @@ public machine boundary_buckets_set(
     value: u64
 )
     ensures typed.boundary_buckets.length == old(typed.boundary_buckets.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable typed.boundary_buckets);
     match slot < rows.length {
         true -> {
@@ -6192,7 +6636,8 @@ public machine boundary_buckets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rows: @[u64] = |dyn|::as_slice::<u64>(@typed.boundary_buckets);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6204,7 +6649,8 @@ public machine domain_indices_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[DomainIndex]
     ensures result.length == typed.domain_indices.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DomainIndex>(@typed.domain_indices)
 }
 
@@ -6212,7 +6658,8 @@ public machine domain_indices_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [DomainIndex]
     ensures result.length == typed.domain_indices.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DomainIndex>(@mutable typed.domain_indices)
 }
 
@@ -6222,7 +6669,8 @@ public machine domain_indices_set(
     value: DomainIndex
 )
     ensures typed.domain_indices.length == old(typed.domain_indices.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [DomainIndex] = |dyn|::as_mut_slice::<DomainIndex>(@mutable typed.domain_indices);
     match slot < rows.length {
         true -> {
@@ -6236,7 +6684,8 @@ public machine domain_indices_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> DomainIndex
-    reaches none {
+    reaches none
+{
     let rows: @[DomainIndex] = |dyn|::as_slice::<DomainIndex>(@typed.domain_indices);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6248,7 +6697,8 @@ public machine field_applications_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[FieldApplication]
     ensures result.length == typed.field_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<FieldApplication>(@typed.field_applications)
 }
 
@@ -6256,7 +6706,8 @@ public machine field_applications_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [FieldApplication]
     ensures result.length == typed.field_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<FieldApplication>(@mutable typed.field_applications)
 }
 
@@ -6266,7 +6717,8 @@ public machine field_applications_set(
     value: FieldApplication
 )
     ensures typed.field_applications.length == old(typed.field_applications.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [FieldApplication] = |dyn|::as_mut_slice::<FieldApplication>(@mutable typed.field_applications);
     match slot < rows.length {
         true -> {
@@ -6280,7 +6732,8 @@ public machine field_applications_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> FieldApplication
-    reaches none {
+    reaches none
+{
     let rows: @[FieldApplication] = |dyn|::as_slice::<FieldApplication>(@typed.field_applications);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6292,7 +6745,8 @@ public machine boundary_applications_slice(
     typed: @TypedSyntaxSideTable
 ) -> @[BoundaryApplication]
     ensures result.length == typed.boundary_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<BoundaryApplication>(@typed.boundary_applications)
 }
 
@@ -6300,7 +6754,8 @@ public machine boundary_applications_mut_slice(
     typed: @mutable TypedSyntaxSideTable
 ) -> @mutable [BoundaryApplication]
     ensures result.length == typed.boundary_applications.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<BoundaryApplication>(@mutable typed.boundary_applications)
 }
 
@@ -6310,7 +6765,8 @@ public machine boundary_applications_set(
     value: BoundaryApplication
 )
     ensures typed.boundary_applications.length == old(typed.boundary_applications.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable typed.boundary_applications);
     match slot < rows.length {
         true -> {
@@ -6324,7 +6780,8 @@ public machine boundary_applications_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
 ) -> BoundaryApplication
-    reaches none {
+    reaches none
+{
     let rows: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@typed.boundary_applications);
     transition slot < rows.length {
         true -> rows[slot],
@@ -6413,7 +6870,8 @@ public machine rebuild_field_application_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> {},
             true -> {
@@ -6438,7 +6896,8 @@ machine index_appended_field_application(
     receiver: u32,
     symbol: u32
 )
-    requires slot < MAX_TYPES {
+    requires slot < MAX_TYPES
+{
     transition {
         typed.field_application_epoch == 0u16 && slot == 0u64 -> {
             typed.field_application_epoch = 1u16;
@@ -6470,7 +6929,8 @@ public machine append_field_application(
     symbol: u32,
     type_id: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = typed.field_application_count;
     transition slot < MAX_TYPES {
         false -> false,
@@ -6521,7 +6981,8 @@ public machine applied_field_type(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && steps <= typed.field_application_buckets.length
-        terminates by typed.field_application_buckets.length - steps {
+        terminates by typed.field_application_buckets.length - steps
+    {
         transition steps == typed.field_application_buckets.length || bucket >= typed.field_application_buckets.length {
             true -> TYPE_NONE,
             false -> {
@@ -6547,7 +7008,8 @@ public machine applied_field_type(
         slot: u64
     ) -> u32
         requires slot <= MAX_TYPES
-        terminates by MAX_TYPES - slot {
+        terminates by MAX_TYPES - slot
+    {
         transition {
             slot >= typed.field_application_count || slot >= typed.field_applications.length || slot >= MAX_TYPES -> TYPE_NONE,
             field_applications_get(typed, slot).receiver == receiver && field_applications_get(typed, slot).symbol == symbol ->
@@ -6590,7 +7052,8 @@ public machine case_matches_subject(
         subject: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let kind: u8 = type_kind(pool, subject);
         transition {
             kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> type_data_a(pool, subject),
@@ -6712,7 +7175,8 @@ public machine reference_carrier(
         subject: u32,
         fuel: u64
     ) -> u32
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel > 0 && type_kind(pool, subject) == TY_KIND_REFERENCE {
             true -> peel(pool, type_data_a(pool, subject), fuel - 1),
             false -> subject
@@ -7125,7 +7589,8 @@ machine insert_boundary_bucket(
     start_bucket: u64,
     app_id: u32
 )
-    requires start_bucket < buckets.length {
+    requires start_bucket < buckets.length
+{
     place(buckets, epoch, app_id, start_bucket, 0u64)
 
     machine place(
@@ -7136,7 +7601,8 @@ machine insert_boundary_bucket(
         steps: u64
     )
         requires steps <= buckets.length
-        terminates by buckets.length - steps {
+        terminates by buckets.length - steps
+    {
         transition steps == buckets.length || bucket >= buckets.length {
             true -> {},
             false -> {
@@ -7170,7 +7636,8 @@ public machine rebuild_boundary_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> {},
             true -> {
@@ -7196,7 +7663,8 @@ machine index_retained_boundary(
     receiver: u32,
     member_arguments: u32
 )
-    requires slot < MAX_TYPES {
+    requires slot < MAX_TYPES
+{
     transition {
         typed.boundary_epoch == 0u16 && slot == 0u64 -> {
             typed.boundary_epoch = 1u16;
@@ -7245,7 +7713,8 @@ public machine find_boundary_application(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && steps <= typed.boundary_buckets.length
-        terminates by typed.boundary_buckets.length - steps {
+        terminates by typed.boundary_buckets.length - steps
+    {
         transition steps == typed.boundary_buckets.length || bucket >= typed.boundary_buckets.length {
             true -> 0u32,
             false -> {
@@ -7274,7 +7743,8 @@ public machine find_boundary_application(
         index: u64
     ) -> u32
         requires index <= MAX_TYPES
-        terminates by MAX_TYPES - index {
+        terminates by MAX_TYPES - index
+    {
         transition {
             index >= typed.boundary_count || index >= typed.boundary_applications.length || index >= MAX_TYPES -> 0,
             boundary_applications_get(typed, index).symbol == symbol && boundary_applications_get(typed, index).receiver == receiver && boundary_applications_get(typed, index).member_arguments == member_arguments ->
@@ -7293,7 +7763,8 @@ public machine retain_boundary_application(
     start: u64,
     end: u64
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = typed.boundary_count;
     let existing: u32 = find_boundary_application(typed, symbol, receiver, member_arguments);
     transition {
@@ -7481,7 +7952,8 @@ public machine is_empty_data(
         limit: u64
     ) -> bool8
         requires offset <= limit && limit <= typed.empty_data.length
-        terminates by limit - offset {
+        terminates by limit - offset
+    {
         transition offset < limit {
             false -> false,
             true ->
@@ -7504,7 +7976,8 @@ public machine record_empty_data(
     typed: @mutable TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         type_id == TYPE_NONE -> false,
         is_empty_data(typed, type_id) -> true,
@@ -7545,7 +8018,8 @@ public machine is_erased_data_symbol(
         limit: u64
     ) -> bool8
         requires entry_index <= limit && limit <= entries.length
-        terminates by limit - entry_index {
+        terminates by limit - entry_index
+    {
         transition entry_index < limit {
             false -> false,
             true -> {
@@ -7562,7 +8036,8 @@ public machine record_erased_data(
     typed: @mutable TypedSyntaxSideTable,
     data_symbol: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         data_symbol == 0u32 -> false,
         is_erased_data_symbol(typed, data_symbol) -> true,
@@ -7621,7 +8096,8 @@ public machine find_domain_index_param_span(
         limit: u64
     ) -> DomainIndexParamSpan
         requires owner_index <= limit && limit <= owners.length
-        terminates by limit - owner_index {
+        terminates by limit - owner_index
+    {
         transition owner_index < limit {
             false -> DomainIndexParamSpan { domain_symbol: 0u32, start: 0u32, count: 0u32 },
             true -> {
@@ -7658,7 +8134,8 @@ public machine record_domain_index_param_symbols(
     domain_symbol: u32,
     param_symbols: @[u32]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let param_count: u64 = param_symbols.length;
     let start: u64 = typed.domain_index_param_count;
     let owner_count: u64 = typed.domain_index_param_owner_count;
@@ -7705,7 +8182,8 @@ public machine record_domain_index_param_symbols(
     ) -> u64
         requires owner_index <= limit && limit <= owners.length
         ensures result <= limit
-        terminates by limit - owner_index {
+        terminates by limit - owner_index
+    {
         transition owner_index < limit {
             false -> limit,
             true -> {
@@ -7724,7 +8202,8 @@ public machine record_domain_index_param_symbols(
         offset: u64
     )
         requires base <= destination.length && source.length <= destination.length - base && offset <= source.length
-        terminates by source.length - offset {
+        terminates by source.length - offset
+    {
         transition offset < source.length {
             false -> {},
             true -> {
@@ -7740,92 +8219,84 @@ public machine record_domain_index_param_symbols(
 // (`Region<Virtual, ReadWrite, ZeroFilled, base, length>`), accepting only
 // `TY_KIND_GENERIC_PARAM` slots in `required` as wildcards while requiring all
 // concrete arguments and the nominal owner to match.
+data CarrierPair [copy] {
+    required: u32;
+    actual: u32;
+}
+
 public machine generic_carrier_matches(
     pool: @TypePool,
     required: u32,
     actual: u32
 ) -> bool8 {
-    mutable req_stack: [u32; 64];
-    mutable act_stack: [u32; 64];
-    req_stack[0u64] = required;
-    act_stack[0u64] = actual;
-    walk(pool, @mutable req_stack[..], @mutable act_stack[..], 1u64, 128u64)
+    transition {
+        type_kind(pool, required) == TY_KIND_GENERIC_PARAM || types_compatible(pool, required, actual) -> true,
+        type_kind(pool, required) != TY_KIND_GENERIC_INSTANCE || type_kind(pool, actual) != TY_KIND_GENERIC_INSTANCE -> false,
+        _ ->
+            match |dyn|::allocate::<CarrierPair>(0) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable pending: |dyn|::DynamicBuffer<CarrierPair> = move storage;
+                    let root: CarrierPair = CarrierPair { required: required, actual: actual };
+                    let matches: bool8 = walk(pool, @mutable pending, root, (pool.count as u64) *| ((pool.args_count as u64) + 1));
+                    |dyn|::release::<CarrierPair>(move pending);
+                    matches
+                }
+            }
+    }
 
     machine walk(
         pool: @TypePool,
-        req_stack: @mutable [u32],
-        act_stack: @mutable [u32],
-        top: u64,
+        pending: @mutable |dyn|::DynamicBuffer<CarrierPair>,
+        pair: CarrierPair,
         fuel: u64
     ) -> bool8
-        requires req_stack.length == 64u64 && act_stack.length == 64u64 && top <= 64u64
-        terminates by fuel {
+        terminates by fuel
+    {
+        let required: u32 = pair.required;
+        let actual: u32 = pair.actual;
+        let count: u64 = type_data_c(pool, required) as u64;
+        let required_base: u64 = type_data_b(pool, required) as u64;
+        let actual_base: u64 = type_data_b(pool, actual) as u64;
+        let limit: u64 = pool.args_count as u64;
         transition {
-            top == 0u64 -> true,
-            fuel == 0u64 -> false,
+            fuel == 0 || type_data_a(pool, required) != type_data_a(pool, actual) || count != (type_data_c(pool, actual) as u64) -> false,
+            limit > pool.args.length || required_base > limit || count > limit - required_base || actual_base > limit || count > limit - actual_base -> false,
+            !queue_arguments(pool, pending, required_base, actual_base, count) -> false,
+            pending.length == 0 -> true,
             _ -> {
-                let next_top: u64 = top - 1u64;
-                let req_ty: u32 = req_stack[next_top];
-                let act_ty: u32 = act_stack[next_top];
-                transition type_kind(pool, req_ty) == TY_KIND_GENERIC_PARAM || types_compatible(pool, req_ty, act_ty) {
-                    true -> walk(pool, req_stack, act_stack, next_top, fuel - 1u64),
-                    false -> {
-                        let req_kind: u8 = type_kind(pool, req_ty);
-                        let act_kind: u8 = type_kind(pool, act_ty);
-                        let req_owner: u32 = type_data_a(pool, req_ty);
-                        let act_owner: u32 = type_data_a(pool, act_ty);
-                        let req_count: u64 = type_data_c(pool, req_ty) as u64;
-                        let act_count: u64 = type_data_c(pool, act_ty) as u64;
-                        transition req_kind == TY_KIND_GENERIC_INSTANCE && act_kind == TY_KIND_GENERIC_INSTANCE && req_owner == act_owner && req_count == act_count
-                                && req_count <= 64u64 - next_top {
-                            false -> false,
-                            true -> {
-                                let req_base: u64 = type_data_b(pool, req_ty) as u64;
-                                let act_base: u64 = type_data_b(pool, act_ty) as u64;
-                                transition push_args(pool, req_base, act_base, req_stack, act_stack, next_top, 0u64, req_count) {
-                                    true -> walk(pool, req_stack, act_stack, next_top + req_count, fuel - 1u64),
-                                    false -> false
-                                }
-                            }
-                        }
-                    }
-                }
+                let top: u64 = pending.length - 1;
+                let next: CarrierPair = |dyn|::as_slice::<CarrierPair>(pending)[top];
+                |dyn|::truncate::<CarrierPair>(pending, top);
+                walk(pool, pending, next, fuel - 1)
             }
         }
     }
 
-    machine push_args(
+    // Only nested applications need more work. Check leaves as we read them.
+    machine queue_arguments(
         pool: @TypePool,
-        req_base: u64,
-        act_base: u64,
-        req_stack: @mutable [u32],
-        act_stack: @mutable [u32],
-        dest_base: u64,
-        offset: u64,
-        count: u64
+        pending: @mutable |dyn|::DynamicBuffer<CarrierPair>,
+        required_base: u64,
+        actual_base: u64,
+        remaining: u64
     ) -> bool8
-        requires req_stack.length == 64u64
-            && act_stack.length == 64u64
-            && dest_base <= 64u64
-            && count <= 64u64
-            && count <= 64u64 - dest_base
-            && offset <= count
-            && req_base <= 4294967295u64
-            && act_base <= 4294967295u64
-        terminates by count - offset {
-        transition offset == count {
+        requires required_base <= MAX_TYPE_ARGS && actual_base <= MAX_TYPE_ARGS && remaining <= MAX_TYPE_ARGS
+        terminates by remaining
+    {
+        transition remaining == 0 {
             true -> true,
             false -> {
-                let req_slot: u64 = req_base + offset;
-                let act_slot: u64 = act_base + offset;
-                let limit: u64 = pool.args_count as u64;
-                transition req_slot < limit && act_slot < limit && req_slot < pool.args.length && act_slot < pool.args.length {
-                    false -> false,
-                    true -> {
-                        req_stack[dest_base + offset] = pool_args_get(pool, req_slot);
-                        act_stack[dest_base + offset] = pool_args_get(pool, act_slot);
-                        push_args(pool, req_base, act_base, req_stack, act_stack, dest_base, offset + 1u64, count)
-                    }
+                let index: u64 = remaining - 1;
+                let required: u32 = pool_args_get(pool, required_base + index);
+                let actual: u32 = pool_args_get(pool, actual_base + index);
+                let kind: u8 = type_kind(pool, required);
+                transition {
+                    kind == TY_KIND_GENERIC_PARAM || types_compatible(pool, required, actual) ->
+                        queue_arguments(pool, pending, required_base, actual_base, index),
+                    kind != TY_KIND_GENERIC_INSTANCE || type_kind(pool, actual) != TY_KIND_GENERIC_INSTANCE -> false,
+                    !|dyn|::push_in_place::<CarrierPair>(pending, CarrierPair { required: required, actual: actual }) -> false,
+                    _ -> queue_arguments(pool, pending, required_base, actual_base, index)
                 }
             }
         }
@@ -7858,7 +8329,8 @@ public machine substitute_param_bindings(
         limit: u64
     ) -> u32
         requires cursor <= limit && limit <= param_symbols.length && limit <= replacements.length
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor < limit {
             false -> TYPE_NONE,
             true -> {
@@ -7877,7 +8349,8 @@ public machine substitute_param_bindings(
         replacements: @[u32],
         limit: u64
     ) -> u32
-        requires limit <= param_symbols.length && limit <= replacements.length {
+        requires limit <= param_symbols.length && limit <= replacements.length
+    {
         let kind: u8 = type_kind(pool, type_id);
         transition {
             kind == TY_KIND_GENERIC_PARAM -> {
@@ -7895,11 +8368,7 @@ public machine substitute_param_bindings(
                 };
                 match bound != TYPE_NONE && bound != inner {
                     true -> {
-                        let rebuilt: u32 = intern_type(pool, kind, bound, type_data_b(pool, type_id), type_data_c(pool, type_id));
-                        match rebuilt != TYPE_NONE {
-                            true -> rebuilt,
-                            false -> type_id
-                        }
+                        intern_type(pool, kind, bound, type_data_b(pool, type_id), type_data_c(pool, type_id))
                     },
                     false -> type_id
                 }
@@ -7915,7 +8384,8 @@ public machine substitute_param_bindings(
         replacements: @[u32],
         limit: u64
     ) -> u32
-        requires limit <= param_symbols.length && limit <= replacements.length {
+        requires limit <= param_symbols.length && limit <= replacements.length
+    {
         let kind: u8 = type_kind(pool, type_id);
         transition kind == TY_KIND_GENERIC_INSTANCE {
             false -> substitute_leaf(pool, type_id, param_symbols, replacements, limit),
@@ -7923,99 +8393,52 @@ public machine substitute_param_bindings(
                 let owner: u32 = type_data_a(pool, type_id);
                 let base: u64 = type_data_b(pool, type_id) as u64;
                 let count: u64 = type_data_c(pool, type_id) as u64;
-                transition count == 0u64 || count > 32u64 || base >(pool.args_count as u64) || count >(pool.args_count as u64) - base {
-                    true -> type_id,
-                    false -> {
-                        mutable staged: [u32; 32];
-                        let changed: bool8 = stage_args(pool, base, count, param_symbols, replacements, limit, @mutable staged[..], 0u64, false);
-                        transition !changed {
-                            true -> type_id,
-                            false -> commit_instance(pool, type_id, owner, @staged[..count])
-                        }
+                // The pool already owns growable argument storage. Append the
+                // candidate there and roll back if it fails or is already interned.
+                let start: u32 = pool.args_count;
+                transition {
+                    count == 0 -> type_id,
+                    base >(start as u64) || count >(start as u64) - base || (start as u64) > pool.args.length -> TYPE_NONE,
+                    !append_arguments(pool, base, count, param_symbols, replacements, limit, 0) -> {
+                        pool.args_count = start;
+                        TYPE_NONE
+                    },
+                    _ -> {
+                        let before: u32 = pool.count;
+                        let instance: u32 = intern_type(pool, TY_KIND_GENERIC_INSTANCE, owner, start, count as u32);
+                        match instance == TYPE_NONE || pool.count == before {
+                            true -> {
+                                pool.args_count = start;
+                            },
+                            false -> {}
+                        };
+                        instance
                     }
                 }
             }
         }
     }
 
-    machine stage_args(
+    machine append_arguments(
         pool: @mutable TypePool,
         base: u64,
         count: u64,
         param_symbols: @[u32],
         replacements: @[u32],
         limit: u64,
-        staged: @mutable [u32],
-        offset: u64,
-        changed: bool8
-    ) -> bool8
-        requires count <= 32u64
-            && count <= staged.length
-            && offset <= count
-            && base <= 4294967295u64
-            && limit <= param_symbols.length
-            && limit <= replacements.length
-        terminates by count - offset {
-        transition offset == count {
-            true -> changed,
-            false -> {
-                let slot: u64 = base + offset;
-                transition slot < pool.args.length && slot < (pool.args_count as u64) {
-                    false -> false,
-                    true -> {
-                        let original: u32 = pool_args_get(pool, slot);
-                        let replaced: u32 = substitute_leaf(pool, original, param_symbols, replacements, limit);
-                        staged[offset] = replaced;
-                        stage_args(pool, base, count, param_symbols, replacements, limit, staged, offset + 1u64, changed || replaced != original)
-                    }
-                }
-            }
-        }
-    }
-
-    machine commit_instance(
-        pool: @mutable TypePool,
-        original: u32,
-        owner: u32,
-        staged: @[u32]
-    ) -> u32
-        requires staged.length <= 32u64 {
-        let start: u32 = pool.args_count;
-        let before: u32 = pool.count;
-        transition append_staged(pool, staged, 0u64) {
-            false -> {
-                pool.args_count = start;
-                original
-            },
-            true -> {
-                let interned: u32 = intern_type(pool, TY_KIND_GENERIC_INSTANCE, owner, start, staged.length as u32);
-                match interned == TYPE_NONE || pool.count == before {
-                    true -> {
-                        pool.args_count = start;
-                    },
-                    false -> {}
-                };
-                match interned != TYPE_NONE {
-                    true -> interned,
-                    false -> original
-                }
-            }
-        }
-    }
-
-    machine append_staged(
-        pool: @mutable TypePool,
-        staged: @[u32],
         offset: u64
     ) -> bool8
-        requires offset <= staged.length
-        terminates by staged.length - offset {
-        transition offset == staged.length {
+        requires count <= MAX_TYPE_ARGS && offset <= count && base <= MAX_TYPE_ARGS && limit <= param_symbols.length && limit <= replacements.length
+        terminates by count - offset
+    {
+        transition offset == count {
             true -> true,
             false -> {
-                transition append_type_arg(pool, staged[offset]) {
+                let original: u32 = pool_args_get(pool, base + offset);
+                let replaced: u32 = substitute_leaf(pool, original, param_symbols, replacements, limit);
+                transition replaced != TYPE_NONE && append_type_arg(pool, replaced) {
                     false -> false,
-                    true -> append_staged(pool, staged, offset + 1u64)
+                    true -> append_arguments(pool, base, count, param_symbols, replacements, limit, offset + 1)
                 }
             }
         }
@@ -8120,7 +8543,8 @@ machine same_arguments(
         index: u64
     ) -> bool8
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition {
             index == left_slice.length -> index == bytes.length,
             index >= bytes.length || left_slice[index] != bytes[index] -> false,
@@ -8137,7 +8561,8 @@ machine same_type(
     right: u32,
     count: u32
 ) -> bool8
-    requires slot < MAX_TYPES {
+    requires slot < MAX_TYPES
+{
     transition {
         pool_kind_get(pool, slot) != kind -> false,
         kind == TY_KIND_MACHINE ->
@@ -8156,7 +8581,8 @@ public machine structured_argument(
     pool: @TypePool,
     ty: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     closed_argument(resolved, pool, ty, false)
 }
 
@@ -8168,7 +8594,8 @@ public machine portable_boundary_receiver(
     pool: @TypePool,
     receiver: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
 }
 
@@ -8185,7 +8612,8 @@ public machine closed_stored_application(
     receiver: u32,
     closure: @mutable StoredArgumentClosure
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let limit: u64 = receiver as u64;
     let used: u64 = pool.count as u64;
     transition {
@@ -8234,7 +8662,8 @@ machine argument_edges(
     root: bool8,
     boundary: bool8
 ) -> ArgumentEdges
-    requires slot < MAX_TYPES {
+    requires slot < MAX_TYPES
+{
     let owner: u8 = match boundary && root {
         true -> |symbols|::KIND_TRAIT,
         false -> |symbols|::KIND_DATA
@@ -8261,7 +8690,8 @@ machine closed_dependencies(
     boundary: bool8
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires limit > 0 && limit <= MAX_TYPES {
+    requires limit > 0 && limit <= MAX_TYPES
+{
     transition |dyn|::allocate_zeroed::<u64>((limit + 63u64) / 64u64) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -8301,7 +8731,8 @@ machine closed_dependencies(
         count: u64,
         parent_slot: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             index >= args.length || !enqueue(pending, args[index] as u64, parent_slot) -> false,
@@ -8318,7 +8749,8 @@ machine closed_dependencies(
         boundary: bool8
     ) -> bool8
         requires end <= limit && limit <= MAX_TYPES
-        terminates by end {
+        terminates by end
+    {
         transition end == 0 {
             true -> true,
             false -> {
@@ -8401,7 +8833,8 @@ machine closed_argument(
     ty: u32,
     boundary: bool8
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let kinds: @[u8] = pool_kind_slice(pool);
     let data_a: @[u32] = pool_data_a_slice(pool);
     let data_b: @[u32] = pool_data_b_slice(pool);
@@ -8437,7 +8870,8 @@ machine closed_argument(
         boundary: bool8
     ) -> u32
         requires limit > 0u64 && limit <= MAX_TYPES
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match |dyn|::allocate_zeroed::<bool8>(limit) {
             |dyn|::CreateOutcome::Failed -> TYPE_NONE,
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -8465,7 +8899,8 @@ machine scan_closed_argument(
     boundary: bool8
 ) -> u32
     requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
-    terminates by limit - slot {
+    terminates by limit - slot
+{
     let kind: u8 = match slot < kinds.length {
         true -> kinds[slot],
         false -> 0u8
@@ -8525,7 +8960,8 @@ machine scan_closed_argument(
         right: u32,
         count: u32
     ) -> bool8
-        requires slot < MAX_TYPES {
+        requires slot < MAX_TYPES
+    {
         let s_kind: u8 = match slot < kinds.length {
             true -> kinds[slot],
             false -> 0u8
@@ -8557,7 +8993,8 @@ machine scan_closed_argument(
         right: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let left_slot: u64 = left as u64;
         let right_slot: u64 = right as u64;
         transition {
@@ -8575,7 +9012,8 @@ machine scan_closed_argument(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             index >= args.length || index >= args_count -> false,
@@ -8703,7 +9141,8 @@ machine probe_length(
     length: FixedArrayLength,
     limit: u64
 ) -> LengthProbeResult
-    requires limit <= MAX_TYPES {
+    requires limit <= MAX_TYPES
+{
     probe(pool, length, limit, length_bucket(length, pool.length_buckets.length), 0u64)
 
     machine probe(
@@ -8714,7 +9153,8 @@ machine probe_length(
         steps: u64
     ) -> LengthProbeResult
         requires limit <= MAX_TYPES && steps <= pool.length_buckets.length
-        terminates by pool.length_buckets.length - steps {
+        terminates by pool.length_buckets.length - steps
+    {
         transition steps == pool.length_buckets.length || bucket >= pool.length_buckets.length {
             true -> LengthProbeResult {
                     found: false,
@@ -8752,7 +9192,8 @@ public machine rebuild_length_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> {},
             true -> {
@@ -8775,7 +9216,8 @@ public machine intern_array(
     element: u32,
     length: FixedArrayLength
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let used: u64 = pool.length_count as u64;
     transition {
         element == TYPE_NONE || length in FixedArrayLength::Missing || used > pool.lengths.length -> TYPE_NONE,
@@ -8848,7 +9290,8 @@ machine hash_type_words(
     offset: u64
 ) -> u64
     requires offset <= args.length
-    terminates by args.length - offset {
+    terminates by args.length - offset
+{
     transition offset < args.length {
         true -> hash_type_words(mix_type_hash(accumulator ^ (args[offset] as u64)), args, offset + 1u64),
         false -> accumulator
@@ -8937,7 +9380,8 @@ machine probe_type_row(
     hash: u32,
     limit: u64
 ) -> TypeProbeResult
-    requires limit <= MAX_TYPES {
+    requires limit <= MAX_TYPES
+{
     probe(pool, kind, data_a, data_b, data_c, hash, limit, (hash as u64) & (pool.buckets.length -| 1u64), 0u64)
 
     machine probe(
@@ -8952,7 +9396,8 @@ machine probe_type_row(
         steps: u64
     ) -> TypeProbeResult
         requires limit <= MAX_TYPES && steps <= pool.buckets.length
-        terminates by pool.buckets.length - steps {
+        terminates by pool.buckets.length - steps
+    {
         transition steps == pool.buckets.length || bucket >= pool.buckets.length {
             true -> TypeProbeResult {
                     found: false,
@@ -8990,7 +9435,8 @@ public machine rebuild_type_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> {},
             true -> {
@@ -9047,7 +9493,8 @@ public machine intern_type(
     data_b: u32,
     data_c: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let limit: u64 = pool.count as u64;
     transition limit <= pool.kind.length && limit <= pool.hashes.length && ensure_type_buckets(pool) {
         false -> TYPE_NONE,
@@ -9112,7 +9559,8 @@ public machine find_type(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> TYPE_NONE,
             true ->
@@ -9190,7 +9638,8 @@ public machine find_generic_instance(
             offset: u64
         ) -> bool8
             requires offset <= args.length && start <= pool_args.length && args.length <= pool_args.length - start
-            terminates by args.length - offset {
+            terminates by args.length - offset
+        {
             transition offset < args.length {
                 false -> true,
                 true ->
@@ -9220,7 +9669,8 @@ public machine find_generic_instance(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && steps <= buckets.length
-        terminates by buckets.length - steps {
+        terminates by buckets.length - steps
+    {
         transition steps == buckets.length || bucket >= buckets.length {
             true -> TYPE_NONE,
             false -> {
@@ -9275,7 +9725,8 @@ public machine find_generic_instance(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit {
             false -> TYPE_NONE,
             true ->
@@ -9292,7 +9743,8 @@ public machine append_type_arg(
     pool: @mutable TypePool,
     arg_type: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = pool.args_count as u64;
     transition slot <= pool.args.length && slot < MAX_TYPE_ARGS && ensure_type_args(pool, slot + 1u64) {
         true -> {
@@ -9326,7 +9778,8 @@ machine clear_sym_types_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9357,7 +9810,8 @@ machine clear_policy_operators_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9373,7 +9827,8 @@ machine clear_result_lifetime_deps_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9389,7 +9844,8 @@ machine clear_numeric_policy_modules_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9405,7 +9861,8 @@ machine clear_binding_domains_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9421,7 +9878,8 @@ machine clear_index_values_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9437,7 +9895,8 @@ machine clear_receiver_captures_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9453,7 +9912,8 @@ machine clear_scalar_alias_targets_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9469,7 +9929,8 @@ machine clear_provider_alias_targets_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9485,7 +9946,8 @@ machine clear_direct_provider_targets_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9501,7 +9963,8 @@ machine clear_byte_field_domains_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9517,7 +9980,8 @@ machine clear_atomic_domains_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9533,7 +9997,8 @@ machine clear_plain_scalar_fields_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9549,7 +10014,8 @@ machine clear_waiting_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9565,7 +10031,8 @@ machine clear_callable_contracts_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9581,7 +10048,8 @@ machine clear_boundary_types_methods_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9597,7 +10065,8 @@ machine clear_boundary_owner_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9613,7 +10082,8 @@ machine clear_boundary_crashes_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9629,7 +10099,8 @@ machine clear_data_parameters_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9645,7 +10116,8 @@ machine clear_variant_owner_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9661,7 +10133,8 @@ machine clear_variant_arity_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9677,7 +10150,8 @@ machine clear_domain_predicates_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9693,7 +10167,8 @@ machine clear_access_policies_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9709,7 +10184,8 @@ machine clear_ranking_expression_custody_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9725,7 +10201,8 @@ machine clear_sym_storage_usage_prefix(
     limit: u64
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-    terminates by limit - row {
+    terminates by limit - row
+{
     transition row < limit {
         false -> {},
         true -> {
@@ -9740,7 +10217,8 @@ machine clear_dirty_symbol_columns(
     mask: u32,
     limit: u64
 )
-    requires limit <= MAX_TYPED_SYMBOLS {
+    requires limit <= MAX_TYPED_SYMBOLS
+{
     match limit >= MAX_TYPED_SYMBOLS {
         true -> {
             match (mask & COLD_POLICY_OPERATORS) != 0u32 {
@@ -10009,7 +10487,8 @@ machine clear_symbol_rows(
 public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_for_symbols(typed, MAX_TYPED_SYMBOLS);
 }
 
@@ -10019,7 +10498,8 @@ public machine init_for_symbols(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     _ = ensure_type_buckets(@mutable typed.pool);
     _ = ensure_typed_buckets(typed);
     match typed.initialized {
@@ -10133,7 +10613,8 @@ public machine init_for_symbols(
         slot: u64
     )
         requires slot <= 17u64
-        terminates by 17u64 - slot {
+        terminates by 17u64 - slot
+    {
         transition slot < 17u64 {
             false -> {},
             true -> {
@@ -10155,7 +10636,8 @@ public machine init_for_symbols(
         captured: u64
     )
         requires slot <= 17u64 && captured <= slot
-        terminates by 17u64 - slot {
+        terminates by 17u64 - slot
+    {
         transition slot < 17u64 {
             false -> {
                 pool.builtin_snap_valid = captured == 17u64;
@@ -10192,41 +10674,30 @@ public machine begin_page(
     expressions: u64,
     extent: |symbols|::SyntaxExtent
 )
-    reaches |vm|::OsPageMemory {
-    typed.expression_extent = match expressions <= MAX_EXPR_TYPES {
-        true -> {
-            _ = ensure_expr_len(typed, expressions);
-            |symbols|::ExpressionExtent::Rows { count: expressions }
-        },
-        false -> |symbols|::ExpressionExtent::Unknown
-    };
-    match extent {
-        |symbols|::SyntaxExtent::Rows { rows } -> {
-            _ = ensure_static_len(
-                typed,
-                match rows.static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY {
-                    true -> rows.static_arguments,
-                    false -> |values|::STATIC_ARGUMENT_CAPACITY
-                }
-            );
-            _ = ensure_type_ref_len(
-                typed,
-                match rows.type_references <= MAX_TYPE_REF_TYPES {
-                    true -> rows.type_references,
-                    false -> MAX_TYPE_REF_TYPES
-                }
-            );
-            _ = ensure_fact_len(
-                typed,
-                match rows.facts <= 4294967294u64 {
-                    true -> rows.facts,
-                    false -> 4294967294u64
-                }
-            );
-        },
-        |symbols|::SyntaxExtent::Unknown -> {}
-    };
-    typed.syntax_extent = extent;
+    reaches |vm|::OsPageMemory
+{
+    typed.expression_extent = |symbols|::ExpressionExtent::Unknown;
+    typed.syntax_extent = |symbols|::SyntaxExtent::Unknown;
+    transition {
+        expressions > PAGE_ROW_LIMIT -> record_refusal(typed, TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        !ensure_expr_len(typed, expressions) -> record_refusal(typed, TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        _ -> {
+            typed.expression_extent = |symbols|::ExpressionExtent::Rows { count: expressions };
+            transition extent {
+                |symbols|::SyntaxExtent::Rows { rows } ->
+                    match {
+                        rows.static_arguments > PAGE_ROW_LIMIT || rows.type_references > PAGE_ROW_LIMIT || rows.facts > PAGE_ROW_LIMIT ->
+                            record_refusal(typed, TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                        !ensure_static_len(typed, rows.static_arguments) || !ensure_type_ref_len(typed, rows.type_references) || !ensure_fact_len(typed, rows.facts) ->
+                            record_refusal(typed, TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        _ -> {
+                            typed.syntax_extent = extent;
+                        }
+                    },
+                |symbols|::SyntaxExtent::Unknown -> {}
+            }
+        }
+    }
 }
 
 // Anything that writes these columns without a known page calls this first.

@@ -29,8 +29,12 @@ use types/values/build_prelude_types.omg as build_prelude;
 use types/checks/type_packages_and_borrows.omg as pkg_bor;
 use types/values/implementation_values.omg;
 
-public const TYPE_WORKLIST_CAP: u64 = 256u64;
-public const TYPE_WORKLIST_FUEL: u64 = (|types|::TYPE_NODE_CAPACITY + |exprs|::STATIC_ARGUMENT_CAPACITY) * 2u64;
+// Each reference and static argument can be expanded and finished.
+machine type_steps(
+    tables: @|trees|::SyntaxTreeTables
+) -> u64 {
+    (tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64) *| 2u64
+}
 
 const TYPE_PHASE_EXPAND: u8 = 0u8;
 const TYPE_PHASE_FINISH: u8 = 1u8;
@@ -47,13 +51,7 @@ data TypeWorkStack [linear] {
     len: u64;
 }
 
-public data MachineBodyItem [copy] {
-    machine_slot: u32;
-    machine_sym: u32;
-}
-
 public data MachineBodyStack {
-    items: [MachineBodyItem; TYPE_WORKLIST_CAP];
     len: u64;
 }
 
@@ -287,7 +285,8 @@ public machine extend_typed_side_table(
         builtin_fn_ty: u32
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length && limit <= names.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit && |tside|::is_ok(typed) {
             true -> {
                 let kind: u8 = kinds[slot];
@@ -476,7 +475,7 @@ machine get_type_ref_type(
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < |tside|::MAX_TYPE_REF_TYPES {
+            transition slot < |tside|::PAGE_ROW_LIMIT {
                 true -> |tside|::type_ref_types_get(typed, slot),
                 false -> |tside|::TYPE_NONE
             }
@@ -494,7 +493,7 @@ machine push_type_work(
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<TypeWorkItem>(@mutable stack.items, slot + 1u64) {
+            transition slot < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<TypeWorkItem>(@mutable stack.items, slot + 1u64) {
                 true -> {
                     let slice: @mutable [TypeWorkItem] = |dyn|::as_mut_slice::<TypeWorkItem>(@mutable stack.items);
                     slice[slot] = TypeWorkItem { phase: phase, handle: handle };
@@ -536,7 +535,8 @@ machine type_arguments(
         stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && |tside|::is_ok(typed) && slot < 4294967295 {
             false -> {},
             true -> {
@@ -766,7 +766,8 @@ machine lookup_sibling_value_field(
         remaining: u64
     ) -> u32
         requires remaining <= fields.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> 0u32,
             false -> {
@@ -1232,7 +1233,7 @@ machine lower_static_type(
 ) {
     let index: u64 = work.handle.arena_index as u64;
     transition {
-        index == 0 || index >(tables.expressions.static_count as u64) || index > |exprs|::STATIC_ARGUMENT_CAPACITY ->
+        index == 0 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         |tside|::static_types_get(typed, index - 1) != |tside|::TYPE_NONE -> {},
         _ -> {
@@ -1382,7 +1383,8 @@ public machine check_array_extents(
         limit: u64
     )
         requires slot <= limit && limit <= |tside|::MAX_TYPES
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit && |tside|::is_ok(typed) {
             true -> {
                 match |tside|::pool_lengths_get(@typed.pool, slot) {
@@ -1432,7 +1434,8 @@ machine stored_multiplicity(
     ty: u32,
     fuel: u32
 ) -> u8
-    terminates by fuel {
+    terminates by fuel
+{
     let kind: u8 = |tside|::type_kind(pool, ty);
     let inner: u32 = |tside|::type_data_a(pool, ty);
     transition {
@@ -1501,7 +1504,8 @@ machine check_value_param_arguments(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= formals.count
-    terminates by formals.count - offset {
+    terminates by formals.count - offset
+{
     let arg_count: u32 = |tside|::type_data_c(@typed.pool, instance);
     transition {
         offset >= formals.count || !|tside|::is_ok(typed) || formals.start.arena_index == 0u32 || arg_count != formals.count -> {},
@@ -1544,7 +1548,8 @@ public machine check_type_bounds(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= formals.count
-    terminates by formals.count - offset {
+    terminates by formals.count - offset
+{
     transition offset < formals.count && |tside|::is_ok(typed) {
         false -> {},
         true -> {
@@ -1620,7 +1625,8 @@ machine try_lower_atomic_type_ref(
     slot: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires slot < tables.type_references.nodes.length {
+    requires slot < tables.type_references.nodes.length
+{
     match |types|::tref_nodes_get(@tables.type_references, slot) {
         |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
         |types|::TypeReferenceNode::Named { .. } -> {
@@ -1662,7 +1668,7 @@ machine resolve_or_lower_atomic_child(
                 true -> |tside|::TYPE_NONE,
                 false -> {
                     let child_slot: u64 = (handle.arena_index - 1u32) as u64;
-                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::PAGE_ROW_LIMIT {
                         false -> |tside|::TYPE_NONE,
                         true -> {
                             let lowered: u32 = try_lower_atomic_type_ref(tables, resolved, child_slot, typed);
@@ -1696,7 +1702,7 @@ machine resolve_or_lower_referee(
                 true -> |tside|::TYPE_NONE,
                 false -> {
                     let child_slot: u64 = (handle.arena_index - 1u32) as u64;
-                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::PAGE_ROW_LIMIT {
                         false -> |tside|::TYPE_NONE,
                         true ->
                             match |types|::tref_nodes_get(@tables.type_references, child_slot) {
@@ -1734,7 +1740,8 @@ machine try_lower_leaf_type_ref(
     slot: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires slot < tables.type_references.nodes.length {
+    requires slot < tables.type_references.nodes.length
+{
     match |types|::tref_nodes_get(@tables.type_references, slot) {
         |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
         |types|::TypeReferenceNode::Named { .. } -> try_lower_atomic_type_ref(tables, resolved, slot, typed),
@@ -1778,7 +1785,7 @@ machine try_lower_reference(
                 true -> existing,
                 false -> {
                     let slot: u64 = (handle.arena_index - 1u32) as u64;
-                    let fast: u32 = match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES
+                    let fast: u32 = match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::PAGE_ROW_LIMIT
                             && |tside|::is_ok(typed) {
                         true -> try_lower_leaf_type_ref(tables, resolved, slot, typed),
                         false -> |tside|::TYPE_NONE
@@ -1822,10 +1829,7 @@ machine lower_type_worklist(
     stack: @mutable TypeWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let needed_refs: u64 = match tables.type_references.count <= |tside|::MAX_TYPE_REF_TYPES {
-        true -> tables.type_references.count,
-        false -> |tside|::MAX_TYPE_REF_TYPES
-    };
+    let needed_refs: u64 = tables.type_references.count;
     transition |tside|::ensure_type_ref_len(typed, needed_refs) {
         false -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
@@ -1850,12 +1854,12 @@ machine lower_type_worklist(
         transition owner != 0u32 {
             true -> {
                 type_arguments(tables, arguments, STATIC_EXPAND, stack, typed);
-                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                drain(tables, resolved, siblings, stack, typed, type_steps(tables));
                 instance_type(tables, resolved, owner, arguments, STATIC_FINISH, stack, typed)
             },
             false -> {
                 push_type_work(stack, TYPE_PHASE_EXPAND, handle, typed);
-                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                drain(tables, resolved, siblings, stack, typed, type_steps(tables));
                 get_type_ref_type(typed, handle)
             }
         }
@@ -1869,11 +1873,12 @@ machine lower_type_worklist(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
             true -> {
                 match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
-                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     false -> {}
                 };
             },
@@ -1882,7 +1887,7 @@ machine lower_type_worklist(
                 stack.len = top_idx;
                 let items_slice: @[TypeWorkItem] = |dyn|::as_slice::<TypeWorkItem>(@stack.items);
                 match top_idx < items_slice.length {
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         let work: TypeWorkItem = items_slice[top_idx];
                         match {
@@ -1890,7 +1895,7 @@ machine lower_type_worklist(
                             work.handle.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                             _ -> {
                                 let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES {
+                                match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::PAGE_ROW_LIMIT {
                                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                     true -> {
                                         match {
@@ -2138,7 +2143,8 @@ public machine is_callable_binding_type(
         current: u32,
         fuel: u64
     ) -> u32
-        terminates by fuel {
+        terminates by fuel
+    {
         transition fuel == 0u64 || |tside|::type_kind(pool, current) != |tside|::TY_KIND_REFERENCE {
             true -> current,
             false -> peel_binding_references(pool, |tside|::type_data_a(pool, current), fuel - 1u64)
@@ -2638,7 +2644,8 @@ machine record_domain_index_params(
         params: @mutable [u32]
     )
         requires offset <= count && count <= 4294967295u64 && count <= params.length && indices.start.arena_index > 0u32
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count {
             false -> {},
             true -> {
@@ -2672,7 +2679,8 @@ machine direct_const_indices(
     offset: u32
 ) -> bool8
     requires offset <= indices.count
-    terminates by indices.count - offset {
+    terminates by indices.count - offset
+{
     transition {
         parameters.count != indices.count -> false,
         offset == indices.count -> true,
@@ -2733,7 +2741,8 @@ machine bind_const_parameters(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= parameters.count
-    terminates by parameters.count - offset {
+    terminates by parameters.count - offset
+{
     transition {
         offset == parameters.count || !|tside|::is_ok(typed) -> {},
         parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -2869,7 +2878,8 @@ machine data_subject(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= parameters.count
-        terminates by parameters.count - offset {
+        terminates by parameters.count - offset
+    {
         transition {
             offset == parameters.count || !|tside|::is_ok(typed) -> {},
             parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
@@ -2978,7 +2988,8 @@ public machine register_empty_data(
         offset: u32
     ) -> bool8
         requires offset <= facts.count && facts.start.arena_index > 0u32
-        terminates by facts.count - offset {
+        terminates by facts.count - offset
+    {
         transition offset < facts.count {
             false -> false,
             true -> {
@@ -3117,7 +3128,8 @@ public machine type_data_definition(
         count: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires base <= tables.data_members.length && count <= tables.data_members.length - base {
+        requires base <= tables.data_members.length && count <= tables.data_members.length - base
+    {
         transition |dyn|::allocate::<TypeWorkItem>(0u64) {
             |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, data_sym, 0),
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -3165,7 +3177,8 @@ public machine type_data_definition(
         stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             tables.inline_data_count == 0 || remaining == 0 || !|tside|::is_ok(typed) -> {},
             slot >= tables.data_members.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, parent, 0),
@@ -3238,7 +3251,8 @@ public machine type_data_definition(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= members.length && count <= members.length - base && members.length <= 4294967295u64
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let member_slot: u64 = base + offset;
@@ -3354,7 +3368,8 @@ public machine type_data_definition(
             typed: @mutable |tside|::TypedSyntaxSideTable
         )
             requires offset <= count && base <= tables.payload_fields.length && count <= tables.payload_fields.length - base
-            terminates by count - offset {
+            terminates by count - offset
+        {
             transition offset < count && |tside|::is_ok(typed) {
                 true -> {
                     let field_slot: u64 = base + offset;
@@ -3415,7 +3430,8 @@ machine check_overload(
     signature: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires slot < |rside|::MAX_SYMBOLS {
+    requires slot < |rside|::MAX_SYMBOLS
+{
     let identity: u32 = parameter_identity(signature, typed);
     scan(resolved, parameters, slot, identity, typed, 0)
 
@@ -3436,7 +3452,8 @@ machine check_overload(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         index: u64
     )
-        requires index <= slot && slot < |rside|::MAX_SYMBOLS {
+        requires index <= slot && slot < |rside|::MAX_SYMBOLS
+    {
         let span: |rel|::SyntaxSpan = |rside|::machine_name_spans_get(resolved, slot).span;
         let item: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, slot);
         let group_u64: u64 = item.group as u64;
@@ -3459,7 +3476,8 @@ machine check_overload(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         index: u64
     ) -> bool8
-        requires index < slot && slot < |rside|::MAX_SYMBOLS {
+        requires index < slot && slot < |rside|::MAX_SYMBOLS
+    {
         let span: |rel|::SyntaxSpan = |rside|::machine_name_spans_get(resolved, slot).span;
         let item: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, slot);
         let prior: u32 = get_sym_type(typed, (index + 1) as u32);
@@ -3502,7 +3520,8 @@ machine check_overload(
         remaining: u64
     )
         requires slot < |rside|::MAX_SYMBOLS
-        terminates by remaining {
+        terminates by remaining
+    {
         let item: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, slot);
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> {},
@@ -3536,7 +3555,8 @@ machine check_overload(
         index: u64
     )
         requires index <= slot && slot < |rside|::MAX_SYMBOLS
-        terminates by slot - index {
+        terminates by slot - index
+    {
         let item: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, slot);
         transition (index == slot) {
             true -> {},
@@ -3562,7 +3582,8 @@ machine check_overload(
         index: u64
     ) -> bool8
         requires index <= count && count <= 4294967295u64
-        terminates by count - index {
+        terminates by count - index
+    {
         let first: u64 = (left as u64) + index;
         let second: u64 = (right as u64) + index;
         transition {
@@ -3638,7 +3659,8 @@ public machine type_mathematical_definition(
         offset: u32
     ) -> bool8
         requires offset <= binders.count
-        terminates by binders.count - offset {
+        terminates by binders.count - offset
+    {
         let index: u64 = (binders.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match index == 0 {
             true -> tables.generics.types.length,
@@ -3670,7 +3692,8 @@ public machine type_mathematical_definition(
         arguments: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let target: u64 = data_symbol as u64;
         transition {
             target == 0 || target > resolved.type_parameters.length || lookup_symbol_kind(resolved, data_symbol) != |rside|::KIND_DATA -> false,
@@ -3786,7 +3809,8 @@ public machine type_mathematical_definition(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= inputs.count
-        terminates by inputs.count - offset {
+        terminates by inputs.count - offset
+    {
         let index: u64 = (inputs.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match index == 0 {
             true -> tables.mathematics.parameters.length,
@@ -4009,7 +4033,8 @@ machine lower_state_parameters(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let slot: u64 = base + offset;
@@ -4213,7 +4238,7 @@ public machine type_nested_signatures(
             mutable stack: MachineBodyStack;
             stack.len = 0u64;
             enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, typed);
-            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL)
+            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, tables.nested_machines.items.length)
         }
     }
 
@@ -4225,15 +4250,17 @@ public machine type_nested_signatures(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel {
-        transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
-            true -> {},
-            false -> {
+        terminates by fuel
+    {
+        transition {
+            stack.len == 0u64 || !|tside|::is_ok(typed) -> {},
+            fuel == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
                 let top_idx: u64 = stack.len - 1u64;
                 stack.len = top_idx;
-                match top_idx < TYPE_WORKLIST_CAP {
+                match top_idx < typed.machine_work.length {
                     true -> {
-                        let item: MachineBodyItem = stack.items[top_idx];
+                        let item: |tside|::MachineBodyItem = |dyn|::as_slice::<|tside|::MachineBodyItem>(@typed.machine_work)[top_idx];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
@@ -4244,7 +4271,7 @@ public machine type_nested_signatures(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                         };
                     },
-                    false -> {}
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 drain_nested_sigs(tables, resolved, parameters, stack, typed, fuel - 1u64)
             }
@@ -4283,7 +4310,8 @@ public machine enqueue_nested_machines(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= 4294967294u64 && count <= 4294967294u64 - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let mslot: u32 = (base + offset) as u32;
@@ -4295,9 +4323,13 @@ public machine enqueue_nested_machines(
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
                         let index: u64 = stack.len;
-                        match index < TYPE_WORKLIST_CAP {
+                        match index < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::MachineBodyItem>(
+                                @mutable typed.machine_work,
+                                index + 1
+                            ) {
                             true -> {
-                                stack.items[index] = MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
+                                let items: @mutable [|tside|::MachineBodyItem] = |dyn|::as_mut_slice::<|tside|::MachineBodyItem>(@mutable typed.machine_work);
+                                items[index] = |tside|::MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
                                 stack.len = index + 1u64;
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
@@ -4590,7 +4622,8 @@ machine is_plain_integer_field_ref(
     carrier: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = reference.arena_index as u64;
     transition remaining > 0 && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length {
         false -> false,

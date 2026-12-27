@@ -31,6 +31,13 @@ for the corresponding declaration and body checks.
 
 ## Follow a body
 
+The [typed table](../../../representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg)
+owns the growable expression, nested machine, binding and lifetime buffers.
+The driver reuses their storage across bodies. Each stack cursor or local count
+selects the live prefix. Local lookups validate the symbol at the indexed row
+so an old position cannot expose a binding from another body. The symbol column
+holds the published type, and the local row keeps its written type reference.
+
 1. The [work stack](expressions/walk/work_stack.omg) queues statements and operands.
    The [worklist](expressions/walk/statement_and_expression_worklist.omg) expands them,
    checks statements and transitions, and schedules pending constants.
