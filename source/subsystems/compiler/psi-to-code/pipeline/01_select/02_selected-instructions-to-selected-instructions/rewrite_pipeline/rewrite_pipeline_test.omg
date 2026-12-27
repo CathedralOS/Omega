@@ -8659,3 +8659,158 @@ public machine test_address_cse_same_block_guards(
         bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
     }
 }
+
+public machine test_cpu_pause_acts_as_store_and_load_barrier_and_survives_dce(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let opts: |selections|::OptimizationSelections = all_opt_selections();
+
+    // 1. DSE barrier (on AArch64 where DSE runs): STORE [v1], v2; CPU_PAUSE; STORE [v1], v3 preserves both stores and CPU_PAUSE.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(3u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
+    bufs.si_instructions[0u64] = make_store(1u16, 0u32, 2u16);
+    bufs.si_instructions[1u64] = make_pause();
+    bufs.si_instructions[2u64] = make_store(1u16, 0u32, 3u16);
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let dse_status: u32 = rewrite_program(bufs, opts);
+    let dse_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(dse_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 3u64);
+    match dse_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 3u64 {
+        true ->
+            require_ok(bufs.si_instructions[dse_start].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[dse_start + 1u64].opcode == |selected_ir|::SEL_OP_CPU_PAUSE
+                && bufs.si_instructions[dse_start + 2u64].opcode == |selected_ir|::SEL_OP_STORE_MEM),
+        false -> require_ok(false)
+    };
+
+    // 2. Store-to-load barrier: STORE [v1], v2; CPU_PAUSE; LOAD v3, [v1] keeps LOAD_MEM intact.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(2u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
+    bufs.si_instructions[0u64] = make_store(1u16, 0u32, 2u16);
+    bufs.si_instructions[1u64] = make_pause();
+    bufs.si_instructions[2u64] = make_load(3u16, 1u16, 0u32);
+    bufs.si_terminators[0u64] = return_register(3u64);
+    let stld_status: u32 = rewrite_program(bufs, opts);
+    let stld_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(stld_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 3u64);
+    match stld_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 3u64 {
+        true ->
+            require_ok(bufs.si_instructions[stld_start].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[stld_start + 1u64].opcode == |selected_ir|::SEL_OP_CPU_PAUSE
+                && bufs.si_instructions[stld_start + 2u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM),
+        false -> require_ok(false)
+    };
+
+    // 3. Load-CSE barrier: LOAD v2, [v1]; CPU_PAUSE; LOAD v3, [v1] keeps both loads intact.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(1u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
+    bufs.si_instructions[0u64] = make_load(2u16, 1u16, 0u32);
+    bufs.si_instructions[1u64] = make_pause();
+    bufs.si_instructions[2u64] = make_load(3u16, 1u16, 0u32);
+    bufs.si_terminators[0u64] = return_register(3u64);
+    let ldld_status: u32 = rewrite_program(bufs, opts);
+    let ldld_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(ldld_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 3u64);
+    match ldld_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 3u64 {
+        true ->
+            require_ok(bufs.si_instructions[ldld_start].opcode == |selected_ir|::SEL_OP_LOAD_MEM && bufs.si_instructions[ldld_start + 1u64].opcode == |selected_ir|::SEL_OP_CPU_PAUSE
+                && bufs.si_instructions[ldld_start + 2u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM),
+        false -> require_ok(false)
+    };
+
+    // 4. Negative twin: without CPU_PAUSE, DSE removes the earlier overwritten store.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(3u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
+    bufs.si_instructions[0u64] = make_store(1u16, 0u32, 2u16);
+    bufs.si_instructions[1u64] = make_store(1u16, 0u32, 3u16);
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let nodse_status: u32 = rewrite_program(bufs, opts);
+    let nodse_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(nodse_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64);
+    match nodse_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        true ->
+            require_ok(bufs.si_instructions[nodse_start].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[nodse_start].source_right_vreg == 3u16),
+        false -> require_ok(false)
+    };
+
+    // 5. Alpha survival twin: SEL_OP_CPU_PAUSE survives Alpha rewrite cleanup/DCE intact.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_ALPHA);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(3u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
+    bufs.si_instructions[0u64] = make_store(1u16, 0u32, 2u16);
+    bufs.si_instructions[1u64] = make_pause();
+    bufs.si_instructions[2u64] = make_store(1u16, 0u32, 3u16);
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let alpha_status: u32 = rewrite_program(bufs, opts);
+    let alpha_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(alpha_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 3u64);
+    match alpha_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 3u64 {
+        true ->
+            require_ok(bufs.si_instructions[alpha_start].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[alpha_start + 1u64].opcode == |selected_ir|::SEL_OP_CPU_PAUSE
+                && bufs.si_instructions[alpha_start + 2u64].opcode == |selected_ir|::SEL_OP_STORE_MEM),
+        false -> require_ok(false)
+    };
+
+    machine make_pause(
+    ) -> |selected_ir|::SelectedInstructionEntry {
+        |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_CPU_PAUSE, .. }
+    }
+
+    machine make_store(
+        base: u16,
+        offset: u32,
+        value: u16
+    ) -> |selected_ir|::SelectedInstructionEntry {
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_STORE_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            source_left_vreg: base,
+            source_right_vreg: value,
+            memory_offset: offset,
+            memory_width_bytes: 8u8,
+            ..
+        }
+    }
+
+    machine make_load(
+        dst: u16,
+        base: u16,
+        offset: u32
+    ) -> |selected_ir|::SelectedInstructionEntry {
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: dst,
+            source_left_vreg: base,
+            memory_offset: offset,
+            memory_width_bytes: 8u8,
+            ..
+        }
+    }
+}

@@ -3818,3 +3818,78 @@ public machine test_inline_refuses_frame_address_escape_through_bit_or_and_zext(
     require_ok(select_functions(bufs, inline_on, 0u64, 1u64) == |selected_ir|::SELECT_OK);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
 }
+
+public machine test_alpha_cpu_pause_selection_and_operand_rejection(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let opts: |selections|::OptimizationSelections = all_opt_selections();
+    let valid_pause: |abstract_ir|::AbstractOperationEntry = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 77u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        ..
+    };
+
+    // Positive twin: Alpha selects ADMIT_OP_CPU_PAUSE to SEL_OP_CPU_PAUSE with zero operands/flags.
+    seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_ALPHA);
+    bufs.abstract_program.operation_count = 1u64;
+    bufs.ab_blocks[0u64].row.op_count = 1u32;
+    bufs.ab_blocks[0u64].operations_len = 1u32;
+    bufs.ab_operations[0u64] = valid_pause;
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. };
+    bufs.ab_functions[0u64].signature.result_kind = 0u8;
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.admitted && bufs.selected_program.instruction_count == 1u64);
+    let sel_pause: @|selected_ir|::SelectedInstructionEntry = @bufs.si_instructions[0u64];
+    require_ok(sel_pause.opcode == |selected_ir|::SEL_OP_CPU_PAUSE && sel_pause.destination_vreg == 0u16 && sel_pause.source_left_vreg == 0u16
+        && sel_pause.source_right_vreg == 0u16 && !sel_pause.reads_flags && !sel_pause.writes_flags);
+
+    // Negative twins: missing psi_operation or any operand/immediate fails closed.
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 0u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 77u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        result_value_id: 1u64,
+        ..
+    };
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 77u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        left_value_id: 1u64,
+        ..
+    };
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 77u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        right_value_id: 1u64,
+        ..
+    };
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 77u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        has_immediate: true,
+        ..
+    };
+    require_ok(select_program(bufs, opts) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+}

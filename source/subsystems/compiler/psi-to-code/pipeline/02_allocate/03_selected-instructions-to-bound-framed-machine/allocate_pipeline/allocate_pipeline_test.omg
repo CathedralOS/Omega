@@ -2591,3 +2591,37 @@ public machine test_ipra_aarch64_leaf_preserves_caller_saved_and_rollback_twin(
     require_ok(disabled_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
 }
+
+public machine test_alpha_cpu_pause_allocates_without_homes(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
+    bufs.selected.instruction_count = 1u64;
+    bufs.selected.function_count = 1u64;
+    bufs.selected.block_count = 1u64;
+    bufs.si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_CPU_PAUSE, .. };
+    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.instruction_count == 1u64);
+    let inst: @|bound_ir|::BoundInstructionEntry = @bufs.bf_instructions[0];
+    require_ok(inst.opcode == |selected_ir|::SEL_OP_CPU_PAUSE && inst.destination_preg == |bound_ir|::PHYS_REG_NONE && inst.destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE
+        && inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && inst.source_right_preg == |bound_ir|::PHYS_REG_NONE
+        && inst.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);
+}

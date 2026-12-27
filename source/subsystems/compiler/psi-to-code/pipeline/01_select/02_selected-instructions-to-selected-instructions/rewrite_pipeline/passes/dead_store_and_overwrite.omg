@@ -153,6 +153,7 @@ machine is_memory_or_call_barrier(
         || operation == |selected_ir|::SEL_OP_COPY_BYTES || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE
         || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || operation == |selected_ir|::SEL_OP_RESULT_POINTER || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER
         || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER || operation == |selected_ir|::SEL_OP_DIV_RR || operation == |selected_ir|::SEL_OP_REM_RR
+        || operation == |selected_ir|::SEL_OP_CPU_PAUSE
 }
 
 machine is_full_def_barrier(
