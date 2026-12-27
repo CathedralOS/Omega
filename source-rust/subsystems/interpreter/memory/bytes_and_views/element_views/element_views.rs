@@ -902,7 +902,8 @@ impl ElementView {
             if !suffix.is_empty() {
                 return Err(malformed());
             }
-            let (endpoint, scalar) = representation.byte_endpoint(position)?;
+            let (endpoint, scalar) =
+                representation.element_byte_endpoint(self, position, writing)?;
             return Ok((
                 crate::storage::primitive_storage::PrimitiveStorage {
                     endpoint,
