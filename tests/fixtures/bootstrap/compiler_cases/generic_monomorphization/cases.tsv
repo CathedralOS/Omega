@@ -10,3 +10,6 @@ neg-non-copy-arg	refuse	2
 neg-uninstantiated-call	refuse	2
 neg-wrong-call-arity	refuse	2
 neg-const-machine	refuse	2
+generic-sum-turbofish-pattern	exit	42
+neg-empty-turbofish-pattern	refuse	1
+neg-double-turbofish-pattern	refuse	1

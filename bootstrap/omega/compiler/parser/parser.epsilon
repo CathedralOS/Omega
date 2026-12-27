@@ -263,6 +263,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             221 -> nested_match_arm_delimiter()
             222 -> stack_demand_count()
             223 -> stack_demand_unit()
+            224 -> pattern_static_args_colon_colon()
             207 -> next_type_argument()
             208 -> value_argument_end()
             195 -> machine_binder_tail()
@@ -299,6 +300,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             218 -> incomplete_at_end()
             220 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataInitialValue, source.len, source.len)
             219 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, source.len, source.len)
+            224 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTransitionArm, source.len, source.len)
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -5903,6 +5905,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.transition_guard.pattern_field_count = 0;
         self.transition_guard.has_rest = 0;
         self.transition_guard.start = self.scan.token_start;
+        self.pattern_had_static_args = 0;
         transition true { true -> retain_transition_guard_path_member() }
     }
 
@@ -6036,6 +6039,95 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> retain_transition_guard_path_member()
             OmegaTokenKind::Keyword -> transition_guard_path_member_keyword()
+            OmegaTokenKind::Punctuation -> transition_guard_path_member_punctuation()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedTransitionArm,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine transition_guard_path_member_punctuation() {
+        transition (self.pattern_had_static_args == 0) && (self.transition_guard.path_member_count >= 1) {
+            true -> transition_guard_path_member_angle()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedTransitionArm,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine transition_guard_path_member_angle() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> begin_pattern_static_args()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedTransitionArm,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine begin_pattern_static_args() {
+        self.pattern_had_static_args = 1;
+        self.pattern_saved_members = self.member_count;
+        self.pattern_saved_types = self.type_reference_count;
+        self.pattern_saved_domains = self.type_domain_count;
+        self.cursor = self.scan.next_cursor;
+        self.type_consumer = OmegaTypeConsumer::PatternStaticArg;
+        transition true { true -> initialize_type(13) }
+    }
+
+    machine pattern_static_arg_end() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> retain_type_nodes(self.type_end, self.scan.token_start)
+            OmegaPunctuationKind::Greater -> retain_type_nodes(self.type_end, self.scan.token_start)
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine finish_pattern_static_arg() {
+        self.member_count = self.pattern_saved_members;
+        self.type_reference_count = self.pattern_saved_types;
+        self.type_domain_count = self.pattern_saved_domains;
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> next_pattern_static_arg()
+            OmegaPunctuationKind::Greater -> after_pattern_static_args()
+            _ -> internal_failure()
+        }
+    }
+
+    machine next_pattern_static_arg() {
+        self.cursor = self.scan.next_cursor;
+        self.type_consumer = OmegaTypeConsumer::PatternStaticArg;
+        transition true { true -> initialize_type(13) }
+    }
+
+    machine after_pattern_static_args() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(224) }
+    }
+
+    machine pattern_static_args_colon_colon() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> pattern_static_args_punct()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedTransitionArm,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine pattern_static_args_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::ColonColon -> next_transition_guard_path_member()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedTransitionArm,
                 self.scan.token_start,
@@ -16024,6 +16116,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTypeConsumer::ArrayElement -> array_element_end()
             OmegaTypeConsumer::Argument -> type_argument_end()
             OmegaTypeConsumer::ConstValue -> const_type_end()
+            OmegaTypeConsumer::PatternStaticArg -> pattern_static_arg_end()
         }
     }
 
@@ -16767,6 +16860,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTypeConsumer::ArrayElement -> finish_nested_type(self.type_root, OmegaTypeConsumer::ArrayElement)
             OmegaTypeConsumer::Argument -> retain_applied_argument()
             OmegaTypeConsumer::ConstValue -> retain_const_type(next_cursor)
+            OmegaTypeConsumer::PatternStaticArg -> finish_pattern_static_arg()
         }
     }
 
