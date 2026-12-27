@@ -4,6 +4,8 @@ use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
@@ -821,15 +823,23 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             mutable small: |resolve_batch|::ResolvedPage;
             |side|::init_side_table(@mutable symbols);
             // Direct resolution leaves the extent unknown, so the last row counts.
-            _ = |side|::ensure_type_sym_len(@mutable symbols, |side|::MAX_TYPE_SYMS);
-            |side|::type_syms_set(@mutable symbols, |side|::MAX_TYPE_SYMS - 1, 9);
+            let last: u64 = |types|::TYPE_NODE_CAPACITY;
+            let statement: u64 = |flow|::STATEMENT_CAPACITY;
+            check(|side|::ensure_type_sym_len(@mutable symbols, last + 1));
+            |side|::type_syms_set(@mutable symbols, last, 9);
             |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(1, 1, 1, 1));
             check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
             |side|::clear_syntax(@mutable symbols);
-            check(|side|::type_syms_get(@symbols, |side|::MAX_TYPE_SYMS - 1) == 0);
+            check(|side|::type_syms_get(@symbols, last) == 0);
             check(symbols.syntax_extent in |side|::SyntaxExtent::Rows);
 
-            |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(2, 2, 2, 2));
+            // The first rows beyond both initial allocations must survive a
+            // page round trip and disappear when the shorter page replaces it.
+            let extent: |side|::SyntaxExtent = |side|::syntax_extent(2, last + 1, statement + 1, 2);
+            check(extent in |side|::SyntaxExtent::Rows);
+            |side|::cover_syntax(@mutable symbols, extent);
+            |side|::type_syms_set(@mutable symbols, last, 7);
+            |side|::local_syms_set(@mutable symbols, statement, 8);
             bind(@mutable symbols, 0, 1);
             bind(@mutable symbols, 1, 2);
             |resolve_batch|::save_binding(@mutable symbols, @mutable large, 0);
@@ -843,7 +853,9 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             |resolve_batch|::load_binding(@large, @mutable symbols);
             check_bound(@symbols, 0, 1);
             check_bound(@symbols, 1, 2);
+            check(|side|::type_syms_get(@symbols, last) == 7 && |side|::local_syms_get(@symbols, statement) == 8);
             |resolve_batch|::load_binding(@small, @mutable symbols);
+            check(|side|::type_syms_get(@symbols, last) == 0 && |side|::local_syms_get(@symbols, statement) == 0);
             check_bound(@symbols, 0, 3);
             check_bound(@symbols, 1, 0);
 
@@ -882,7 +894,8 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             |resolve_batch|::load_binding(@authored, @mutable symbols);
             check(|side|::fact_syms_get(@symbols, 4) == 8);
             check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
-            check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
+            check(|side|::syntax_extent(0, 4294967295u64, 0, 0) in |side|::SyntaxExtent::Unknown);
+            check(|side|::syntax_extent(0, 0, 4294967295u64, 0) in |side|::SyntaxExtent::Unknown);
 
             |side|::resolved_syntax_side_table_release(move symbols);
         }

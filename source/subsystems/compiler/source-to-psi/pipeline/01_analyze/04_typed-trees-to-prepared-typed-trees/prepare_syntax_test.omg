@@ -52,7 +52,7 @@ machine init_test_resolved(
     |rside|::init_side_table(resolved);
     require_ok(|rside|::ensure_expr_len(resolved, |exprs|::EXPRESSION_CAPACITY));
     require_ok(|rside|::ensure_static_sym_len(resolved, |exprs|::STATIC_ARGUMENT_CAPACITY));
-    require_ok(|rside|::ensure_type_sym_len(resolved, |rside|::MAX_TYPE_SYMS));
+    require_ok(|rside|::ensure_type_sym_len(resolved, |type_nodes|::TYPE_NODE_CAPACITY));
     require_ok(|rside|::ensure_fact_len(resolved, 256u64));
 }
 
