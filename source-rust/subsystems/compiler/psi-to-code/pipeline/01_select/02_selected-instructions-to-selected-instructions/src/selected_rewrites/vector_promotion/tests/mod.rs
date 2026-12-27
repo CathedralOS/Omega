@@ -43,6 +43,68 @@ fn op_from(
     }
 }
 
+// Some tests supply only the operands they exercise. Keep that construction
+// distinct from full rows, where make_operands also checks the arity.
+fn register_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    let operands = registers
+        .iter()
+        .enumerate()
+        .map(|(index, &register)| op_from(row, index, register))
+        .collect();
+    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+}
+
+fn full_row_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    let operands = make_operands(row, registers).into();
+    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+}
+
+fn scalar_return(
+    id: u32,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    register: VirtualRegisterId,
+    edge: u64,
+) -> SelectedTerminator {
+    let instruction = register_instruction(
+        id,
+        SelectedInstructionKind::ReturnScalar,
+        constraint,
+        row,
+        &[register],
+    );
+    super::fixtures::ret_term(instruction, edge)
+}
+
+fn full_row_return(
+    id: u32,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    register: VirtualRegisterId,
+    edge: u64,
+) -> SelectedTerminator {
+    let instruction = full_row_instruction(
+        id,
+        SelectedInstructionKind::ReturnScalar,
+        constraint,
+        row,
+        &[register],
+    );
+    super::fixtures::ret_term(instruction, edge)
+}
+
 fn base_function(
     slots: Vec<SelectedLocalStorageSlot>,
     vregs: Vec<VirtualRegister>,

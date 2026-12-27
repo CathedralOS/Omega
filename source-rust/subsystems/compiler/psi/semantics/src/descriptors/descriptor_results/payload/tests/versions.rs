@@ -21,28 +21,22 @@ fn joins(edge: &DescriptorFlowEdge, location: &DescriptorLocation) -> bool {
 }
 
 fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
-    use super::super::{DescriptorDefinition, DescriptorPlace};
+    use super::super::DescriptorPlace;
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
     use terminal_psi::{StructuralTypeShape, TerminalIdentityIndex};
     let original = payload();
     let copy = DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
     let carrier = StructuralTypeId::new(1).unwrap();
     let types = vec![StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: carrier,
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-        )),
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(
+            carrier,
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            )),
+        )
     }];
     let mut flow = flow(&[(1, &[2]), (2, &[3]), (3, &[4]), (4, &[5]), (5, &[])]);
     flow.get_mut(&position(2))
@@ -53,46 +47,18 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
     copying.definitions.push(copy.clone());
     copying.derivations.push((original.clone(), copy.clone()));
     let machine = DescriptorMachine {
-        id: MachineId::new(1).unwrap(),
-        returns: None,
         places: [original.root, copy.root]
             .into_iter()
-            .map(|place| DescriptorPlace {
-                producer: None,
-                place,
-                definition: DescriptorDefinition::Local,
-            })
+            .map(DescriptorPlace::local)
             .collect(),
         place_types: FlatIdMap::from([(original.root, carrier), (copy.root, carrier)]),
-        entry: position(1),
         flow,
-        case_constructors: Default::default(),
-        zeroed_case_roots: FlatIdMap::new(),
-        case_successors: Default::default(),
         payload_producers: FlatIdMap::from([
             (position(2), original.root),
             (position(3), copy.root),
         ]),
-        originations: Default::default(),
-        projections: FlatIdMap::new(),
-        contents_queries: FlatIdMap::new(),
-        contents_transfers: Default::default(),
-        payload_entry_predicates: None,
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: FlatIdMap::new(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        indexed_call_storage: Default::default(),
-        storage_derivations: Default::default(),
-        calls: FlatIdMap::new(),
         normal_exits: vec![position(5)],
+        ..DescriptorMachine::empty(MachineId::new(1).unwrap(), position(1))
     };
     (types, machine)
 }

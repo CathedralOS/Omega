@@ -90,23 +90,13 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     let carrier = StructuralTypeId::new(2).unwrap();
     let collection = StructuralTypeId::new(3).unwrap();
     let element = StructuralTypeId::new(4).unwrap();
-    let referent = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: scalar,
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+    let referent = crate::fixtures::structural_type(
+        scalar,
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
         )),
-        scalar_restriction: None,
-    };
+    );
     let reference = StructuralTypeDeclaration {
         id: carrier,
         identity: TerminalIdentityIndex(2),
@@ -166,68 +156,24 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         flow.insert(position, step);
     }
     let machine = |id| DescriptorMachine {
-        id,
-        returns: None,
         places: vec![
-            DescriptorPlace {
-                producer: None,
-                place: parameter.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: carrier,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: replacement_parameter.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::Owned,
-                    structural_type: carrier,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: holder.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 2,
-                    access: StructuralAccess::Owned,
-                    structural_type: rows,
-                },
-            },
+            DescriptorPlace::parameter(parameter.root, 0, StructuralAccess::Owned, carrier),
+            DescriptorPlace::parameter(
+                replacement_parameter.root,
+                1,
+                StructuralAccess::Owned,
+                carrier,
+            ),
+            DescriptorPlace::parameter(holder.root, 2, StructuralAccess::Owned, rows),
         ],
         place_types: crate::descriptors::descriptor_results::FlatIdMap::from([
             (parameter.root, carrier),
             (replacement_parameter.root, carrier),
             (holder.root, rows),
         ]),
-        entry: positions[0],
         flow: flow.clone(),
-        case_constructors: Default::default(),
-        zeroed_case_roots: Default::default(),
-        case_successors: Default::default(),
-        originations: Default::default(),
-        projections: Default::default(),
-        contents_queries: Default::default(),
-        contents_transfers: Default::default(),
-        payload_producers: Default::default(),
-        payload_entry_predicates: None,
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: Default::default(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        indexed_call_storage: Default::default(),
-        storage_derivations: Default::default(),
-        calls: Default::default(),
         normal_exits: vec![positions[2]],
+        ..DescriptorMachine::empty(id, positions[0])
     };
     let mut graph = vec![machine(id)];
     let mut dataflow =
@@ -733,11 +679,7 @@ fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
     let root = location(1);
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
-        vec![DescriptorPlace {
-            producer: None,
-            place: root.root,
-            definition: DescriptorDefinition::Local,
-        }],
+        vec![DescriptorPlace::local(root.root)],
         BTreeMap::from([(root.root, StructuralTypeId::new(1).unwrap())]),
         BTreeSet::new(),
     );
@@ -1002,23 +944,13 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
 fn scalar_type(id: u64) -> StructuralTypeDeclaration {
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
     use terminal_psi::TerminalIdentityIndex;
-    StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: StructuralTypeId::new(id).unwrap(),
-        identity: TerminalIdentityIndex(id as u32),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+    crate::fixtures::structural_type(
+        StructuralTypeId::new(id).unwrap(),
+        TerminalIdentityIndex(id as u32),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
         )),
-        scalar_restriction: None,
-    }
+    )
 }
 
 fn reference_type(
@@ -1197,36 +1129,11 @@ fn bare_machine(
 ) -> DescriptorMachine {
     let entry = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
     DescriptorMachine {
-        id,
-        returns: None,
         places,
         place_types: place_types.into_iter().collect(),
-        entry,
-        flow: FlatIdMap::new(),
-        case_constructors: Default::default(),
-        zeroed_case_roots: Default::default(),
-        case_successors: Default::default(),
-        originations: Default::default(),
-        projections: Default::default(),
-        contents_queries: Default::default(),
-        contents_transfers: Default::default(),
-        payload_producers: Default::default(),
-        payload_entry_predicates: None,
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: Default::default(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        indexed_call_storage: Default::default(),
         storage_derivations: storage_derivations.into_iter().collect(),
-        calls: Default::default(),
         normal_exits: vec![entry],
+        ..DescriptorMachine::empty(id, entry)
     }
 }
 
@@ -1323,15 +1230,12 @@ fn empty_interface_rejects_writable_parameter_paths() {
     let eligible = |access| {
         let mut body = bare_machine(
             MachineId::new(1).unwrap(),
-            vec![DescriptorPlace {
-                producer: None,
+            vec![DescriptorPlace::parameter(
                 place,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    structural_type,
-                    access,
-                },
-            }],
+                0,
+                access,
+                structural_type,
+            )],
             BTreeMap::from([(place, structural_type)]),
             BTreeSet::new(),
         );
@@ -1461,25 +1365,9 @@ fn native_borrow_results_follow_scalar_address_actuals_back_to_their_storage() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: input.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: scalar,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: local.root,
-                definition: DescriptorDefinition::Local,
-            },
-            DescriptorPlace {
-                producer: None,
-                place: temporary.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(input.root, 0, StructuralAccess::SharedBorrow, scalar),
+            DescriptorPlace::local(local.root),
+            DescriptorPlace::local(temporary.root),
         ],
         BTreeMap::from([
             (input.root, scalar),
@@ -1600,20 +1488,8 @@ fn native_writes_name_only_the_formals_or_storage_backing_the_written_reference(
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: source.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    structural_type: scalar,
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: descriptor.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(source.root, 0, StructuralAccess::SharedBorrow, scalar),
+            DescriptorPlace::local(descriptor.root),
         ],
         BTreeMap::from([(source.root, scalar), (descriptor.root, pointer)]),
         BTreeSet::new(),
@@ -1772,25 +1648,9 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: resident.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: array,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: replacement.root,
-                definition: DescriptorDefinition::Local,
-            },
-            DescriptorPlace {
-                producer: None,
-                place: descriptor.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(resident.root, 0, StructuralAccess::MutableBorrow, array),
+            DescriptorPlace::local(replacement.root),
+            DescriptorPlace::local(descriptor.root),
         ],
         BTreeMap::from([
             (resident.root, array),
@@ -1891,24 +1751,17 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
     // place reused across invocations and a mutable stored reference.
     for result_type in [types[2].id, types[1].id] {
         let mutable_slot = result_type == types[1].id;
-        let mut body_places = vec![DescriptorPlace {
-            producer: None,
-            place: result.root,
-            definition: DescriptorDefinition::Local,
-        }];
+        let mut body_places = vec![DescriptorPlace::local(result.root)];
         let mut body_types = BTreeMap::from([(result.root, result_type)]);
         if mutable_slot {
             body_places.insert(
                 0,
-                DescriptorPlace {
-                    producer: None,
-                    place: input.root,
-                    definition: DescriptorDefinition::Parameter {
-                        position: 0,
-                        access: StructuralAccess::MutableBorrow,
-                        structural_type: types[1].id,
-                    },
-                },
+                DescriptorPlace::parameter(
+                    input.root,
+                    0,
+                    StructuralAccess::MutableBorrow,
+                    types[1].id,
+                ),
             );
             body_types.insert(input.root, types[1].id);
         }
@@ -1919,15 +1772,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
         let mut outer = bare_machine(
             caller,
             vec![
-                DescriptorPlace {
-                    producer: None,
-                    place: input.root,
-                    definition: DescriptorDefinition::Parameter {
-                        position: 0,
-                        access: StructuralAccess::Owned,
-                        structural_type: types[1].id,
-                    },
-                },
+                DescriptorPlace::parameter(input.root, 0, StructuralAccess::Owned, types[1].id),
                 DescriptorPlace {
                     producer: Some(at(0)),
                     place: result.root,
@@ -2114,15 +1959,12 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
     let body = |id| {
         let mut body = bare_machine(
             id,
-            vec![DescriptorPlace {
-                producer: None,
-                place: parameter.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: reference,
-                },
-            }],
+            vec![DescriptorPlace::parameter(
+                parameter.root,
+                0,
+                StructuralAccess::MutableBorrow,
+                reference,
+            )],
             BTreeMap::from([(parameter.root, reference)]),
             BTreeSet::new(),
         );
@@ -2289,14 +2131,8 @@ fn exported_roster_preserves_relative_paths_and_incoming_origins_per_element() {
     let second = location(2);
     let result = location(3);
     let producer = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
-    let parameter = |place, position| DescriptorPlace {
-        producer: None,
-        place,
-        definition: DescriptorDefinition::Parameter {
-            position,
-            access: StructuralAccess::Owned,
-            structural_type: pair.id,
-        },
+    let parameter = |place, position| {
+        DescriptorPlace::parameter(place, position, StructuralAccess::Owned, pair.id)
     };
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
@@ -2489,15 +2325,12 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
                 place: empty.root,
                 definition: DescriptorDefinition::Local,
             },
-            DescriptorPlace {
-                producer: None,
-                place: unused_input.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: borrowed_id,
-                },
-            },
+            DescriptorPlace::parameter(
+                unused_input.root,
+                0,
+                StructuralAccess::SharedBorrow,
+                borrowed_id,
+            ),
         ],
         BTreeMap::from([(empty.root, roster_id), (unused_input.root, borrowed_id)]),
         BTreeSet::new(),
@@ -2577,24 +2410,14 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
     ];
     let entry = (BlockId::new(1).unwrap(), 0);
     let call_at = (entry.0, 1);
-    let parameter = |place, structural_type, access| DescriptorPlace {
-        producer: None,
-        place,
-        definition: DescriptorDefinition::Parameter {
-            position: 0,
-            structural_type,
-            access,
-        },
+    let parameter = |place, structural_type, access| {
+        DescriptorPlace::parameter(place, 0, access, structural_type)
     };
     let mut caller = bare_machine(
         caller_id,
         vec![
             parameter(location(1).root, scalar, StructuralAccess::MutableBorrow),
-            DescriptorPlace {
-                producer: None,
-                place: location(2).root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::local(location(2).root),
         ],
         BTreeMap::from([(location(1).root, scalar), (location(2).root, reference)]),
         BTreeSet::from([(entry, location(1), location(2))]),
@@ -2684,14 +2507,13 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
         identity,
         (1..=3)
             .enumerate()
-            .map(|(position, raw)| DescriptorPlace {
-                producer: None,
-                place: location(raw).root,
-                definition: DescriptorDefinition::Parameter {
+            .map(|(position, raw)| {
+                DescriptorPlace::parameter(
+                    location(raw).root,
                     position,
-                    structural_type: reference,
-                    access: StructuralAccess::MutableBorrow,
-                },
+                    StructuralAccess::MutableBorrow,
+                    reference,
+                )
             })
             .collect(),
         (1..=3).map(|raw| (location(raw).root, reference)).collect(),
@@ -2753,15 +2575,12 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
     let consumer_id = MachineId::new(2).unwrap();
     let mut consumer = bare_machine(
         consumer_id,
-        vec![DescriptorPlace {
-            producer: None,
-            place: location(1).root,
-            definition: DescriptorDefinition::Parameter {
-                position: 0,
-                structural_type: reference,
-                access: StructuralAccess::SharedBorrow,
-            },
-        }],
+        vec![DescriptorPlace::parameter(
+            location(1).root,
+            0,
+            StructuralAccess::SharedBorrow,
+            reference,
+        )],
         BTreeMap::from([(location(1).root, reference)]),
         BTreeSet::new(),
     );
@@ -2921,14 +2740,8 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
             ]
             .into_iter()
             .enumerate()
-            .map(|(position, (place, access))| DescriptorPlace {
-                producer: None,
-                place: place.root,
-                definition: DescriptorDefinition::Parameter {
-                    position,
-                    access,
-                    structural_type: view,
-                },
+            .map(|(position, (place, access))| {
+                DescriptorPlace::parameter(place.root, position, access, view)
             })
             .collect(),
             BTreeMap::from([(stored.root, view), (replacement.root, view)]),
@@ -3019,15 +2832,12 @@ fn referent_contents_keep_the_pointer_backing_origin() {
     let parameter = location(1);
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
-        vec![DescriptorPlace {
-            producer: None,
-            place: parameter.root,
-            definition: DescriptorDefinition::Parameter {
-                position: 0,
-                access: StructuralAccess::MutableBorrow,
-                structural_type: carrier,
-            },
-        }],
+        vec![DescriptorPlace::parameter(
+            parameter.root,
+            0,
+            StructuralAccess::MutableBorrow,
+            carrier,
+        )],
         BTreeMap::from([(parameter.root, carrier)]),
         BTreeSet::new(),
     );
@@ -3062,29 +2872,9 @@ fn incoming_reference_aliases_keep_the_original_referent_and_refuse_ambiguity() 
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: original.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: carrier,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: other.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::Owned,
-                    structural_type: carrier,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: returned.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(original.root, 0, StructuralAccess::Owned, carrier),
+            DescriptorPlace::parameter(other.root, 1, StructuralAccess::Owned, carrier),
+            DescriptorPlace::local(returned.root),
         ],
         BTreeMap::from([
             (original.root, carrier),
@@ -3199,34 +2989,10 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: source.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: outer,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: held.root,
-                definition: DescriptorDefinition::Local,
-            },
-            DescriptorPlace {
-                producer: None,
-                place: known.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: unknown.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
+            DescriptorPlace::parameter(source.root, 0, StructuralAccess::Owned, outer),
+            DescriptorPlace::local(held.root),
+            DescriptorPlace::arrival(known.root, StructuralAccess::SharedBorrow),
+            DescriptorPlace::arrival(unknown.root, StructuralAccess::SharedBorrow),
         ],
         BTreeMap::from([
             (source.root, outer),
@@ -3397,14 +3163,12 @@ fn flow_location_checks_every_projected_origin() {
     let types = [scalar_type(1)];
     let variable = location(2);
     let source = location(1).root;
-    let local = |place| DescriptorPlace {
-        producer: None,
-        place,
-        definition: DescriptorDefinition::Local,
-    };
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
-        vec![local(source), local(variable.root)],
+        vec![
+            DescriptorPlace::local(source),
+            DescriptorPlace::local(variable.root),
+        ],
         BTreeMap::from([(source, types[0].id), (variable.root, types[0].id)]),
         BTreeSet::new(),
     );
@@ -3495,29 +3259,9 @@ fn projected_reference_families_keep_the_declared_referee_type() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: location(1).root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: scalar,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: location(2).root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: record,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: location(3).root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(location(1).root, 0, StructuralAccess::SharedBorrow, scalar),
+            DescriptorPlace::parameter(location(2).root, 1, StructuralAccess::SharedBorrow, record),
+            DescriptorPlace::local(location(3).root),
         ],
         BTreeMap::from([
             (location(1).root, scalar),
@@ -3595,13 +3339,10 @@ fn an_indexed_reference_arrival_keeps_address_and_contents_separate() {
     let captured = location(4);
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
-        vec![DescriptorPlace {
-            producer: None,
-            place: captured.root,
-            definition: DescriptorDefinition::Arrival {
-                access: StructuralAccess::MutableBorrow,
-            },
-        }],
+        vec![DescriptorPlace::arrival(
+            captured.root,
+            StructuralAccess::MutableBorrow,
+        )],
         BTreeMap::from([
             (location(1).root, view),
             (location(2).root, scalar),
@@ -3652,20 +3393,8 @@ fn opaque_contents_follow_the_reference_to_their_actual_input() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: source.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: types[1].id,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: borrowed.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(source.root, 0, StructuralAccess::Owned, types[1].id),
+            DescriptorPlace::local(borrowed.root),
         ],
         BTreeMap::from([(source.root, types[1].id), (borrowed.root, types[1].id)]),
         BTreeSet::new(),
@@ -3732,24 +3461,13 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
         let mut machine = bare_machine(
             MachineId::new(1).unwrap(),
             vec![
-                DescriptorPlace {
-                    producer: None,
-                    place: dest.root,
-                    definition: DescriptorDefinition::Parameter {
-                        position: 0,
-                        access: StructuralAccess::MutableBorrow,
-                        structural_type: arr1.id,
-                    },
-                },
-                DescriptorPlace {
-                    producer: None,
-                    place: PlaceId::new(2).unwrap(),
-                    definition: DescriptorDefinition::Parameter {
-                        position: 1,
-                        access: StructuralAccess::SharedBorrow,
-                        structural_type: arr2.id,
-                    },
-                },
+                DescriptorPlace::parameter(dest.root, 0, StructuralAccess::MutableBorrow, arr1.id),
+                DescriptorPlace::parameter(
+                    PlaceId::new(2).unwrap(),
+                    1,
+                    StructuralAccess::SharedBorrow,
+                    arr2.id,
+                ),
             ],
             BTreeMap::from([(dest.root, arr1.id), (PlaceId::new(2).unwrap(), arr2.id)]),
             BTreeSet::new(),
@@ -3885,20 +3603,8 @@ fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosi
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: parameter.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    structural_type: ty,
-                    access,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: arrival.root,
-                definition: DescriptorDefinition::Arrival { access },
-            },
+            DescriptorPlace::parameter(parameter.root, 0, access, ty),
+            DescriptorPlace::arrival(arrival.root, access),
         ],
         BTreeMap::from([(parameter.root, ty), (arrival.root, ty)]),
         BTreeSet::new(),
@@ -4017,45 +3723,11 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: source.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: view,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: replacement.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: view,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: captured.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::MutableBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: descriptor_alias.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::MutableBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: forwarded.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::MutableBorrow,
-                },
-            },
+            DescriptorPlace::parameter(source.root, 0, StructuralAccess::MutableBorrow, view),
+            DescriptorPlace::parameter(replacement.root, 1, StructuralAccess::MutableBorrow, view),
+            DescriptorPlace::arrival(captured.root, StructuralAccess::MutableBorrow),
+            DescriptorPlace::arrival(descriptor_alias.root, StructuralAccess::MutableBorrow),
+            DescriptorPlace::arrival(forwarded.root, StructuralAccess::MutableBorrow),
         ],
         BTreeMap::from([
             (source.root, view),
@@ -4320,38 +3992,10 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: source.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: view,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: independent.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: scalar,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: captured.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: forwarded.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
+            DescriptorPlace::parameter(source.root, 0, StructuralAccess::SharedBorrow, view),
+            DescriptorPlace::parameter(independent.root, 1, StructuralAccess::SharedBorrow, scalar),
+            DescriptorPlace::arrival(captured.root, StructuralAccess::SharedBorrow),
+            DescriptorPlace::arrival(forwarded.root, StructuralAccess::SharedBorrow),
         ],
         BTreeMap::from([
             (source.root, view),
@@ -4599,18 +4243,8 @@ fn a_store_through_a_captured_element_names_every_member_of_a_fixed_collection()
         let mut machine = bare_machine(
             MachineId::new(1).unwrap(),
             vec![
-                DescriptorPlace {
-                    producer: None,
-                    place: owner.root,
-                    definition: DescriptorDefinition::Local,
-                },
-                DescriptorPlace {
-                    producer: None,
-                    place: header.root,
-                    definition: DescriptorDefinition::Arrival {
-                        access: StructuralAccess::MutableBorrow,
-                    },
-                },
+                DescriptorPlace::local(owner.root),
+                DescriptorPlace::arrival(header.root, StructuralAccess::MutableBorrow),
             ],
             BTreeMap::from([(owner.root, types[1].id), (header.root, types[0].id)]),
             BTreeSet::new(),
@@ -4814,36 +4448,10 @@ fn branch_selected_storage_keeps_every_backing_origin() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: left.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: tag,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: right.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: tag,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: selected.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::MutableBorrow,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: captured.root,
-                definition: DescriptorDefinition::Local,
-            },
+            DescriptorPlace::parameter(left.root, 0, StructuralAccess::MutableBorrow, tag),
+            DescriptorPlace::parameter(right.root, 1, StructuralAccess::MutableBorrow, tag),
+            DescriptorPlace::arrival(selected.root, StructuralAccess::MutableBorrow),
+            DescriptorPlace::local(captured.root),
         ],
         BTreeMap::from([
             (left.root, tag),
@@ -4951,15 +4559,12 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
     let id = ty.id;
     let machine = bare_machine(
         identity,
-        vec![DescriptorPlace {
-            producer: None,
-            place: owner.root,
-            definition: DescriptorDefinition::Parameter {
-                position: 0,
-                structural_type: id,
-                access: StructuralAccess::Owned,
-            },
-        }],
+        vec![DescriptorPlace::parameter(
+            owner.root,
+            0,
+            StructuralAccess::Owned,
+            id,
+        )],
         [(owner.root, id)].into(),
         BTreeSet::new(),
     );
@@ -5123,25 +4728,9 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
     let machine = bare_machine(
         identity,
         vec![
-            DescriptorPlace {
-                producer: None,
-                place: bytes_loc.root,
-                definition: DescriptorDefinition::Local,
-            },
-            DescriptorPlace {
-                producer: None,
-                place: holder_loc.root,
-                definition: DescriptorDefinition::Local,
-            },
-            DescriptorPlace {
-                producer: None,
-                place: incoming_view_loc.root,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    structural_type: view.id,
-                    access: StructuralAccess::Owned,
-                },
-            },
+            DescriptorPlace::local(bytes_loc.root),
+            DescriptorPlace::local(holder_loc.root),
+            DescriptorPlace::parameter(incoming_view_loc.root, 0, StructuralAccess::Owned, view.id),
         ],
         [
             (bytes_loc.root, array.id),
@@ -5344,13 +4933,10 @@ fn reference_slot_dataflow_treats_untracked_view_scalar_writes_as_untracked_and_
     let build_machine = |arrival_type: StructuralTypeId| {
         let mut machine = bare_machine(
             MachineId::new(1).unwrap(),
-            vec![DescriptorPlace {
-                producer: None,
-                place: arrival.root,
-                definition: DescriptorDefinition::Arrival {
-                    access: StructuralAccess::MutableBorrow,
-                },
-            }],
+            vec![DescriptorPlace::arrival(
+                arrival.root,
+                StructuralAccess::MutableBorrow,
+            )],
             BTreeMap::from([(arrival.root, arrival_type)]),
             BTreeSet::new(),
         );

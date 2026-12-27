@@ -85,23 +85,6 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
         ),
     ];
 
-    let mk_inst = |id: u32,
-                   kind: SelectedInstructionKind,
-                   key: register_model::RegisterConstraintKey,
-                   row: &RegisterInstructionConstraint,
-                   ops: &[VirtualRegisterId]| {
-        row_inst(
-            SelectedInstructionId(id),
-            kind,
-            key,
-            (ops.iter()
-                .enumerate()
-                .map(|(i, &v)| op_from(row, i, v))
-                .collect::<Vec<_>>())
-            .into(),
-            row,
-        )
-    };
     let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
         jump_to(id, jump_key, target, src_blk, edge)
     };
@@ -146,42 +129,42 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
             2,
             3,
             vec![
-                mk_inst(
+                register_instruction(
                     11,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                     load128_key,
                     load128_row,
                     &[k_ptr, v_c1],
                 ),
-                mk_inst(
+                register_instruction(
                     10,
                     SelectedInstructionKind::AddressOffset { byte_offset: 80 },
                     ao_key,
                     ao_row,
                     &[k_ptr, k80],
                 ),
-                mk_inst(
+                register_instruction(
                     12,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     load128_key,
                     load128_row,
                     &[k80, v_c2],
                 ),
-                mk_inst(
+                register_instruction(
                     13,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                     load128_key,
                     load128_row,
                     &[k_ptr, v_c1_dup],
                 ),
-                mk_inst(
+                register_instruction(
                     14,
                     SelectedInstructionKind::PackedAddI16x8Reg,
                     add_key,
                     add_row,
                     &[v_c1_dup, v_c2, v_sum],
                 ),
-                mk_inst(
+                register_instruction(
                     15,
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     store128_key,
@@ -272,50 +255,38 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
             ),
         ];
         let mut body_insts = vec![
-            row_inst(
-                SelectedInstructionId(10),
+            register_instruction(
+                10,
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
                 fa_key,
-                (vec![op_from(fa_row, 0, local_ptr)]).into(),
                 fa_row,
+                &[local_ptr],
             ),
-            row_inst(
-                SelectedInstructionId(11),
+            register_instruction(
+                11,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                 load128_key,
-                (vec![
-                    op_from(load128_row, 0, local_ptr),
-                    op_from(load128_row, 1, v_loaded),
-                ])
-                .into(),
                 load128_row,
+                &[local_ptr, v_loaded],
             ),
-            row_inst(
-                SelectedInstructionId(12),
+            register_instruction(
+                12,
                 SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 store128_key,
-                (vec![
-                    op_from(store128_row, 0, dst_ptr),
-                    op_from(store128_row, 1, v_loaded),
-                ])
-                .into(),
                 store128_row,
+                &[dst_ptr, v_loaded],
             ),
         ];
         if with_aliasing_local_store {
-            body_insts.push(row_inst(
-                SelectedInstructionId(13),
+            body_insts.push(register_instruction(
+                13,
                 SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
                 store128_key,
-                (vec![
-                    op_from(store128_row, 0, local_ptr),
-                    op_from(store128_row, 1, v_loaded),
-                ])
-                .into(),
                 store128_row,
+                &[local_ptr, v_loaded],
             ));
         }
         let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
@@ -502,27 +473,19 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
         ],
         vec![
-            row_inst(
-                SelectedInstructionId(10),
+            register_instruction(
+                10,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
-                (vec![
-                    op_from(load128_row, 0, k_ptr),
-                    op_from(load128_row, 1, v_load),
-                ])
-                .into(),
                 load128_row,
+                &[k_ptr, v_load],
             ),
-            row_inst(
-                SelectedInstructionId(11),
+            register_instruction(
+                11,
                 SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 store128_key,
-                (vec![
-                    op_from(store128_row, 0, dst_ptr),
-                    op_from(store128_row, 1, v_load),
-                ])
-                .into(),
                 store128_row,
+                &[dst_ptr, v_load],
             ),
         ],
     );
@@ -921,16 +884,12 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
         ],
         vec![
-            row_inst(
-                SelectedInstructionId(10),
+            register_instruction(
+                10,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
-                (vec![
-                    op_from(load128_row, 0, k_ptr),
-                    op_from(load128_row, 1, v_load),
-                ])
-                .into(),
                 load128_row,
+                &[k_ptr, v_load],
             ),
             row_inst(
                 SelectedInstructionId(11),
@@ -1262,182 +1221,117 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
     ];
 
     let body_insts = vec![
-        row_inst(
-            SelectedInstructionId(10),
+        register_instruction(
+            10,
             SelectedInstructionKind::CopyI64,
             copy_key,
-            (vec![op_from(copy_row, 0, src_v), op_from(copy_row, 1, src_copy)]).into(),
             copy_row,
+            &[src_v, src_copy],
         ),
-        row_inst(
-            SelectedInstructionId(11),
+        register_instruction(
+            11,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, src_copy),
-                op_from(load64_row, 1, src_ptr1),
-            ])
-            .into(),
             load64_row,
+            &[src_copy, src_ptr1],
         ),
-        row_inst(
-            SelectedInstructionId(12),
+        register_instruction(
+            12,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, src_copy),
-                op_from(load64_row, 1, src_ptr2),
-            ])
-            .into(),
             load64_row,
+            &[src_copy, src_ptr2],
         ),
-        row_inst(
-            SelectedInstructionId(13),
+        register_instruction(
+            13,
             SelectedInstructionKind::ByteViewAddress,
             bva_key,
-            (vec![
-                op_from(bva_row, 0, src_ptr1),
-                op_from(bva_row, 1, idx_v),
-                op_from(bva_row, 2, src_addr1),
-            ])
-            .into(),
             bva_row,
+            &[src_ptr1, idx_v, src_addr1],
         ),
-        row_inst(
-            SelectedInstructionId(14),
+        register_instruction(
+            14,
             SelectedInstructionKind::ByteViewAddress,
             bva_key,
-            (vec![
-                op_from(bva_row, 0, src_ptr2),
-                op_from(bva_row, 1, idx_v),
-                op_from(bva_row, 2, src_addr2),
-            ])
-            .into(),
             bva_row,
+            &[src_ptr2, idx_v, src_addr2],
         ),
-        row_inst(
-            SelectedInstructionId(15),
+        register_instruction(
+            15,
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             load128_key,
-            (vec![
-                op_from(load128_row, 0, src_addr1),
-                op_from(load128_row, 1, vec1),
-            ])
-            .into(),
             load128_row,
+            &[src_addr1, vec1],
         ),
-        row_inst(
-            SelectedInstructionId(16),
+        register_instruction(
+            16,
             SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
             load128_key,
-            (vec![
-                op_from(load128_row, 0, src_addr2),
-                op_from(load128_row, 1, vec2),
-            ])
-            .into(),
             load128_row,
+            &[src_addr2, vec2],
         ),
-        row_inst(
-            SelectedInstructionId(17),
+        register_instruction(
+            17,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, dst_v),
-                op_from(load64_row, 1, dst_ptr1),
-            ])
-            .into(),
             load64_row,
+            &[dst_v, dst_ptr1],
         ),
-        row_inst(
-            SelectedInstructionId(18),
+        register_instruction(
+            18,
             SelectedInstructionKind::Load64 { byte_offset: 8 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, dst_v),
-                op_from(load64_row, 1, dst_len1),
-            ])
-            .into(),
             load64_row,
+            &[dst_v, dst_len1],
         ),
-        row_inst(
-            SelectedInstructionId(19),
+        register_instruction(
+            19,
             SelectedInstructionKind::WrappingSubtractI64,
             sub_key,
-            (vec![
-                op_from(sub_row, 0, dst_len1),
-                op_from(sub_row, 1, idx_v),
-                op_from(sub_row, 2, dead_sub),
-            ])
-            .into(),
             sub_row,
+            &[dst_len1, idx_v, dead_sub],
         ),
-        row_inst(
-            SelectedInstructionId(20),
+        register_instruction(
+            20,
             SelectedInstructionKind::ByteViewAddress,
             bva_key,
-            (vec![
-                op_from(bva_row, 0, dst_ptr1),
-                op_from(bva_row, 1, idx_v),
-                op_from(bva_row, 2, dst_addr1),
-            ])
-            .into(),
             bva_row,
+            &[dst_ptr1, idx_v, dst_addr1],
         ),
-        row_inst(
-            SelectedInstructionId(21),
+        register_instruction(
+            21,
             SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
             store128_key,
-            (vec![
-                op_from(store128_row, 0, dst_addr1),
-                op_from(store128_row, 1, vec1),
-            ])
-            .into(),
             store128_row,
+            &[dst_addr1, vec1],
         ),
-        row_inst(
-            SelectedInstructionId(22),
+        register_instruction(
+            22,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, dst_v),
-                op_from(load64_row, 1, dst_ptr2),
-            ])
-            .into(),
             load64_row,
+            &[dst_v, dst_ptr2],
         ),
-        row_inst(
-            SelectedInstructionId(23),
+        register_instruction(
+            23,
             SelectedInstructionKind::Load64 { byte_offset: 8 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, dst_v),
-                op_from(load64_row, 1, dst_len2),
-            ])
-            .into(),
             load64_row,
+            &[dst_v, dst_len2],
         ),
-        row_inst(
-            SelectedInstructionId(24),
+        register_instruction(
+            24,
             SelectedInstructionKind::ByteViewAddress,
             bva_key,
-            (vec![
-                op_from(bva_row, 0, dst_ptr2),
-                op_from(bva_row, 1, idx_v),
-                op_from(bva_row, 2, dst_addr2),
-            ])
-            .into(),
             bva_row,
+            &[dst_ptr2, idx_v, dst_addr2],
         ),
-        row_inst(
-            SelectedInstructionId(25),
+        register_instruction(
+            25,
             SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
             store128_key,
-            (vec![
-                op_from(store128_row, 0, dst_addr2),
-                op_from(store128_row, 1, vec2),
-            ])
-            .into(),
             store128_row,
+            &[dst_addr2, vec2],
         ),
     ];
 
@@ -1697,41 +1591,29 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
     // - `mut_ptr` is a non-view MutableBorrow whose backing memory can be mutated.
     // - `view_ptr` is a view descriptor whose own place has a `WritePlace` inside the loop.
     let body_insts = vec![
-        row_inst(
-            SelectedInstructionId(10),
+        register_instruction(
+            10,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, mut_ptr),
-                op_from(load64_row, 1, val_a),
-            ])
-            .into(),
             load64_row,
+            &[mut_ptr, val_a],
         ),
-        row_inst(
-            SelectedInstructionId(11),
+        register_instruction(
+            11,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, view_ptr),
-                op_from(load64_row, 1, val_b),
-            ])
-            .into(),
             load64_row,
+            &[view_ptr, val_b],
         ),
-        row_inst(
-            SelectedInstructionId(12),
+        register_instruction(
+            12,
             SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 8,
             },
             store_key,
-            (vec![
-                op_from(store_row, 0, view_ptr),
-                op_from(store_row, 1, val_b),
-            ])
-            .into(),
             store_row,
+            &[view_ptr, val_b],
         ),
     ];
 
@@ -1896,29 +1778,12 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
             ),
         ];
 
-        let mk_inst = |id: u32,
-                       kind: SelectedInstructionKind,
-                       key: register_model::RegisterConstraintKey,
-                       row: &RegisterInstructionConstraint,
-                       ops: &[VirtualRegisterId]| {
-            row_inst(
-                SelectedInstructionId(id),
-                kind,
-                key,
-                (ops.iter()
-                    .enumerate()
-                    .map(|(i, &v)| op_from(row, i, v))
-                    .collect::<Vec<_>>())
-                .into(),
-                row,
-            )
-        };
         let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
             jump_to(id, jump_key, target, src_blk, edge)
         };
 
         let body_insts = vec![
-            mk_inst(
+            register_instruction(
                 10,
                 SelectedInstructionKind::ImageAddress {
                     reference: SelectedImageAddressReference::ByteLiteral {
@@ -1930,35 +1795,35 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                 img_row,
                 &[ro_base],
             ),
-            mk_inst(
+            register_instruction(
                 11,
                 SelectedInstructionKind::AddressOffset { byte_offset: 16 },
                 ao_key,
                 ao_row,
                 &[ro_base, ro_off],
             ),
-            mk_inst(
+            register_instruction(
                 12,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
                 load128_row,
                 &[ro_base, v_c0],
             ),
-            mk_inst(
+            register_instruction(
                 13,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
                 load128_row,
                 &[ro_off, v_c1],
             ),
-            mk_inst(
+            register_instruction(
                 14,
                 SelectedInstructionKind::PackedAddI16x8Reg,
                 add_key,
                 add_row,
                 &[v_c0, v_c1, v_sum],
             ),
-            mk_inst(
+            register_instruction(
                 15,
                 SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 store128_key,
@@ -2047,15 +1912,6 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
         let gpr_class = add_row.operands[0].class;
         let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-        let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-            plain_op(
-                row.operands[idx].operand,
-                vreg,
-                row.operands[idx].access,
-                row.operands[idx].class,
-            )
-        };
-
         // Entry-live invariant inputs: stride (v0), row_base (v1), x (v2).
         // Inside loop body (block 2):
         //   v3 = stride << 1          (stride * 2, ShiftLeftI64Immediate)
@@ -2109,11 +1965,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                 SelectedInstructionId(10),
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 },
                 shl_imm_key,
-                (vec![
-                    op_from(shl_imm_row, 0, v_stride),
-                    op_from(shl_imm_row, 1, v_stride2),
-                ])
-                .into(),
+                plain_register_operands(shl_imm_row, &[v_stride, v_stride2]),
             ),
             plain_inst(
                 SelectedInstructionId(11),
@@ -2121,7 +1973,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     value: IntegerValue::Signed(3),
                 },
                 keys.materialize_i64,
-                (vec![op_from(mat_row, 0, v_three)]).into(),
+                plain_register_operands(mat_row, &[v_three]),
             ),
             inst_prov(
                 SelectedInstructionId(12),
@@ -2130,12 +1982,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     accepted_fact: fact,
                 },
                 keys.multiply_i64,
-                (vec![
-                    op_from(mul_row, 0, v_stride),
-                    op_from(mul_row, 1, v_three),
-                    op_from(mul_row, 2, v_stride3),
-                ])
-                .into(),
+                plain_register_operands(mul_row, &[v_stride, v_three, v_stride3]),
                 SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                     obligations: vec![ob_mul],
                     ..Default::default()
@@ -2148,12 +1995,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     accepted_fact: fact,
                 },
                 keys.add_i64,
-                (vec![
-                    op_from(add_row, 0, v_row_base),
-                    op_from(add_row, 1, v_x),
-                    op_from(add_row, 2, v_row_x),
-                ])
-                .into(),
+                plain_register_operands(add_row, &[v_row_base, v_x, v_row_x]),
                 SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                     obligations: vec![ob_add],
                     ..Default::default()
@@ -2163,23 +2005,13 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                 SelectedInstructionId(14),
                 SelectedInstructionKind::WrappingAddI64,
                 keys.add_i64,
-                (vec![
-                    op_from(add_row, 0, v_row_x),
-                    op_from(add_row, 1, v_stride2),
-                    op_from(add_row, 2, v_chain),
-                ])
-                .into(),
+                plain_register_operands(add_row, &[v_row_x, v_stride2, v_chain]),
             ),
             plain_inst(
                 SelectedInstructionId(15),
                 SelectedInstructionKind::WrappingAddI64,
                 keys.add_i64,
-                (vec![
-                    op_from(add_row, 0, v_chain),
-                    op_from(add_row, 1, v_stride3),
-                    op_from(add_row, 2, v_out),
-                ])
-                .into(),
+                plain_register_operands(add_row, &[v_chain, v_stride3, v_out]),
             ),
         ];
 
@@ -2199,7 +2031,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     SelectedInstructionId(2),
                     SelectedInstructionKind::CompareI64Zero,
                     keys.compare_i64_zero,
-                    (vec![op_from(cmp_row, 0, v_cond)]).into(),
+                    plain_register_operands(cmp_row, &[v_cond]),
                 )],
                 SelectedTerminator::ConditionalBranch {
                     instruction: inst0(
@@ -2385,15 +2217,15 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
         blk(
             0,
             1,
-            vec![row_inst(
-                SelectedInstructionId(10),
+            vec![register_instruction(
+                10,
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(local_slot),
                     byte_offset: 0,
                 },
                 fa_key,
-                (vec![op_from(fa_row, 0, ptr_x)]).into(),
                 fa_row,
+                &[ptr_x],
             )],
             SelectedTerminator::Jump {
                 instruction: inst0(
@@ -2437,27 +2269,19 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
             2,
             3,
             vec![
-                row_inst(
-                    SelectedInstructionId(11),
+                register_instruction(
+                    11,
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     store128_key,
-                    (vec![
-                        op_from(store128_row, 0, phi_ptr),
-                        op_from(store128_row, 1, val_vec),
-                    ])
-                    .into(),
                     store128_row,
+                    &[phi_ptr, val_vec],
                 ),
-                row_inst(
-                    SelectedInstructionId(12),
+                register_instruction(
+                    12,
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
                     load64_key,
-                    (vec![
-                        op_from(load64_row, 0, ptr_x),
-                        op_from(load64_row, 1, loaded),
-                    ])
-                    .into(),
                     load64_row,
+                    &[ptr_x, loaded],
                 ),
             ],
             SelectedTerminator::Jump {
@@ -2601,27 +2425,19 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
             2,
             3,
             vec![
-                row_inst(
-                    SelectedInstructionId(10),
+                register_instruction(
+                    10,
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     store128_key,
-                    (vec![
-                        op_from(store128_row, 0, ext_ptr),
-                        op_from(store128_row, 1, val_vec),
-                    ])
-                    .into(),
                     store128_row,
+                    &[ext_ptr, val_vec],
                 ),
-                row_inst(
-                    SelectedInstructionId(11),
+                register_instruction(
+                    11,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     load128_key,
-                    (vec![
-                        op_from(load128_row, 0, k_ptr),
-                        op_from(load128_row, 1, v_loaded),
-                    ])
-                    .into(),
                     load128_row,
+                    &[k_ptr, v_loaded],
                 ),
             ],
             mk_jump(3, 1, 2, 4),
@@ -2696,23 +2512,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             entry_fixed_view,
         }
     };
-    let mk_inst = |id: u32,
-                   kind: SelectedInstructionKind,
-                   key: register_model::RegisterConstraintKey,
-                   row: &RegisterInstructionConstraint,
-                   ops: &[VirtualRegisterId]| {
-        row_inst(
-            SelectedInstructionId(id),
-            kind,
-            key,
-            (ops.iter()
-                .enumerate()
-                .map(|(i, &v)| op_from(row, i, v))
-                .collect::<Vec<_>>())
-            .into(),
-            row,
-        )
-    };
+
     let mk_jump = |id: u32,
                    target: u32,
                    src_blk: u64,
@@ -2814,7 +2614,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                 0,
                 1,
                 vec![
-                    mk_inst(
+                    register_instruction(
                         10,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(1),
@@ -2823,7 +2623,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                         mat_row,
                         &[v_act],
                     ),
-                    mk_inst(
+                    register_instruction(
                         11,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(2),
@@ -2832,7 +2632,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                         mat_row,
                         &[v_fixed],
                     ),
-                    mk_inst(
+                    register_instruction(
                         12,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(3),
@@ -2890,7 +2690,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 0,
                 1,
-                vec![mk_inst(
+                vec![register_instruction(
                     10,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(3),
@@ -2904,7 +2704,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 1,
                 2,
-                vec![mk_inst(
+                vec![register_instruction(
                     11,
                     SelectedInstructionKind::WrappingMultiplyI64,
                     mul_key,
@@ -2964,7 +2764,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 2,
                 3,
-                vec![mk_inst(
+                vec![register_instruction(
                     10,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(42),
@@ -3017,28 +2817,28 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                 0,
                 1,
                 vec![
-                    mk_inst(
+                    register_instruction(
                         10,
                         SelectedInstructionKind::CompareI64,
                         cmp_key,
                         cmp_row,
                         &[v_a, v_b],
                     ),
-                    mk_inst(
+                    register_instruction(
                         11,
                         SelectedInstructionKind::MaterializeBooleanEqual,
                         mat_bool_key,
                         mat_bool_row,
                         &[v_bool],
                     ),
-                    mk_inst(
+                    register_instruction(
                         12,
                         SelectedInstructionKind::CompareI64Zero,
                         cmp0_key,
                         cmp0_row,
                         &[v_bool],
                     ),
-                    mk_inst(
+                    register_instruction(
                         13,
                         SelectedInstructionKind::SelectI64 {
                             condition: selected_instructions::SelectI64Condition::NotEqual,
@@ -3142,62 +2942,46 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
         ];
 
         let mut body_insts = vec![
-            row_inst(
-                SelectedInstructionId(10),
+            register_instruction(
+                10,
                 SelectedInstructionKind::Load32 { byte_offset: 4 },
                 load32_key,
-                (vec![
-                    op_from(load32_row, 0, struct_ptr),
-                    op_from(load32_row, 1, loaded_field),
-                ])
-                .into(),
                 load32_row,
+                &[struct_ptr, loaded_field],
             ),
-            row_inst(
-                SelectedInstructionId(11),
+            register_instruction(
+                11,
                 SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
                 add_key,
-                (vec![
-                    op_from(add_row, 0, loaded_field),
-                    op_from(add_row, 1, incremented),
-                ])
-                .into(),
                 add_row,
+                &[loaded_field, incremented],
             ),
-            row_inst(
-                SelectedInstructionId(12),
+            register_instruction(
+                12,
                 SelectedInstructionKind::Store {
                     byte_offset: 4,
                     byte_size: 4,
                 },
                 store_key,
-                (vec![
-                    op_from(store_row, 0, struct_ptr),
-                    op_from(store_row, 1, incremented),
-                ])
-                .into(),
                 store_row,
+                &[struct_ptr, incremented],
             ),
         ];
         if with_overlapping_load64 {
-            body_insts.push(row_inst(
-                SelectedInstructionId(15),
+            body_insts.push(register_instruction(
+                15,
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
                 load64_key,
-                (vec![
-                    op_from(load64_row, 0, struct_ptr),
-                    op_from(load64_row, 1, overlap_val),
-                ])
-                .into(),
                 load64_row,
+                &[struct_ptr, overlap_val],
             ));
         }
-        body_insts.push(row_inst(
-            SelectedInstructionId(13),
+        body_insts.push(register_instruction(
+            13,
             SelectedInstructionKind::CompareI64Zero,
             cmp0_key,
-            (vec![op_from(cmp0_row, 0, incremented)]).into(),
             cmp0_row,
+            &[incremented],
         ));
 
         let mk_succ = |target: u32, src_blk: u64, edge: u64| succ(target, src_blk, edge);
@@ -3447,77 +3231,56 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
             ),
         ];
 
-        let load_inst = row_inst(
-            SelectedInstructionId(10),
+        let load_inst = register_instruction(
+            10,
             SelectedInstructionKind::Load32 { byte_offset: 4 },
             load32_key,
-            (vec![
-                op_from(load32_row, 0, struct_ptr),
-                op_from(load32_row, 1, loaded_field),
-            ])
-            .into(),
             load32_row,
+            &[struct_ptr, loaded_field],
         );
-        let add_inst = row_inst(
-            SelectedInstructionId(11),
+        let add_inst = register_instruction(
+            11,
             SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
             add_imm_key,
-            (vec![
-                op_from(add_imm_row, 0, loaded_field),
-                op_from(add_imm_row, 1, incremented),
-            ])
-            .into(),
             add_imm_row,
+            &[loaded_field, incremented],
         );
-        let store_inst = row_inst(
-            SelectedInstructionId(12),
+        let store_inst = register_instruction(
+            12,
             SelectedInstructionKind::Store {
                 byte_offset: 4,
                 byte_size: 4,
             },
             store_key,
-            (vec![
-                op_from(store_row, 0, struct_ptr),
-                op_from(store_row, 1, incremented),
-            ])
-            .into(),
             store_row,
+            &[struct_ptr, incremented],
         );
-        let cmp_inst = row_inst(
-            SelectedInstructionId(13),
+        let cmp_inst = register_instruction(
+            13,
             SelectedInstructionKind::CompareI64Zero,
             cmp0_key,
-            (vec![op_from(cmp0_row, 0, incremented)]).into(),
             cmp0_row,
+            &[incremented],
         );
 
         let mut body_insts = vec![load_inst, add_inst];
         if with_untracked_rostered_store {
-            body_insts.push(row_inst(
-                SelectedInstructionId(15),
+            body_insts.push(register_instruction(
+                15,
                 SelectedInstructionKind::WrappingAddI64,
                 add_key,
-                (vec![
-                    op_from(add_row, 0, struct_ptr),
-                    op_from(add_row, 1, incremented),
-                    op_from(add_row, 2, derived_ptr),
-                ])
-                .into(),
                 add_row,
+                &[struct_ptr, incremented, derived_ptr],
             ));
-            body_insts.push(row_inst(
-                SelectedInstructionId(16),
+            body_insts.push(register_instruction(
+                16,
                 SelectedInstructionKind::Store {
                     byte_offset: 0,
                     byte_size: 4,
                 },
                 store_key,
-                (vec![
-                    op_from(store_row, 0, derived_ptr),
-                    op_from(store_row, 1, incremented),
-                ])
-                .into(),
                 store_row,
+                &[derived_ptr, incremented],
             ));
         }
         if store_after_compare {

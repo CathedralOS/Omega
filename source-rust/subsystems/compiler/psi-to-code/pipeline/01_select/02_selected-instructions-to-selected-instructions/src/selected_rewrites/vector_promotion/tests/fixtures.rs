@@ -150,6 +150,22 @@ pub(super) fn plain_op(
     }
 }
 
+// LICM fixtures can omit fixed views, ties and early clobbers even when the
+// instruction still carries the row's implicit uses, definitions and clobbers.
+pub(super) fn plain_register_operands(
+    row: &register_model::RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> selected_instructions::SelectedOperands {
+    registers
+        .iter()
+        .enumerate()
+        .map(|(index, &register)| {
+            let operand = &row.operands[index];
+            plain_op(operand.operand, register, operand.access, operand.class)
+        })
+        .collect()
+}
+
 pub(super) fn inst0(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,

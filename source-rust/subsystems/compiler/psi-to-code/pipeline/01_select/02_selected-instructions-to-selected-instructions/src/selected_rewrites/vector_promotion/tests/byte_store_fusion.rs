@@ -2,6 +2,7 @@
 // indexed-store folding, and refusal on noncontiguous or re-defined byte lanes.
 
 use super::super::byte_store_fusion::fuse;
+use super::super::fixtures::*;
 use super::*;
 use SelectedInstructionKind as Kind;
 use optimization_core::AcceptedObligationFactIdentity;
@@ -20,16 +21,13 @@ fn big_endian_stores(
         .class;
     let instruction = |id, kind, constraint, registers: [VirtualRegisterId; 2]| {
         let row = environment.constraint(constraint).unwrap();
-        SelectedInstruction {
-            id: SelectedInstructionId(id),
+        row_inst(
+            SelectedInstructionId(id),
             kind,
             constraint,
-            operands: (cleanup::make_operands(row, &registers)).into(),
-            implicit_uses: (row.implicit_uses.as_slice()).into(),
-            implicit_defs: (row.implicit_defs.as_slice()).into(),
-            clobbers: (row.clobbers.as_slice()).into(),
-            provenance: Default::default(),
-        }
+            (cleanup::make_operands(row, &registers)).into(),
+            row,
+        )
     };
     let base = VirtualRegisterId(0);
     let word = VirtualRegisterId(1);
@@ -41,19 +39,15 @@ fn big_endian_stores(
         keys.return_unit,
     );
     for (register, bits) in [(base, 64), (word, u16::from(byte_count) * 8)] {
-        function.virtual_registers.push(VirtualRegister {
-            id: register,
+        function.virtual_registers.push(plain_vreg(
+            register,
             class,
-            scalar_type: ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
-            ),
-            origin: VirtualRegisterOrigin::EntryParameter {
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap()),
+            VirtualRegisterOrigin::EntryParameter {
                 source_value: ValueId::new(u64::from(register.0) + 1).unwrap(),
                 parameter_index: register.0 as usize,
             },
-            definition_site: None,
-            entry_fixed_view: None,
-        });
+        ));
     }
     for lane in 0..byte_count {
         let byte = VirtualRegisterId(u32::from(lane) + 2);
@@ -232,10 +226,7 @@ fn fuses_indexed_first_byte_and_folded_siblings() {
     let address = VirtualRegisterId(11);
     let mut position = function.virtual_registers[0].clone();
     position.id = index;
-    position.origin = VirtualRegisterOrigin::EntryParameter {
-        source_value: ValueId::new(3).unwrap(),
-        parameter_index: 2,
-    };
+    position.origin = entry_origin(2, 3);
     let sum_id = SelectedInstructionId(17);
     let sum = environment.constraint(keys.add_i64).unwrap();
     function.virtual_registers.push(position);
@@ -260,16 +251,13 @@ fn fuses_indexed_first_byte_and_folded_siblings() {
     }
     rows.insert(
         1,
-        SelectedInstruction {
-            id: sum_id,
-            kind: Kind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: (cleanup::make_operands(sum, &[base, index, address])).into(),
-            implicit_uses: (sum.implicit_uses.as_slice()).into(),
-            implicit_defs: (sum.implicit_defs.as_slice()).into(),
-            clobbers: (sum.clobbers.as_slice()).into(),
-            provenance: Default::default(),
-        },
+        row_inst(
+            sum_id,
+            Kind::WrappingAddI64,
+            keys.add_i64,
+            (cleanup::make_operands(sum, &[base, index, address])).into(),
+            sum,
+        ),
     );
     let mut wrong_base = function.clone();
     wrong_base.blocks[0].instructions[1].operands[0].virtual_register = index;
@@ -392,16 +380,13 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
         registers.push(result);
         (
             result,
-            SelectedInstruction {
+            row_inst(
                 id,
                 kind,
                 constraint,
-                operands: (cleanup::make_operands(row, &registers)).into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: Default::default(),
-            },
+                (cleanup::make_operands(row, &registers)).into(),
+                row,
+            ),
         )
     };
     for (lane, pair) in instructions.as_chunks::<2>().0.iter().enumerate() {
@@ -499,10 +484,7 @@ fn guards_sparse_vreg_ids_intervening_obligations_and_unclaimed_work() {
         let colliding_id = VirtualRegisterId(sparse.virtual_registers.len() as u32);
         let mut extra = sparse.virtual_registers[0].clone();
         extra.id = colliding_id;
-        extra.origin = VirtualRegisterOrigin::EntryParameter {
-            source_value: ValueId::new(99).unwrap(),
-            parameter_index: 9,
-        };
+        extra.origin = entry_origin(9, 99);
         sparse.virtual_registers.push(extra);
         let mut existing_ids: Vec<u32> = sparse.virtual_registers.iter().map(|v| v.id.0).collect();
         existing_ids.sort_unstable();

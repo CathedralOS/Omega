@@ -333,10 +333,16 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
     .unwrap();
     let catalog =
         crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let mut scratch = X86_64SelectedFormScratch::new();
     for &(kind, family, variant, names, expected) in cases {
         let ops = views(p, names);
         let key = Key { family, variant };
         let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        encode_x86_64_selected_form_into(p, kind, key, &ops, &mut scratch).unwrap();
+        assert_eq!(
+            scratch.encoding, enc,
+            "reused buffer for {kind:?} v{variant}"
+        );
         let planned = catalog
             .declarations
             .iter()
@@ -404,6 +410,53 @@ fn a_same_register_copy_encodes_to_nothing_and_admits_no_bytes() {
         validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &different, &[]),
         Err(X86_64SelectedFormEncodingError::MalformedEncoding)
     );
+}
+
+#[test]
+fn packed_encoder_distinguishes_upper_state_from_layout_dependent_forms() {
+    let physical = phys();
+    let mut scratch = X86_64SelectedFormScratch::new();
+    let clear = enc_ok(physical, Kind::VZeroUpper, Family::VZeroUpper, &[]);
+    assert_eq!(clear.bytes(), &[0xc5, 0xf8, 0x77]);
+    encode_x86_64_selected_form_into(
+        physical,
+        Kind::VZeroUpper,
+        k(Family::VZeroUpper),
+        &[],
+        &mut scratch,
+    )
+    .unwrap();
+    assert_eq!(scratch.encoding, clear);
+
+    for (kind, family) in [
+        (
+            Kind::PackedLoad128Frame {
+                slot: FrameStorageSlotId::ActivationBase,
+                byte_offset: 0,
+            },
+            Family::PackedLoad128Frame,
+        ),
+        (Kind::Float64ToVector128, Family::Float64ToVector128),
+        (
+            Kind::PackedWidenMulI16x4ToI32x4Reg,
+            Family::PackedWidenMulI16x4ToI32x4Reg,
+        ),
+    ] {
+        let key = k(family);
+        use X86_64SelectedFormEncodingError::LayoutDependentForm;
+        assert_eq!(
+            encode_x86_64_selected_form(physical, kind, key, &[]),
+            Err(LayoutDependentForm)
+        );
+        assert_eq!(
+            encode_x86_64_selected_form_into(physical, kind, key, &[], &mut scratch),
+            Err(LayoutDependentForm)
+        );
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &[], clear.bytes()),
+            Err(LayoutDependentForm)
+        );
+    }
 }
 
 #[test]

@@ -28,21 +28,9 @@ pub(super) fn try_spec(
                 let scratch = if source == 0 { 1 } else { 0 };
                 let mut spec = pure_spec(
                     vec![
-                        Insn::Vpcmpeqd {
-                            destination_xmm: scratch,
-                            left_xmm: scratch,
-                            right_xmm: scratch,
-                        },
-                        Insn::VpslldImm {
-                            destination_xmm: scratch,
-                            source_xmm: scratch,
-                            count: 31,
-                        },
-                        Insn::Vpxor {
-                            destination_xmm: destination,
-                            left_xmm: source,
-                            right_xmm: scratch,
-                        },
+                        xmm3!(Vpcmpeqd, scratch, scratch, scratch),
+                        xmm2!(VpslldImm, scratch, scratch, count = 31),
+                        xmm3!(Vpxor, destination, source, scratch),
                     ],
                     operands,
                     1,
@@ -62,64 +50,25 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, dst_id)?,
                 );
                 let insns = if when_true == when_false {
-                    vec![Insn::VmovapsReg {
-                        destination_xmm: destination,
-                        source_xmm: when_false,
-                    }]
+                    vec![xmm2!(VmovapsReg, destination, when_false)]
                 } else if mask != 0 && when_false != 0 {
                     vec![
-                        Insn::Vpand {
-                            destination_xmm: 0,
-                            left_xmm: mask,
-                            right_xmm: when_true,
-                        },
-                        Insn::Vpandn {
-                            destination_xmm: 1,
-                            left_xmm: mask,
-                            right_xmm: when_false,
-                        },
-                        Insn::Vpor {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        },
+                        xmm3!(Vpand, 0, mask, when_true),
+                        xmm3!(Vpandn, 1, mask, when_false),
+                        xmm3!(Vpor, destination, 0, 1),
                     ]
                 } else if mask != 1 && when_false != 1 {
                     vec![
-                        Insn::Vpand {
-                            destination_xmm: 1,
-                            left_xmm: mask,
-                            right_xmm: when_true,
-                        },
-                        Insn::Vpandn {
-                            destination_xmm: 0,
-                            left_xmm: mask,
-                            right_xmm: when_false,
-                        },
-                        Insn::Vpor {
-                            destination_xmm: destination,
-                            left_xmm: 1,
-                            right_xmm: 0,
-                        },
+                        xmm3!(Vpand, 1, mask, when_true),
+                        xmm3!(Vpandn, 0, mask, when_false),
+                        xmm3!(Vpor, destination, 1, 0),
                     ]
                 } else {
                     // {m, f} == {0, 1} and t != f: overwrite f first, then m.
                     vec![
-                        Insn::Vpandn {
-                            destination_xmm: when_false,
-                            left_xmm: mask,
-                            right_xmm: when_false,
-                        },
-                        Insn::Vpand {
-                            destination_xmm: mask,
-                            left_xmm: mask,
-                            right_xmm: when_true,
-                        },
-                        Insn::Vpor {
-                            destination_xmm: destination,
-                            left_xmm: mask,
-                            right_xmm: when_false,
-                        },
+                        xmm3!(Vpandn, when_false, mask, when_false),
+                        xmm3!(Vpand, mask, mask, when_true),
+                        xmm3!(Vpor, destination, mask, when_false),
                     ]
                 };
                 let mut spec = pure_spec(insns, operands, 3);
@@ -184,10 +133,7 @@ pub(super) fn try_spec(
                     vec![fma132(destination, third, first)]
                 } else {
                     vec![
-                        Insn::VmovapsReg {
-                            destination_xmm: destination,
-                            source_xmm: third,
-                        },
+                        xmm2!(VmovapsReg, destination, third),
                         fma231(destination, first, second),
                     ]
                 };
@@ -247,10 +193,7 @@ pub(super) fn try_spec(
                 );
                 let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
                 if source != 0 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: source,
-                    });
+                    insns.push(xmm2!(VmovapsReg, 0, source));
                 }
                 insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
                 let mut spec = pure_spec(insns, operands, 1);
@@ -282,60 +225,21 @@ pub(super) fn try_spec(
                 };
                 let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
                 if source != 0 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: source,
-                    });
+                    insns.push(xmm2!(VmovapsReg, 0, source));
                 }
                 if count == 0 {
-                    insns.push(Insn::Vpackuswb {
-                        destination_xmm: destination,
-                        left_xmm: 0,
-                        right_xmm: 0,
-                    });
+                    insns.push(xmm3!(Vpackuswb, destination, 0, 0));
                 } else {
-                    insns.push(Insn::Vpxor {
-                        destination_xmm: 1,
-                        left_xmm: 1,
-                        right_xmm: 1,
-                    });
-                    insns.push(Insn::Vpmaxsw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    });
-                    insns.push(Insn::Vpcmpeqw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    });
-                    insns.push(Insn::VpsrlwImm {
-                        destination_xmm: 2,
-                        source_xmm: 2,
-                        count: 15,
-                    });
+                    insns.push(xmm3!(Vpxor, 1, 1, 1));
+                    insns.push(xmm3!(Vpmaxsw, 0, 0, 1));
+                    insns.push(xmm3!(Vpcmpeqw, 2, 2, 2));
+                    insns.push(xmm2!(VpsrlwImm, 2, 2, count = 15));
                     if count > 1 {
-                        insns.push(Insn::VpsllwImm {
-                            destination_xmm: 2,
-                            source_xmm: 2,
-                            count: count - 1,
-                        });
+                        insns.push(xmm2!(VpsllwImm, 2, 2, count = count - 1));
                     }
-                    insns.push(Insn::Vpaddw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 2,
-                    });
-                    insns.push(Insn::VpsrlwImm {
-                        destination_xmm: 0,
-                        source_xmm: 0,
-                        count,
-                    });
-                    insns.push(Insn::Vpackuswb {
-                        destination_xmm: destination,
-                        left_xmm: 0,
-                        right_xmm: 0,
-                    });
+                    insns.push(xmm3!(Vpaddw, 0, 0, 2));
+                    insns.push(xmm2!(VpsrlwImm, 0, 0, count = count));
+                    insns.push(xmm3!(Vpackuswb, destination, 0, 0));
                 }
                 let mut spec = pure_spec(insns, operands, 1);
                 spec.clobbers = XMM0_TO_3;
@@ -431,56 +335,20 @@ fn try_u16x8_extra_op(
         push_pair_to_xmm01(&mut instructions, left, right);
         if family == Family::PackedSubHalvingU16x8Reg {
             instructions.extend([
-                Insn::VpsrlwImm {
-                    destination_xmm: 2,
-                    source_xmm: 0,
-                    count: 1,
-                },
-                Insn::VpsrlwImm {
-                    destination_xmm: 3,
-                    source_xmm: 1,
-                    count: 1,
-                },
-                Insn::Vpsubw {
-                    destination_xmm: 2,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpandn {
-                    destination_xmm: 3,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::VpsllwImm {
-                    destination_xmm: 3,
-                    source_xmm: 3,
-                    count: 15,
-                },
-                Insn::VpsrlwImm {
-                    destination_xmm: 3,
-                    source_xmm: 3,
-                    count: 15,
-                },
-                Insn::Vpsubw {
-                    destination_xmm: destination,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
+                xmm2!(VpsrlwImm, 2, 0, count = 1),
+                xmm2!(VpsrlwImm, 3, 1, count = 1),
+                xmm3!(Vpsubw, 2, 2, 3),
+                xmm3!(Vpandn, 3, 0, 1),
+                xmm2!(VpsllwImm, 3, 3, count = 15),
+                xmm2!(VpsrlwImm, 3, 3, count = 15),
+                xmm3!(Vpsubw, destination, 2, 3),
             ]);
         } else {
             let greater_than = family == Family::PackedCmpGtU16x8Reg;
             let (first, second) = if greater_than { (0, 1) } else { (1, 0) };
             instructions.extend([
-                Insn::Vpsubusw {
-                    destination_xmm: 2,
-                    left_xmm: first,
-                    right_xmm: second,
-                },
-                Insn::Vpxor {
-                    destination_xmm: 3,
-                    left_xmm: 3,
-                    right_xmm: 3,
-                },
+                xmm3!(Vpsubusw, 2, first, second),
+                xmm3!(Vpxor, 3, 3, 3),
                 Insn::Vpcmpeqw {
                     destination_xmm: if greater_than { 2 } else { destination },
                     left_xmm: 2,
@@ -488,18 +356,7 @@ fn try_u16x8_extra_op(
                 },
             ]);
             if greater_than {
-                instructions.extend([
-                    Insn::Vpcmpeqw {
-                        destination_xmm: 3,
-                        left_xmm: 3,
-                        right_xmm: 3,
-                    },
-                    Insn::Vpxor {
-                        destination_xmm: destination,
-                        left_xmm: 2,
-                        right_xmm: 3,
-                    },
-                ]);
+                instructions.extend([xmm3!(Vpcmpeqw, 3, 3, 3), xmm3!(Vpxor, destination, 2, 3)]);
             }
         }
         let mut spec = pure_spec(instructions, operands, 2);

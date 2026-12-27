@@ -25,6 +25,8 @@ pub mod dependents;
 pub(crate) mod descriptors;
 #[path = "execution/execution.rs"]
 mod execution;
+#[cfg(test)]
+mod fixtures;
 #[path = "invocations/invocations.rs"]
 mod invocations;
 pub mod ordered_work;

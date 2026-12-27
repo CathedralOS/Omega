@@ -28,6 +28,63 @@ use crate::x86_64_encoding::packed_integer::Instruction as Insn;
 use calling_conventions::MachineRegister;
 use selected_instructions::PackedShuffleFastPattern as Fast;
 
+// Like Intel syntax, put the destination first, then the source registers.
+// The digit counts registers. Keep any immediate named to distinguish a
+// shift count, shuffle control or comparison predicate from a register.
+macro_rules! xmm2 {
+    (
+        $instruction:ident, $destination:expr, $source:expr
+        $(, $field:ident = $value:expr)? $(,)?
+    ) => {
+        Insn::$instruction {
+            destination_xmm: $destination,
+            source_xmm: $source,
+            $($field: $value,)?
+        }
+    };
+}
+
+macro_rules! xmm3 {
+    (
+        $instruction:ident, $destination:expr, $left:expr, $right:expr
+        $(, $field:ident = $value:expr)? $(,)?
+    ) => {
+        Insn::$instruction {
+            destination_xmm: $destination,
+            left_xmm: $left,
+            right_xmm: $right,
+            $($field: $value,)?
+        }
+    };
+}
+
+macro_rules! ymm2 {
+    (
+        $instruction:ident, $destination:expr, $source:expr
+        $(, $field:ident = $value:expr)? $(,)?
+    ) => {
+        Insn::$instruction {
+            destination_ymm: $destination,
+            source_ymm: $source,
+            $($field: $value,)?
+        }
+    };
+}
+
+macro_rules! ymm3 {
+    (
+        $instruction:ident, $destination:expr, $left:expr, $right:expr
+        $(, $field:ident = $value:expr)? $(,)?
+    ) => {
+        Insn::$instruction {
+            destination_ymm: $destination,
+            left_ymm: $left,
+            right_ymm: $right,
+            $($field: $value,)?
+        }
+    };
+}
+
 mod avx2_vector256;
 mod planar_u8;
 mod register_ops;
@@ -90,23 +147,9 @@ fn vmovdqu_store(base: u8, disp: i32, source_xmm: u8) -> Insn {
 
 fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     [
-        Insn::Vpclmulqdq {
-            destination_xmm: result,
-            left_xmm: left,
-            right_xmm: right,
-            high: false,
-        },
-        Insn::Vpclmulqdq {
-            destination_xmm: scratch,
-            left_xmm: left,
-            right_xmm: right,
-            high: true,
-        },
-        Insn::Vpxor {
-            destination_xmm: result,
-            left_xmm: result,
-            right_xmm: scratch,
-        },
+        xmm3!(Vpclmulqdq, result, left, right, high = false),
+        xmm3!(Vpclmulqdq, scratch, left, right, high = true),
+        xmm3!(Vpxor, result, result, scratch),
     ]
 }
 
@@ -114,26 +157,10 @@ fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
 // Compute the minimum before writing the result in case it aliases an input.
 fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 4] {
     [
-        Insn::Vpminsw {
-            destination_xmm: scratch,
-            left_xmm: left,
-            right_xmm: right,
-        },
-        Insn::Vpaddw {
-            destination_xmm: result,
-            left_xmm: left,
-            right_xmm: right,
-        },
-        Insn::Vpaddw {
-            destination_xmm: scratch,
-            left_xmm: scratch,
-            right_xmm: scratch,
-        },
-        Insn::Vpsubw {
-            destination_xmm: result,
-            left_xmm: result,
-            right_xmm: scratch,
-        },
+        xmm3!(Vpminsw, scratch, left, right),
+        xmm3!(Vpaddw, result, left, right),
+        xmm3!(Vpaddw, scratch, scratch, scratch),
+        xmm3!(Vpsubw, result, result, scratch),
     ]
 }
 
@@ -145,20 +172,9 @@ fn unsigned_dot(
     result: u8,
     [lower_half_xmm, right_scratch_xmm, upper_half_xmm]: [u8; 3],
 ) -> [Insn; 9] {
-    let widen = |destination, source| Insn::Vpmovzxbw {
-        destination_xmm: destination,
-        source_xmm: source,
-    };
-    let upper = |destination, source| Insn::Vpunpckhqdq {
-        destination_xmm: destination,
-        left_xmm: source,
-        right_xmm: source,
-    };
-    let pairs = |destination, left, right| Insn::Vpmaddwd {
-        destination_xmm: destination,
-        left_xmm: left,
-        right_xmm: right,
-    };
+    let widen = |destination, source| xmm2!(Vpmovzxbw, destination, source);
+    let upper = |destination, source| xmm3!(Vpunpckhqdq, destination, source, source);
+    let pairs = |destination, left, right| xmm3!(Vpmaddwd, destination, left, right);
     [
         widen(lower_half_xmm, left),
         widen(right_scratch_xmm, right),
@@ -168,11 +184,7 @@ fn unsigned_dot(
         widen(upper_half_xmm, upper_half_xmm),
         widen(right_scratch_xmm, right_scratch_xmm),
         pairs(upper_half_xmm, upper_half_xmm, right_scratch_xmm),
-        Insn::Vphaddd {
-            destination_xmm: result,
-            left_xmm: lower_half_xmm,
-            right_xmm: upper_half_xmm,
-        },
+        xmm3!(Vphaddd, result, lower_half_xmm, upper_half_xmm),
     ]
 }
 
@@ -210,34 +222,14 @@ fn mem_spec(
 // PSHUFB clears selectors with bit 7 set. Broadcast the threshold 15 and
 // set that bit for signed selectors 16..127 to match the portable lookup.
 fn table_selectors(destination: u8, indices: u8) -> [Insn; 6] {
-    let pack = Insn::Vpackuswb {
-        destination_xmm: destination,
-        left_xmm: destination,
-        right_xmm: destination,
-    };
+    let pack = xmm3!(Vpackuswb, destination, destination, destination);
     [
-        Insn::Vpcmpeqb {
-            destination_xmm: destination,
-            left_xmm: indices,
-            right_xmm: indices,
-        },
-        Insn::VpsrldImm {
-            destination_xmm: destination,
-            source_xmm: destination,
-            count: 28,
-        },
+        xmm3!(Vpcmpeqb, destination, indices, indices),
+        xmm2!(VpsrldImm, destination, destination, count = 28),
         pack,
         pack,
-        Insn::Vpcmpgtb {
-            destination_xmm: destination,
-            left_xmm: indices,
-            right_xmm: destination,
-        },
-        Insn::Vpor {
-            destination_xmm: destination,
-            left_xmm: indices,
-            right_xmm: destination,
-        },
+        xmm3!(Vpcmpgtb, destination, indices, destination),
+        xmm3!(Vpor, destination, indices, destination),
     ]
 }
 
@@ -250,51 +242,44 @@ fn append_table_lookup_2_u8x16(
     [first_lookup_xmm, second_indices_xmm, second_lookup_xmm]: [u8; 3],
 ) {
     instructions.extend(table_selectors(first_lookup_xmm, indices_xmm));
-    instructions.push(Insn::Vpshufb {
-        destination_xmm: first_lookup_xmm,
-        left_xmm: first_table_xmm,
-        right_xmm: first_lookup_xmm,
-    });
-    let pack = Insn::Vpackuswb {
-        destination_xmm: second_indices_xmm,
-        left_xmm: second_indices_xmm,
-        right_xmm: second_indices_xmm,
-    };
+    instructions.push(xmm3!(
+        Vpshufb,
+        first_lookup_xmm,
+        first_table_xmm,
+        first_lookup_xmm
+    ));
+    let pack = xmm3!(
+        Vpackuswb,
+        second_indices_xmm,
+        second_indices_xmm,
+        second_indices_xmm
+    );
     instructions.extend([
-        Insn::Vpcmpeqb {
-            destination_xmm: second_indices_xmm,
-            left_xmm: indices_xmm,
-            right_xmm: indices_xmm,
-        },
-        Insn::VpsrldImm {
-            destination_xmm: second_indices_xmm,
-            source_xmm: second_indices_xmm,
-            count: 31,
-        },
+        xmm3!(Vpcmpeqb, second_indices_xmm, indices_xmm, indices_xmm),
+        xmm2!(
+            VpsrldImm,
+            second_indices_xmm,
+            second_indices_xmm,
+            count = 31
+        ),
         pack,
         pack,
-        Insn::VpsllwImm {
-            destination_xmm: second_indices_xmm,
-            source_xmm: second_indices_xmm,
-            count: 4,
-        },
-        Insn::Vpsubb {
-            destination_xmm: second_indices_xmm,
-            left_xmm: indices_xmm,
-            right_xmm: second_indices_xmm,
-        },
+        xmm2!(VpsllwImm, second_indices_xmm, second_indices_xmm, count = 4),
+        xmm3!(Vpsubb, second_indices_xmm, indices_xmm, second_indices_xmm),
     ]);
     instructions.extend(table_selectors(second_lookup_xmm, second_indices_xmm));
-    instructions.push(Insn::Vpshufb {
-        destination_xmm: second_lookup_xmm,
-        left_xmm: second_table_xmm,
-        right_xmm: second_lookup_xmm,
-    });
-    instructions.push(Insn::Vpor {
+    instructions.push(xmm3!(
+        Vpshufb,
+        second_lookup_xmm,
+        second_table_xmm,
+        second_lookup_xmm
+    ));
+    instructions.push(xmm3!(
+        Vpor,
         destination_xmm,
-        left_xmm: first_lookup_xmm,
-        right_xmm: second_lookup_xmm,
-    });
+        first_lookup_xmm,
+        second_lookup_xmm
+    ));
 }
 
 /// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on x86-64 AVX/SSSE3:
@@ -320,83 +305,27 @@ fn table_lookup_2_u8x16_seq(
 
 fn push_fast_shuffle(out: &mut Vec<Insn>, pattern: Fast, destination: u8, left: u8, right: u8) {
     match pattern {
-        Fast::InterleaveLowWords => out.push(Insn::Vpunpcklwd {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
-        Fast::InterleaveHighWords => out.push(Insn::Vpunpckhwd {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
-        Fast::InterleaveLowDoublewords => out.push(Insn::Vpunpckldq {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
-        Fast::InterleaveHighDoublewords => out.push(Insn::Vpunpckhdq {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
-        Fast::InterleaveLowQuadwords => out.push(Insn::Vpunpcklqdq {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
-        Fast::InterleaveHighQuadwords => out.push(Insn::Vpunpckhqdq {
-            destination_xmm: destination,
-            left_xmm: left,
-            right_xmm: right,
-        }),
+        Fast::InterleaveLowWords => out.push(xmm3!(Vpunpcklwd, destination, left, right)),
+        Fast::InterleaveHighWords => out.push(xmm3!(Vpunpckhwd, destination, left, right)),
+        Fast::InterleaveLowDoublewords => out.push(xmm3!(Vpunpckldq, destination, left, right)),
+        Fast::InterleaveHighDoublewords => out.push(xmm3!(Vpunpckhdq, destination, left, right)),
+        Fast::InterleaveLowQuadwords => out.push(xmm3!(Vpunpcklqdq, destination, left, right)),
+        Fast::InterleaveHighQuadwords => out.push(xmm3!(Vpunpckhqdq, destination, left, right)),
         Fast::LowPairDuplicateLow => out.extend([
-            Insn::Vpunpckldq {
-                destination_xmm: destination,
-                left_xmm: left,
-                right_xmm: right,
-            },
-            Insn::Vpunpcklqdq {
-                destination_xmm: destination,
-                left_xmm: destination,
-                right_xmm: destination,
-            },
+            xmm3!(Vpunpckldq, destination, left, right),
+            xmm3!(Vpunpcklqdq, destination, destination, destination),
         ]),
         Fast::LowPairDuplicateHigh => out.extend([
-            Insn::Vpunpckldq {
-                destination_xmm: destination,
-                left_xmm: left,
-                right_xmm: right,
-            },
-            Insn::Vpunpckhqdq {
-                destination_xmm: destination,
-                left_xmm: destination,
-                right_xmm: destination,
-            },
+            xmm3!(Vpunpckldq, destination, left, right),
+            xmm3!(Vpunpckhqdq, destination, destination, destination),
         ]),
         Fast::HighPairDuplicateLow => out.extend([
-            Insn::Vpunpckhdq {
-                destination_xmm: destination,
-                left_xmm: left,
-                right_xmm: right,
-            },
-            Insn::Vpunpcklqdq {
-                destination_xmm: destination,
-                left_xmm: destination,
-                right_xmm: destination,
-            },
+            xmm3!(Vpunpckhdq, destination, left, right),
+            xmm3!(Vpunpcklqdq, destination, destination, destination),
         ]),
         Fast::HighPairDuplicateHigh => out.extend([
-            Insn::Vpunpckhdq {
-                destination_xmm: destination,
-                left_xmm: left,
-                right_xmm: right,
-            },
-            Insn::Vpunpckhqdq {
-                destination_xmm: destination,
-                left_xmm: destination,
-                right_xmm: destination,
-            },
+            xmm3!(Vpunpckhdq, destination, left, right),
+            xmm3!(Vpunpckhqdq, destination, destination, destination),
         ]),
     }
 }
@@ -550,36 +479,12 @@ fn spec(
                     vmovdqu_load(0, left, 0),
                     vmovdqu_load(1, right, 0),
                     // XMM2 starts as a copy of the left input so it can hold twice the minimum.
-                    Insn::Vpxor {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    },
-                    Insn::Vpor {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 0,
-                    },
-                    Insn::Vpminsw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpaddw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    },
-                    Insn::Vpaddw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpsubw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 2,
-                    },
+                    xmm3!(Vpxor, 2, 2, 2),
+                    xmm3!(Vpor, 2, 2, 0),
+                    xmm3!(Vpminsw, 2, 2, 1),
+                    xmm3!(Vpaddw, 2, 2, 2),
+                    xmm3!(Vpaddw, 0, 0, 1),
+                    xmm3!(Vpsubw, 0, 0, 2),
                     vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
@@ -602,31 +507,11 @@ fn spec(
                 vec![
                     vmovdqu_load(0, left, 0),
                     vmovdqu_load(1, right, 0),
-                    Insn::Vpmulhrsw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpcmpeqw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    },
-                    Insn::VpsllwImm {
-                        destination_xmm: 2,
-                        source_xmm: 2,
-                        count: 15,
-                    },
-                    Insn::Vpcmpeqw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 0,
-                    },
-                    Insn::Vpxor {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 2,
-                    },
+                    xmm3!(Vpmulhrsw, 0, 0, 1),
+                    xmm3!(Vpcmpeqw, 2, 2, 2),
+                    xmm2!(VpsllwImm, 2, 2, count = 15),
+                    xmm3!(Vpcmpeqw, 2, 2, 0),
+                    xmm3!(Vpxor, 0, 0, 2),
                     vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
@@ -699,197 +584,57 @@ fn spec(
                     // Split the unsigned input into disjoint 7-bit and high-bit terms.
                     // Each pair fits i16, including 2 * 128 * -128 = -32768.
                     ops.extend([
-                        Insn::Vpcmpeqw {
-                            destination_xmm: t0,
-                            left_xmm: t0,
-                            right_xmm: t0,
-                        },
-                        Insn::VpsrlwImm {
-                            destination_xmm: t1,
-                            source_xmm: t0,
-                            count: 9,
-                        },
-                        Insn::Vpackuswb {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t1,
-                        },
-                        Insn::Vpand {
-                            destination_xmm: t1,
-                            left_xmm: first,
-                            right_xmm: t1,
-                        },
-                        Insn::Vpxor {
-                            destination_xmm: t2,
-                            left_xmm: first,
-                            right_xmm: t1,
-                        },
-                        Insn::Vpmaddubsw {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: second,
-                        },
-                        Insn::Vpmaddubsw {
-                            destination_xmm: t2,
-                            left_xmm: t2,
-                            right_xmm: second,
-                        },
-                        Insn::VpsrlwImm {
-                            destination_xmm: t0,
-                            source_xmm: t0,
-                            count: 15,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t2,
-                            left_xmm: t2,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpaddd {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpaddd {
-                            destination_xmm: destination,
-                            left_xmm: accumulator,
-                            right_xmm: t1,
-                        },
+                        xmm3!(Vpcmpeqw, t0, t0, t0),
+                        xmm2!(VpsrlwImm, t1, t0, count = 9),
+                        xmm3!(Vpackuswb, t1, t1, t1),
+                        xmm3!(Vpand, t1, first, t1),
+                        xmm3!(Vpxor, t2, first, t1),
+                        xmm3!(Vpmaddubsw, t1, t1, second),
+                        xmm3!(Vpmaddubsw, t2, t2, second),
+                        xmm2!(VpsrlwImm, t0, t0, count = 15),
+                        xmm3!(Vpmaddwd, t1, t1, t0),
+                        xmm3!(Vpmaddwd, t2, t2, t0),
+                        xmm3!(Vpaddd, t1, t1, t2),
+                        xmm3!(Vpaddd, destination, accumulator, t1),
                     ]);
                     return;
                 }
-                ops.push(Insn::Vpxor {
-                    destination_xmm: t0,
-                    left_xmm: t0,
-                    right_xmm: t0,
-                });
+                ops.push(xmm3!(Vpxor, t0, t0, t0));
                 if signed {
                     // Sign-extend low 8 i8 -> i16 via unpack with zero in low byte + arithmetic >> 8.
                     ops.extend([
-                        Insn::Vpunpcklbw {
-                            destination_xmm: t1,
-                            left_xmm: t0,
-                            right_xmm: first,
-                        },
-                        Insn::VpsrawImm {
-                            destination_xmm: t1,
-                            source_xmm: t1,
-                            count: 8,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: t2,
-                            left_xmm: t0,
-                            right_xmm: second,
-                        },
-                        Insn::VpsrawImm {
-                            destination_xmm: t2,
-                            source_xmm: t2,
-                            count: 8,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpunpckhbw {
-                            destination_xmm: t2,
-                            left_xmm: t0,
-                            right_xmm: first,
-                        },
-                        Insn::VpsrawImm {
-                            destination_xmm: t2,
-                            source_xmm: t2,
-                            count: 8,
-                        },
-                        Insn::Vpunpckhbw {
-                            destination_xmm: t0,
-                            left_xmm: t0,
-                            right_xmm: second,
-                        },
-                        Insn::VpsrawImm {
-                            destination_xmm: t0,
-                            source_xmm: t0,
-                            count: 8,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t2,
-                            left_xmm: t2,
-                            right_xmm: t0,
-                        },
+                        xmm3!(Vpunpcklbw, t1, t0, first),
+                        xmm2!(VpsrawImm, t1, t1, count = 8),
+                        xmm3!(Vpunpcklbw, t2, t0, second),
+                        xmm2!(VpsrawImm, t2, t2, count = 8),
+                        xmm3!(Vpmaddwd, t1, t1, t2),
+                        xmm3!(Vpunpckhbw, t2, t0, first),
+                        xmm2!(VpsrawImm, t2, t2, count = 8),
+                        xmm3!(Vpunpckhbw, t0, t0, second),
+                        xmm2!(VpsrawImm, t0, t0, count = 8),
+                        xmm3!(Vpmaddwd, t2, t2, t0),
                     ]);
                 } else {
                     // Zero-extend low/high 8 u8 -> u16 via unpack with zero in high byte.
                     ops.extend([
-                        Insn::Vpunpcklbw {
-                            destination_xmm: t1,
-                            left_xmm: first,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: t2,
-                            left_xmm: second,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpunpckhbw {
-                            destination_xmm: t2,
-                            left_xmm: first,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpunpckhbw {
-                            destination_xmm: t0,
-                            left_xmm: second,
-                            right_xmm: t0,
-                        },
-                        Insn::Vpmaddwd {
-                            destination_xmm: t2,
-                            left_xmm: t2,
-                            right_xmm: t0,
-                        },
+                        xmm3!(Vpunpcklbw, t1, first, t0),
+                        xmm3!(Vpunpcklbw, t2, second, t0),
+                        xmm3!(Vpmaddwd, t1, t1, t2),
+                        xmm3!(Vpunpckhbw, t2, first, t0),
+                        xmm3!(Vpunpckhbw, t0, second, t0),
+                        xmm3!(Vpmaddwd, t2, t2, t0),
                     ]);
                 }
                 // Horizontally add adjacent 32-bit pairs in (t1=lo, t2=hi) -> 4x32-bit dot, then + acc:
                 // t0 = [lo0, hi0, lo1, hi1], t2 = [lo2, hi2, lo3, hi3]
                 // t1 = [lo0, lo2, hi0, hi2], t2 = [lo1, lo3, hi1, hi3]
                 ops.extend([
-                    Insn::Vpunpckldq {
-                        destination_xmm: t0,
-                        left_xmm: t1,
-                        right_xmm: t2,
-                    },
-                    Insn::Vpunpckhdq {
-                        destination_xmm: t2,
-                        left_xmm: t1,
-                        right_xmm: t2,
-                    },
-                    Insn::Vpunpckldq {
-                        destination_xmm: t1,
-                        left_xmm: t0,
-                        right_xmm: t2,
-                    },
-                    Insn::Vpunpckhdq {
-                        destination_xmm: t2,
-                        left_xmm: t0,
-                        right_xmm: t2,
-                    },
-                    Insn::Vpaddd {
-                        destination_xmm: t1,
-                        left_xmm: t1,
-                        right_xmm: t2,
-                    },
-                    Insn::Vpaddd {
-                        destination_xmm: destination,
-                        left_xmm: accumulator,
-                        right_xmm: t1,
-                    },
+                    xmm3!(Vpunpckldq, t0, t1, t2),
+                    xmm3!(Vpunpckhdq, t2, t1, t2),
+                    xmm3!(Vpunpckldq, t1, t0, t2),
+                    xmm3!(Vpunpckhdq, t2, t0, t2),
+                    xmm3!(Vpaddd, t1, t1, t2),
+                    xmm3!(Vpaddd, destination, accumulator, t1),
                 ]);
             };
             if matches!(
@@ -955,11 +700,7 @@ fn spec(
             instructions.extend(table_selectors(0, 1));
             instructions.extend([
                 vmovdqu_load(1, table, 0),
-                Insn::Vpshufb {
-                    destination_xmm: 0,
-                    left_xmm: 1,
-                    right_xmm: 0,
-                },
+                xmm3!(Vpshufb, 0, 1, 0),
                 vmovdqu_store(destination, 0, 0),
             ]);
             Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
@@ -995,21 +736,9 @@ fn spec(
                     vmovdqu_load(0, mask, 0),
                     vmovdqu_load(1, when_true, 0),
                     vmovdqu_load(2, when_false, 0),
-                    Insn::Vpand {
-                        destination_xmm: 1,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpandn {
-                        destination_xmm: 2,
-                        left_xmm: 0,
-                        right_xmm: 2,
-                    },
-                    Insn::Vpor {
-                        destination_xmm: 0,
-                        left_xmm: 1,
-                        right_xmm: 2,
-                    },
+                    xmm3!(Vpand, 1, 0, 1),
+                    xmm3!(Vpandn, 2, 0, 2),
+                    xmm3!(Vpor, 0, 1, 2),
                     vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
@@ -1117,11 +846,7 @@ fn spec(
             Ok(mem_spec(
                 vec![
                     vmovdqu_load(0, source, 0),
-                    Insn::Vpshufd {
-                        destination_xmm: 0,
-                        source_xmm: 0,
-                        control,
-                    },
+                    xmm2!(Vpshufd, 0, 0, control = control),
                     vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
@@ -1479,21 +1204,9 @@ fn try_unary_mem_op(
             UnaryMemBody::Single(middle) => vec![load_dqu, middle, store_dqu],
             UnaryMemBody::NegFloat32 => vec![
                 load_dqu,
-                Insn::Vpcmpeqd {
-                    destination_xmm: 1,
-                    left_xmm: 1,
-                    right_xmm: 1,
-                },
-                Insn::VpslldImm {
-                    destination_xmm: 1,
-                    source_xmm: 1,
-                    count: 31,
-                },
-                Insn::Vpxor {
-                    destination_xmm: 0,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
+                xmm3!(Vpcmpeqd, 1, 1, 1),
+                xmm2!(VpslldImm, 1, 1, count = 31),
+                xmm3!(Vpxor, 0, 0, 1),
                 store_dqu,
             ],
             UnaryMemBody::ConvertFloat32ToInt32Saturating => {
@@ -1517,25 +1230,13 @@ fn try_unary_mem_op(
                         disp: 0,
                     }
                 },
-                Insn::Vpxor {
-                    destination_xmm: 1,
-                    left_xmm: 1,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 0,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
+                xmm3!(Vpxor, 1, 1, 1),
+                xmm3!(Vpunpcklbw, 0, 0, 1),
                 store_dqu,
             ],
             UnaryMemBody::NarrowWordsToUnsignedBytes { quad } => vec![
                 load_dqu,
-                Insn::Vpackuswb {
-                    destination_xmm: 0,
-                    left_xmm: 0,
-                    right_xmm: 0,
-                },
+                xmm3!(Vpackuswb, 0, 0, 0),
                 if quad {
                     Insn::VmovqStore {
                         base: destination,

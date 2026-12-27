@@ -70,37 +70,23 @@ fn element_view_write_module(written_qualifications: ScalarQualificationSetId) -
     module.machines.push(machine);
     module.types.structural_types.extend([
         StructuralTypeDeclaration {
-            id: elem_type,
-            identity: TerminalIdentityIndex::ABSENT,
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            shape: StructuralTypeShape::PrimitiveScalar(u64_type),
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            quotient_carrier: None,
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..crate::fixtures::structural_type(
+                elem_type,
+                TerminalIdentityIndex::ABSENT,
+                StructuralTypeShape::PrimitiveScalar(u64_type),
+            )
         },
         StructuralTypeDeclaration {
-            id: view_type,
-            identity: TerminalIdentityIndex::ABSENT,
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            shape: StructuralTypeShape::ElementView {
-                element: elem_type,
-                access: Some(StructuralAccess::MutableBorrow),
-            },
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            quotient_carrier: None,
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..crate::fixtures::structural_type(
+                view_type,
+                TerminalIdentityIndex::ABSENT,
+                StructuralTypeShape::ElementView {
+                    element: elem_type,
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            )
         },
     ]);
     let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
@@ -160,8 +146,8 @@ fn validate_field_types_handles_target_sum_fields_and_rejects_mismatched_carrier
     use terminal_psi::{
         BindingRelevance, LayoutApplicationId, ScalarDomainDeclaration, ScalarFieldQualification,
         ScalarQualificationSet, StructuralCaseDeclaration, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralSumStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
+        StructuralFieldType, StructuralSumStorage, StructuralTypeShape, TerminalIdentityIndex,
+        TerminalModule,
     };
 
     let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
@@ -179,18 +165,10 @@ fn validate_field_types_handles_target_sum_fields_and_rejects_mismatched_carrier
         module
             .types
             .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralTypeId::new(1).unwrap(),
-                identity: TerminalIdentityIndex(1),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::TargetSum {
+            .push(crate::fixtures::structural_type(
+                StructuralTypeId::new(1).unwrap(),
+                TerminalIdentityIndex(1),
+                StructuralTypeShape::TargetSum {
                     storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
                     fields: vec![StructuralFieldDeclaration {
                         declaration_identity: Default::default(),
@@ -216,9 +194,7 @@ fn validate_field_types_handles_target_sum_fields_and_rejects_mismatched_carrier
                         }],
                     }],
                 },
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
+            ));
         let catalog = &mut module.types.scalar_qualifications;
         catalog.domains.push(ScalarDomainDeclaration {
             id: domain,

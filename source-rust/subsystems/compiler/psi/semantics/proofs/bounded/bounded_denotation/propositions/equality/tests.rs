@@ -2,6 +2,8 @@
 // closed quot/rem/bitwise/wrapping-shift folding, raw float bits, and hardware-write predicates.
 
 use crate::bounded_denotation::denote_bounded_proof_evidence;
+use crate::proof::{assumption_proof, semantic_axiom_proof};
+use crate::{proof_node, value_context};
 use mathematical_kernel::proof_evidence_assumption_closure;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
@@ -9,6 +11,35 @@ use semantic_vocabulary::{
 };
 use std::sync::Arc;
 use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
+
+fn transport(
+    conclusion: Proposition,
+    premise: ProofNode,
+    equalities: Vec<Arc<ProofNode>>,
+) -> ProofNode {
+    ProofNode {
+        conclusion,
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(premise),
+            equalities,
+        },
+    }
+}
+
+fn closed_relation(conclusion: Proposition) -> ProofNode {
+    ProofNode {
+        conclusion,
+        rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+    }
+}
+
+fn axiom_nodes(equations: &[Proposition]) -> Vec<Arc<ProofNode>> {
+    equations
+        .iter()
+        .enumerate()
+        .map(|(index, equation)| Arc::new(semantic_axiom_proof(equation.clone(), index)))
+        .collect()
+}
 
 #[test]
 fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradictions() {
@@ -33,19 +64,11 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
     );
     let prem_true = Proposition::Equal(b.clone(), ScalarTerm::boolean(true));
     let goal_lt = Proposition::LessThan(x.clone(), y.clone());
-    let proof_lt = ProofNode {
-        conclusion: goal_lt.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem_true.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: lt_eq.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_lt = transport(
+        goal_lt.clone(),
+        assumption_proof(prem_true.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(lt_eq.clone(), 0))],
+    );
     let checked = denote_bounded_proof_evidence(
         &context,
         &goal_lt,
@@ -70,19 +93,11 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
         Proposition::LessThan(x.clone(), y.clone()),
         Proposition::LessThan(y.clone(), x.clone()),
     ]);
-    let proof_ne = ProofNode {
-        conclusion: goal_ne.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem_false.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_def.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_ne = transport(
+        goal_ne.clone(),
+        assumption_proof(prem_false.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(eq_def.clone(), 0))],
+    );
     let checked_ne = denote_bounded_proof_evidence(
         &context,
         &goal_ne,
@@ -103,19 +118,11 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
         b.clone(),
         ScalarTerm::integer_equal(u64_ty, x.clone(), x.clone()).unwrap(),
     );
-    let proof_contra = ProofNode {
-        conclusion: prem_false.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: refl_lt.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_refl_def.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_contra = transport(
+        prem_false.clone(),
+        assumption_proof(refl_lt.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(eq_refl_def.clone(), 0))],
+    );
     let checked_contra = denote_bounded_proof_evidence(
         &context,
         &prem_false,
@@ -132,19 +139,11 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
     );
 
     // 4. Negative twin: `v3 == false` with `v3 == (v1 < v2)` cannot prove `v1 < v2`.
-    let bad = ProofNode {
-        conclusion: goal_lt.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem_false.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: lt_eq.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let bad = transport(
+        goal_lt.clone(),
+        assumption_proof(prem_false.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(lt_eq.clone(), 0))],
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
@@ -177,19 +176,11 @@ fn value_equality_transport_refutes_inhabited_negation() {
         conclusion: Box::new(Proposition::Falsehood),
     };
     let x_eq_zero = Proposition::Equal(x.clone(), zero);
-    let proof = ProofNode {
-        conclusion: refuted.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: not_x_zero.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: x_eq_zero.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof = transport(
+        refuted.clone(),
+        assumption_proof(not_x_zero.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(x_eq_zero.clone(), 0))],
+    );
     let checked = denote_bounded_proof_evidence(
         &context,
         &refuted,
@@ -206,19 +197,11 @@ fn value_equality_transport_refutes_inhabited_negation() {
 
     // Negative twin: `x == 1` does not inhabit `x == 0`, so `!(x == 0)` cannot become `Truth -> Falsehood`.
     let x_eq_one = Proposition::Equal(x, one);
-    let bad = ProofNode {
-        conclusion: refuted.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: not_x_zero.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: x_eq_one.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let bad = transport(
+        refuted.clone(),
+        assumption_proof(not_x_zero.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(x_eq_one.clone(), 0))],
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
@@ -269,50 +252,28 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let closed_rem_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58671));
     let goal_rem = Proposition::Equal(s1.clone(), lit_i32(58671));
     let axioms = vec![eq_s0.clone(), eq_s1.clone()];
-    let proof_rem = ProofNode {
-        conclusion: goal_rem.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: closed_rem_prop,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: eq_s0.clone(),
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_s1.clone(),
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
+    let proof_rem = transport(
+        goal_rem.clone(),
+        closed_relation(closed_rem_prop),
+        vec![
+            Arc::new(semantic_axiom_proof(eq_s0.clone(), 0)),
+            Arc::new(semantic_axiom_proof(eq_s1.clone(), 1)),
+        ],
+    );
     denote_bounded_proof_evidence(&context, &goal_rem, &[], &axioms, &proof_rem)
         .expect("closed LCG remainder folds to 58671");
 
     // Negative twin for closed remainder.
     let bad_rem = Proposition::Equal(s1.clone(), lit_i32(58670));
     let bad_closed_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58670));
-    let bad_proof_rem = ProofNode {
-        conclusion: bad_rem.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: bad_closed_prop,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: eq_s0,
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_s1,
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
+    let bad_proof_rem = transport(
+        bad_rem.clone(),
+        closed_relation(bad_closed_prop),
+        vec![
+            Arc::new(semantic_axiom_proof(eq_s0, 0)),
+            Arc::new(semantic_axiom_proof(eq_s1, 1)),
+        ],
+    );
     assert!(
         denote_bounded_proof_evidence(&context, &bad_rem, &[], &axioms, &bad_proof_rem).is_err()
     );
@@ -328,25 +289,14 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let closed_neg_prop = Proposition::Equal(neg_rem(lit_i32(-17)), lit_i32(-2));
     let goal_neg = Proposition::Equal(s1, lit_i32(-2));
     let neg_axioms = vec![eq_neg_s0.clone(), eq_neg_s1.clone()];
-    let proof_neg = ProofNode {
-        conclusion: goal_neg.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: closed_neg_prop,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: eq_neg_s0,
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_neg_s1,
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
+    let proof_neg = transport(
+        goal_neg.clone(),
+        closed_relation(closed_neg_prop),
+        vec![
+            Arc::new(semantic_axiom_proof(eq_neg_s0, 0)),
+            Arc::new(semantic_axiom_proof(eq_neg_s1, 1)),
+        ],
+    );
     denote_bounded_proof_evidence(&context, &goal_neg, &[], &neg_axioms, &proof_neg)
         .expect("closed signed (-17) % (-5) folds to -2");
 
@@ -371,19 +321,11 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let eq_mask = Proposition::Equal(x_u32.clone(), masked.clone());
     let closed_mask_le = Proposition::LessOrEqual(masked, lit_u32(2147483647));
     let goal_le = Proposition::LessOrEqual(x_u32.clone(), lit_u32(2147483647));
-    let proof_mask = ProofNode {
-        conclusion: goal_le.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: closed_mask_le,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_mask.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_mask = transport(
+        goal_le.clone(),
+        closed_relation(closed_mask_le),
+        vec![Arc::new(semantic_axiom_proof(eq_mask.clone(), 0))],
+    );
     denote_bounded_proof_evidence(
         &context,
         &goal_le,
@@ -402,19 +344,11 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let eq_and = Proposition::Equal(x_u32.clone(), and_term.clone());
     let closed_and = Proposition::Equal(and_term, lit_u32(8));
     let goal_and = Proposition::Equal(x_u32.clone(), lit_u32(8));
-    let proof_and = ProofNode {
-        conclusion: goal_and.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: closed_and,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_and.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_and = transport(
+        goal_and.clone(),
+        closed_relation(closed_and),
+        vec![Arc::new(semantic_axiom_proof(eq_and.clone(), 0))],
+    );
     denote_bounded_proof_evidence(
         &context,
         &goal_and,
@@ -432,19 +366,11 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let eq_or = Proposition::Equal(x_u32.clone(), or_term.clone());
     let closed_or = Proposition::Equal(or_term, lit_u32(14));
     let goal_or = Proposition::Equal(x_u32, lit_u32(14));
-    let proof_or = ProofNode {
-        conclusion: goal_or.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: closed_or,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_or.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_or = transport(
+        goal_or.clone(),
+        closed_relation(closed_or),
+        vec![Arc::new(semantic_axiom_proof(eq_or.clone(), 0))],
+    );
     denote_bounded_proof_evidence(
         &context,
         &goal_or,
@@ -496,19 +422,11 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
         ]),
     ]);
     let goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(false));
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: flag_def.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof = transport(
+        goal.clone(),
+        assumption_proof(prem.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(flag_def.clone(), 0))],
+    );
     let checked = denote_bounded_proof_evidence(
         &context,
         &goal,
@@ -525,19 +443,11 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
 
     // Negative twin: same premise cannot prove `flag == true`.
     let bad_goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(true));
-    let bad_proof = ProofNode {
-        conclusion: bad_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: flag_def.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let bad_proof = transport(
+        bad_goal.clone(),
+        assumption_proof(prem.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(flag_def.clone(), 0))],
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
@@ -585,19 +495,11 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
         ]),
     ]);
     let hazard_goal = Proposition::Equal(flag, ScalarTerm::boolean(false));
-    let hazard_proof = ProofNode {
-        conclusion: hazard_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: hazard_prem.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: hazard_def.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let hazard_proof = transport(
+        hazard_goal.clone(),
+        assumption_proof(hazard_prem.clone(), 0),
+        vec![Arc::new(semantic_axiom_proof(hazard_def.clone(), 0))],
+    );
     let hazard_checked = denote_bounded_proof_evidence(
         &ctx2,
         &hazard_goal,
@@ -621,8 +523,6 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
     };
-    use std::sync::Arc;
-    use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
@@ -686,26 +586,8 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     let closed_out = and(closed_s3, lit(255));
     let premise = Proposition::LessOrEqual(closed_out.clone(), lit(2147483647));
     let goal = Proposition::LessOrEqual(out.clone(), lit(2147483647));
-    let eq_nodes: Vec<Arc<ProofNode>> = eqs
-        .iter()
-        .enumerate()
-        .map(|(index, eq)| {
-            Arc::new(ProofNode {
-                conclusion: eq.clone(),
-                rule: ProofRule::SemanticAxiom { index },
-            })
-        })
-        .collect();
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: premise,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: eq_nodes.clone(),
-        },
-    };
+    let eq_nodes = axiom_nodes(&eqs);
+    let proof = transport(goal.clone(), closed_relation(premise), eq_nodes.clone());
     let checked =
         verify_bounded_proof_evidence(&ctx, &goal, &[], &eqs, &proof, &mut Budget::default())
             .expect("chained wrapping shifts and xor verify cleanly within default budget");
@@ -724,30 +606,15 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     ];
     let shl_goal = Proposition::Equal(t1.clone(), lit(3516153856));
     let shl_prem = Proposition::Equal(shl(lit(2463534242), 13), lit(3516153856));
-    let shl_proof = ProofNode {
-        conclusion: shl_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: shl_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: shl_eqs[0].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: shl_eqs[1].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
-    let shl_ctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty)),
-    ])
-    .unwrap();
+    let shl_proof = transport(
+        shl_goal.clone(),
+        closed_relation(shl_prem),
+        vec![
+            Arc::new(semantic_axiom_proof(shl_eqs[0].clone(), 0)),
+            Arc::new(semantic_axiom_proof(shl_eqs[1].clone(), 1)),
+        ],
+    );
+    let shl_ctx = value_context(ScalarType::Integer(u32_ty), 2);
     let checked_shl = verify_bounded_proof_evidence(
         &shl_ctx,
         &shl_goal,
@@ -767,11 +634,7 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     //    `-3i8 >> 9 == -2i8`) also derive purely in the kernel.
     let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
     let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
+    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
     let ishl_eqs = vec![
         Proposition::Equal(ix.clone(), ilit(-65)),
         Proposition::Equal(
@@ -794,25 +657,14 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
         },
         ilit(126),
     );
-    let ishl_proof = ProofNode {
-        conclusion: ishl_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: ishl_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: ishl_eqs[0].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: ishl_eqs[1].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
+    let ishl_proof = transport(
+        ishl_goal.clone(),
+        closed_relation(ishl_prem),
+        vec![
+            Arc::new(semantic_axiom_proof(ishl_eqs[0].clone(), 0)),
+            Arc::new(semantic_axiom_proof(ishl_eqs[1].clone(), 1)),
+        ],
+    );
     let checked_ishl = verify_bounded_proof_evidence(
         &ictx,
         &ishl_goal,
@@ -849,25 +701,14 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
         },
         ilit(-2),
     );
-    let ishr_proof = ProofNode {
-        conclusion: ishr_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: ishr_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: ishr_eqs[0].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 0 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: ishr_eqs[1].clone(),
-                    rule: ProofRule::SemanticAxiom { index: 1 },
-                }),
-            ],
-        },
-    };
+    let ishr_proof = transport(
+        ishr_goal.clone(),
+        closed_relation(ishr_prem),
+        vec![
+            Arc::new(semantic_axiom_proof(ishr_eqs[0].clone(), 0)),
+            Arc::new(semantic_axiom_proof(ishr_eqs[1].clone(), 1)),
+        ],
+    );
     let checked_ishr = verify_bounded_proof_evidence(
         &ictx,
         &ishr_goal,
@@ -886,16 +727,7 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     //    claiming `out <= 98` is false and must be refused.
     let bad_prem = Proposition::LessOrEqual(closed_out, lit(98));
     let bad_goal = Proposition::LessOrEqual(out, lit(98));
-    let bad_proof = ProofNode {
-        conclusion: bad_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: bad_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: eq_nodes,
-        },
-    };
+    let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
     assert!(
         verify_bounded_proof_evidence(
             &ctx,
@@ -950,16 +782,7 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
         Proposition::Equal(bit.clone(), xor(a, b)),
         Proposition::Equal(cnt.clone(), lit(2)),
     ];
-    let eq_nodes: Vec<Arc<ProofNode>> = eqs
-        .iter()
-        .enumerate()
-        .map(|(index, eq)| {
-            Arc::new(ProofNode {
-                conclusion: eq.clone(),
-                rule: ProofRule::SemanticAxiom { index },
-            })
-        })
-        .collect();
+    let eq_nodes = axiom_nodes(&eqs);
 
     let closed_shift = IntegerMathTerm::ShiftLeft {
         value: Box::new(IntegerMathTerm::Embed(Box::new(xor(lit(3), lit(2))))),
@@ -978,16 +801,7 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let ok_bound = mlit(4);
     let ok_prem = Proposition::IntegerMathLessOrEqual(closed_shift.clone(), ok_bound.clone());
     let ok_goal = Proposition::IntegerMathLessOrEqual(open_shift.clone(), ok_bound);
-    let ok_proof = ProofNode {
-        conclusion: ok_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: ok_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: eq_nodes.clone(),
-        },
-    };
+    let ok_proof = transport(ok_goal.clone(), closed_relation(ok_prem), eq_nodes.clone());
     verify_bounded_proof_evidence(&ctx, &ok_goal, &[], &eqs, &ok_proof, &mut Budget::default())
         .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
 
@@ -995,16 +809,7 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let bad_bound = mlit(3);
     let bad_prem = Proposition::IntegerMathLessOrEqual(closed_shift, bad_bound.clone());
     let bad_goal = Proposition::IntegerMathLessOrEqual(open_shift, bad_bound);
-    let bad_proof = ProofNode {
-        conclusion: bad_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: bad_prem,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
-            equalities: eq_nodes,
-        },
-    };
+    let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
     assert!(
         verify_bounded_proof_evidence(
             &ctx,
@@ -1025,8 +830,6 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
         IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
         ScalarType, ValueId,
     };
-    use std::sync::Arc;
-    use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
     let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
@@ -1156,16 +959,7 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
             },
         ),
     ];
-    let eq_nodes: Vec<_> = axioms
-        .iter()
-        .enumerate()
-        .map(|(i, ax)| {
-            Arc::new(ProofNode {
-                conclusion: ax.clone(),
-                rule: ProofRule::SemanticAxiom { index: i },
-            })
-        })
-        .collect();
+    let eq_nodes = axiom_nodes(&axioms);
     let assms = vec![Proposition::Equal(v16.clone(), ScalarTerm::Boolean(false))];
     let mid = Proposition::LessThan(lit(0), expanded_rounded.clone());
     let conj1 = Proposition::Equal(v19.clone(), ScalarTerm::Boolean(true));
@@ -1184,32 +978,16 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::ConjunctionIntroduction(vec![
-            Arc::new(ProofNode {
-                conclusion: conj1,
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: mid,
-                        rule: ProofRule::ValueEqualityTransport {
-                            premise: Arc::new(ProofNode {
-                                conclusion: assms[0].clone(),
-                                rule: ProofRule::Assumption { index: 0 },
-                            }),
-                            equalities: eq_nodes.clone(),
-                        },
-                    }),
-                    equalities: eq_nodes.clone(),
-                },
-            }),
-            Arc::new(ProofNode {
-                conclusion: conj2,
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: Proposition::Truth,
-                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-                    }),
-                    equalities: eq_nodes,
-                },
-            }),
+            Arc::new(transport(
+                conj1,
+                transport(mid, assumption_proof(assms[0].clone(), 0), eq_nodes.clone()),
+                eq_nodes.clone(),
+            )),
+            Arc::new(transport(
+                conj2,
+                proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
+                eq_nodes,
+            )),
         ]),
     };
     verify_bounded_proof_evidence(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
@@ -1237,19 +1015,11 @@ fn value_equality_transport_preserves_raw_float_bits() {
                 ScalarTerm::ieee_float_bits(format, ScalarTerm::IeeeFloatLiteral(expected))
                     .unwrap(),
             );
-            let proof = ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: Proposition::Truth,
-                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: binding.clone(),
-                        rule: ProofRule::SemanticAxiom { index: 0 },
-                    })],
-                },
-            };
+            let proof = transport(
+                goal.clone(),
+                proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
+                vec![Arc::new(semantic_axiom_proof(binding.clone(), 0))],
+            );
             let result = denote_bounded_proof_evidence(
                 &context,
                 &goal,
@@ -1357,19 +1127,11 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
     let conjunction_proof = ProofNode {
         conclusion: reflexive_goal.clone(),
         rule: ProofRule::ConjunctionElimination {
-            conjunction: Arc::new(ProofNode {
-                conclusion: transported_conjunction,
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: premise_conjunction,
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: result_equality.clone(),
-                        rule: ProofRule::Assumption { index: 1 },
-                    })],
-                },
-            }),
+            conjunction: Arc::new(transport(
+                transported_conjunction,
+                assumption_proof(premise_conjunction, 0),
+                vec![Arc::new(assumption_proof(result_equality.clone(), 1))],
+            )),
             conjunct: 0,
         },
     };
@@ -1384,19 +1146,11 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
 
     // 2. Rewriting the floating-point source operand across a raw float equality.
     let source_assumptions = [conversion_first.clone(), source_equality.clone()];
-    let source_proof = ProofNode {
-        conclusion: conversion_second_source.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: conversion_first.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: source_equality,
-                rule: ProofRule::Assumption { index: 1 },
-            })],
-        },
-    };
+    let source_proof = transport(
+        conversion_second_source.clone(),
+        assumption_proof(conversion_first.clone(), 0),
+        vec![Arc::new(assumption_proof(source_equality, 1))],
+    );
     denote_bounded_proof_evidence(
         &context,
         &conversion_second_source,
@@ -1409,19 +1163,11 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
     // 3. Negative twin: distinct conversion operations (`to_u64_saturating` vs `to_u64`)
     //    must not unify under equality transport.
     let mismatched_operation_assumptions = [conversion_first.clone(), result_equality.clone()];
-    let mismatched_operation_proof = ProofNode {
-        conclusion: conversion_exact_result.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: conversion_first.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: result_equality,
-                rule: ProofRule::Assumption { index: 1 },
-            })],
-        },
-    };
+    let mismatched_operation_proof = transport(
+        conversion_exact_result.clone(),
+        assumption_proof(conversion_first.clone(), 0),
+        vec![Arc::new(assumption_proof(result_equality, 1))],
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
@@ -1435,16 +1181,11 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
     );
 
     // 4. Negative twin: changing the result without an equality must be rejected.
-    let missing_equality_proof = ProofNode {
-        conclusion: conversion_second_result.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: conversion_first.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: Vec::new(),
-        },
-    };
+    let missing_equality_proof = transport(
+        conversion_second_result.clone(),
+        assumption_proof(conversion_first.clone(), 0),
+        Vec::new(),
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
@@ -1510,25 +1251,14 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         port_equality.clone(),
         byte_equality.clone(),
     ];
-    let port_proof = ProofNode {
-        conclusion: port_written_second.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: port_written_first,
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: port_equality,
-                    rule: ProofRule::Assumption { index: 1 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: byte_equality,
-                    rule: ProofRule::Assumption { index: 2 },
-                }),
-            ],
-        },
-    };
+    let port_proof = transport(
+        port_written_second.clone(),
+        assumption_proof(port_written_first, 0),
+        vec![
+            Arc::new(assumption_proof(port_equality, 1)),
+            Arc::new(assumption_proof(byte_equality, 2)),
+        ],
+    );
     denote_bounded_proof_evidence(
         &context,
         &port_written_second,
@@ -1553,25 +1283,14 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         index_equality.clone(),
         value_equality.clone(),
     ];
-    let msr_proof = ProofNode {
-        conclusion: msr_written_second.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: msr_written_first.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: index_equality,
-                    rule: ProofRule::Assumption { index: 1 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: value_equality,
-                    rule: ProofRule::Assumption { index: 2 },
-                }),
-            ],
-        },
-    };
+    let msr_proof = transport(
+        msr_written_second.clone(),
+        assumption_proof(msr_written_first.clone(), 0),
+        vec![
+            Arc::new(assumption_proof(index_equality, 1)),
+            Arc::new(assumption_proof(value_equality, 2)),
+        ],
+    );
     denote_bounded_proof_evidence(
         &context,
         &msr_written_second,
@@ -1587,16 +1306,11 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         port: index_first,
         byte: value_first,
     };
-    let confused_proof = ProofNode {
-        conclusion: msr_written_first.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: same_carrier_port.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: Vec::new(),
-        },
-    };
+    let confused_proof = transport(
+        msr_written_first.clone(),
+        assumption_proof(same_carrier_port.clone(), 0),
+        Vec::new(),
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,

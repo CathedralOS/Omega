@@ -91,11 +91,7 @@ pub(super) fn try_spec(
                 };
                 let destination = resolve_xmm(physical, dst_id)?;
                 Ok(pure_spec(
-                    vec![Insn::Vpxor {
-                        destination_xmm: destination,
-                        left_xmm: destination,
-                        right_xmm: destination,
-                    }],
+                    vec![xmm3!(Vpxor, destination, destination, destination)],
                     operands,
                     0,
                 ))
@@ -135,28 +131,20 @@ pub(super) fn try_spec(
                 // Duplicate a byte or word until the low dword is a complete tile.
                 // Shuffling that dword ignores all higher bits of the source GPR.
                 if lane_bytes == 1 {
-                    instructions.push(Insn::UnpackLowBytes {
-                        destination_xmm,
-                        source_xmm: destination_xmm,
-                    });
+                    instructions.push(xmm2!(UnpackLowBytes, destination_xmm, destination_xmm));
                 }
                 if lane_bytes <= 2 {
-                    instructions.push(Insn::UnpackLowWords {
-                        destination_xmm,
-                        source_xmm: destination_xmm,
-                    });
+                    instructions.push(xmm2!(UnpackLowWords, destination_xmm, destination_xmm));
                 }
                 instructions.push(if lane_bytes == 8 {
-                    Insn::UnpackLowQuadwords {
-                        destination_xmm,
-                        source_xmm: destination_xmm,
-                    }
+                    xmm2!(UnpackLowQuadwords, destination_xmm, destination_xmm)
                 } else {
-                    Insn::ShuffleDoublewords {
+                    xmm2!(
+                        ShuffleDoublewords,
                         destination_xmm,
-                        source_xmm: destination_xmm,
-                        control: 0,
-                    }
+                        destination_xmm,
+                        control = 0
+                    )
                 });
                 Ok(pure_spec(instructions, operands, 1))
             }

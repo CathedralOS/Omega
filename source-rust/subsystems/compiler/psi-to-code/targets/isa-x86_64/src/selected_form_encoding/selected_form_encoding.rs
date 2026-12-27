@@ -770,21 +770,18 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
     )
 }
 
-pub fn encode_x86_64_selected_form_into(
+// Dedicated encoders already produce an owned result. Scalar encoding
+// instead writes directly to the caller's buffer when one is available.
+// Inline the dispatch so the owned result need not cross another call boundary.
+#[inline(always)]
+fn encode_specialized(
     physical: &ValidatedPhysicalRegisterModel,
     kind: SelectedInstructionKind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-    scratch: &mut X86_64SelectedFormScratch,
-) -> Result<(), X86_64SelectedFormEncodingError> {
+) -> Result<Option<ValidatedX86_64SelectedFormEncoding>, X86_64SelectedFormEncodingError> {
     if installed_interrupt::Form::from_kind(kind).is_some() {
-        scratch.assign_from_validated(installed_interrupt::encode(
-            physical,
-            kind,
-            alternative,
-            operands,
-        )?);
-        return Ok(());
+        return installed_interrupt::encode(physical, kind, alternative, operands).map(Some);
     }
     if matches!(
         kind,
@@ -802,17 +799,10 @@ pub fn encode_x86_64_selected_form_into(
         if alternative.family != family {
             return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
         }
-        scratch.assign_from_validated(copy_bytes::encode(physical, alternative, operands, 0)?);
-        return Ok(());
+        return copy_bytes::encode(physical, alternative, operands, 0).map(Some);
     }
     if is_packed_simd(kind) {
-        scratch.assign_from_validated(packed_integer::encode(
-            physical,
-            kind,
-            alternative,
-            operands,
-        )?);
-        return Ok(());
+        return packed_integer::encode(physical, kind, alternative, operands).map(Some);
     }
     if matches!(
         kind,
@@ -826,69 +816,44 @@ pub fn encode_x86_64_selected_form_into(
         if alternative.family != family {
             return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
         }
-        scratch.assign_from_validated(zero_bytes::encode(physical, alternative, operands)?);
-        return Ok(());
+        return zero_bytes::encode(physical, alternative, operands).map(Some);
     }
     if matches!(
         kind,
         SelectedInstructionKind::LoadEncodedScalar | SelectedInstructionKind::StoreEncodedScalar
     ) {
-        scratch.assign_from_validated(encoded_scalar::encode(
-            physical,
-            kind,
-            alternative,
-            operands,
-        )?);
-        return Ok(());
+        return encoded_scalar::encode(physical, kind, alternative, operands).map(Some);
     }
     if let SelectedInstructionKind::ScanByteSequence { predicate } = kind {
-        scratch.assign_from_validated(scan_byte_sequence::encode(
-            physical,
-            predicate,
-            alternative,
-            operands,
-            0,
-        )?);
-        return Ok(());
+        return scan_byte_sequence::encode(physical, predicate, alternative, operands, 0).map(Some);
     }
     if kind == SelectedInstructionKind::CompareByteSequences {
-        scratch.assign_from_validated(compare_byte_sequences::encode(
-            physical,
-            alternative,
-            operands,
-            0,
-        )?);
-        return Ok(());
+        return compare_byte_sequences::encode(physical, alternative, operands, 0).map(Some);
     }
     if is_float_bit_transfer(kind) {
-        scratch.assign_from_validated(float_bits::encode(physical, kind, alternative, operands)?);
-        return Ok(());
+        return float_bits::encode(physical, kind, alternative, operands).map(Some);
     }
     if let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = kind {
-        scratch.assign_from_validated(ieee_float_arithmetic::encode(
-            physical,
-            form,
-            alternative,
-            operands,
-        )?);
-        return Ok(());
+        return ieee_float_arithmetic::encode(physical, form, alternative, operands).map(Some);
     }
     if scalar_float_reg::is_scalar_float_reg(kind) {
-        scratch.assign_from_validated(scalar_float_reg::encode(
-            physical,
-            kind,
-            alternative,
-            operands,
-        )?);
-        return Ok(());
+        return scalar_float_reg::encode(physical, kind, alternative, operands).map(Some);
     }
     if let SelectedInstructionKind::FloatResultPolicy { form } = kind {
-        scratch.assign_from_validated(float_result_policy::encode(
-            physical,
-            form,
-            alternative,
-            operands,
-        )?);
+        return float_result_policy::encode(physical, form, alternative, operands).map(Some);
+    }
+    Ok(None)
+}
+
+pub fn encode_x86_64_selected_form_into(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    scratch: &mut X86_64SelectedFormScratch,
+) -> Result<(), X86_64SelectedFormEncodingError> {
+    if let Some(encoding) = encode_specialized(physical, kind, alternative, operands)? {
+        scratch.assign_from_validated(encoding);
         return Ok(());
     }
     request_validation::validate_request(physical, kind, alternative, operands)?;
@@ -906,67 +871,8 @@ pub fn encode_x86_64_selected_form(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
-    if installed_interrupt::Form::from_kind(kind).is_some() {
-        return installed_interrupt::encode(physical, kind, alternative, operands);
-    }
-    if matches!(
-        kind,
-        SelectedInstructionKind::CopyBytes
-            | SelectedInstructionKind::VectorCopyBytes
-            | SelectedInstructionKind::StreamingCopy
-    ) {
-        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-        #[allow(clippy::wildcard_enum_match_arm)]
-        let family = match kind {
-            SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
-            SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,
-            _ => MachineAlternativeFamily::CopyBytes,
-        };
-        if alternative.family != family {
-            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
-        }
-        return copy_bytes::encode(physical, alternative, operands, 0);
-    }
-    if is_packed_simd(kind) {
-        return packed_integer::encode(physical, kind, alternative, operands);
-    }
-    if matches!(
-        kind,
-        SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes
-    ) {
-        let family = if kind == SelectedInstructionKind::VectorZeroBytes {
-            MachineAlternativeFamily::VectorZeroBytes
-        } else {
-            MachineAlternativeFamily::ZeroBytes
-        };
-        if alternative.family != family {
-            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
-        }
-        return zero_bytes::encode(physical, alternative, operands);
-    }
-    if matches!(
-        kind,
-        SelectedInstructionKind::LoadEncodedScalar | SelectedInstructionKind::StoreEncodedScalar
-    ) {
-        return encoded_scalar::encode(physical, kind, alternative, operands);
-    }
-    if let SelectedInstructionKind::ScanByteSequence { predicate } = kind {
-        return scan_byte_sequence::encode(physical, predicate, alternative, operands, 0);
-    }
-    if kind == SelectedInstructionKind::CompareByteSequences {
-        return compare_byte_sequences::encode(physical, alternative, operands, 0);
-    }
-    if is_float_bit_transfer(kind) {
-        return float_bits::encode(physical, kind, alternative, operands);
-    }
-    if let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = kind {
-        return ieee_float_arithmetic::encode(physical, form, alternative, operands);
-    }
-    if scalar_float_reg::is_scalar_float_reg(kind) {
-        return scalar_float_reg::encode(physical, kind, alternative, operands);
-    }
-    if let SelectedInstructionKind::FloatResultPolicy { form } = kind {
-        return float_result_policy::encode(physical, form, alternative, operands);
+    if let Some(encoding) = encode_specialized(physical, kind, alternative, operands)? {
+        return Ok(encoding);
     }
     request_validation::validate_request(physical, kind, alternative, operands)?;
     let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;

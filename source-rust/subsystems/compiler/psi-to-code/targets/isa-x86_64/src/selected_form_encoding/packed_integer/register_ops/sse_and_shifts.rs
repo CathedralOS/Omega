@@ -24,10 +24,7 @@ pub(super) fn try_spec(
                 };
                 let destination = resolve_xmm(physical, dst_id)?;
                 Ok(pure_spec(
-                    vec![Insn::XorPacked {
-                        destination_xmm: destination,
-                        source_xmm: destination,
-                    }],
+                    vec![xmm2!(XorPacked, destination, destination)],
                     operands,
                     0,
                 ))
@@ -105,25 +102,20 @@ pub(super) fn try_spec(
                 // No arithmetic conversion can saturate an out-of-range input.
                 Ok(pure_spec(
                     vec![
-                        Insn::ShuffleLowWords {
+                        xmm2!(ShuffleLowWords, destination_xmm, source_xmm, control = 0x88),
+                        xmm2!(
+                            ShuffleHighWords,
                             destination_xmm,
-                            source_xmm,
-                            control: 0x88,
-                        },
-                        Insn::ShuffleHighWords {
                             destination_xmm,
-                            source_xmm: destination_xmm,
-                            control: 0x88,
-                        },
-                        Insn::ShuffleDoublewords {
+                            control = 0x88
+                        ),
+                        xmm2!(
+                            ShuffleDoublewords,
                             destination_xmm,
-                            source_xmm: destination_xmm,
-                            control: 0x88,
-                        },
-                        Insn::CopyLowQuadZeroExtend {
                             destination_xmm,
-                            source_xmm: destination_xmm,
-                        },
+                            control = 0x88
+                        ),
+                        xmm2!(CopyLowQuadZeroExtend, destination_xmm, destination_xmm),
                     ],
                     operands,
                     1,
@@ -150,173 +142,50 @@ pub(super) fn try_spec(
                 );
                 push_pair_to_xmm01(&mut insns, left, right);
                 // Sign-extend low byte of shift lanes (matches AArch64 sshl/ushl).
-                insns.push(Insn::VpsllwImm {
-                    destination_xmm: 1,
-                    source_xmm: 1,
-                    count: 8,
-                });
-                insns.push(Insn::VpsrawImm {
-                    destination_xmm: 1,
-                    source_xmm: 1,
-                    count: 8,
-                });
+                insns.push(xmm2!(VpsllwImm, 1, 1, count = 8));
+                insns.push(xmm2!(VpsrawImm, 1, 1, count = 8));
                 // Left-shift path in xmm2.
-                insns.push(Insn::VmovapsReg {
-                    destination_xmm: 2,
-                    source_xmm: 0,
-                });
-                insns.push(Insn::Vpcmpeqw {
-                    destination_xmm: 3,
-                    left_xmm: 3,
-                    right_xmm: 3,
-                });
-                insns.push(Insn::VpsrlwImm {
-                    destination_xmm: 3,
-                    source_xmm: 3,
-                    count: 12,
-                });
-                insns.push(Insn::Vpcmpgtw {
-                    destination_xmm: 3,
-                    left_xmm: 1,
-                    right_xmm: 3,
-                });
-                insns.push(Insn::Vpandn {
-                    destination_xmm: 2,
-                    left_xmm: 3,
-                    right_xmm: 2,
-                });
+                insns.push(xmm2!(VmovapsReg, 2, 0));
+                insns.push(xmm3!(Vpcmpeqw, 3, 3, 3));
+                insns.push(xmm2!(VpsrlwImm, 3, 3, count = 12));
+                insns.push(xmm3!(Vpcmpgtw, 3, 1, 3));
+                insns.push(xmm3!(Vpandn, 2, 3, 2));
                 for (bit, shift_amount) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
-                    insns.push(Insn::VpsllwImm {
-                        destination_xmm: 4,
-                        source_xmm: 1,
-                        count: 15 - bit,
-                    });
-                    insns.push(Insn::VpsrawImm {
-                        destination_xmm: 4,
-                        source_xmm: 4,
-                        count: 15,
-                    });
-                    insns.push(Insn::VpsllwImm {
-                        destination_xmm: 5,
-                        source_xmm: 2,
-                        count: shift_amount,
-                    });
-                    insns.push(Insn::Vpand {
-                        destination_xmm: 5,
-                        left_xmm: 4,
-                        right_xmm: 5,
-                    });
-                    insns.push(Insn::Vpandn {
-                        destination_xmm: 2,
-                        left_xmm: 4,
-                        right_xmm: 2,
-                    });
-                    insns.push(Insn::Vpor {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 5,
-                    });
+                    insns.push(xmm2!(VpsllwImm, 4, 1, count = 15 - bit));
+                    insns.push(xmm2!(VpsrawImm, 4, 4, count = 15));
+                    insns.push(xmm2!(VpsllwImm, 5, 2, count = shift_amount));
+                    insns.push(xmm3!(Vpand, 5, 4, 5));
+                    insns.push(xmm3!(Vpandn, 2, 4, 2));
+                    insns.push(xmm3!(Vpor, 2, 2, 5));
                 }
                 // Right-shift path in xmm0 (rshift = -s in xmm3).
-                insns.push(Insn::Vpxor {
-                    destination_xmm: 4,
-                    left_xmm: 4,
-                    right_xmm: 4,
-                });
-                insns.push(Insn::Vpsubw {
-                    destination_xmm: 3,
-                    left_xmm: 4,
-                    right_xmm: 1,
-                });
-                insns.push(Insn::Vpcmpeqw {
-                    destination_xmm: 4,
-                    left_xmm: 4,
-                    right_xmm: 4,
-                });
-                insns.push(Insn::VpsrlwImm {
-                    destination_xmm: 4,
-                    source_xmm: 4,
-                    count: 12,
-                });
+                insns.push(xmm3!(Vpxor, 4, 4, 4));
+                insns.push(xmm3!(Vpsubw, 3, 4, 1));
+                insns.push(xmm3!(Vpcmpeqw, 4, 4, 4));
+                insns.push(xmm2!(VpsrlwImm, 4, 4, count = 12));
                 if signed {
-                    insns.push(Insn::Vpminsw {
-                        destination_xmm: 3,
-                        left_xmm: 3,
-                        right_xmm: 4,
-                    });
+                    insns.push(xmm3!(Vpminsw, 3, 3, 4));
                 } else {
-                    insns.push(Insn::Vpcmpgtw {
-                        destination_xmm: 4,
-                        left_xmm: 3,
-                        right_xmm: 4,
-                    });
-                    insns.push(Insn::Vpandn {
-                        destination_xmm: 0,
-                        left_xmm: 4,
-                        right_xmm: 0,
-                    });
+                    insns.push(xmm3!(Vpcmpgtw, 4, 3, 4));
+                    insns.push(xmm3!(Vpandn, 0, 4, 0));
                 }
                 for (bit, shift_amount) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
-                    insns.push(Insn::VpsllwImm {
-                        destination_xmm: 4,
-                        source_xmm: 3,
-                        count: 15 - bit,
-                    });
-                    insns.push(Insn::VpsrawImm {
-                        destination_xmm: 4,
-                        source_xmm: 4,
-                        count: 15,
-                    });
+                    insns.push(xmm2!(VpsllwImm, 4, 3, count = 15 - bit));
+                    insns.push(xmm2!(VpsrawImm, 4, 4, count = 15));
                     insns.push(if signed {
-                        Insn::VpsrawImm {
-                            destination_xmm: 5,
-                            source_xmm: 0,
-                            count: shift_amount,
-                        }
+                        xmm2!(VpsrawImm, 5, 0, count = shift_amount)
                     } else {
-                        Insn::VpsrlwImm {
-                            destination_xmm: 5,
-                            source_xmm: 0,
-                            count: shift_amount,
-                        }
+                        xmm2!(VpsrlwImm, 5, 0, count = shift_amount)
                     });
-                    insns.push(Insn::Vpand {
-                        destination_xmm: 5,
-                        left_xmm: 4,
-                        right_xmm: 5,
-                    });
-                    insns.push(Insn::Vpandn {
-                        destination_xmm: 0,
-                        left_xmm: 4,
-                        right_xmm: 0,
-                    });
-                    insns.push(Insn::Vpor {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 5,
-                    });
+                    insns.push(xmm3!(Vpand, 5, 4, 5));
+                    insns.push(xmm3!(Vpandn, 0, 4, 0));
+                    insns.push(xmm3!(Vpor, 0, 0, 5));
                 }
                 // Select right-shift when s < 0, left-shift when s >= 0.
-                insns.push(Insn::VpsrawImm {
-                    destination_xmm: 4,
-                    source_xmm: 1,
-                    count: 15,
-                });
-                insns.push(Insn::Vpand {
-                    destination_xmm: 0,
-                    left_xmm: 4,
-                    right_xmm: 0,
-                });
-                insns.push(Insn::Vpandn {
-                    destination_xmm: 2,
-                    left_xmm: 4,
-                    right_xmm: 2,
-                });
-                insns.push(Insn::Vpor {
-                    destination_xmm: destination,
-                    left_xmm: 0,
-                    right_xmm: 2,
-                });
+                insns.push(xmm2!(VpsrawImm, 4, 1, count = 15));
+                insns.push(xmm3!(Vpand, 0, 4, 0));
+                insns.push(xmm3!(Vpandn, 2, 4, 2));
+                insns.push(xmm3!(Vpor, destination, 0, 2));
                 let mut spec = pure_spec(insns, operands, 2);
                 spec.clobbers = &[
                     MachineRegister::X86Xmm(0),
@@ -334,29 +203,17 @@ pub(super) fn try_spec(
                 let (family, shift_instruction, negate) = match kind {
                     Kind::PackedAbsF32x4Reg => (
                         Family::PackedAbsF32x4Reg,
-                        Insn::VpsrldImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 1,
-                        },
+                        xmm2!(VpsrldImm, 1, 1, count = 1),
                         false,
                     ),
                     Kind::PackedAbsF64x2Reg => (
                         Family::PackedAbsF64x2Reg,
-                        Insn::VpsrlqImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 1,
-                        },
+                        xmm2!(VpsrlqImm, 1, 1, count = 1),
                         false,
                     ),
                     Kind::PackedNegF64x2Reg => (
                         Family::PackedNegF64x2Reg,
-                        Insn::VpsllqImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 63,
-                        },
+                        xmm2!(VpsllqImm, 1, 1, count = 63),
                         true,
                     ),
                     _ => {
@@ -372,29 +229,14 @@ pub(super) fn try_spec(
                 let destination = resolve_xmm(physical, destination_id)?;
                 let mut instructions = Vec::with_capacity(if source != 0 { 4 } else { 3 });
                 if source != 0 {
-                    instructions.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: source,
-                    });
+                    instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
-                instructions.push(Insn::Vpcmpeqd {
-                    destination_xmm: 1,
-                    left_xmm: 1,
-                    right_xmm: 1,
-                });
+                instructions.push(xmm3!(Vpcmpeqd, 1, 1, 1));
                 instructions.push(shift_instruction);
                 instructions.push(if negate {
-                    Insn::Vpxor {
-                        destination_xmm: destination,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    }
+                    xmm3!(Vpxor, destination, 0, 1)
                 } else {
-                    Insn::Vpand {
-                        destination_xmm: destination,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    }
+                    xmm3!(Vpand, destination, 0, 1)
                 });
                 let mut spec = pure_spec(instructions, operands, 1);
                 spec.clobbers = &[

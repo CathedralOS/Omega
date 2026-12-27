@@ -18,6 +18,19 @@ use syntax_trees::expression::{
     TableMemberExpression, TableStructLiteral, TableStructLiteralField,
 };
 use syntax_trees::identifier::Identifier;
+use syntax_trees::item::{
+    CapabilityDefinition, ConformanceItem, ConformanceMember, ConstDefinition, ConstSyntax,
+    DomainDefinition, Item, ItemHandle, Machine, ProofFact, State, StateHandle, TypeParameter,
+};
+use syntax_trees::statement::StatementNode;
+use typed_trees::side_table::{
+    CoercionEntry, CoercionKind, TypeId, TypeKind, TypedSideTable, TypedSideTableCounts,
+};
+
+use super::{
+    ExplicitProviderBinding, PreparationOptions, SpecializationRequest, prepare_syntax_side_table,
+    prepare_syntax_side_table_with_options,
+};
 
 fn argument_identifier(name: &str) -> Identifier {
     Identifier::new(
@@ -31,19 +44,93 @@ fn argument_identifier(name: &str) -> Identifier {
         ),
     )
 }
-use syntax_trees::item::{
-    CapabilityDefinition, ConformanceItem, ConformanceMember, ConstDefinition, ConstSyntax,
-    DomainDefinition, Item, Machine, ProofFact, State, TypeParameter,
-};
-use syntax_trees::statement::StatementNode;
-use typed_trees::side_table::{
-    CoercionEntry, CoercionKind, TypeId, TypeKind, TypedSideTable, TypedSideTableCounts,
-};
 
-use super::{
-    ExplicitProviderBinding, PreparationOptions, SpecializationRequest, prepare_syntax_side_table,
-    prepare_syntax_side_table_with_options,
-};
+fn integer(syntax: &mut SyntaxTrees, value: i64) -> ExpressionHandle {
+    syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(value)))
+}
+
+fn name_reference(syntax: &mut SyntaxTrees) -> ExpressionHandle {
+    syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    })
+}
+
+fn exact_binary(
+    syntax: &mut SyntaxTrees,
+    left: ExpressionHandle,
+    operator: BinaryOperator,
+    right: ExpressionHandle,
+) -> ExpressionHandle {
+    syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left,
+            operator,
+            right,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }))
+}
+
+fn push_constant(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    initializer: ExpressionHandle,
+) -> ItemHandle {
+    syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated(name),
+        initializer,
+        ..Default::default()
+    })))
+}
+
+fn static_argument(name: &str) -> StaticMachineArgument {
+    StaticMachineArgument {
+        path: std::sync::Arc::from([argument_identifier(name)]),
+        ..Default::default()
+    }
+}
+
+fn bare_call(target: Identifier) -> TableCallExpression {
+    TableCallExpression {
+        callee: ExpressionHandle::invalid(),
+        receiver: ExpressionHandle::invalid(),
+        target,
+        target_is_static: false,
+        is_runtime_invoke: false,
+        lifetime_arguments: std::sync::Arc::from([]),
+        machine_arguments: std::sync::Arc::from([]),
+        arguments: HandleSpan::empty(),
+        evidence_arguments: HandleSpan::empty(),
+        operational_acknowledgement: Default::default(),
+    }
+}
+
+fn insert_call(syntax: &mut SyntaxTrees, call: TableCallExpression) -> ExpressionHandle {
+    syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(call)))
+}
+
+fn expression_body(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    expression: ExpressionHandle,
+) -> HandleSpan<StateHandle> {
+    let statement = syntax
+        .statements
+        .insert(StatementNode::Expression(expression));
+    let statement_handle = syntax.items.append_statement_handle(statement);
+    let state = syntax.items.insert_state(&State {
+        name: Identifier::generated(name),
+        statements: HandleSpan::from_parts(statement_handle, 1),
+        ..Default::default()
+    });
+    HandleSpan::from_parts(syntax.items.append_state_handle(state), 1)
+}
 
 fn build_typed_side_table(syntax: &SyntaxTrees, symbol_count: usize) -> TypedSideTable {
     let counts = syntax.table_counts();
@@ -61,70 +148,24 @@ fn evaluates_dependent_constants_and_refuses_cycles_and_div_by_zero() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // const A = 6;
-    let lit_six = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(6)));
-    let const_a_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("A"),
-        initializer: lit_six,
-        ..Default::default()
-    })));
+    let lit_six = integer(&mut syntax, 6);
+    let const_a_item = push_constant(&mut syntax, "A", lit_six);
 
     // const B = A * 7;
-    let ref_a = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let lit_seven = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
-    let mul_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: ref_a,
-            operator: BinaryOperator::Multiply,
-            right: lit_seven,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let const_b_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("B"),
-        initializer: mul_expr,
-        ..Default::default()
-    })));
+    let ref_a = name_reference(&mut syntax);
+    let lit_seven = integer(&mut syntax, 7);
+    let mul_expr = exact_binary(&mut syntax, ref_a, BinaryOperator::Multiply, lit_seven);
+    let const_b_item = push_constant(&mut syntax, "B", mul_expr);
 
     // const DIV_ZERO = 10 / 0;
-    let lit_ten = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let lit_zero = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let div_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: lit_ten,
-            operator: BinaryOperator::Divide,
-            right: lit_zero,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let const_div_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("DIV_ZERO"),
-        initializer: div_expr,
-        ..Default::default()
-    })));
+    let lit_ten = integer(&mut syntax, 10);
+    let lit_zero = integer(&mut syntax, 0);
+    let div_expr = exact_binary(&mut syntax, lit_ten, BinaryOperator::Divide, lit_zero);
+    let const_div_item = push_constant(&mut syntax, "DIV_ZERO", div_expr);
 
     // const CYCLE = CYCLE;
-    let ref_cycle = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let const_cycle_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("CYCLE"),
-        initializer: ref_cycle,
-        ..Default::default()
-    })));
+    let ref_cycle = name_reference(&mut syntax);
+    let const_cycle_item = push_constant(&mut syntax, "CYCLE", ref_cycle);
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
@@ -183,22 +224,8 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
         ..Default::default()
     });
     let generic_param_span = HandleSpan::from_parts(generic_param_handle, 1);
-    let template_body_expr = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let template_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(template_body_expr));
-    let template_stmt_handle = syntax.items.append_statement_handle(template_stmt);
-    let template_stmts = HandleSpan::from_parts(template_stmt_handle, 1);
-    let template_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: template_stmts,
-        ..Default::default()
-    });
-    let template_state_handle = syntax.items.append_state_handle(template_state);
-    let template_states = HandleSpan::from_parts(template_state_handle, 1);
+    let template_body_expr = name_reference(&mut syntax);
+    let template_states = expression_body(&mut syntax, "entry", template_body_expr);
     let template_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("identity"),
         type_parameters: generic_param_span,
@@ -211,76 +238,28 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     let arg_u32_type_ref = syntax.type_references.insert_unit();
     let arg_u64_type_ref = syntax.type_references.insert_unit();
 
-    let call_u32 = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: Identifier::generated("identity"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    type_reference: arg_u32_type_ref,
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_u64 = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: Identifier::generated("identity"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    type_reference: arg_u64_type_ref,
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_provider = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: Identifier::generated("Clock"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_selection = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: Identifier::generated("select"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+    let call_u32 = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                type_reference: arg_u32_type_ref,
+                ..Default::default()
+            }]),
+            ..bare_call(Identifier::generated("identity"))
+        },
+    );
+    let call_u64 = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                type_reference: arg_u64_type_ref,
+                ..Default::default()
+            }]),
+            ..bare_call(Identifier::generated("identity"))
+        },
+    );
+    let call_provider = insert_call(&mut syntax, bare_call(Identifier::generated("Clock")));
+    let call_selection = insert_call(&mut syntax, bare_call(Identifier::generated("select")));
 
     let stmt_u32 = syntax
         .statements
@@ -496,12 +475,8 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
     let mut syntax = SyntaxTrees::new(SourceId(4));
 
     // const WRAP_U8: u8 = 250 +w 10 == 4
-    let lit_250 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(250)));
-    let lit_10 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
+    let lit_250 = integer(&mut syntax, 250);
+    let lit_10 = integer(&mut syntax, 10);
     let wrap_add = syntax
         .expressions
         .insert(ExpressionNode::Binary(TableBinaryExpression {
@@ -511,11 +486,7 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             policy: ArithmeticDomain::Wrapping,
             negation: false,
         }));
-    let const_wrap = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("WRAP_U8"),
-        initializer: wrap_add,
-        ..Default::default()
-    })));
+    let const_wrap = push_constant(&mut syntax, "WRAP_U8", wrap_add);
 
     // const SAT_U8: u8 = 250 +s 10 == 255
     let sat_add = syntax
@@ -527,11 +498,7 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             policy: ArithmeticDomain::Saturating,
             negation: false,
         }));
-    let const_sat = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("SAT_U8"),
-        initializer: sat_add,
-        ..Default::default()
-    })));
+    let const_sat = push_constant(&mut syntax, "SAT_U8", sat_add);
 
     // const NEG_CMP: bool = !(10 == 10) == false
     let neg_cmp = syntax
@@ -543,11 +510,7 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             policy: ArithmeticDomain::Exact,
             negation: true,
         }));
-    let const_neg_cmp = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("NEG_CMP"),
-        initializer: neg_cmp,
-        ..Default::default()
-    })));
+    let const_neg_cmp = push_constant(&mut syntax, "NEG_CMP", neg_cmp);
 
     // const ARR_PROJ = [10, 250][1] == 250
     let array_elements = syntax
@@ -556,20 +519,14 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
     let array_lit = syntax
         .expressions
         .insert(ExpressionNode::ArrayLiteral(array_elements));
-    let lit_one = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let lit_one = integer(&mut syntax, 1);
     let indexed_ok = syntax
         .expressions
         .insert(ExpressionNode::Indexed(TableIndexedExpression {
             collection: array_lit,
             index: lit_one,
         }));
-    let const_arr_proj = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("ARR_PROJ"),
-        initializer: indexed_ok,
-        ..Default::default()
-    })));
+    let const_arr_proj = push_constant(&mut syntax, "ARR_PROJ", indexed_ok);
 
     // const STRUCT_PROJ = Point { x: 10, y: 250 }.y == 250
     let fields = syntax.expressions.insert_struct_fields([
@@ -604,12 +561,7 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
         },
         Default::default(),
     );
-    let const_struct_proj =
-        syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-            name: Identifier::generated("STRUCT_PROJ"),
-            initializer: member_proj,
-            ..Default::default()
-        })));
+    let const_struct_proj = push_constant(&mut syntax, "STRUCT_PROJ", member_proj);
 
     // const BLOCK_VAL = { 250 } == 250
     let block_expr = syntax
@@ -618,27 +570,17 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             statements: HandleSpan::empty(),
             tail: lit_250,
         }));
-    let const_block = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("BLOCK_VAL"),
-        initializer: block_expr,
-        ..Default::default()
-    })));
+    let const_block = push_constant(&mut syntax, "BLOCK_VAL", block_expr);
 
     // const ZERO_BOOL: bool = zero(bool) == false
     let bool_type_ref = syntax.type_references.insert_unit();
     let zero_bool = syntax
         .expressions
         .insert(ExpressionNode::ZeroValue(bool_type_ref));
-    let const_zero = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("ZERO_BOOL"),
-        initializer: zero_bool,
-        ..Default::default()
-    })));
+    let const_zero = push_constant(&mut syntax, "ZERO_BOOL", zero_bool);
 
     // const NARROW_OVERFLOW = 300 as u8 -> ConstOverflow refusal
-    let lit_300 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(300)));
+    let lit_300 = integer(&mut syntax, 300);
     let u8_type_ref = syntax.type_references.insert_unit();
     let bad_cast = syntax.expressions.insert_cast_expression(
         TableCastExpression {
@@ -652,11 +594,7 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
         },
         Default::default(),
     );
-    let const_bad_cast = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("NARROW_OVERFLOW"),
-        initializer: bad_cast,
-        ..Default::default()
-    })));
+    let const_bad_cast = push_constant(&mut syntax, "NARROW_OVERFLOW", bad_cast);
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
@@ -741,61 +679,31 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
         ..Default::default()
     });
     let generic_param_span = HandleSpan::from_parts(generic_param_handle, 1);
-    let impl_body_expr = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let impl_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(impl_body_expr));
-    let impl_stmt_handle = syntax.items.append_statement_handle(impl_stmt);
-    let impl_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(impl_stmt_handle, 1),
-        ..Default::default()
-    });
-    let impl_state_handle = syntax.items.append_state_handle(impl_state);
+    let impl_body_expr = name_reference(&mut syntax);
+    let impl_states = expression_body(&mut syntax, "entry", impl_body_expr);
     let impl_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("impl_op"),
         type_parameters: generic_param_span,
-        states: HandleSpan::from_parts(impl_state_handle, 1),
+        states: impl_states,
         ..Default::default()
     }));
 
     // Caller `main` invokes boundary requirement `Req::<u32>()`.
     let arg_u32_ref = syntax.type_references.insert_unit();
-    let call_req = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: Identifier::generated("Req"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    type_reference: arg_u32_ref,
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_req));
-    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
-    let main_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(call_stmt_handle, 1),
-        ..Default::default()
-    });
-    let main_state_handle = syntax.items.append_state_handle(main_state);
+    let call_req = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                type_reference: arg_u32_ref,
+                ..Default::default()
+            }]),
+            ..bare_call(Identifier::generated("Req"))
+        },
+    );
+    let main_states = expression_body(&mut syntax, "entry", call_req);
     let main_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("main"),
-        states: HandleSpan::from_parts(main_state_handle, 1),
+        states: main_states,
         ..Default::default()
     }));
 
@@ -865,36 +773,15 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
     let mut syntax = SyntaxTrees::new(SourceId(6));
 
     // Conformance for `u32` implementing `score` with a body expression `10 + 5`.
-    let lit_10 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let lit_5 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
-    let method_add = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: lit_10,
-            operator: BinaryOperator::Add,
-            right: lit_5,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let method_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(method_add));
-    let method_stmt_handle = syntax.items.append_statement_handle(method_stmt);
-    let method_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(method_stmt_handle, 1),
-        ..Default::default()
-    });
-    let method_state_handle = syntax.items.append_state_handle(method_state);
+    let lit_10 = integer(&mut syntax, 10);
+    let lit_5 = integer(&mut syntax, 5);
+    let method_add = exact_binary(&mut syntax, lit_10, BinaryOperator::Add, lit_5);
+    let method_states = expression_body(&mut syntax, "entry", method_add);
     let conformance_member = syntax
         .items
         .append_conformance_member(ConformanceMember::Machine(Machine {
             name: Identifier::generated("score"),
-            states: HandleSpan::from_parts(method_state_handle, 1),
+            states: method_states,
             ..Default::default()
         }));
     let u32_arg_ref = syntax.type_references.insert_unit();
@@ -910,72 +797,28 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
     }));
 
     // Caller `main` calls `receiver.score()` where `receiver: u32`.
-    let receiver_expr = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let method_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: receiver_expr,
-                target: Identifier::generated("score"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: HandleSpan::empty(),
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(method_call));
-    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
-    let main_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(call_stmt_handle, 1),
-        ..Default::default()
-    });
-    let main_state_handle = syntax.items.append_state_handle(main_state);
+    let receiver_expr = name_reference(&mut syntax);
+    let method_call = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            receiver: receiver_expr,
+            ..bare_call(Identifier::generated("score"))
+        },
+    );
+    let main_states = expression_body(&mut syntax, "entry", method_call);
     let main_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("main"),
-        states: HandleSpan::from_parts(main_state_handle, 1),
+        states: main_states,
         ..Default::default()
     }));
 
     // Domain `Bounded::u32` with predicate `self > (2 + 3)`.
     let domain_carrier_ref = syntax.type_references.insert_unit();
-    let self_ref = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let lit_2 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
-    let lit_3 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-    let bound_add = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: lit_2,
-            operator: BinaryOperator::Add,
-            right: lit_3,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let pred_cmp = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: self_ref,
-            operator: BinaryOperator::Greater,
-            right: bound_add,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let self_ref = name_reference(&mut syntax);
+    let lit_2 = integer(&mut syntax, 2);
+    let lit_3 = integer(&mut syntax, 3);
+    let bound_add = exact_binary(&mut syntax, lit_2, BinaryOperator::Add, lit_3);
+    let pred_cmp = exact_binary(&mut syntax, self_ref, BinaryOperator::Greater, bound_add);
     let fact_handle = syntax
         .items
         .append_proof_fact(ProofFact::Expression(pred_cmp));
@@ -1066,20 +909,11 @@ fn check_forwarded_type(argument: &str) {
         ..Default::default()
     });
     let same_body_expr = syntax.expressions.insert(ExpressionNode::Boolean(false));
-    let same_body_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(same_body_expr));
-    let same_stmt_ref = syntax.items.append_statement_handle(same_body_stmt);
-    let same_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(same_stmt_ref, 1),
-        ..Default::default()
-    });
-    let same_state_ref = syntax.items.append_state_handle(same_state);
+    let same_states = expression_body(&mut syntax, "entry", same_body_expr);
     let same_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("same"),
         type_parameters: HandleSpan::from_parts(same_type_param, 1),
-        states: HandleSpan::from_parts(same_state_ref, 1),
+        states: same_states,
         ..Default::default()
     }));
 
@@ -1088,75 +922,33 @@ fn check_forwarded_type(argument: &str) {
         name: argument_identifier("T"),
         ..Default::default()
     });
-    let call_same = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("same"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    path: std::sync::Arc::from([argument_identifier("T")]),
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let compare_body_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_same));
-    let compare_stmt_ref = syntax.items.append_statement_handle(compare_body_stmt);
-    let compare_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(compare_stmt_ref, 1),
-        ..Default::default()
-    });
-    let compare_state_ref = syntax.items.append_state_handle(compare_state);
+    let call_same = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([static_argument("T")]),
+            ..bare_call(Identifier::generated("same"))
+        },
+    );
+    let compare_states = expression_body(&mut syntax, "entry", call_same);
     let compare_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("compare"),
         type_parameters: HandleSpan::from_parts(compare_type_param, 1),
-        states: HandleSpan::from_parts(compare_state_ref, 1),
+        states: compare_states,
         ..Default::default()
     }));
 
     // machine main() -> bool { compare::<{argument}>() }
-    let call_compare = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("compare"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    path: std::sync::Arc::from([argument_identifier(argument)]),
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let main_body_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_compare));
-    let main_stmt_ref = syntax.items.append_statement_handle(main_body_stmt);
-    let main_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(main_stmt_ref, 1),
-        ..Default::default()
-    });
-    let main_state_ref = syntax.items.append_state_handle(main_state);
+    let call_compare = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([static_argument(argument)]),
+            ..bare_call(Identifier::generated("compare"))
+        },
+    );
+    let main_states = expression_body(&mut syntax, "entry", call_compare);
     let main_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("main"),
-        states: HandleSpan::from_parts(main_state_ref, 1),
+        states: main_states,
         ..Default::default()
     }));
 
@@ -1289,9 +1081,7 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
         },
         Default::default(),
     );
-    let lit_24 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(24)));
+    let lit_24 = integer(&mut syntax, 24);
     let outer_fields = syntax.expressions.insert_struct_fields([
         TableStructLiteralField {
             qualifier: None,
@@ -1313,16 +1103,9 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
         },
         Default::default(),
     );
-    let const_outer = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("OUTER"),
-        initializer: outer_literal,
-        ..Default::default()
-    })));
+    let const_outer = push_constant(&mut syntax, "OUTER", outer_literal);
 
-    let ref_outer = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
+    let ref_outer = name_reference(&mut syntax);
     let outer_count = syntax.expressions.insert_member_expression(
         TableMemberExpression {
             receiver: ref_outer,
@@ -1334,18 +1117,10 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
         },
         Default::default(),
     );
-    let const_count = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("COUNT"),
-        initializer: outer_count,
-        ..Default::default()
-    })));
+    let const_count = push_constant(&mut syntax, "COUNT", outer_count);
 
-    let lit_10 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let lit_20 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(20)));
+    let lit_10 = integer(&mut syntax, 10);
+    let lit_20 = integer(&mut syntax, 20);
     let arr_first = syntax.expressions.append_expression_handle(lit_10);
     let _ = syntax.expressions.append_expression_handle(lit_20);
     let arr_literal =
@@ -1354,30 +1129,17 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
             .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
                 arr_first, 2,
             )));
-    let const_items = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("ITEMS"),
-        initializer: arr_literal,
-        ..Default::default()
-    })));
+    let const_items = push_constant(&mut syntax, "ITEMS", arr_literal);
 
-    let ref_items = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let lit_one = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let ref_items = name_reference(&mut syntax);
+    let lit_one = integer(&mut syntax, 1);
     let items_second = syntax
         .expressions
         .insert(ExpressionNode::Indexed(TableIndexedExpression {
             collection: ref_items,
             index: lit_one,
         }));
-    let const_second = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("SECOND"),
-        initializer: items_second,
-        ..Default::default()
-    })));
+    let const_second = push_constant(&mut syntax, "SECOND", items_second);
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
@@ -1424,39 +1186,18 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
     let atomic_type_ref = syntax
         .type_references
         .insert_named(Identifier::generated("AtomicU32"));
-    let receiver_good = syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let good_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: receiver_good,
-                target: Identifier::generated("fetch_or"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let good_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(good_call));
-    let good_stmt_ref = syntax.items.append_statement_handle(good_stmt);
-    let good_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(good_stmt_ref, 1),
-        ..Default::default()
-    });
-    let good_state_ref = syntax.items.append_state_handle(good_state);
+    let receiver_good = name_reference(&mut syntax);
+    let good_call = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            receiver: receiver_good,
+            ..bare_call(Identifier::generated("fetch_or"))
+        },
+    );
+    let good_states = expression_body(&mut syntax, "entry", good_call);
     let good_machine = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("good_atomic"),
-        states: HandleSpan::from_parts(good_state_ref, 1),
+        states: good_states,
         ..Default::default()
     }));
 
@@ -1501,39 +1242,18 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
     let bad_atomic_ref = bad_syntax
         .type_references
         .insert_named(Identifier::generated("AtomicU32"));
-    let receiver_bad = bad_syntax.expressions.insert(ExpressionNode::Name {
-        members: Default::default(),
-        application: None,
-    });
-    let bad_call = bad_syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: receiver_bad,
-                target: Identifier::generated("not_an_atomic_op"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let bad_stmt = bad_syntax
-        .statements
-        .insert(StatementNode::Expression(bad_call));
-    let bad_stmt_ref = bad_syntax.items.append_statement_handle(bad_stmt);
-    let bad_state = bad_syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(bad_stmt_ref, 1),
-        ..Default::default()
-    });
-    let bad_state_ref = bad_syntax.items.append_state_handle(bad_state);
+    let receiver_bad = name_reference(&mut bad_syntax);
+    let bad_call = insert_call(
+        &mut bad_syntax,
+        TableCallExpression {
+            receiver: receiver_bad,
+            ..bare_call(Identifier::generated("not_an_atomic_op"))
+        },
+    );
+    let bad_states = expression_body(&mut bad_syntax, "entry", bad_call);
     let bad_machine = bad_syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("bad_atomic"),
-        states: HandleSpan::from_parts(bad_state_ref, 1),
+        states: bad_states,
         ..Default::default()
     }));
     let bad_dense = bad_syntax.dense_index();
@@ -1571,29 +1291,12 @@ fn float_constant_rounds_the_anonymous_expression_once() {
         let unit = syntax
             .expressions
             .insert(ExpressionNode::Float(FloatSpelling::generated(small)));
-        let binary = |left, operator, right| {
-            ExpressionNode::Binary(TableBinaryExpression {
-                left,
-                operator,
-                right,
-                policy: ArithmeticDomain::Exact,
-                negation: false,
-            })
-        };
-        let sum = syntax
-            .expressions
-            .insert(binary(large, BinaryOperator::Add, unit));
+        let sum = exact_binary(&mut syntax, large, BinaryOperator::Add, unit);
         let other = syntax
             .expressions
             .insert(ExpressionNode::Float(FloatSpelling::generated(big)));
-        let result = syntax
-            .expressions
-            .insert(binary(sum, BinaryOperator::Subtract, other));
-        let item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-            name: Identifier::generated("OFFSET"),
-            initializer: result,
-            ..Default::default()
-        })));
+        let result = exact_binary(&mut syntax, sum, BinaryOperator::Subtract, other);
+        let item = push_constant(&mut syntax, "OFFSET", result);
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         resolved.bind_item_symbol(&dense, item, SymbolId::from_zero_based(1));
@@ -1622,42 +1325,12 @@ fn float_constant_rounds_the_anonymous_expression_once() {
 fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fractional_intermediate() {
     let build_const_div = |numerator: i64, denominator: i64| {
         let mut syntax = SyntaxTrees::new(SourceId(0));
-        let lhs = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
-                numerator,
-            )));
-        let rhs = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
-                denominator,
-            )));
-        let div_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                left: lhs,
-                operator: BinaryOperator::Divide,
-                right: rhs,
-                policy: ArithmeticDomain::Exact,
-                negation: false,
-            }));
-        let two = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
-        let mul_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                left: div_expr,
-                operator: BinaryOperator::Multiply,
-                right: two,
-                policy: ArithmeticDomain::Exact,
-                negation: false,
-            }));
-        let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-            name: Identifier::generated("X"),
-            initializer: mul_expr,
-            ..Default::default()
-        })));
+        let lhs = integer(&mut syntax, numerator);
+        let rhs = integer(&mut syntax, denominator);
+        let div_expr = exact_binary(&mut syntax, lhs, BinaryOperator::Divide, rhs);
+        let two = integer(&mut syntax, 2);
+        let mul_expr = exact_binary(&mut syntax, div_expr, BinaryOperator::Multiply, two);
+        let const_item = push_constant(&mut syntax, "X", mul_expr);
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         let sym_x = SymbolId::from_zero_based(1);
@@ -1704,24 +1377,9 @@ fn implicit_integer_landing_checks_intermediate_steps_outside_const_initializers
         ([250, 6, 1], [Add, Add], TypeId::U8, None),
     ] {
         let mut syntax = SyntaxTrees::new(SourceId(0));
-        let [first, second, third] = values.map(|value| {
-            syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(value)))
-        });
-        let mut binary = |left, operator, right| {
-            syntax
-                .expressions
-                .insert(ExpressionNode::Binary(TableBinaryExpression {
-                    left,
-                    operator,
-                    right,
-                    policy: ArithmeticDomain::Exact,
-                    negation: false,
-                }))
-        };
-        let intermediate = binary(first, operators[0], second);
-        let expression = binary(intermediate, operators[1], third);
+        let [first, second, third] = values.map(|value| integer(&mut syntax, value));
+        let intermediate = exact_binary(&mut syntax, first, operators[0], second);
+        let expression = exact_binary(&mut syntax, intermediate, operators[1], third);
         let dense = syntax.dense_index();
         let resolved = ResolvedSideTable::from_dense_index(&dense);
         let mut typed = build_typed_side_table(&syntax, 0);
@@ -1788,39 +1446,18 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
     //    non-callable expression fails closed with UnresolvedCallTarget.
     let build_indirect_call = |callee_is_callable: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(0));
-        let callee_expr = syntax.expressions.insert(ExpressionNode::Name {
-            members: Default::default(),
-            application: None,
-        });
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: callee_expr,
-                    receiver: ExpressionHandle::default(),
-                    target: Default::default(),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_ref = syntax.items.append_statement_handle(stmt);
-        let state = syntax.items.insert_state(&State {
-            name: Identifier::generated("entry"),
-            statements: HandleSpan::from_parts(stmt_ref, 1),
-            ..Default::default()
-        });
-        let state_ref = syntax.items.append_state_handle(state);
+        let callee_expr = name_reference(&mut syntax);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                callee: callee_expr,
+                ..bare_call(Default::default())
+            },
+        );
+        let states = expression_body(&mut syntax, "entry", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
-            states: HandleSpan::from_parts(state_ref, 1),
+            states,
             ..Default::default()
         }));
         let dense = syntax.dense_index();
@@ -1866,13 +1503,8 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
             type_parameters: HandleSpan::from_parts(param_a, param_count),
             ..Default::default()
         }));
-        let callee_expr = syntax.expressions.insert(ExpressionNode::Name {
-            members: Default::default(),
-            application: None,
-        });
-        let value_arg = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let callee_expr = name_reference(&mut syntax);
+        let value_arg = integer(&mut syntax, 1);
         let value_arg_ref = syntax.expressions.append_expression_handle(value_arg);
         let args_span = HandleSpan::from_parts(value_arg_ref, 1);
         let machine_arguments: Vec<StaticMachineArgument> = if use_evidence_projection {
@@ -1897,35 +1529,19 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
                 })
                 .collect()
         };
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: callee_expr,
-                    receiver: ExpressionHandle::default(),
-                    target: Default::default(),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: machine_arguments.into(),
-                    arguments: args_span,
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_ref = syntax.items.append_statement_handle(stmt);
-        let state = syntax.items.insert_state(&State {
-            name: Identifier::generated("entry"),
-            statements: HandleSpan::from_parts(stmt_ref, 1),
-            ..Default::default()
-        });
-        let state_ref = syntax.items.append_state_handle(state);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                callee: callee_expr,
+                machine_arguments: machine_arguments.into(),
+                arguments: args_span,
+                ..bare_call(Default::default())
+            },
+        );
+        let states = expression_body(&mut syntax, "entry", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
-            states: HandleSpan::from_parts(state_ref, 1),
+            states,
             ..Default::default()
         }));
         let dense = syntax.dense_index();
@@ -1978,39 +1594,18 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
                 requires_facts: Default::default(),
                 members: Default::default(),
             }));
-        let receiver_expr = syntax.expressions.insert(ExpressionNode::Name {
-            members: Default::default(),
-            application: None,
-        });
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: receiver_expr,
-                    target: Identifier::generated(method_name),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_ref = syntax.items.append_statement_handle(stmt);
-        let state = syntax.items.insert_state(&State {
-            name: Identifier::generated("build"),
-            statements: HandleSpan::from_parts(stmt_ref, 1),
-            ..Default::default()
-        });
-        let state_ref = syntax.items.append_state_handle(state);
+        let receiver_expr = name_reference(&mut syntax);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                receiver: receiver_expr,
+                ..bare_call(Identifier::generated(method_name))
+            },
+        );
+        let states = expression_body(&mut syntax, "build", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("build"),
-            states: HandleSpan::from_parts(state_ref, 1),
+            states,
             ..Default::default()
         }));
 
@@ -2081,32 +1676,23 @@ fn layout_query(
     name: &str,
     type_reference: syntax_trees::types::TypeReferenceHandle,
 ) -> ExpressionHandle {
-    syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated(query),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    type_reference,
-                    path: if type_reference.is_valid() {
-                        std::sync::Arc::from([])
-                    } else {
-                        std::sync::Arc::from([Identifier::generated(name)])
-                    },
-                    application: None,
-                    const_literal: None,
-                    evidence_projection: None,
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )))
+    insert_call(
+        syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                type_reference,
+                path: if type_reference.is_valid() {
+                    std::sync::Arc::from([])
+                } else {
+                    std::sync::Arc::from([Identifier::generated(name)])
+                },
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            }]),
+            ..bare_call(Identifier::generated(query))
+        },
+    )
 }
 
 #[test]
@@ -2184,13 +1770,7 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             for (label, operand) in [("NAMED", Default::default()), ("TYPED", reference)] {
                 let initializer = layout_query(&mut syntax, query, name, operand);
                 queries.push(initializer);
-                items.push(syntax.push_root_item(Item::Const(ConstDefinition::from(
-                    ConstSyntax {
-                        name: Identifier::generated(label),
-                        initializer,
-                        ..Default::default()
-                    },
-                ))));
+                items.push(push_constant(&mut syntax, label, initializer));
             }
             let dense = syntax.dense_index();
             let mut resolved = ResolvedSideTable::from_dense_index(&dense);
@@ -2278,43 +1858,15 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
 
     // const BYTE_PLUS_ONE = size_of::<u8>() + 1;
     let size_u8_call = layout_query(&mut syntax, "size_of", "u8", Default::default());
-    let lit_one = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let add_u8 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: size_u8_call,
-            operator: BinaryOperator::Add,
-            right: lit_one,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let const_u8_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("BYTE_PLUS_ONE"),
-        initializer: add_u8,
-        ..Default::default()
-    })));
+    let lit_one = integer(&mut syntax, 1);
+    let add_u8 = exact_binary(&mut syntax, size_u8_call, BinaryOperator::Add, lit_one);
+    let const_u8_item = push_constant(&mut syntax, "BYTE_PLUS_ONE", add_u8);
 
     // const MAIN_PLUS_ONE = size_of::<Main>() + 1; (deferred target-layout query)
     let size_main_call = layout_query(&mut syntax, "size_of", "Main", Default::default());
-    let lit_one_b = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let add_main = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: size_main_call,
-            operator: BinaryOperator::Add,
-            right: lit_one_b,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let const_main_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("MAIN_PLUS_ONE"),
-        initializer: add_main,
-        ..Default::default()
-    })));
+    let lit_one_b = integer(&mut syntax, 1);
+    let add_main = exact_binary(&mut syntax, size_main_call, BinaryOperator::Add, lit_one_b);
+    let const_main_item = push_constant(&mut syntax, "MAIN_PLUS_ONE", add_main);
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
@@ -2350,27 +1902,11 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
 
     // Negative twin: ordinary runtime call in const initializer must still fail closed.
     let mut bad_syntax = SyntaxTrees::new(SourceId(1));
-    let bad_call = bad_syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("runtime_fn"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let bad_const = bad_syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-        name: Identifier::generated("BAD"),
-        initializer: bad_call,
-        ..Default::default()
-    })));
+    let bad_call = insert_call(
+        &mut bad_syntax,
+        bare_call(Identifier::generated("runtime_fn")),
+    );
+    let bad_const = push_constant(&mut bad_syntax, "BAD", bad_call);
     let bad_dense = bad_syntax.dense_index();
     let mut bad_resolved = ResolvedSideTable::from_dense_index(&bad_dense);
     bad_resolved.bind_item_symbol(&bad_dense, bad_const, SymbolId::from_zero_based(1));
@@ -2637,40 +2173,14 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
         }));
 
         // machine main() { walk::<supplied_callback>(); }
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("walk"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                        type_reference: Default::default(),
-                        path: std::sync::Arc::from([argument_identifier(supplied_callback)]),
-                        application: None,
-                        const_literal: None,
-                        evidence_projection: None,
-                    }]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let call_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_handle = syntax.items.append_statement_handle(call_stmt);
-        let stmts = HandleSpan::from_parts(stmt_handle, 1);
-        let state_handle = syntax.items.insert_state(&State {
-            name: Identifier::generated("main"),
-            statements: stmts,
-            ..Default::default()
-        });
-        let state_list_handle = syntax.items.append_state_handle(state_handle);
-        let states = HandleSpan::from_parts(state_list_handle, 1);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                machine_arguments: std::sync::Arc::from([static_argument(supplied_callback)]),
+                ..bare_call(Identifier::generated("walk"))
+            },
+        );
+        let states = expression_body(&mut syntax, "main", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states,
@@ -2817,72 +2327,25 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         }));
 
         // machine main() { inspect_record_fields::<Subject, describe>(ctx_ref_arg); }
-        let arg_expr = syntax.expressions.insert(ExpressionNode::Name {
-            members: Default::default(),
-            application: None,
-        });
+        let arg_expr = name_reference(&mut syntax);
         let arg_list = syntax.expressions.append_expression_handle(arg_expr);
-        let mut static_args = vec![
-            StaticMachineArgument {
-                type_reference: Default::default(),
-                path: std::sync::Arc::from([argument_identifier("Subject")]),
-                application: None,
-                const_literal: None,
-                evidence_projection: None,
-            },
-            StaticMachineArgument {
-                type_reference: Default::default(),
-                path: std::sync::Arc::from([argument_identifier("describe")]),
-                application: None,
-                const_literal: None,
-                evidence_projection: None,
-            },
-        ];
+        let mut static_args = vec![static_argument("Subject"), static_argument("describe")];
         if extra_static_arg {
-            static_args.push(StaticMachineArgument {
-                type_reference: Default::default(),
-                path: std::sync::Arc::from([argument_identifier("Counts")]),
-                application: None,
-                const_literal: None,
-                evidence_projection: None,
-            });
-            static_args.push(StaticMachineArgument {
-                type_reference: Default::default(),
-                path: std::sync::Arc::from([argument_identifier("Counts")]),
-                application: None,
-                const_literal: None,
-                evidence_projection: None,
-            });
+            static_args.push(static_argument("Counts"));
+            static_args.push(static_argument("Counts"));
         }
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("inspect_record_fields"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: static_args.into(),
-                    arguments: HandleSpan::from_parts(arg_list, 1),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let call_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_handle = syntax.items.append_statement_handle(call_stmt);
-        let main_state = syntax.items.insert_state(&State {
-            name: Identifier::generated("main"),
-            statements: HandleSpan::from_parts(stmt_handle, 1),
-            ..Default::default()
-        });
-        let main_state_list = syntax.items.append_state_handle(main_state);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                machine_arguments: static_args.into(),
+                arguments: HandleSpan::from_parts(arg_list, 1),
+                ..bare_call(Identifier::generated("inspect_record_fields"))
+            },
+        );
+        let main_states = expression_body(&mut syntax, "main", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
-            states: HandleSpan::from_parts(main_state_list, 1),
+            states: main_states,
             ..Default::default()
         }));
 
@@ -3036,15 +2499,7 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             members: HandleSpan::from_parts(u64_m0, 1),
             application: None,
         });
-        let eq_u64 = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                left: kind_expr0,
-                operator: BinaryOperator::Equal,
-                right: u64_expr,
-                policy: ArithmeticDomain::Exact,
-                negation: false,
-            }));
+        let eq_u64 = exact_binary(&mut syntax, kind_expr0, BinaryOperator::Equal, u64_expr);
         let req_expr = if allow_bool_field {
             let kind_m1 = syntax
                 .expressions
@@ -3060,25 +2515,8 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
                 members: HandleSpan::from_parts(bool_m1, 1),
                 application: None,
             });
-            let eq_bool =
-                syntax
-                    .expressions
-                    .insert(ExpressionNode::Binary(TableBinaryExpression {
-                        left: kind_expr1,
-                        operator: BinaryOperator::Equal,
-                        right: bool_expr,
-                        policy: ArithmeticDomain::Exact,
-                        negation: false,
-                    }));
-            syntax
-                .expressions
-                .insert(ExpressionNode::Binary(TableBinaryExpression {
-                    left: eq_u64,
-                    operator: BinaryOperator::Or,
-                    right: eq_bool,
-                    policy: ArithmeticDomain::Exact,
-                    negation: false,
-                }))
+            let eq_bool = exact_binary(&mut syntax, kind_expr1, BinaryOperator::Equal, bool_expr);
+            exact_binary(&mut syntax, eq_u64, BinaryOperator::Or, eq_bool)
         } else {
             eq_u64
         };
@@ -3145,55 +2583,23 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             ..Default::default()
         }));
 
-        let arg_expr = syntax.expressions.insert(ExpressionNode::Name {
-            members: Default::default(),
-            application: None,
-        });
+        let arg_expr = name_reference(&mut syntax);
         let arg_list = syntax.expressions.append_expression_handle(arg_expr);
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("inspect_record_fields"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([
-                        StaticMachineArgument {
-                            type_reference: Default::default(),
-                            path: std::sync::Arc::from([argument_identifier("Subject")]),
-                            application: None,
-                            const_literal: None,
-                            evidence_projection: None,
-                        },
-                        StaticMachineArgument {
-                            type_reference: Default::default(),
-                            path: std::sync::Arc::from([argument_identifier("describe")]),
-                            application: None,
-                            const_literal: None,
-                            evidence_projection: None,
-                        },
-                    ]),
-                    arguments: HandleSpan::from_parts(arg_list, 1),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let call_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmt_h = syntax.items.append_statement_handle(call_stmt);
-        let main_state = syntax.items.insert_state(&State {
-            name: Identifier::generated("main"),
-            statements: HandleSpan::from_parts(stmt_h, 1),
-            ..Default::default()
-        });
-        let main_state_h = syntax.items.append_state_handle(main_state);
+        let call_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                machine_arguments: std::sync::Arc::from([
+                    static_argument("Subject"),
+                    static_argument("describe"),
+                ]),
+                arguments: HandleSpan::from_parts(arg_list, 1),
+                ..bare_call(Identifier::generated("inspect_record_fields"))
+            },
+        );
+        let main_states = expression_body(&mut syntax, "main", call_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
-            states: HandleSpan::from_parts(main_state_h, 1),
+            states: main_states,
             ..Default::default()
         }));
 
@@ -3352,12 +2758,8 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
             }));
 
             // machine main() { selected::<([3, 7]), Selected<([3, 3 + supplied_offset])>>(); }
-            let lit3_a = syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-            let lit7_a = syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
+            let lit3_a = integer(&mut syntax, 3);
+            let lit7_a = integer(&mut syntax, 7);
             let arr_a0 = syntax.expressions.append_expression_handle(lit3_a);
             let _arr_a1 = syntax.expressions.append_expression_handle(lit7_a);
             let arr_req_expr =
@@ -3370,27 +2772,10 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                 syntax_trees::types::TypeReferenceNode::ConstExpression(arr_req_expr),
             );
 
-            let lit3_b = syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-            let lit3_b2 = syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-            let lit_off =
-                syntax
-                    .expressions
-                    .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
-                        supplied_offset,
-                    )));
-            let add_b = syntax
-                .expressions
-                .insert(ExpressionNode::Binary(TableBinaryExpression {
-                    left: lit3_b2,
-                    operator: BinaryOperator::Add,
-                    right: lit_off,
-                    policy: ArithmeticDomain::Exact,
-                    negation: false,
-                }));
+            let lit3_b = integer(&mut syntax, 3);
+            let lit3_b2 = integer(&mut syntax, 3);
+            let lit_off = integer(&mut syntax, supplied_offset);
+            let add_b = exact_binary(&mut syntax, lit3_b2, BinaryOperator::Add, lit_off);
             let arr_b0 = syntax.expressions.append_expression_handle(lit3_b);
             let _arr_b1 = syntax.expressions.append_expression_handle(add_b);
             let arr_sup_expr =
@@ -3403,62 +2788,44 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                 syntax_trees::types::TypeReferenceNode::ConstExpression(arr_sup_expr),
             );
 
-            let call_expr = syntax
-                .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
-                    TableCallExpression {
-                        callee: ExpressionHandle::default(),
-                        receiver: ExpressionHandle::default(),
-                        target: Identifier::generated("selected"),
-                        target_is_static: false,
-                        is_runtime_invoke: false,
-                        lifetime_arguments: std::sync::Arc::from([]),
-                        machine_arguments: std::sync::Arc::from([
-                            StaticMachineArgument {
-                                type_reference: arr_req_tref,
-                                path: std::sync::Arc::from([]),
-                                application: None,
-                                const_literal: None,
-                                evidence_projection: None,
-                            },
-                            StaticMachineArgument {
-                                type_reference: Default::default(),
-                                path: std::sync::Arc::from([argument_identifier("Selected")]),
-                                application: Some(std::sync::Arc::new(
-                                    syntax_trees::expression::StaticSymbolApplication {
-                                        member: Default::default(),
-                                        lifetime_arguments: std::sync::Arc::from([]),
-                                        arguments: std::sync::Arc::from([StaticMachineArgument {
-                                            type_reference: arr_sup_tref,
-                                            path: std::sync::Arc::from([]),
-                                            application: None,
-                                            const_literal: None,
-                                            evidence_projection: None,
-                                        }]),
-                                    },
-                                )),
-                                const_literal: None,
-                                evidence_projection: None,
-                            },
-                        ]),
-                        arguments: Default::default(),
-                        evidence_arguments: Default::default(),
-                        operational_acknowledgement: Default::default(),
-                    },
-                )));
-            let call_stmt = syntax
-                .statements
-                .insert(StatementNode::Expression(call_expr));
-            let stmt_h = syntax.items.append_statement_handle(call_stmt);
-            let main_state = syntax.items.insert_state(&State {
-                name: Identifier::generated("main"),
-                statements: HandleSpan::from_parts(stmt_h, 1),
-                ..Default::default()
-            });
-            let main_state_h = syntax.items.append_state_handle(main_state);
+            let call_expr = insert_call(
+                &mut syntax,
+                TableCallExpression {
+                    machine_arguments: std::sync::Arc::from([
+                        StaticMachineArgument {
+                            type_reference: arr_req_tref,
+                            path: std::sync::Arc::from([]),
+                            application: None,
+                            const_literal: None,
+                            evidence_projection: None,
+                        },
+                        StaticMachineArgument {
+                            type_reference: Default::default(),
+                            path: std::sync::Arc::from([argument_identifier("Selected")]),
+                            application: Some(std::sync::Arc::new(
+                                syntax_trees::expression::StaticSymbolApplication {
+                                    member: Default::default(),
+                                    lifetime_arguments: std::sync::Arc::from([]),
+                                    arguments: std::sync::Arc::from([StaticMachineArgument {
+                                        type_reference: arr_sup_tref,
+                                        path: std::sync::Arc::from([]),
+                                        application: None,
+                                        const_literal: None,
+                                        evidence_projection: None,
+                                    }]),
+                                },
+                            )),
+                            const_literal: None,
+                            evidence_projection: None,
+                        },
+                    ]),
+                    ..bare_call(Identifier::generated("selected"))
+                },
+            );
+            let main_states = expression_body(&mut syntax, "main", call_expr);
             let main_item = syntax.push_root_item(Item::Machine(Machine {
                 name: Identifier::generated("main"),
-                states: HandleSpan::from_parts(main_state_h, 1),
+                states: main_states,
                 ..Default::default()
             }));
 
@@ -3550,65 +2917,17 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         }));
 
         // Nested machine `place` (inside `push_heap<T>`), calls sibling nested `up()`.
-        let call_up_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("up"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let place_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_up_expr));
-        let place_stmt_ref = syntax.items.append_statement_handle(place_stmt);
-        let place_state = syntax.items.insert_state(&State {
-            name: Identifier::generated("place"),
-            statements: HandleSpan::from_parts(place_stmt_ref, 1),
-            ..Default::default()
-        });
-        let place_state_ref = syntax.items.append_state_handle(place_state);
+        let call_up_expr = insert_call(&mut syntax, bare_call(Identifier::generated("up")));
+        let place_states = expression_body(&mut syntax, "place", call_up_expr);
         let place_item = syntax.items.append_item(Item::Machine(Machine {
             name: Identifier::generated("place"),
-            states: HandleSpan::from_parts(place_state_ref, 1),
+            states: place_states,
             ..Default::default()
         }));
 
         // Generic parent `push_heap<T>` calling nested `place()`.
-        let call_place_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("place"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let push_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_place_expr));
-        let push_stmt_ref = syntax.items.append_statement_handle(push_stmt);
-        let push_state = syntax.items.insert_state(&State {
-            name: Identifier::generated("push_heap"),
-            statements: HandleSpan::from_parts(push_stmt_ref, 1),
-            ..Default::default()
-        });
-        let push_state_ref = syntax.items.append_state_handle(push_state);
+        let call_place_expr = insert_call(&mut syntax, bare_call(Identifier::generated("place")));
+        let push_states = expression_body(&mut syntax, "push_heap", call_place_expr);
         let t_param_handle = syntax.items.append_type_parameter(TypeParameter {
             name: Identifier::generated("T"),
             ..Default::default()
@@ -3617,7 +2936,7 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         let push_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("push_heap"),
             type_parameters: t_param,
-            states: HandleSpan::from_parts(push_state_ref, 1),
+            states: push_states,
             nested_machines: HandleSpan::from_parts(up_item, 2),
             ..Default::default()
         }));
@@ -3632,35 +2951,17 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         } else {
             std::sync::Arc::from([u64_arg])
         };
-        let call_push_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("push_heap"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: static_args,
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let main_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_push_expr));
-        let main_stmt_ref = syntax.items.append_statement_handle(main_stmt);
-        let main_state = syntax.items.insert_state(&State {
-            name: Identifier::generated("main"),
-            statements: HandleSpan::from_parts(main_stmt_ref, 1),
-            ..Default::default()
-        });
-        let main_state_ref = syntax.items.append_state_handle(main_state);
+        let call_push_expr = insert_call(
+            &mut syntax,
+            TableCallExpression {
+                machine_arguments: static_args,
+                ..bare_call(Identifier::generated("push_heap"))
+            },
+        );
+        let main_states = expression_body(&mut syntax, "main", call_push_expr);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
-            states: HandleSpan::from_parts(main_state_ref, 1),
+            states: main_states,
             ..Default::default()
         }));
 
@@ -3759,27 +3060,8 @@ fn pure_machine_const_init_defers_while_effectful_machine_refuses_fail_closed() 
             states: arena::HandleSpan::from_parts(state_h, 1),
             ..Default::default()
         }));
-        let call_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::default(),
-                    receiver: ExpressionHandle::default(),
-                    target: Identifier::generated("make_entry"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: Default::default(),
-                    evidence_arguments: Default::default(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
-            name: Identifier::generated("ENTRY"),
-            initializer: call_expr,
-            ..Default::default()
-        })));
+        let call_expr = insert_call(&mut syntax, bare_call(Identifier::generated("make_entry")));
+        let const_item = push_constant(&mut syntax, "ENTRY", call_expr);
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         let sym_machine = SymbolId::from_zero_based(1);
@@ -3839,38 +3121,20 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
     }));
 
     // Call `kernel::<5>()` where raw `5` would collide with `TypeId::U8` if not encoded.
-    let call_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("kernel"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
-                    const_literal: Some(IntegerLiteral::from_value(5)),
-                    ..Default::default()
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let main_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_expr));
-    let main_stmt_h = syntax.items.append_statement_handle(main_stmt);
-    let main_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("main"),
-        statements: HandleSpan::from_parts(main_stmt_h, 1),
-        ..Default::default()
-    });
-    let main_state_h = syntax.items.append_state_handle(main_state);
+    let call_expr = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                const_literal: Some(IntegerLiteral::from_value(5)),
+                ..Default::default()
+            }]),
+            ..bare_call(Identifier::generated("kernel"))
+        },
+    );
+    let main_states = expression_body(&mut syntax, "main", call_expr);
     let main_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("main"),
-        states: HandleSpan::from_parts(main_state_h, 1),
+        states: main_states,
         ..Default::default()
     }));
 
@@ -4088,24 +3352,13 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
     let mut syntax = SyntaxTrees::new(SourceId(6));
 
     // Generic conformance `Policy<T>` with member `plan(arg: u64)`.
-    let body_lit = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let body_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(body_lit));
-    let body_stmt_handle = syntax.items.append_statement_handle(body_stmt);
-    let plan_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(body_stmt_handle, 1),
-        ..Default::default()
-    });
-    let plan_state_handle = syntax.items.append_state_handle(plan_state);
+    let body_lit = integer(&mut syntax, 1);
+    let plan_states = expression_body(&mut syntax, "entry", body_lit);
     let plan_member = syntax
         .items
         .append_conformance_member(ConformanceMember::Machine(Machine {
             name: Identifier::generated("plan"),
-            states: HandleSpan::from_parts(plan_state_handle, 1),
+            states: plan_states,
             ..Default::default()
         }));
     let t_param = syntax.items.append_type_parameter(TypeParameter {
@@ -4142,39 +3395,21 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
     let receiver_expr = syntax
         .expressions
         .insert(ExpressionNode::TypeExpression(recv_type_ref));
-    let arg_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(9)));
+    let arg_expr = integer(&mut syntax, 9);
     let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
-    let call_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: receiver_expr,
-                target: Identifier::generated("plan"),
-                target_is_static: true,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: call_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let call_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_expr));
-    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
-    let wrapper_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("entry"),
-        statements: HandleSpan::from_parts(call_stmt_handle, 1),
-        ..Default::default()
-    });
-    let wrapper_state_handle = syntax.items.append_state_handle(wrapper_state);
+    let call_expr = insert_call(
+        &mut syntax,
+        TableCallExpression {
+            receiver: receiver_expr,
+            target_is_static: true,
+            arguments: call_args,
+            ..bare_call(Identifier::generated("plan"))
+        },
+    );
+    let wrapper_states = expression_body(&mut syntax, "entry", call_expr);
     let wrapper_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("wrapper"),
-        states: HandleSpan::from_parts(wrapper_state_handle, 1),
+        states: wrapper_states,
         ..Default::default()
     }));
 
@@ -4229,22 +3464,10 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
 #[test]
 fn body_columns_keep_holes_and_fold_across_tiles() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let left = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+    let left = integer(&mut syntax, 5);
     let hole = syntax.expressions.insert(ExpressionNode::Boolean(false));
-    let right = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
-    let sum = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left,
-            right,
-            operator: BinaryOperator::Add,
-            policy: ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let right = integer(&mut syntax, 7);
+    let sum = exact_binary(&mut syntax, left, BinaryOperator::Add, right);
     let statement = syntax.statements.insert(StatementNode::Expression(sum));
     let first = syntax.items.append_statement_handle(statement);
     // Put a tile boundary between the parent and its operands.

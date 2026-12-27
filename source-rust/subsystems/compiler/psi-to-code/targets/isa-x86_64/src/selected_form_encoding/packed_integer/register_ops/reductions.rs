@@ -35,15 +35,7 @@ pub(super) fn try_spec(
                 };
                 let source = resolve_xmm(physical, source_id)?;
                 let destination = resolve_gpr(physical, destination_id)?;
-                macro_rules! xmm3 {
-                    ($insn:ident, $dest:expr, $left:expr, $right:expr) => {
-                        Insn::$insn {
-                            destination_xmm: $dest,
-                            left_xmm: $left,
-                            right_xmm: $right,
-                        }
-                    };
-                }
+
                 let (stage, body_len) = match reduce_op {
                     ReduceOp::AddU8x16 => (IntReduceStage::Byte(xmm3!(Vpaddb, 0, 0, 1)), 13),
                     ReduceOp::MinU8x16 => (IntReduceStage::Byte(xmm3!(Vpminub, 0, 0, 1)), 13),
@@ -103,30 +95,13 @@ pub(super) fn try_spec(
                     ReduceOp::SseAddI32x4 => {
                         let mut instructions = Vec::with_capacity(usize::from(source != 0) + 5);
                         if source != 0 {
-                            instructions.push(Insn::CopyPacked {
-                                destination_xmm: 0,
-                                source_xmm: source,
-                            });
+                            instructions.push(xmm2!(CopyPacked, 0, source));
                         }
                         instructions.extend([
-                            Insn::ShuffleDoublewords {
-                                destination_xmm: 1,
-                                source_xmm: 0,
-                                control: 0x4e,
-                            },
-                            Insn::AddDoublewords {
-                                destination_xmm: 0,
-                                source_xmm: 1,
-                            },
-                            Insn::ShuffleDoublewords {
-                                destination_xmm: 1,
-                                source_xmm: 0,
-                                control: 0xb1,
-                            },
-                            Insn::AddDoublewords {
-                                destination_xmm: 0,
-                                source_xmm: 1,
-                            },
+                            xmm2!(ShuffleDoublewords, 1, 0, control = 0x4e),
+                            xmm2!(AddDoublewords, 0, 1),
+                            xmm2!(ShuffleDoublewords, 1, 0, control = 0xb1),
+                            xmm2!(AddDoublewords, 0, 1),
                             Insn::MoveDwordToGpr {
                                 destination_gpr: destination,
                                 source_xmm: 0,
@@ -145,72 +120,33 @@ pub(super) fn try_spec(
                 };
                 let mut instructions = Vec::with_capacity(usize::from(source != 0) + body_len);
                 if source != 0 {
-                    instructions.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: source,
-                    });
+                    instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
                 match stage {
                     IntReduceStage::Byte(combine) => {
                         for shift in [8u8, 4, 2, 1] {
-                            instructions.push(Insn::VpsrldqImm {
-                                destination_xmm: 1,
-                                source_xmm: 0,
-                                count: shift,
-                            });
+                            instructions.push(xmm2!(VpsrldqImm, 1, 0, count = shift));
                             instructions.push(combine);
                         }
                         instructions.extend([
-                            Insn::Vpxor {
-                                destination_xmm: 1,
-                                left_xmm: 1,
-                                right_xmm: 1,
-                            },
-                            Insn::Vpunpcklbw {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 1,
-                            },
-                            Insn::Vpunpcklwd {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 1,
-                            },
-                            Insn::Vpunpckldq {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 1,
-                            },
+                            xmm3!(Vpxor, 1, 1, 1),
+                            xmm3!(Vpunpcklbw, 0, 0, 1),
+                            xmm3!(Vpunpcklwd, 0, 0, 1),
+                            xmm3!(Vpunpckldq, 0, 0, 1),
                         ]);
                     }
                     IntReduceStage::Word(first, second) => {
                         for shift in [8u8, 4, 2] {
-                            instructions.push(Insn::VpsrldqImm {
-                                destination_xmm: 1,
-                                source_xmm: 0,
-                                count: shift,
-                            });
+                            instructions.push(xmm2!(VpsrldqImm, 1, 0, count = shift));
                             instructions.push(first);
                             if let Some(follow_up) = second {
                                 instructions.push(follow_up);
                             }
                         }
                         instructions.extend([
-                            Insn::Vpxor {
-                                destination_xmm: 1,
-                                left_xmm: 1,
-                                right_xmm: 1,
-                            },
-                            Insn::Vpunpcklwd {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 1,
-                            },
-                            Insn::Vpunpckldq {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 1,
-                            },
+                            xmm3!(Vpxor, 1, 1, 1),
+                            xmm3!(Vpunpcklwd, 0, 0, 1),
+                            xmm3!(Vpunpckldq, 0, 0, 1),
                         ]);
                     }
                     IntReduceStage::Dword {
@@ -219,77 +155,29 @@ pub(super) fn try_spec(
                     } => {
                         if unsigned {
                             instructions.extend([
-                                Insn::Vpcmpeqd {
-                                    destination_xmm: 3,
-                                    left_xmm: 3,
-                                    right_xmm: 3,
-                                },
-                                Insn::VpslldImm {
-                                    destination_xmm: 3,
-                                    source_xmm: 3,
-                                    count: 31,
-                                },
-                                Insn::Vpxor {
-                                    destination_xmm: 0,
-                                    left_xmm: 0,
-                                    right_xmm: 3,
-                                },
+                                xmm3!(Vpcmpeqd, 3, 3, 3),
+                                xmm2!(VpslldImm, 3, 3, count = 31),
+                                xmm3!(Vpxor, 0, 0, 3),
                             ]);
                         }
                         for shift in [8u8, 4] {
-                            instructions.push(Insn::VpsrldqImm {
-                                destination_xmm: 1,
-                                source_xmm: 0,
-                                count: shift,
-                            });
+                            instructions.push(xmm2!(VpsrldqImm, 1, 0, count = shift));
                             if let Some((left_xmm, right_xmm)) = compare_order {
                                 instructions.extend([
-                                    Insn::Vpcmpgtd {
-                                        destination_xmm: 2,
-                                        left_xmm,
-                                        right_xmm,
-                                    },
-                                    Insn::Vpand {
-                                        destination_xmm: 0,
-                                        left_xmm: 2,
-                                        right_xmm: 0,
-                                    },
-                                    Insn::Vpandn {
-                                        destination_xmm: 1,
-                                        left_xmm: 2,
-                                        right_xmm: 1,
-                                    },
-                                    Insn::Vpor {
-                                        destination_xmm: 0,
-                                        left_xmm: 0,
-                                        right_xmm: 1,
-                                    },
+                                    xmm3!(Vpcmpgtd, 2, left_xmm, right_xmm),
+                                    xmm3!(Vpand, 0, 2, 0),
+                                    xmm3!(Vpandn, 1, 2, 1),
+                                    xmm3!(Vpor, 0, 0, 1),
                                 ]);
                             } else {
-                                instructions.push(Insn::Vpaddd {
-                                    destination_xmm: 0,
-                                    left_xmm: 0,
-                                    right_xmm: 1,
-                                });
+                                instructions.push(xmm3!(Vpaddd, 0, 0, 1));
                             }
                         }
                         if unsigned {
-                            instructions.push(Insn::Vpxor {
-                                destination_xmm: 0,
-                                left_xmm: 0,
-                                right_xmm: 3,
-                            });
+                            instructions.push(xmm3!(Vpxor, 0, 0, 3));
                         }
-                        instructions.push(Insn::Vpxor {
-                            destination_xmm: 1,
-                            left_xmm: 1,
-                            right_xmm: 1,
-                        });
-                        instructions.push(Insn::Vpunpckldq {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
+                        instructions.push(xmm3!(Vpxor, 1, 1, 1));
+                        instructions.push(xmm3!(Vpunpckldq, 0, 0, 1));
                     }
                 }
                 instructions.push(Insn::VmovqToGpr {
@@ -323,47 +211,20 @@ pub(super) fn try_spec(
                 };
                 let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
                 if source != 0 {
-                    insns.push(Insn::VmovapsReg {
-                        destination_xmm: 0,
-                        source_xmm: source,
-                    });
+                    insns.push(xmm2!(VmovapsReg, 0, source));
                 }
                 match reduce_op {
                     R::SumF32x4 => {
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0xB1,
-                        });
-                        insns.push(Insn::Vaddps {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0x4E,
-                        });
-                        insns.push(Insn::Vaddps {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0xB1));
+                        insns.push(xmm3!(Vaddps, 0, 0, 1));
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
+                        insns.push(xmm3!(Vaddps, destination, 0, 1));
                     }
                     R::MinF32x4 | R::MaxF32x4 => {
                         let is_max = matches!(reduce_op, R::MaxF32x4);
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0xB1,
-                        });
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0xB1));
                         insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, 0));
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0x4E,
-                        });
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
                         insns.extend(float_minmax_num_insns(
                             is_max,
                             FloatLanes::F32x4,
@@ -371,24 +232,12 @@ pub(super) fn try_spec(
                         ));
                     }
                     R::SumF64x2 => {
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0x4E,
-                        });
-                        insns.push(Insn::Vaddpd {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
+                        insns.push(xmm3!(Vaddpd, destination, 0, 1));
                     }
                     R::MinF64x2 | R::MaxF64x2 => {
                         let is_max = matches!(reduce_op, R::MaxF64x2);
-                        insns.push(Insn::Vpshufd {
-                            destination_xmm: 1,
-                            source_xmm: 0,
-                            control: 0x4E,
-                        });
+                        insns.push(xmm2!(Vpshufd, 1, 0, control = 0x4E));
                         insns.extend(float_minmax_num_insns(
                             is_max,
                             FloatLanes::F64x2,
@@ -415,10 +264,7 @@ pub(super) fn try_spec(
                 let instructions = if destination_xmm == source_xmm {
                     Vec::new()
                 } else {
-                    vec![Insn::CopyPacked {
-                        destination_xmm,
-                        source_xmm,
-                    }]
+                    vec![xmm2!(CopyPacked, destination_xmm, source_xmm)]
                 };
                 Ok(pure_spec(instructions, operands, 1))
             }

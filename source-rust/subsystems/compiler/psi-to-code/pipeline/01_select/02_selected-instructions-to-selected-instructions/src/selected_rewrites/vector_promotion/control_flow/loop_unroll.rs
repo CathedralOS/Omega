@@ -1627,12 +1627,12 @@ pub(super) fn unroll_tiny_constant_loops(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::selected_rewrites::vector_promotion::fixtures::*;
     use operation_operands::values::ValueBinding;
     use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
-        SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
-        SelectedValueBinding, SelectedValueTransport,
+        SelectedBlocks, SelectedFunctionContracts, SelectedOperand, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
     };
     use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
     use std::sync::Arc;
@@ -1664,14 +1664,7 @@ mod tests {
         }
 
         fn vreg(&self, id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
-            VirtualRegister {
-                id: VirtualRegisterId(id),
-                class: self.gpr_class,
-                scalar_type: self.u64_ty,
-                origin,
-                definition_site: None,
-                entry_fixed_view: None,
-            }
+            plain_vreg(VirtualRegisterId(id), self.gpr_class, self.u64_ty, origin)
         }
 
         fn inst(
@@ -1682,12 +1675,11 @@ mod tests {
             ops: &[VirtualRegisterId],
         ) -> SelectedInstruction {
             let row: &RegisterInstructionConstraint = self.env.constraint(key).unwrap();
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
+            row_inst(
+                SelectedInstructionId(id),
                 kind,
-                constraint: key,
-                operands: ops
-                    .iter()
+                key,
+                ops.iter()
                     .enumerate()
                     .map(|(index, &reg)| SelectedOperand {
                         operand: row.operands[index].operand,
@@ -1699,11 +1691,8 @@ mod tests {
                         early_clobber: row.operands[index].early_clobber,
                     })
                     .collect(),
-                implicit_uses: row.implicit_uses.as_slice().into(),
-                implicit_defs: row.implicit_defs.as_slice().into(),
-                clobbers: row.clobbers.as_slice().into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
+                row,
+            )
         }
 
         fn binding(&self, arg: u32, param: u32) -> SelectedValueBinding {
@@ -1745,20 +1734,8 @@ mod tests {
             // v0 = init_iv (0), v1 = init_acc (0), v2 = iv_param, v3 = acc_param,
             // v4 = header bound (4), v5 = acc_next, v6 = iv_next, v7 = exit_result.
             let vregs = vec![
-                self.vreg(
-                    0,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(1),
-                        operand: 0,
-                    },
-                ),
-                self.vreg(
-                    1,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(2),
-                        operand: 0,
-                    },
-                ),
+                self.vreg(0, scratch_origin(1, 0)),
+                self.vreg(1, scratch_origin(2, 0)),
                 self.vreg(
                     2,
                     VirtualRegisterOrigin::BlockParameter {
@@ -1775,39 +1752,15 @@ mod tests {
                         parameter_index: 1,
                     },
                 ),
-                self.vreg(
-                    4,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(4),
-                        operand: 0,
-                    },
-                ),
-                self.vreg(
-                    5,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(7),
-                        operand: 2,
-                    },
-                ),
-                self.vreg(
-                    6,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(8),
-                        operand: 1,
-                    },
-                ),
-                self.vreg(
-                    7,
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(10),
-                        operand: 2,
-                    },
-                ),
+                self.vreg(4, scratch_origin(4, 0)),
+                self.vreg(5, scratch_origin(7, 2)),
+                self.vreg(6, scratch_origin(8, 1)),
+                self.vreg(7, scratch_origin(10, 2)),
             ];
-            let entry = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![
+            let entry = blk(
+                0,
+                1,
+                vec![
                     self.inst(
                         1,
                         SelectedInstructionKind::MaterializeI64 {
@@ -1825,15 +1778,15 @@ mod tests {
                         &[VirtualRegisterId(1)],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
+                SelectedTerminator::Jump {
                     instruction: self.inst(3, SelectedInstructionKind::Jump, self.keys.jump, &[]),
                     successor: self.succ(1, 2, 1, vec![self.binding(0, 2), self.binding(1, 3)]),
                 },
-            };
-            let header = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: vec![
+            );
+            let header = blk(
+                1,
+                2,
+                vec![
                     self.inst(
                         4,
                         SelectedInstructionKind::MaterializeI64 {
@@ -1849,7 +1802,7 @@ mod tests {
                         &[VirtualRegisterId(2), VirtualRegisterId(4)],
                     ),
                 ],
-                terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                SelectedTerminator::ConditionalBranchU64LessThan {
                     instruction: self.inst(
                         6,
                         SelectedInstructionKind::ConditionalBranchU64LessThan,
@@ -1859,11 +1812,11 @@ mod tests {
                     when_less: self.succ(2, 3, 2, Vec::new()),
                     when_not_less: self.succ(3, 4, 3, Vec::new()),
                 },
-            };
-            let body = SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: vec![
+            );
+            let body = blk(
+                2,
+                3,
+                vec![
                     self.inst(
                         7,
                         SelectedInstructionKind::WrappingAddI64,
@@ -1881,11 +1834,11 @@ mod tests {
                         &[VirtualRegisterId(2), VirtualRegisterId(6)],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
+                SelectedTerminator::Jump {
                     instruction: self.inst(9, SelectedInstructionKind::Jump, self.keys.jump, &[]),
                     successor: self.succ(1, 2, 4, vec![self.binding(6, 2), self.binding(5, 3)]),
                 },
-            };
+            );
             let exit_insts = if use_bound_in_exit {
                 vec![self.inst(
                     10,
@@ -1905,37 +1858,27 @@ mod tests {
             } else {
                 VirtualRegisterId(3)
             };
-            let exit = SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
-                instructions: exit_insts,
-                terminator: SelectedTerminator::Return {
-                    instruction: self.inst(
+            let exit = blk(
+                3,
+                4,
+                exit_insts,
+                ret_term(
+                    self.inst(
                         11,
                         SelectedInstructionKind::ReturnScalar,
                         self.keys.return_i64,
                         &[ret_vreg],
                     ),
-                    psi_return_edge: EdgeId::new(5).unwrap(),
-                },
-            };
+                    5,
+                ),
+            );
             SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
                     provenance: TerminalPsiProvenance {
                         operations: std::sync::Arc::from([]),
                         edges: std::sync::Arc::from([]),
                     },
-                    structural: None,
-                    local_storage_slots: Vec::new(),
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
-                    virtual_registers: vregs,
+                    ..empty_contracts(MachineId::new(1).unwrap(), vregs)
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![entry, header, body, exit]),
@@ -1990,11 +1933,11 @@ mod tests {
             instruction: fixture.inst(9, SelectedInstructionKind::Jump, fixture.keys.jump, &[]),
             successor: fixture.succ(4, 5, 6, vec![fixture.binding(5, 8)]),
         };
-        let latch = SelectedBlock {
-            id: SelectedBlockId(4),
-            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
-            instructions: vec![body2_step],
-            terminator: SelectedTerminator::Jump {
+        let latch = blk(
+            4,
+            5,
+            vec![body2_step],
+            SelectedTerminator::Jump {
                 instruction: fixture.inst(
                     12,
                     SelectedInstructionKind::Jump,
@@ -2008,7 +1951,7 @@ mod tests {
                     vec![fixture.binding(6, 2), fixture.binding(8, 3)],
                 ),
             },
-        };
+        );
         let mut blocks: Vec<SelectedBlock> = func.blocks.iter().cloned().collect();
         blocks.push(latch);
         func.blocks = SelectedBlocks::from(blocks);
@@ -2066,13 +2009,9 @@ mod tests {
 
         // Case 1: surviving vreg anchored to header CompareI64 (instruction id 5).
         let mut anchored = fixture.build_loop_with_header_bound(false);
-        anchored.virtual_registers.push(fixture.vreg(
-            8,
-            VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(5),
-                operand: 0,
-            },
-        ));
+        anchored
+            .virtual_registers
+            .push(fixture.vreg(8, scratch_origin(5, 0)));
         anchored.blocks[3].instructions.push(fixture.inst(
             13,
             SelectedInstructionKind::CopyI64,
@@ -2207,13 +2146,9 @@ mod tests {
 
         // Negative 4: trapping body instruction (`ExactRemainderI64`) must refuse unrolling.
         let mut trap_body = fixture.build_loop_with_header_bound(false);
-        trap_body.virtual_registers.push(fixture.vreg(
-            9,
-            VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(90),
-                operand: 2,
-            },
-        ));
+        trap_body
+            .virtual_registers
+            .push(fixture.vreg(9, scratch_origin(90, 2)));
         trap_body.blocks[2].instructions.insert(
             0,
             fixture.inst(
@@ -2252,14 +2187,8 @@ mod tests {
             // Give entry constants `InstructionResult` origins matching `binding(0, 2)` and
             // `binding(1, 3)` (`ValueId(1)` and `ValueId(2)`), and populate `definition_site`
             // on block parameters so `analyze_liveness` validates the full function.
-            contracts.virtual_registers[0].origin = VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(1).unwrap(),
-            };
-            contracts.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(2).unwrap(),
-            };
+            contracts.virtual_registers[0].origin = result_origin(1, 1);
+            contracts.virtual_registers[1].origin = result_origin(2, 2);
             contracts.virtual_registers[2].definition_site = Some(
                 operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
                     block: BlockId::new(2).unwrap(),
@@ -2272,14 +2201,8 @@ mod tests {
                     position: 1,
                 },
             );
-            contracts.virtual_registers[5].origin = VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(7),
-                source_value: ValueId::new(6).unwrap(),
-            };
-            contracts.virtual_registers[6].origin = VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(8),
-                source_value: ValueId::new(7).unwrap(),
-            };
+            contracts.virtual_registers[5].origin = result_origin(7, 6);
+            contracts.virtual_registers[6].origin = result_origin(8, 7);
 
             if bind_exit_param {
                 let exit_param = VirtualRegisterId(8);
