@@ -53,10 +53,11 @@ machine read_file(state: @mutable File) -> u8 reaches none { state.byte }
 machine read_socket(state: @mutable Socket) -> u8 reaches none { state.byte }
 machine main() crashes? Trap {
     mutable file: File = File { byte: 17u8, unused: 91u8 };
+    let ready: bool8 = file in Ready;
     mutable socket: Socket = Socket { unused: 93u8, byte: 42u8 };
     mutable left: |readers|::Reader = |readers|::Reader { state: @mutable file, read: read_file };
     mutable right: |readers|::Reader = |readers|::Reader { state: @mutable socket, read: read_socket };
-    transition |readers|::read_pair(@mutable left, @mutable right) {
+    transition ready && |readers|::read_pair(@mutable left, @mutable right) {
         true -> done(), false -> wrong()
     }
     machine done() {}
@@ -97,9 +98,9 @@ machine build(plan: @mutable BuildPlan) {{
     assert_eq!(native.stdout, interpreted_stdout);
     assert_eq!(native.stderr, interpreted_stderr);
     for (replacement, diagnostic) in [
-        ("invoke read(right.state)", "TypeMismatch"),
+        ("invoke read(right.state)", "typing argument types"),
         ("left.state.byte", "UnknownField"),
-        ("leak(left.state)", "TypeMismatch"),
+        ("leak(left.state)", "typing argument types"),
         ("private_read(left.state)", "File"),
     ] {
         let changed = LIBRARY.replace("invoke read(left.state)", replacement);
