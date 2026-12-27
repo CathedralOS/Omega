@@ -62,7 +62,7 @@ public machine read_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> Receipt {
-    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "")
+    read_bundle(bytes, module, scratch, goals, work, rows, dictionary, model, stream, "", false)
 }
 
 // A proof ledger is never an execution index. The unindexed reader enforces
@@ -88,7 +88,8 @@ public machine read_candidates(
         @mutable page.dictionary[..],
         @mutable page.model[..],
         @mutable page.stream[..],
-        machines
+        machines,
+        true
     )
 }
 
@@ -102,7 +103,8 @@ machine read_bundle(
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8],
-    machines: @[u8]
+    machines: @[u8],
+    require_ordered: bool8
 ) -> Receipt {
     mutable position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
@@ -112,6 +114,7 @@ machine read_bundle(
     let start: u64 = position.offset;
     let outcome: Receipt = match {
         header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || start >= bytes.length -> Receipt::Invalid,
+        require_ordered && (machines.length % 128 != 0) -> Receipt::Invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
         _ -> {
             let table: @[u8] = @bytes[start..];
@@ -125,7 +128,7 @@ machine read_bundle(
                     let end: u64 = decoded.length;
                     match !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
                         true -> Receipt::Invalid,
-                        false -> receive_rows(@rows[..end], machines, seals, scratch, goals, work)
+                        false -> receive_rows(@rows[..end], machines, require_ordered, seals, scratch, goals, work)
                     }
                 }
             }
@@ -137,6 +140,7 @@ machine read_bundle(
 machine receive_rows(
     bytes: @[u8],
     machines: @[u8],
+    require_ordered: bool8,
     count: u64,
     scratch: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
@@ -160,6 +164,7 @@ machine receive_rows(
                 @mutable previous,
                 work,
                 machines,
+                require_ordered,
                 count,
                 count
             )
@@ -217,7 +222,7 @@ machine owns_record(
             let offset: u64 = (owner - 1) *% 128;
             match offset <= machines.length {
                 false -> false,
-                true -> includes(@machines[offset..], ordinal)
+                true -> includes(@machines[offset..], owner, ordinal)
             }
         }
     };
@@ -225,9 +230,10 @@ machine owns_record(
 
     machine includes(
         row: @[u8],
+        expected_owner: u64,
         record: u64
     ) -> bool8 {
-        let outcome: bool8 = match row.length >= 128 {
+        let outcome: bool8 = match row.length >= 128 && |bytes_le|::load_u64_le(row, 0) == expected_owner {
             false -> false,
             true -> {
                 let first: u64 = |bytes_le|::load_u32_le(row, 8) as u64;
@@ -249,6 +255,7 @@ machine read_seals(
     previous: @mutable |prefix|::IdentitySlot,
     work: @mutable |loading|::LoadAccount,
     machines: @[u8],
+    require_ordered: bool8,
     count: u64,
     remaining: u64
 ) -> u8
@@ -260,11 +267,11 @@ machine read_seals(
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
-            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, work);
+            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, require_ordered, work);
             let end: u64 = reader.offset;
             match {
                 status != |codec|::CODEC_OK -> status,
-                machines.length != 0 && !owns_record(machines, previous.start, count - remaining) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                require_ordered && !owns_record(machines, previous.start, count - remaining) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                 end < start || end > bytes.length || bytes.length - end < 32 -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     // The fingerprint binds the little-endian u64 length and the
@@ -276,7 +283,7 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, machines, count, remaining - 1)
+                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, machines, require_ordered, count, remaining - 1)
                         }
                     }
                 }
@@ -293,6 +300,7 @@ machine read_parts(
     slots: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
+    require_ordered: bool8,
     work: @mutable |loading|::LoadAccount
 ) -> u8 {
     let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -301,7 +309,7 @@ machine read_parts(
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
-            let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, work);
+            let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, require_ordered, work);
             match key.status == |codec|::CODEC_OK {
                 false -> key.status,
                 true -> {
@@ -406,12 +414,14 @@ machine read_payload(
 
 // Index full-width pairs in the prefix reader's retired hash slots.
 // Empty owner zero is impossible on the wire. When scratch is too small
-// for an index, a strictly increasing stream still proves uniqueness.
+// for an index, a strictly increasing stream still proves uniqueness;
+// candidate streams require strict order and reject disorder as invalid.
 machine remember(
     slots: @mutable [|prefix|::IdentitySlot],
     previous: @mutable |prefix|::IdentitySlot,
     owner: u64,
     obligation: u64,
+    require_ordered: bool8,
     work: @mutable |loading|::LoadAccount
 ) -> |wire|::ReadU64Result {
     let outcome: |wire|::ReadU64Result = match {
@@ -419,7 +429,10 @@ machine remember(
             match {
                 owner == previous.start && obligation == previous.end -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
                 owner < previous.start || (owner == previous.start && obligation < previous.end) ->
-                    |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 },
+                    match require_ordered {
+                        true -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 }
+                    },
                 _ -> {
                     previous.start = owner;
                     previous.end = obligation;
@@ -1011,7 +1024,8 @@ public machine integer_seal(
                     let link: GoalLink = goals[index];
                     let start: u64 = link.fingerprint_start;
                     match {
-                        link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.start >= start -> IntegerSeal::Invalid,
+                        link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.projection_index != 0 || link.receiving_value != 0 || link.start >= start ->
+                            IntegerSeal::Invalid,
                         start > section.length || section.length - start < 32 -> IntegerSeal::Invalid,
                         _ -> IntegerSeal::Sealed {
                                 fingerprint: |loading|::read_bytes32_from(@section[start..start + 32])
@@ -1040,7 +1054,7 @@ public machine projection_goal(
     let entry_index: u64 = position.index;
     transition {
         position.exhausted || entry_index >= keys.length || entry_index >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
-        goals[entry_index].psi_block != 0 || operation == 0 || value == 0 || goals[entry_index].psi_operation != operation || goals[entry_index].projection_index != value || goals[entry_index].site.operation != 0 ->
+        goals[entry_index].psi_block != 0 || operation == 0 || value == 0 || goals[entry_index].psi_operation != operation || goals[entry_index].projection_index != value || goals[entry_index].site.operation != 0 || goals[entry_index].receiving_value != 0 ->
             GoalLink { .. },
         _ -> goals[entry_index]
     }
