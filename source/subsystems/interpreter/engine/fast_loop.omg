@@ -1469,6 +1469,9 @@ const HOT_MAX_DIR_EPOCH: u32 = 4294967290u32;
 
 data HotCursor [copy] {
     fidx: u64;
+    // Lowest active frame visited in this burst, including any callers
+    // resumed by returns. Suspended ancestors already have wire cursors.
+    first_frame: u64;
     machine_idx: u64;
     block_slot: u64;
     op_index: u64;
@@ -2340,6 +2343,7 @@ machine hot_restore_caller_from_ref(
     caller: u64,
     dir_len: u64
 ) {
+    cur.first_frame = hot_min_u64(cur.first_frame, caller);
     cur.fidx = caller;
     cur.frame_depth = caller +% 1u64;
     cur.machine_idx = cf.machine_idx;
@@ -5410,15 +5414,9 @@ machine sync_frames_on_hot_exit(
     blocks_ro: @[|st|::IndexedBlock],
     machines: @[|catalog|::MachineEntryRow],
     frames_mut: @mutable [|st|::CallFrame],
+    cur: @HotCursor,
     index: u64,
-    depth: u64,
-    entry_fidx: u64,
-    cell_count: u64,
-    case_count: u64,
-    bf_count: u64,
-    cell_epoch: u64,
-    case_epoch: u64,
-    bf_epoch: u64
+    depth: u64
 )
     requires index <= depth && depth <= frames_mut.length
     terminates by depth - index
@@ -5428,14 +5426,14 @@ machine sync_frames_on_hot_exit(
         false -> {
             frames_mut[index].dir_epoch = 0u32;
             frames_mut[index].dir_base_enc = 0u32;
-            match index > entry_fidx {
+            match index > cur.first_frame {
                 true -> {
-                    frames_mut[index].cell_base = cell_count;
-                    frames_mut[index].case_base = case_count;
-                    frames_mut[index].byte_field_base = bf_count;
-                    frames_mut[index].cell_epoch = cell_epoch;
-                    frames_mut[index].case_epoch = case_epoch;
-                    frames_mut[index].byte_field_epoch = bf_epoch;
+                    frames_mut[index].cell_base = cur.cell_count;
+                    frames_mut[index].case_base = cur.case_count;
+                    frames_mut[index].byte_field_base = cur.byte_field_count;
+                    frames_mut[index].cell_epoch = cur.cell_epoch;
+                    frames_mut[index].case_epoch = cur.case_epoch;
+                    frames_mut[index].byte_field_epoch = cur.bf_epoch;
                 },
                 false -> {}
             };
@@ -5470,21 +5468,7 @@ machine sync_frames_on_hot_exit(
                 },
                 false -> {}
             };
-            sync_frames_on_hot_exit(
-                ops_ro,
-                blocks_ro,
-                machines,
-                frames_mut,
-                index + 1u64,
-                depth,
-                entry_fidx,
-                cell_count,
-                case_count,
-                bf_count,
-                cell_epoch,
-                case_epoch,
-                bf_epoch
-            )
+            sync_frames_on_hot_exit(ops_ro, blocks_ro, machines, frames_mut, cur, index + 1, depth)
         }
     };
 }
@@ -5537,6 +5521,16 @@ machine run_hoisted_hot_burst_live(
         },
         false -> {}
     };
+    finish_burst(ops_ro, blocks_ro, machines, frames_mut, cur);
+}
+
+machine finish_burst(
+    ops_ro: @[|st|::IndexedOp],
+    blocks_ro: @[|st|::IndexedBlock],
+    machines: @[|catalog|::MachineEntryRow],
+    frames_mut: @mutable [|st|::CallFrame],
+    cur: @HotCursor
+) {
     let cf: u64 = cur.fidx;
     match cf < frames_mut.length {
         true -> {
@@ -5546,7 +5540,7 @@ machine run_hoisted_hot_burst_live(
             frames_mut[cf].max_place_id = cur.p_max;
             frames_mut[cf].op_index = cur.op_index;
             frames_mut[cf].ops_remaining = cur.ops_remaining;
-            match cf > fidx {
+            match cf > cur.first_frame {
                 true -> {
                     frames_mut[cf].has_scalar_result = false;
                     frames_mut[cf].result_value_id = 0u64;
@@ -5564,23 +5558,10 @@ machine run_hoisted_hot_burst_live(
         },
         false -> {}
     };
-    match cur.frame_depth <= frames_mut.length {
-        true ->
-            sync_frames_on_hot_exit(
-                ops_ro,
-                blocks_ro,
-                machines,
-                frames_mut,
-                0u64,
-                cur.frame_depth,
-                fidx,
-                cur.cell_count,
-                cur.case_count,
-                cur.byte_field_count,
-                cur.cell_epoch,
-                cur.case_epoch,
-                cur.bf_epoch
-            ),
+    // A return can be followed by a new call at the same depth. The
+    // entry depth alone cannot identify which frames were replaced.
+    match cur.first_frame < cur.frame_depth && cur.frame_depth <= frames_mut.length {
+        true -> sync_frames_on_hot_exit(ops_ro, blocks_ro, machines, frames_mut, cur, cur.first_frame, cur.frame_depth),
         false -> {}
     };
 }
@@ -5786,6 +5767,7 @@ machine run_hoisted_hot_burst(
             let work_left: u64 = hot_min_u64(rem_total, hot_min_u64(rem_pay, rem_budget));
             mutable cur: HotCursor = HotCursor {
                 fidx: fidx,
+                first_frame: fidx,
                 machine_idx: frames_mut[fidx].machine_idx,
                 block_slot: frames_mut[fidx].block_slot as u64,
                 op_index: frames_mut[fidx].op_index,

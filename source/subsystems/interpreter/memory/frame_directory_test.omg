@@ -1,6 +1,8 @@
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use memory/storage.omg;
+use engine/fast_loop.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use instructions/values.omg as vals;
 
 public trait FrameDirectoryTests {
@@ -56,4 +58,42 @@ public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
             |storage|::release_interpreter_state(move state);
         }
     };
+}
+
+// A burst can pop back through several callers and push a fresh frame
+// into a slot below its original entry. Only the live suffix is dirty.
+public machine test_burst_return_then_call_preserves_suspended_frames()
+    satisfies FrameDirectoryTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable frames: [|storage|::CallFrame; 5];
+    mutable blocks: [|storage|::IndexedBlock; 1];
+    mutable ops: [|storage|::IndexedOp; 1];
+    mutable machines: [|catalog|::MachineEntryRow; 1];
+    blocks[0].id = 41;
+    blocks[0].meta.term_offset = 77;
+    ops[0].op_offset = 51;
+    frames[0].dir_epoch = 10;
+    frames[0].op_offset = 11;
+    frames[1].dir_epoch = 20;
+    frames[1].op_offset = 12;
+    frames[2].cell_base = 3;
+    frames[2].dir_epoch = 30;
+    frames[2].ops_remaining = 1;
+    frames[3].has_scalar_result = true;
+    frames[3].dir_epoch = 40;
+    frames[4].dir_epoch = 50;
+    mutable cur: |fast_loop|::HotCursor = |fast_loop|::HotCursor { fidx: 4, frame_depth: 5, first_frame: 4, cell_count: 9, .. };
+    |fast_loop|::hot_restore_caller_from_ref(@frames[3], @mutable cur, 3, 1024);
+    |fast_loop|::hot_restore_caller_from_ref(@frames[2], @mutable cur, 2, 1024);
+    cur.fidx = 3;
+    cur.frame_depth = 4;
+    cur.ops_remaining = 0;
+    |fast_loop|::finish_burst(@ops[..], @blocks[..], @machines[..], @mutable frames[..], @cur);
+    check(frames[0].op_offset == 11 && frames[0].dir_epoch == 10);
+    check(frames[1].op_offset == 12 && frames[1].dir_epoch == 20);
+    check(frames[2].op_offset == 51 && frames[2].dir_epoch == 0 && frames[2].cell_base == 3);
+    check(frames[3].op_offset == 77 && frames[3].dir_epoch == 0 && frames[3].cell_base == 9 && !frames[3].has_scalar_result);
+    check(frames[4].dir_epoch == 50);
 }
