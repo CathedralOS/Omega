@@ -2,6 +2,56 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum CarrierStep {
+    None,
+    Structural(StructuralTypeId),
+    Case {
+        sum_type: StructuralTypeId,
+        case_id: semantic_vocabulary::StructuralCaseId,
+    },
+}
+
+#[derive(Default)]
+pub(in crate::lower) struct DefaultScratch {
+    clauses: ClauseObservations,
+    by_clause: ClauseIndex,
+    seed_clauses: Vec<(ExactPlaceId, usize)>,
+    seed_done: Vec<bool>,
+    prev_leaves: Vec<ExactPlaceId>,
+    place_roots: Vec<Option<PlaceId>>,
+    place_carriers: Vec<CarrierStep>,
+    segments_buf: Vec<Segment>,
+    structural_path_buf: Vec<StructuralPathSegment>,
+    edge_bases: Vec<Option<ExactPlaceId>>,
+    place_alias_offsets: Vec<u32>,
+    place_alias_targets: Vec<Option<ExactPlaceId>>,
+    propagated_demands: Vec<Option<ScalarType>>,
+    pending_demand_slots: Vec<usize>,
+}
+
+impl DefaultScratch {
+    /// Reset before use, including after a refused speculative rank entry.
+    fn clear(&mut self) {
+        self.clauses.spans.clear();
+        self.clauses.items.clear();
+        self.by_clause.keys.clear();
+        self.by_clause.slots.clear();
+        self.seed_clauses.clear();
+        self.seed_done.clear();
+        self.prev_leaves.clear();
+        self.place_roots.clear();
+        self.place_carriers.clear();
+        self.segments_buf.clear();
+        self.structural_path_buf.clear();
+        self.edge_bases.clear();
+        self.place_alias_offsets.clear();
+        self.place_alias_targets.clear();
+        self.propagated_demands.clear();
+        self.pending_demand_slots.clear();
+    }
+}
+
 impl Lowering<'_> {
     pub(in crate::lower) fn name_default_contents(
         &mut self,
@@ -10,6 +60,7 @@ impl Lowering<'_> {
         type_index: Option<&terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>>,
         type_tree_has_requires: &[bool],
         default_observations: &DefaultObservationTable,
+        scratch: &mut DefaultScratch,
     ) -> Checked<()> {
         use terminal_semantics::structural_qualifications::DefaultRequirements;
 
@@ -25,12 +76,23 @@ impl Lowering<'_> {
         let seeds = requirements
             .declared_snapshot_seeds()
             .map_err(|error| self.internal(error.detail))?;
-        let mut clauses = ClauseObservations::default();
-        let mut by_clause = ClauseIndex::default();
-        let mut seed_clauses = Vec::new();
-        let mut seed_done = Vec::new();
-        let mut prev_segments: Vec<CanonicalStructuralPathSegment> = Vec::new();
-        let mut prev_leaves: Vec<ExactPlaceId> = Vec::new();
+        scratch.clear();
+        let DefaultScratch {
+            clauses,
+            by_clause,
+            seed_clauses,
+            seed_done,
+            prev_leaves,
+            place_roots,
+            place_carriers,
+            segments_buf,
+            structural_path_buf,
+            edge_bases,
+            place_alias_offsets,
+            place_alias_targets,
+            propagated_demands,
+            pending_demand_slots,
+        } = scratch;
         for (root, path, carrier) in seeds {
             let Some((_, root_type)) = self.roots.get(root) else {
                 continue;
@@ -75,13 +137,7 @@ impl Lowering<'_> {
                 }
                 if !seed_done[slot] {
                     seed_done[slot] = true;
-                    self.name_default_observations(
-                        subject,
-                        exact,
-                        obs,
-                        &mut prev_segments,
-                        &mut prev_leaves,
-                    )?;
+                    self.name_default_observations(subject, exact, obs, prev_leaves)?;
                 }
                 continue;
             }
@@ -111,7 +167,7 @@ impl Lowering<'_> {
                     let clause = requirements
                         .clause(&item)
                         .map_err(|error| self.internal(error.detail))?;
-                    let index = by_clause.intern(item.carrier, clause, &mut clauses);
+                    let index = by_clause.intern(item.carrier, clause, clauses);
                     if !clauses.get(index).is_empty() {
                         indices.push(index);
                     }
@@ -168,26 +224,14 @@ impl Lowering<'_> {
                     if let Some(obs) = default_observations.type_observations(carrier)
                         && !obs.is_empty()
                     {
-                        self.name_default_observations(
-                            subject,
-                            exact,
-                            obs,
-                            &mut prev_segments,
-                            &mut prev_leaves,
-                        )?;
+                        self.name_default_observations(subject, exact, obs, prev_leaves)?;
                     }
                 }
                 for id in domain_ids {
                     if let Some(obs) = default_observations.domain_observations(id)
                         && !obs.is_empty()
                     {
-                        self.name_default_observations(
-                            subject,
-                            exact,
-                            obs,
-                            &mut prev_segments,
-                            &mut prev_leaves,
-                        )?;
+                        self.name_default_observations(subject, exact, obs, prev_leaves)?;
                     }
                 }
             } else {
@@ -196,7 +240,7 @@ impl Lowering<'_> {
                 }
             }
         }
-        for (exact, index) in seed_clauses {
+        for (exact, index) in seed_clauses.drain(..) {
             self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
         }
 
@@ -206,25 +250,10 @@ impl Lowering<'_> {
         let result_root = machine.result.structural().map(|result| result.place);
         let root_may_have_defaults =
             collect_roots_with_possible_defaults(machine, types, type_tree_has_requires);
-        #[derive(Clone, Copy)]
-        enum CarrierStep {
-            None,
-            Structural(StructuralTypeId),
-            Case {
-                sum_type: StructuralTypeId,
-                case_id: semantic_vocabulary::StructuralCaseId,
-            },
-        }
-        let mut place_roots: Vec<Option<PlaceId>> = Vec::new();
-        let mut place_carriers: Vec<CarrierStep> = Vec::new();
-        let mut segments_buf: Vec<Segment> = Vec::new();
-        let mut structural_path_buf: Vec<StructuralPathSegment> = Vec::new();
         // Lazy per-edge base `project_chain(exact_root(edge.target_root), &edge.target_prefix)`
         // and flat per-place mapped-target table so descendant projections step in O(1)
         // (`self.project(parent_mapped, segment)`) instead of re-walking `lineage_into` + prefix.
-        let mut edge_bases: Vec<Option<ExactPlaceId>> = vec![None; aliases.edges.len()];
-        let mut place_alias_offsets: Vec<u32> = Vec::new();
-        let mut place_alias_targets: Vec<Option<ExactPlaceId>> = Vec::new();
+        edge_bases.resize(aliases.edges.len(), None);
         let has_any_aliases = !aliases.is_empty();
         let type_subtree_needs_walk = |ty: StructuralTypeId, root: PlaceId| -> bool {
             type_tree_has_requires.get((ty.get() - 1) as usize).copied() != Some(false)
@@ -232,8 +261,6 @@ impl Lowering<'_> {
         };
         let mut next_place = 1usize;
         let mut saw_fixed_index_segment = false;
-        let mut propagated_demands: Vec<Option<ScalarType>> = Vec::new();
-        let mut pending_demand_slots: Vec<usize> = Vec::new();
         loop {
             let mut progressed = false;
             while next_place <= self.tables.places.len() {
@@ -383,12 +410,12 @@ impl Lowering<'_> {
                             let root = self.root_of(exact)?;
                             let step = match self.roots.get(root) {
                                 Some(&(_, root_type)) => {
-                                    let _ = self.lineage_into(exact, &mut segments_buf)?;
+                                    let _ = self.lineage_into(exact, segments_buf)?;
                                     segment_path_to_structural_carrier_into(
                                         types,
                                         root_type,
-                                        &segments_buf,
-                                        &mut structural_path_buf,
+                                        segments_buf,
+                                        structural_path_buf,
                                     )
                                     .map_or(CarrierStep::None, CarrierStep::Structural)
                                 }
@@ -414,7 +441,7 @@ impl Lowering<'_> {
                     && matches!(carrier_step, CarrierStep::Structural(_))
                     && requirements.root_has_wildcard_memberships(root);
                 if root_has_wildcard {
-                    let _ = self.lineage_into(exact, &mut segments_buf)?;
+                    let _ = self.lineage_into(exact, segments_buf)?;
                 }
                 if has_root_edges {
                     let demanded = self
@@ -443,7 +470,7 @@ impl Lowering<'_> {
                         }
                     };
                     if incremental_parent.is_none() && !root_has_wildcard {
-                        let _ = self.lineage_into(exact, &mut segments_buf)?;
+                        let _ = self.lineage_into(exact, segments_buf)?;
                     }
                     if let Ok(offset_u32) = u32::try_from(target_start)
                         && offset_u32 != u32::MAX
@@ -554,14 +581,14 @@ impl Lowering<'_> {
                     if segment_path_to_structural_carrier_into(
                         types,
                         root_type,
-                        &segments_buf,
-                        &mut structural_path_buf,
+                        segments_buf,
+                        structural_path_buf,
                     )
                     .is_none()
                     {
                         continue;
                     }
-                    requirements.has_declared_memberships(root, &structural_path_buf)
+                    requirements.has_declared_memberships(root, structural_path_buf)
                 } else {
                     false
                 };
@@ -571,19 +598,13 @@ impl Lowering<'_> {
                     if !obs.is_empty() {
                         let slot = (exact.get() - 1) as usize;
                         if !seed_done.get(slot).copied().unwrap_or(false) {
-                            self.name_default_observations(
-                                subject,
-                                exact,
-                                obs,
-                                &mut prev_segments,
-                                &mut prev_leaves,
-                            )?;
+                            self.name_default_observations(subject, exact, obs, prev_leaves)?;
                         }
                     }
                     continue;
                 }
                 let required = requirements
-                    .snapshot_at(root, &structural_path_buf, carrier)
+                    .snapshot_at(root, structural_path_buf, carrier)
                     .map_err(|error| self.internal(error.detail))?;
                 if required.is_empty() {
                     continue;
@@ -610,25 +631,13 @@ impl Lowering<'_> {
                     if let Some(obs) = default_observations.type_observations(carrier)
                         && !obs.is_empty()
                     {
-                        self.name_default_observations(
-                            subject,
-                            exact,
-                            obs,
-                            &mut prev_segments,
-                            &mut prev_leaves,
-                        )?;
+                        self.name_default_observations(subject, exact, obs, prev_leaves)?;
                     }
                     for id in domain_ids {
                         if let Some(obs) = default_observations.domain_observations(id)
                             && !obs.is_empty()
                         {
-                            self.name_default_observations(
-                                subject,
-                                exact,
-                                obs,
-                                &mut prev_segments,
-                                &mut prev_leaves,
-                            )?;
+                            self.name_default_observations(subject, exact, obs, prev_leaves)?;
                         }
                     }
                 } else {
@@ -637,7 +646,7 @@ impl Lowering<'_> {
                         let clause = requirements
                             .clause(&item)
                             .map_err(|error| self.internal(error.detail))?;
-                        indices.push(by_clause.intern(item.carrier, clause, &mut clauses));
+                        indices.push(by_clause.intern(item.carrier, clause, clauses));
                     }
                     for index in indices {
                         self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
@@ -707,7 +716,7 @@ impl Lowering<'_> {
                             let exact = ExactPlaceId::new(slot as u64 + 1).ok_or_else(|| {
                                 self.internal("a storage observation identity overflow")
                             })?;
-                            let _ = self.lineage_into(exact, &mut segments_buf)?;
+                            let _ = self.lineage_into(exact, segments_buf)?;
                             for edge in root_edges {
                                 let tail = if edge.strip_referent {
                                     let Some((Segment::Referent, rest)) =
@@ -837,5 +846,51 @@ impl Lowering<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reused_places_do_not_inherit_an_earlier_machines_clauses_or_aliases() {
+        let mut scratch = DefaultScratch::default();
+        let leaf = ExactPlaceId::new(1).unwrap();
+        for carrier in 1..=24 {
+            let record = StructuralTypeId::new(carrier).unwrap();
+            scratch
+                .by_clause
+                .intern(record, Proposition::Truth, &mut scratch.clauses);
+        }
+        let carrier = StructuralTypeId::new(24).unwrap();
+        assert_eq!(
+            scratch
+                .by_clause
+                .intern(carrier, Proposition::Truth, &mut scratch.clauses),
+            23
+        );
+        scratch.seed_done.push(true);
+        scratch.place_alias_targets.push(Some(leaf));
+        scratch.pending_demand_slots.push(0);
+        scratch.propagated_demands.push(Some(ScalarType::Boolean));
+
+        scratch.clear();
+        assert_eq!(
+            scratch
+                .by_clause
+                .intern(carrier, Proposition::Falsehood, &mut scratch.clauses),
+            0
+        );
+        assert_eq!(
+            scratch
+                .by_clause
+                .intern(carrier, Proposition::Truth, &mut scratch.clauses),
+            1
+        );
+        assert!(scratch.seed_done.is_empty());
+        assert!(scratch.place_alias_targets.is_empty());
+        assert!(scratch.pending_demand_slots.is_empty());
+        assert!(scratch.propagated_demands.is_empty());
     }
 }

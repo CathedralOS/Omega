@@ -74,7 +74,7 @@ fn plan_machine_reference_ends(
     machine: &terminal_psi::TerminalMachine,
     candidates: &IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
     sources: &IdTable<MachineId, MachineSources>,
-) -> Checked<Option<terminal_semantics::plain_affine::Plan>> {
+) -> Checked<Option<Vec<terminal_semantics::plain_affine::ReferenceEnd>>> {
     let owner = machine.id;
     let candidates = candidates
         .get(owner)
@@ -86,7 +86,9 @@ fn plan_machine_reference_ends(
         .affine(owner)
         .and_then(|walks| walks.plan_reference_ends(candidates))
         .map_err(|error| planning_refusal(owner, error, sources.get(owner)))?;
-    Ok(Some(plan))
+    // Installation needs only the ordered ends. Release ownership, cleanup
+    // and graph rows here, before other machines finish planning.
+    Ok(Some(plan.reference_ends))
 }
 
 /// Scope of machines to re-scan for reference-end candidates.
@@ -201,8 +203,9 @@ pub(crate) fn install(
         });
         (planned, walks.into_reusable())
     };
-    let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =
-        Vec::new();
+    // Every inserted operation has the same source origin. Retain only
+    // counts until the ordered installation has checked all end positions.
+    let mut pending_sources = Vec::new();
     let mut dirty = Vec::new();
     // Planning has released its module borrow. Only operations change during
     // installation, so all release paths can share one declaration index.
@@ -210,8 +213,8 @@ pub(crate) fn install(
     for (index, planned) in planned_machines {
         let machine = &mut module.machines[index];
         let owner = machine.id;
-        let plan = match planned {
-            Ok(Some(plan)) => plan,
+        let ends = match planned {
+            Ok(Some(ends)) => ends,
             Ok(None) => continue,
             Err(refused) if refused.reason == RefusalReason::Unsupported => {
                 unsupported.push(refused);
@@ -229,22 +232,26 @@ pub(crate) fn install(
             .machines
             .get_mut(owner)
             .ok_or_else(|| identity(owner, "reference disposition lost its storage tables"))?;
-        if plan.reference_ends.is_empty() {
+        if ends.is_empty() {
             continue;
         }
-        let expected_new = plan.reference_ends.len();
-        let mut ends = plan.reference_ends.into_iter().peekable();
+        let expected_new = ends.len();
+        let mut ends = ends.into_iter();
         let mut relocated = Vec::new();
-        let mut new_operations = Vec::with_capacity(expected_new);
         for block in &mut machine.blocks {
             // `ends` is ordered by block; skip blocks with no pending reference ends
             // without taking or reallocating `block.operations`.
-            if !ends.peek().is_some_and(|end| end.at.0 == block.id) {
+            let added = ends
+                .as_slice()
+                .iter()
+                .take_while(|end| end.at.0 == block.id)
+                .count();
+            if added == 0 {
                 continue;
             }
             let mut before = ProgramPoint::BlockEntry(block.id);
             let old = std::mem::take(&mut block.operations);
-            let mut operations = Vec::with_capacity(old.len() + 1);
+            let mut operations = Vec::with_capacity(old.len() + added);
             let count = old.len();
             let mut old = old.into_iter();
             for position in 0..=count {
@@ -259,16 +266,14 @@ pub(crate) fn install(
                     })?,
                 );
                 let mut revised_before = before;
-                while ends.peek().is_some_and(|end| end.at == at) {
+                while ends.as_slice().first().is_some_and(|end| end.at == at) {
                     let end = ends.next().expect("peeked reference end");
                     let argument = end.source;
                     let id = semantic_vocabulary::OperationId::new(
-                        u64::try_from(source.operations.len() + new_operations.len() + 1)
+                        u64::try_from(source.operations.len() + (expected_new - ends.len()))
                             .expect("operation identity fits u64"),
                     )
                     .expect("nonzero operation identity");
-                    new_operations
-                        .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
                     let path = terminal_semantics::canonical_inline_region(
                         structural_types.get_or_init(|| {
                             terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
@@ -346,20 +351,20 @@ pub(crate) fn install(
                 "reference end has no owning operation boundary",
             ));
         }
-        if !new_operations.is_empty() {
-            pending_sources.push((owner, new_operations));
-        }
+        pending_sources.push((owner, expected_new));
         dirty.push(index);
     }
-    for (owner, new_operations) in pending_sources {
+    for (owner, count) in pending_sources {
         let source = sources.get_mut(owner).ok_or_else(|| {
             identity(
                 owner,
                 "reference disposition lost its source correspondence",
             )
         })?;
-        for origin in new_operations {
-            source.operations.push(origin);
+        for _ in 0..count {
+            source
+                .operations
+                .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
         }
     }
     if !unsupported.is_empty() {

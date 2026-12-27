@@ -827,7 +827,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     let record_declarations = collect_record_declaration_identities(&context);
     let mut elaboration = crate::elaboration::lower_side_table_program(
         &bodies,
-        &signatures,
+        &mut signatures,
         crate::elaboration::SideTableProgramOptions {
             entry: (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_)))
                 .then_some(entry),
@@ -860,6 +860,9 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         },
     )?;
 
+    drop(record_declarations);
+    drop(declarations);
+    drop(binder_crash_relaxations);
     elaboration.names = names;
     for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
         let machine_id = group[0].0;
@@ -891,6 +894,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         &activation_steps,
         &mut elaboration,
     )?;
+    // Service reach was the last consumer of the source bodies. Storage
+    // planning reads only the lowered operations and their check tables.
+    drop(bodies);
+    drop(activation_steps);
     services_and_primitives::publish_services_and_primitives(
         &mut context,
         entry,
@@ -900,6 +907,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         machine_envelopes,
         &mut elaboration,
     )?;
+    drop(signatures);
+    drop(domains);
     let (elaboration, collected_calls, roots, lowered_requirements) =
         provider_roots::finalize_provider_roots(
             provider_roots::ProviderRootsConfig {

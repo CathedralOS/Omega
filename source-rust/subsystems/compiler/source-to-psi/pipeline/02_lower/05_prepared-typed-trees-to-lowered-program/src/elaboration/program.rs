@@ -63,7 +63,7 @@ pub(crate) struct SideTableProgramOptions<'a, 'source> {
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
 pub(crate) fn lower_side_table_program(
     bodies: &IdTable<MachineId, Body>,
-    signatures: &IdTable<MachineId, Signature>,
+    signatures: &mut IdTable<MachineId, Signature>,
     options: SideTableProgramOptions<'_, '_>,
 ) -> Checked<Elaboration> {
     let SideTableProgramOptions {
@@ -96,7 +96,6 @@ pub(crate) fn lower_side_table_program(
     let empty_field_openings = read::field_openings::FieldOpenings::default();
     let field_openings = field_openings.unwrap_or(&empty_field_openings);
 
-    let mut machine_signatures = signatures.clone();
     // Component analysis and retry publication use the same nominal owners.
     // Synthetic machines without a declaration are absent from both sets.
     let mut eligible = IdSet::new();
@@ -111,7 +110,7 @@ pub(crate) fn lower_side_table_program(
     }
     let components = prepare_call_components(
         bodies,
-        &mut machine_signatures,
+        signatures,
         theorems,
         publication,
         entry,
@@ -128,7 +127,7 @@ pub(crate) fn lower_side_table_program(
         declarations: &IdTable::default(),
         declaration_aliases: None,
         binder_crash_relaxations,
-        machines: &machine_signatures,
+        machines: signatures,
         boundaries,
     };
     let mut program = lower_program(
@@ -599,7 +598,9 @@ pub(super) fn lower_program(
         Some(&structural_type_index),
         &qualifications.structural,
     );
-    let lower_one = |position: usize| -> Checked<lower::Lowered> {
+    let lower_one = |scratch: &mut lower::places::contents::MachineScratch,
+                     position: usize|
+     -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64)
             .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
         let component = components.invocation_members(id)?;
@@ -616,8 +617,9 @@ pub(super) fn lower_program(
         } else {
             requirements.contains(&id)
         };
-        let lower_members = |component: &[MachineId]| {
+        let mut lower_members = |component: &[MachineId]| {
             lower::machine_with_read_only_qualifications(
+                scratch,
                 id,
                 contract,
                 bodies,
@@ -658,25 +660,45 @@ pub(super) fn lower_program(
             tail.last_machine_id.get() as usize,
         )
     });
-    let lower_slot = |slot: usize| {
+    let lower_slot = |scratch: &mut lower::places::contents::MachineScratch, slot: usize| {
         let position = slot + 1;
         if frozen_range.is_some_and(|(first, last)| (first..=last).contains(&position)) {
             Ok(None)
         } else {
-            lower_one(position).map(Some)
+            lower_one(scratch, position).map(Some)
         }
     };
     // Workers lower bodies independently. The ordered merge below still
     // assigns identities, publishes tables and selects the first refusal.
-    let slots = 0..bodies.len();
-    let lowered_machines: Vec<Checked<Option<lower::Lowered>>> =
-        if bodies.len() >= 16 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            slots.into_par_iter().map(lower_slot).collect()
-        } else {
-            slots.map(lower_slot).collect()
-        };
+    // Keep the qualification catalogue frozen across workers. Free each chunk of
+    // result slots during the merge instead of holding a second module-sized
+    // allocation until the last machine has been published.
+    let workers = worker_budget::current_workers();
+    let slots_per_chunk =
+        (64 * 1024 / std::mem::size_of::<Checked<Option<lower::Lowered>>>()).max(1);
+    let chunk_size = slots_per_chunk.min(bodies.len().div_ceil(workers).max(1));
+    let chunks = 0..bodies.len().div_ceil(chunk_size);
+    let lower_chunk = |scratch: &mut lower::places::contents::MachineScratch, chunk: usize| {
+        let start = chunk * chunk_size;
+        (start..(start + chunk_size).min(bodies.len()))
+            .map(|slot| lower_slot(scratch, slot))
+            .collect::<Vec<_>>()
+    };
+    let lowered_machines: Vec<_> = if bodies.len() >= 16 && workers > 1 {
+        use worker_budget::prelude::*;
+        chunks
+            .into_par_iter()
+            .map_init(Default::default, lower_chunk)
+            .collect()
+    } else {
+        let mut scratch = Default::default();
+        chunks
+            .map(|chunk| lower_chunk(&mut scratch, chunk))
+            .collect()
+    };
     drop(structural_type_index);
+    drop(default_observations);
+    drop(type_tree_has_requires);
     if let Some((_, schemas)) = packages {
         module.execution.packages.schemas.extend_from_slice(schemas);
         if module.execution.packages.schemas.len() > 1
@@ -696,9 +718,9 @@ pub(super) fn lower_program(
     let mut build_selection_calls = Vec::new();
     let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     let mut capture_valid = capture_tail.is_some();
-    module.machines.reserve(lowered_machines.len());
+    module.machines.reserve(bodies.len());
     let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
-    for (zero_idx, lowered) in lowered_machines.into_iter().enumerate() {
+    for (zero_idx, lowered) in lowered_machines.into_iter().flatten().enumerate() {
         let position = zero_idx + 1;
         let Some(mut lowered) = lowered? else {
             let tail = frozen_tail.expect("frozen_tail present when slot skipped");
@@ -1320,6 +1342,7 @@ pub(crate) fn finish_side_table_storage(
     if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
+    drop(retained_analyses);
     // Install claims, receipts, and frame demands before sharing block
     // storage. Neither the prelude nor a retained tail should pin unrelated
     // machines through a module column.
