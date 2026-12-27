@@ -200,3 +200,133 @@ public machine test_unbounded_slice_workspace_member_projection_48()
     let over: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass_slice(@rows[..], 10u64, 5u64, 25u64, 60u64, 1199u64);
     assert_eq_u64(over.status, |wat|::PROJ_ERR_CEILING_EXCEEDED);
 }
+
+public machine test_reused_workspace_retains_sibling_selections()
+    satisfies WorkspaceAcquisitionAndTransactionTests::run
+    crashes? Trap
+{
+    let workspace: |wat|::ReusedWorkspaceCapture = |wat|::ReusedWorkspaceCapture {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        capture_id: 5000u64
+    };
+    let members: [u64; 2] = [10u64, 20u64];
+    let sel_a: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        member_id: 10u64,
+        is_named_member: true,
+        capture_id: 5000u64
+    };
+    let sel_b: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        member_id: 20u64,
+        is_named_member: true,
+        capture_id: 5000u64
+    };
+    let sel_unknown: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        member_id: 30u64,
+        is_named_member: true,
+        capture_id: 5000u64
+    };
+    let sel_bad_transport: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 2u64,
+        member_id: 20u64,
+        is_named_member: true,
+        capture_id: 5000u64
+    };
+    let sel_bad_capture: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 7u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        member_id: 20u64,
+        is_named_member: true,
+        capture_id: 5001u64
+    };
+    let sel_foreign: |wat|::WorkspaceSelectionRequest = |wat|::WorkspaceSelectionRequest {
+        acquisition_id: 8u64,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        transport_id: 1u64,
+        member_id: 10u64,
+        is_named_member: true,
+        capture_id: 5000u64
+    };
+
+    // Order 1: A then B, plus duplicate dedup and all negative refusals.
+    mutable retained_ab: [|wat|::WorkspaceSelectionRequest; 2];
+    let first_ab: |wat|::WorkspaceSelectionOutcome = |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_a, @mutable retained_ab[..], 0u64);
+    assert_eq_u64(first_ab.status, |wat|::WORKSPACE_SELECT_RETAINED_NEW);
+    assert_eq_u64(first_ab.new_selection_count, 1u64);
+    let second_ab: |wat|::WorkspaceSelectionOutcome = |wat|::select_and_retain_workspace_member(
+        workspace,
+        @members[..],
+        sel_b,
+        @mutable retained_ab[..],
+        first_ab.new_selection_count
+    );
+    assert_eq_u64(second_ab.status, |wat|::WORKSPACE_SELECT_REUSED_WITH_ROOT);
+    assert_eq_u64(second_ab.new_selection_count, 2u64);
+    let dup_ab: |wat|::WorkspaceSelectionOutcome = |wat|::select_and_retain_workspace_member(
+        workspace,
+        @members[..],
+        sel_a,
+        @mutable retained_ab[..],
+        second_ab.new_selection_count
+    );
+    assert_eq_u64(dup_ab.status, |wat|::WORKSPACE_SELECT_REUSED_EXISTING_ROOT);
+    assert_eq_u64(dup_ab.new_selection_count, 2u64);
+
+    assert_true(|wat|::retained_selections_allow_root(@retained_ab[..], second_ab.new_selection_count, sel_a));
+    assert_true(|wat|::retained_selections_allow_root(@retained_ab[..], second_ab.new_selection_count, sel_b));
+    assert_true(!|wat|::retained_selections_allow_root(@retained_ab[..], second_ab.new_selection_count, sel_unknown));
+    assert_true(!|wat|::retained_selections_allow_root(@retained_ab[..], second_ab.new_selection_count, sel_bad_transport));
+
+    assert_eq_u64(
+        |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_unknown, @mutable retained_ab[..], second_ab.new_selection_count).status,
+        |wat|::WORKSPACE_SELECT_ERR_UNKNOWN_MEMBER
+    );
+    assert_eq_u64(
+        |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_bad_transport, @mutable retained_ab[..], second_ab.new_selection_count).status,
+        |wat|::WORKSPACE_SELECT_ERR_TRANSPORT_MISMATCH
+    );
+    assert_eq_u64(
+        |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_bad_capture, @mutable retained_ab[..], second_ab.new_selection_count).status,
+        |wat|::WORKSPACE_SELECT_ERR_CONFLICTING_CAPTURE
+    );
+    assert_eq_u64(
+        |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_foreign, @mutable retained_ab[..], second_ab.new_selection_count).status,
+        |wat|::WORKSPACE_SELECT_ERR_FOREIGN_WORKSPACE
+    );
+
+    // Order 2: B then A also retains both sibling requests offline.
+    mutable retained_ba: [|wat|::WorkspaceSelectionRequest; 2];
+    let first_ba: |wat|::WorkspaceSelectionOutcome = |wat|::select_and_retain_workspace_member(workspace, @members[..], sel_b, @mutable retained_ba[..], 0u64);
+    let second_ba: |wat|::WorkspaceSelectionOutcome = |wat|::select_and_retain_workspace_member(
+        workspace,
+        @members[..],
+        sel_a,
+        @mutable retained_ba[..],
+        first_ba.new_selection_count
+    );
+    assert_eq_u64(first_ba.status, |wat|::WORKSPACE_SELECT_RETAINED_NEW);
+    assert_eq_u64(second_ba.status, |wat|::WORKSPACE_SELECT_REUSED_WITH_ROOT);
+    assert_eq_u64(second_ba.new_selection_count, 2u64);
+    assert_true(|wat|::retained_selections_allow_root(@retained_ba[..], second_ba.new_selection_count, sel_a));
+    assert_true(|wat|::retained_selections_allow_root(@retained_ba[..], second_ba.new_selection_count, sel_b));
+}
