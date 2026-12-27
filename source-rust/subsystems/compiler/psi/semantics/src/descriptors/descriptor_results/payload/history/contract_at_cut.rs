@@ -341,7 +341,24 @@ pub(super) fn payload_contract_at_cut(
                     select_payload_memberships(types, domains, contract, &actual.path)
                 });
                 failure = "structural store backing is unresolved";
-                let destinations = analysis.storage_origins(identity, current, destination)?;
+                let Some(destinations) = analysis.storage_origins(identity, current, destination)
+                else {
+                    // An authenticated access view points outside local storage.
+                    // The write invalidates borrowed facts above, but it cannot
+                    // install the new payload on the local holding the view.
+                    let origins = analysis
+                        .captured_storage_family(identity, current, destination)
+                        .ok()?;
+                    if origins.is_empty()
+                        || !origins.iter().all(|origin| {
+                            matches!(origin, DescriptorCallOrigin::AccessFormation { .. })
+                        })
+                    {
+                        return None;
+                    }
+                    headers.push((destination.clone(), None));
+                    continue;
+                };
                 // A borrowed header such as one slice element has its own
                 // contract beside the storage it reaches. The store replaces
                 // the value behind the header whichever member it selected.

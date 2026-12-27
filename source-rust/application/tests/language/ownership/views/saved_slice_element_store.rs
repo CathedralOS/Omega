@@ -24,22 +24,23 @@ fn report(output: &Output) -> String {
 /// Compile the fixture in one process and keep only the Psi file it saved.
 /// The source directory is deleted before anything reads the file back.
 fn saved_artifact(scratch: &Path) -> PathBuf {
+    save_fixture(scratch, "slice_element_store", "main.omg")
+}
+
+fn save_fixture(scratch: &Path, fixture: &str, entry: &str) -> PathBuf {
     let source = scratch.join("source");
     std::fs::create_dir(&source).unwrap();
-    std::fs::copy(
-        support::repository_root()
-            .join("source-rust/application/tests/fixtures/ownership/run/slice_element_store")
-            .join("main.omg"),
-        source.join("main.omg"),
-    )
-    .unwrap();
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/ownership/run")
+        .join(fixture);
+    std::fs::copy(fixture.join("main.omg"), source.join("main.omg")).unwrap();
+    if entry != "main.omg" {
+        std::fs::copy(fixture.join(entry), source.join(entry)).unwrap();
+    }
     let saved = scratch.join("saved");
     std::fs::create_dir(&saved).unwrap();
     let artifact = saved.join("rooms.psi");
-    let emitted = project::omega(
-        &source,
-        &["--emit-psi", artifact.to_str().unwrap(), "main.omg"],
-    );
+    let emitted = project::omega(&source, &["--emit-psi", artifact.to_str().unwrap(), entry]);
     assert!(emitted.status.success(), "{}", report(&emitted));
     std::fs::remove_dir_all(&source).unwrap();
     artifact
@@ -83,6 +84,15 @@ fn a_saved_copy_between_two_slices_reopens_without_its_source() {
         &["psi", "inspect", "--artifact", "rooms.psi"],
     );
     assert!(reopened.status.success(), "{}", report(&reopened));
+}
+
+#[test]
+fn a_record_store_through_a_provider_slice_reopens_without_its_source() {
+    let scratch = TemporaryDirectory::create("saved-provider-slice-store", false).unwrap();
+    let artifact = save_fixture(scratch.path(), "provider_slice_store", "build.omg");
+    let bytes = std::fs::read(artifact).unwrap();
+    CanonicalTerminalArtifact::from_bytes(&bytes)
+        .expect("a provider-backed slice element is not an inline local");
 }
 
 #[test]
