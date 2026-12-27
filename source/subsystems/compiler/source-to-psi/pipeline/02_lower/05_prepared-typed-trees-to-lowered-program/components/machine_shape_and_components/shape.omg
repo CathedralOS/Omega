@@ -319,13 +319,21 @@ public machine validate_machine_shape(
         (input.service_reach_installation_bound || input.service_reach_abstract) && !input.has_conformer_requirement -> STATUS_VIOLATION,
         _ -> {
             let param_status: u64 = check_shape_parameters(params, input, effective_reading);
-            match {
-                param_status != STATUS_OK -> param_status,
-                input.owned_data_count > 0u64 -> STATUS_FOREIGN,
-                input.conformance_bounds_count > 0u64 && !generic_entry -> STATUS_UNSERVED,
-                input.satisfies_count > 0u64 && !satisfies_allowed -> STATUS_UNSERVED,
-                effective_reading == READING_CLOSED && input.has_conformer_requirement && input.conformer_owner_is_boundary -> STATUS_VIOLATION,
-                _ -> STATUS_OK
+            match param_status != STATUS_OK {
+                true -> param_status,
+                false ->
+                    match input.owned_data_count > 0u64 {
+                        true -> STATUS_FOREIGN,
+                        false ->
+                            match (input.conformance_bounds_count > 0u64 && !generic_entry) || (input.satisfies_count > 0u64 && !satisfies_allowed) {
+                                true -> STATUS_UNSERVED,
+                                false ->
+                                    match !(effective_reading == READING_CLOSED && input.has_conformer_requirement && input.conformer_owner_is_boundary) {
+                                        true -> STATUS_OK,
+                                        false -> STATUS_VIOLATION
+                                    }
+                            }
+                    }
             }
         }
     }
