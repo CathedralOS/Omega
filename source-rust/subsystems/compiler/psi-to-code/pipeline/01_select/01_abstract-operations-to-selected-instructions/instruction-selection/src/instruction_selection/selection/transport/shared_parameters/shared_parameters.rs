@@ -198,20 +198,7 @@ pub(crate) struct Dissolved {
 
 /// Removes the self-copies of dissolved copies and dead entry instructions of
 /// promoted `Address` parameters, then prunes unused registers and renumbers.
-#[cfg(test)]
-pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved) {
-    drop_copies_inner(function, dissolved, None);
-}
-
-pub(crate) fn drop_copies_with_register_flags(
-    function: &mut SelectedFunction,
-    dissolved: Dissolved,
-    register_flags: &mut Vec<bool>,
-) {
-    drop_copies_inner(function, dissolved, Some(register_flags));
-}
-
-fn drop_copies_inner(
+pub(crate) fn drop_copies(
     function: &mut SelectedFunction,
     dissolved: Dissolved,
     register_flags: Option<&mut Vec<bool>>,

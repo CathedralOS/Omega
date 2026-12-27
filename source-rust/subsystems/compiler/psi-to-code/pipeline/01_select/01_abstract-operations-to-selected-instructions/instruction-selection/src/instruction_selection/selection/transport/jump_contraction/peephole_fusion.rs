@@ -215,25 +215,7 @@ fn block_has_mul_before_add(instructions: &[SelectedInstruction]) -> bool {
 /// followed by `WrappingAddI64` / `ExactAddI64` / `ByteViewAddress` into a
 /// single `MultiplyAddI64` (`madd Xd, Xn, Xm, Xa` on AArch64) when the target
 /// constraint catalog supplies `keys.multiply_add_i64`.
-#[cfg(test)]
 pub(crate) fn fuse_multiply_add(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    fuse_multiply_add_inner(function, constraints, catalog, None)
-}
-
-pub(crate) fn fuse_multiply_add_with_register_flags(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-    register_flags: &mut Vec<bool>,
-) -> Result<(), SelectedInstructionError> {
-    fuse_multiply_add_inner(function, constraints, catalog, Some(register_flags))
-}
-
-fn fuse_multiply_add_inner(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
@@ -790,25 +772,7 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
 /// bit pattern. Fusion requires at least one of the two shifts to be single-use
 /// (so instruction count strictly decreases) and checks that `x` is not
 /// redefined between the earlier shift and the combining instruction.
-#[cfg(test)]
 pub(crate) fn fuse_rotate_right(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    fuse_rotate_right_inner(function, constraints, catalog, None)
-}
-
-pub(crate) fn fuse_rotate_right_with_register_flags(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-    register_flags: &mut Vec<bool>,
-) -> Result<(), SelectedInstructionError> {
-    fuse_rotate_right_inner(function, constraints, catalog, Some(register_flags))
-}
-
-fn fuse_rotate_right_inner(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,

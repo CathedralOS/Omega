@@ -134,25 +134,7 @@ fn block_has_shift_before_alu(instructions: &[selected_instructions::SelectedIns
 /// `constraints.multiply_add_i64.is_some()` so x86-64 is never rewritten).
 /// Runs after `fuse_rotate_right` so complementary shift pairs still collapse
 /// into `RotateRightI64Immediate` first.
-#[cfg(test)]
 pub(crate) fn fuse_shifted_alu(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    fuse_shifted_alu_inner(function, constraints, catalog, None)
-}
-
-pub(crate) fn fuse_shifted_alu_with_register_flags(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-    register_flags: &mut Vec<bool>,
-) -> Result<(), SelectedInstructionError> {
-    fuse_shifted_alu_inner(function, constraints, catalog, Some(register_flags))
-}
-
-fn fuse_shifted_alu_inner(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
@@ -839,7 +821,7 @@ mod tests {
             true,
             false,
         );
-        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let inst = &func.blocks[0].instructions[0];
         assert_eq!(
@@ -861,7 +843,7 @@ mod tests {
             false,
             false,
         );
-        fuse_shifted_alu(&mut sub_rhs, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut sub_rhs, &constraints, &cat, None).unwrap();
         assert_eq!(sub_rhs.blocks[0].instructions.len(), 1);
         assert_eq!(
             sub_rhs.blocks[0].instructions[0].kind,
@@ -880,7 +862,7 @@ mod tests {
             true,
             false,
         );
-        fuse_shifted_alu(&mut sub_lhs, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut sub_lhs, &constraints, &cat, None).unwrap();
         assert_eq!(sub_lhs.blocks[0].instructions.len(), 2);
 
         // Negative 2: multi-use shift must NOT fuse.
@@ -891,7 +873,7 @@ mod tests {
             false,
             true,
         );
-        fuse_shifted_alu(&mut multi, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut multi, &constraints, &cat, None).unwrap();
         assert_eq!(multi.blocks[0].instructions.len(), 3);
 
         // Negative 3: x86-64 must NOT fuse.
@@ -902,7 +884,7 @@ mod tests {
             false,
             false,
         );
-        fuse_shifted_alu(&mut x64, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut x64, &constraints, &cat, None).unwrap();
         assert_eq!(x64.blocks[0].instructions.len(), 2);
     }
 
@@ -920,7 +902,7 @@ mod tests {
             source_value: ValueId::new(9).unwrap(),
             parameter_index: 2,
         };
-        fuse_shifted_alu(&mut entry_dst, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut entry_dst, &constraints, &cat, None).unwrap();
         assert_eq!(entry_dst.blocks[0].instructions.len(), 2);
 
         // Negative 5: shift destination referenced by SpillAddress must NOT fuse.
@@ -941,7 +923,7 @@ mod tests {
             },
             ..template
         });
-        fuse_shifted_alu(&mut spill_dst, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut spill_dst, &constraints, &cat, None).unwrap();
         assert_eq!(spill_dst.blocks[0].instructions.len(), 2);
     }
 
@@ -980,7 +962,7 @@ mod tests {
             semantic_vocabulary::ObligationId::new(12).unwrap(),
         );
 
-        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let fused = &func.blocks[0].instructions[0];
         assert!(fused.provenance.work_settles_only_claimed_sites());
@@ -1085,7 +1067,7 @@ mod tests {
                 MachineId::new(7).unwrap(),
                 semantic_vocabulary::ObligationId::new(11).unwrap(),
             );
-        fuse_shifted_alu(&mut trap_fn, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut trap_fn, &constraints, &cat, None).unwrap();
         assert_eq!(trap_fn.blocks[0].instructions.len(), 3);
 
         // 2. Shift with inlined obligation must not cross intervening work-bearing instruction.
@@ -1114,7 +1096,7 @@ mod tests {
                 MachineId::new(7).unwrap(),
                 semantic_vocabulary::ObligationId::new(11).unwrap(),
             );
-        fuse_shifted_alu(&mut work_fn, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut work_fn, &constraints, &cat, None).unwrap();
         assert_eq!(work_fn.blocks[0].instructions.len(), 3);
 
         // 3. Shift anchored by a boundary settlement must not be deleted.
@@ -1140,7 +1122,7 @@ mod tests {
                         source: ValueId::new(1).unwrap(),
                     },
             });
-        fuse_shifted_alu(&mut settled_fn, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut settled_fn, &constraints, &cat, None).unwrap();
         assert_eq!(settled_fn.blocks[0].instructions.len(), 2);
 
         // 4. Unclaimed work settlement site blocks fusion.
@@ -1159,7 +1141,7 @@ mod tests {
                 units: 1,
             },
         );
-        fuse_shifted_alu(&mut unclaimed_fn, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut unclaimed_fn, &constraints, &cat, None).unwrap();
         assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
     }
 
@@ -1177,7 +1159,7 @@ mod tests {
             .provenance
             .values
             .push(shift_val);
-        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         assert!(matches!(
             func.blocks[0].instructions[0].kind,
@@ -1203,7 +1185,7 @@ mod tests {
             false,
         );
         early_clobber_fn.blocks[0].instructions[0].operands[1].early_clobber = true;
-        fuse_shifted_alu(&mut early_clobber_fn, &constraints, &cat).unwrap();
+        fuse_shifted_alu(&mut early_clobber_fn, &constraints, &cat, None).unwrap();
         assert_eq!(
             early_clobber_fn.blocks[0].instructions.len(),
             2,

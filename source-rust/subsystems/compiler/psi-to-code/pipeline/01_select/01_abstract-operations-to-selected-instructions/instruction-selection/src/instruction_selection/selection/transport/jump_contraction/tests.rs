@@ -1,7 +1,13 @@
 // Unit tests for jump contraction, branch fusion, fallthrough block ordering,
 // fixed-view forwarding, leaf return tail-duplication, and rotate/madd fusion.
 
-use super::contract;
+fn contract(
+    function: &mut SelectedFunction,
+    constraints: &selected_instructions::SelectedConstraintKeys,
+    catalog: &register_model::PreparedRegisterConstraintCatalog,
+) -> Result<(), crate::instruction_selection::SelectedInstructionError> {
+    super::contract(function, constraints, catalog, None, None)
+}
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
@@ -1088,7 +1094,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
     // Positive case (with post-call use of `v_saved`): rewrites `copy_arg` to
     // read `v_entry` directly while keeping `copy_entry` for the post-call use.
     let mut positive = build_case(fixed_x0, true);
-    super::forward_fixed_views(&mut positive, env.physical());
+    super::forward_fixed_views(&mut positive, env.physical(), None, None);
     assert_eq!(positive.blocks[0].instructions.len(), 4);
     assert_eq!(
         positive.blocks[0].instructions[1].operands[0].virtual_register,
@@ -1102,7 +1108,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
 
     // Positive case (no post-call use): forwards AND drops the dead entry save copy.
     let mut wrapper = build_case(fixed_x0, false);
-    super::forward_fixed_views(&mut wrapper, env.physical());
+    super::forward_fixed_views(&mut wrapper, env.physical(), None, None);
     assert!(wrapper.ids_are_positions());
     assert_eq!(wrapper.blocks[0].instructions.len(), 2);
     assert_eq!(
@@ -1113,7 +1119,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
     // Negative case: consumer requires a different fixed view (`fixed_x1 != fixed_x0`),
     // so `copy_arg` must keep reading `v_saved`.
     let mut mismatched = build_case(fixed_x1, true);
-    super::forward_fixed_views(&mut mismatched, env.physical());
+    super::forward_fixed_views(&mut mismatched, env.physical(), None, None);
     assert_eq!(
         mismatched.blocks[0].instructions[1].operands[0].virtual_register,
         VirtualRegisterId(1)
@@ -1397,7 +1403,7 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
     // Positive (non-overlapping clobber `x1_unit` + post-call use of `v_saved`):
     // forwards `reload` to read `v_ret` directly while keeping `save`.
     let mut keep_save = build_case(fixed_x0, Some(x1_unit), true);
-    super::forward_fixed_views(&mut keep_save, env.physical());
+    super::forward_fixed_views(&mut keep_save, env.physical(), None, None);
     assert_eq!(keep_save.blocks[1].instructions.len(), 6);
     assert_eq!(
         keep_save.blocks[1].instructions[3].operands[0].virtual_register,
@@ -1410,7 +1416,7 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
 
     // Positive (no post-call use of `v_saved`): forwards AND drops the dead `save` copy.
     let mut drop_save = build_case(fixed_x0, Some(x1_unit), false);
-    super::forward_fixed_views(&mut drop_save, env.physical());
+    super::forward_fixed_views(&mut drop_save, env.physical(), None, None);
     assert!(drop_save.ids_are_positions());
     assert_eq!(drop_save.blocks[1].instructions.len(), 4);
     assert_eq!(
@@ -1420,7 +1426,7 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
 
     // Negative (intervening clobber overlaps `x0_unit`): must NOT forward `reload`.
     let mut clobbered = build_case(fixed_x0, Some(x0_unit), true);
-    super::forward_fixed_views(&mut clobbered, env.physical());
+    super::forward_fixed_views(&mut clobbered, env.physical(), None, None);
     assert_eq!(
         clobbered.blocks[1].instructions[3].operands[0].virtual_register,
         VirtualRegisterId(2)
@@ -1428,7 +1434,7 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
 
     // Negative (consumer expects `fixed_x1 != fixed_x0`): must NOT forward `reload`.
     let mut mismatched = build_case(fixed_x1, None, true);
-    super::forward_fixed_views(&mut mismatched, env.physical());
+    super::forward_fixed_views(&mut mismatched, env.physical(), None, None);
     assert_eq!(
         mismatched.blocks[1].instructions[3].operands[0].virtual_register,
         VirtualRegisterId(2)
@@ -2134,7 +2140,7 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
 
     // Positive: AArch64 single-use mul + add -> MultiplyAddI64 (madd).
     let (mut fused, c, cat) = build(NativeTarget::macos_arm64(), false);
-    super::fuse_multiply_add(&mut fused, &c, &cat).unwrap();
+    super::fuse_multiply_add(&mut fused, &c, &cat, None).unwrap();
     assert_eq!(fused.blocks[0].instructions.len(), 1);
     let inst = &fused.blocks[0].instructions[0];
     assert_eq!(inst.kind, SelectedInstructionKind::MultiplyAddI64);
@@ -2146,7 +2152,7 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
 
     // Negative 1: AArch64 multi-use product must stay unfused.
     let (mut multi_use, c, cat) = build(NativeTarget::macos_arm64(), true);
-    super::fuse_multiply_add(&mut multi_use, &c, &cat).unwrap();
+    super::fuse_multiply_add(&mut multi_use, &c, &cat, None).unwrap();
     assert_eq!(multi_use.blocks[0].instructions.len(), 3);
     assert_eq!(
         multi_use.blocks[0].instructions[0].kind,
@@ -2155,7 +2161,7 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
 
     // Negative 2: x86-64 has no multiply_add_i64 key so mul + add stays unfused.
     let (mut x86_fn, c, cat) = build(NativeTarget::linux_x64(), false);
-    super::fuse_multiply_add(&mut x86_fn, &c, &cat).unwrap();
+    super::fuse_multiply_add(&mut x86_fn, &c, &cat, None).unwrap();
     assert_eq!(x86_fn.blocks[0].instructions.len(), 2);
     assert_eq!(
         x86_fn.blocks[0].instructions[0].kind,
@@ -2763,7 +2769,7 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
             SelectedInstructionKind::WrappingAddI64,
         ] {
             let (mut func, c, cat) = build(native, 13, 51, false, combiner);
-            super::fuse_rotate_right(&mut func, &c, &cat).unwrap();
+            super::fuse_rotate_right(&mut func, &c, &cat, None).unwrap();
             assert_eq!(func.blocks[0].instructions.len(), 1);
             assert_eq!(
                 func.blocks[0].instructions[0].kind,
@@ -2778,13 +2784,13 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         // Negative 1: non-complementary shifts (13 + 50 != 64) stay unfused.
         let (mut bad_sum, c, cat) =
             build(native, 13, 50, false, SelectedInstructionKind::BitwiseOrI64);
-        super::fuse_rotate_right(&mut bad_sum, &c, &cat).unwrap();
+        super::fuse_rotate_right(&mut bad_sum, &c, &cat, None).unwrap();
         assert_eq!(bad_sum.blocks[0].instructions.len(), 3);
 
         // Negative 2: arithmetic right shift (sign-extending) must never fuse into rotate.
         let (mut arith_shr, c, cat) =
             build(native, 13, 51, true, SelectedInstructionKind::BitwiseOrI64);
-        super::fuse_rotate_right(&mut arith_shr, &c, &cat).unwrap();
+        super::fuse_rotate_right(&mut arith_shr, &c, &cat, None).unwrap();
         assert_eq!(arith_shr.blocks[0].instructions.len(), 3);
     }
 }
@@ -2947,7 +2953,7 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
 
     for native in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let (mut func, c, cat) = build(native, true, true);
-        super::fuse_rotate_right(&mut func, &c, &cat).unwrap();
+        super::fuse_rotate_right(&mut func, &c, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         assert_eq!(
             func.blocks[0].instructions[0].kind,
@@ -2959,11 +2965,11 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
         );
 
         let (mut no_lead, c, cat) = build(native, false, true);
-        super::fuse_rotate_right(&mut no_lead, &c, &cat).unwrap();
+        super::fuse_rotate_right(&mut no_lead, &c, &cat, None).unwrap();
         assert_eq!(no_lead.blocks[0].instructions.len(), 4);
 
         let (mut no_tail, c, cat) = build(native, true, false);
-        super::fuse_rotate_right(&mut no_tail, &c, &cat).unwrap();
+        super::fuse_rotate_right(&mut no_tail, &c, &cat, None).unwrap();
         assert_eq!(no_tail.blocks[0].instructions.len(), 4);
     }
 }
@@ -3175,7 +3181,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
     ok_fn.blocks[0].instructions[1]
         .provenance
         .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
-    super::fuse_multiply_add(&mut ok_fn, &constraints, &catalog).unwrap();
+    super::fuse_multiply_add(&mut ok_fn, &constraints, &catalog, None).unwrap();
     assert_eq!(ok_fn.blocks[0].instructions.len(), 1);
     assert_eq!(
         ok_fn.blocks[0].instructions[0].kind,
@@ -3238,7 +3244,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
     trap_fn.blocks[0].instructions[0]
         .provenance
         .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
-    super::fuse_multiply_add(&mut trap_fn, &constraints, &catalog).unwrap();
+    super::fuse_multiply_add(&mut trap_fn, &constraints, &catalog, None).unwrap();
     assert_eq!(trap_fn.blocks[0].instructions.len(), 3);
 
     // 3. Negative: mul with unclaimed work settlement site must not fuse.
@@ -3250,7 +3256,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
             site: PsiProvenance::Operation(OperationId::new(99).unwrap()),
             units: 1,
         });
-    super::fuse_multiply_add(&mut unclaimed_fn, &constraints, &catalog).unwrap();
+    super::fuse_multiply_add(&mut unclaimed_fn, &constraints, &catalog, None).unwrap();
     assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
 }
 
@@ -3740,10 +3746,10 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
     };
     let mut madd_ec = madd_fn.clone();
     madd_ec.blocks[0].instructions[1].operands[2].early_clobber = true;
-    super::fuse_multiply_add(&mut madd_ec, &constraints, &catalog).unwrap();
+    super::fuse_multiply_add(&mut madd_ec, &constraints, &catalog, None).unwrap();
     assert_eq!(madd_ec.blocks[0].instructions.len(), 2);
 
-    super::fuse_multiply_add(&mut madd_fn, &constraints, &catalog).unwrap();
+    super::fuse_multiply_add(&mut madd_fn, &constraints, &catalog, None).unwrap();
     assert_eq!(madd_fn.blocks[0].instructions.len(), 1);
     assert_eq!(
         madd_fn.blocks[0].instructions[0].kind,
@@ -3852,7 +3858,7 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
         }]
         .into(),
     };
-    super::fuse_rotate_right(&mut ror_fn, &constraints, &catalog).unwrap();
+    super::fuse_rotate_right(&mut ror_fn, &constraints, &catalog, None).unwrap();
     assert_eq!(ror_fn.blocks[0].instructions.len(), 1);
     assert_eq!(
         ror_fn.blocks[0].instructions[0].kind,
@@ -4033,7 +4039,7 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
         }]
         .into(),
     };
-    super::fuse_rotate_right(&mut ror32_clobbered, &constraints, &catalog).unwrap();
+    super::fuse_rotate_right(&mut ror32_clobbered, &constraints, &catalog, None).unwrap();
     assert_eq!(
         ror32_clobbered.blocks[0].instructions.len(),
         7,
@@ -5506,7 +5512,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
 
     // Negative twin 1: protected foreign-call defining copy must not be deleted even after forwarding.
     let mut foreign_func = build(true, false);
-    super::forward_fixed_views(&mut foreign_func, env.physical());
+    super::forward_fixed_views(&mut foreign_func, env.physical(), None, None);
     assert_eq!(
         foreign_func.blocks[0].instructions.len(),
         2,
@@ -5515,7 +5521,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
 
     // Negative twin 2: early_clobber copy must not be forwarded.
     let mut ec_func = build(false, true);
-    super::forward_fixed_views(&mut ec_func, env.physical());
+    super::forward_fixed_views(&mut ec_func, env.physical(), None, None);
     assert_eq!(ec_func.blocks[0].instructions.len(), 2);
     assert_eq!(
         ec_func.blocks[0].instructions[1].operands[0].virtual_register,
@@ -5525,7 +5531,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
 
     // Positive twin: plain copy forwards and deletes the dead intermediate copy.
     let mut plain_func = build(false, false);
-    super::forward_fixed_views(&mut plain_func, env.physical());
+    super::forward_fixed_views(&mut plain_func, env.physical(), None, None);
     assert_eq!(
         plain_func.blocks[0].instructions.len(),
         1,

@@ -565,7 +565,7 @@ fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
     let (mut function, constraints, env, _s1, _s2) = build_cyclic_address_function(false);
     let dissolved =
         share(0, &mut function, &[], &[], &constraints, env.constraints()).expect("share succeeds");
-    drop_copies(&mut function, dissolved);
+    drop_copies(&mut function, dissolved, None);
 
     // Both per-block Address slots must be completely eliminated.
     assert!(function.local_storage_slots.is_empty());
@@ -611,7 +611,7 @@ fn refuses_conflicting_external_sources_for_cyclic_address_parameters() {
     let (mut function, constraints, env, s1, s2) = build_cyclic_address_function(true);
     let dissolved =
         share(0, &mut function, &[], &[], &constraints, env.constraints()).expect("share succeeds");
-    drop_copies(&mut function, dissolved);
+    drop_copies(&mut function, dissolved, None);
 
     // Neither slot may be promoted or merged when two distinct external pointers enter.
     assert_eq!(function.local_storage_slots.len(), 2);
@@ -1043,7 +1043,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
     )
     .expect("share succeeds");
     assert_eq!(dissolved.operations.len(), copies.len());
-    drop_copies(&mut function, dissolved);
+    drop_copies(&mut function, dissolved, None);
     assert!(function.instructions_and_terminators().all(|row| !matches!(
         row.kind,
         SelectedInstructionKind::CopyBytes | SelectedInstructionKind::MaterializeI64 { .. }
