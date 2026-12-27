@@ -309,6 +309,7 @@ machine ntt(
             ensures result <= 128u64
             reaches none
             terminates by fuel
+            requires step == half_len + half_len
             requires fuel > 0u64 && start + step <= 256u64 && zeta_cursor < 128u64
         {
             let zeta: u32 = load_mod_q(NTT_ZETAS[zeta_cursor]);
@@ -454,6 +455,7 @@ machine inv_ntt(
             ensures result < 128u64
             reaches none
             terminates by fuel
+            requires step == half_len + half_len
             requires fuel > 0u64 && start + step <= 256u64
         {
             let zeta: u32 = load_mod_q(NTT_ZETAS[zeta_cursor]);

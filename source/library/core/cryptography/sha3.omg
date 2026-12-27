@@ -416,6 +416,7 @@ public machine absorb(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
             reaches none
             terminates by input.length - byte_index
+            requires rate == sponge.rate && cursor_position == sponge.position
             requires cursor_position == 0u64 && (rate & 7u64) == 0u64 && input.length - byte_index >= rate
         {
             let lane_count: u64 = rate >> 3u64;
@@ -440,6 +441,7 @@ public machine absorb(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
             reaches none
             terminates by input.length - byte_index
+            requires rate == sponge.rate && cursor_position == sponge.position
             requires (cursor_position & 7u64) == 0u64
                 && rate - cursor_position >= 8u64
                 && input.length - byte_index >= 8u64
@@ -465,6 +467,7 @@ public machine absorb(
                 ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
                 reaches none
                 terminates by input.length - byte_index
+                requires rate == sponge.rate && cursor_position == sponge.position
                 requires (cursor_position & 7u64) == 0u64
                     && rate - cursor_position >= 8u64
                     && input.length - byte_index >= 8u64
@@ -488,10 +491,12 @@ public machine absorb(
                 ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
                 reaches none
                 terminates by input.length - byte_index
+                requires rate == sponge.rate && cursor_position == sponge.position
                 requires (cursor_position & 7u64) == 0u64
                     && rate - cursor_position >= 8u64
                     && input.length - byte_index >= 8u64
                     && (cursor_position >> 3u64) < 25u64
+                requires next_position == cursor_position + 8u64
                 requires next_position != rate
             {
                 sponge.position = next_position;
@@ -595,6 +600,7 @@ public machine squeeze(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
             reaches none
             terminates by output.length - byte_index
+            requires rate == sponge.rate && cursor_position == sponge.position && byte_index < output.length
             requires cursor_position == rate
         {
             keccak_f1600(@mutable sponge.lanes);
@@ -613,6 +619,7 @@ public machine squeeze(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
             reaches none
             terminates by output.length - byte_index
+            requires rate == sponge.rate && cursor_position == sponge.position && byte_index < output.length
             requires cursor_position == 0u64 && (rate & 7u64) == 0u64 && output.length - byte_index >= rate
         {
             let lane_count: u64 = rate >> 3u64;
@@ -637,6 +644,7 @@ public machine squeeze(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
             reaches none
             terminates by output.length - byte_index
+            requires rate == sponge.rate && cursor_position == sponge.position && byte_index < output.length
             requires (cursor_position & 7u64) == 0u64
                 && rate - cursor_position >= 8u64
                 && output.length - byte_index >= 8u64
@@ -676,6 +684,7 @@ public machine squeeze(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
             reaches none
             terminates by output.length - byte_index
+            requires rate == sponge.rate
             requires (rate & 7u64) == 0u64 && output.length - byte_index >= rate
         {
             let lane_count: u64 = rate >> 3u64;
@@ -699,6 +708,7 @@ public machine squeeze(
             ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
             reaches none
             terminates by output.length - byte_index
+            requires rate == sponge.rate
             requires rate >= 8u64 && output.length - byte_index >= 8u64
         {
             |byte_obs|::store_u64_le(output, byte_index, sponge.lanes[0]);

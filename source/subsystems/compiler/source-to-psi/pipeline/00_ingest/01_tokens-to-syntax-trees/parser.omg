@@ -1,4 +1,4 @@
-use source-syntax/dispatch.omg as dispatch_rules;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;

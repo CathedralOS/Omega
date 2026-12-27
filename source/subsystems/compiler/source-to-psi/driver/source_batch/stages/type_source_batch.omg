@@ -3,7 +3,7 @@
 use {omega}/language/core/collections/slice.omg;
 use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
-use source-syntax/dispatch.omg as dispatch_rules;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/support/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;

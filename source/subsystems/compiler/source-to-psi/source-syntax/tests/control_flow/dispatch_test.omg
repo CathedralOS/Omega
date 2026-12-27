@@ -1,4 +1,4 @@
-use source-syntax/dispatch.omg as rules;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use source-syntax/source_syntax.omg as syntax;
 
