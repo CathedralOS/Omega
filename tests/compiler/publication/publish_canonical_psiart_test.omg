@@ -12336,6 +12336,8 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
     require_ok(|canonical_publish|::push_parameter_place(input, 1, 1, |declaration|::ACCESS_OWNED, false) == 4);
     require_ok(input.structural_params[2].multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED);
     require_ok(input.structural_params[3].multiplicity == |declaration|::MULTIPLICITY_AFFINE);
+    // Reserve synthetic local places 5 and 6 for place-indexed transfer tracking.
+    input.structural_place_count = 6;
     input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 4, access: |declaration|::ACCESS_OWNED, .. };
     input.struct_arg_count = 1;
     input.struct_op_results[0] = |canonical_publish|::PublishedStructOpResult {
