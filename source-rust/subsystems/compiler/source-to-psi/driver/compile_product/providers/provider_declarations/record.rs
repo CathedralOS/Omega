@@ -18,6 +18,25 @@ pub struct SideTableProviderSelectionIdentity {
 }
 
 impl SideTableProviderSelectionIdentity {
+    pub(crate) fn from_operand(
+        symbol: SymbolId,
+        path: Box<str>,
+        captured: Option<(
+            crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+            String,
+        )>,
+    ) -> Self {
+        let (application_graph, application) = captured
+            .map(|(graph, identity)| (std::sync::Arc::new(graph), identity.into_boxed_str()))
+            .unzip();
+        Self {
+            symbol,
+            path,
+            application,
+            application_graph,
+        }
+    }
+
     /// Returns true when both identities name the same provider slot, including
     /// any canonical generic type/const arguments.
     pub fn same_slot(&self, other: &Self) -> bool {

@@ -344,59 +344,48 @@ impl PackageHandoffDeclarations {
         if has_provider_selections {
             let scope_index =
                 provider_declarations::ScopeItemIndex::build(syntax, dense, resolved, files, scope);
-            let provider_operand = |operand: &ProductDeclarationOperand,
-                                    subject: bool|
-             -> Result<
-                (
-                    SideTableProviderSelectionIdentity,
-                    Option<(ProductStaticOperandGraph, String)>,
-                ),
-                Vec<Diagnostic>,
-            > {
-                let (target, name) = lookup(operand)?;
-                let Some((handle, symbol)) =
-                    scope_index.unique_provider_item(target, &name, subject)
-                else {
-                    return Err(invalid(format!(
-                        "{} requires one named Product declaration",
-                        operand.path
-                    )));
-                };
-                let application = if let Some(graph) = &operand.application {
-                    let author_source = rejoin_author_id(operand.source_span.source_id)
-                        .ok_or_else(|| {
-                            invalid(format!("missing selection author for {}", operand.path))
-                        })?;
-                    let captured = capture_applied_provider_operand(
-                        syntax,
-                        dense,
-                        resolved,
-                        files,
-                        authors,
-                        scope,
-                        handle,
-                        &name,
-                        &operand.path,
-                        author_source,
-                        graph,
-                        &rejoin_by_path,
-                    )?;
-                    Some(captured)
-                } else {
-                    None
-                };
-                Ok((
-                    SideTableProviderSelectionIdentity {
+            let provider_operand =
+                |operand: &ProductDeclarationOperand,
+                 subject: bool|
+                 -> Result<SideTableProviderSelectionIdentity, Vec<Diagnostic>> {
+                    let (target, name) = lookup(operand)?;
+                    let Some((handle, symbol)) =
+                        scope_index.unique_provider_item(target, &name, subject)
+                    else {
+                        return Err(invalid(format!(
+                            "{} requires one named Product declaration",
+                            operand.path
+                        )));
+                    };
+                    let application = if let Some(graph) = &operand.application {
+                        let author_source = rejoin_author_id(operand.source_span.source_id)
+                            .ok_or_else(|| {
+                                invalid(format!("missing selection author for {}", operand.path))
+                            })?;
+                        let captured = capture_applied_provider_operand(
+                            syntax,
+                            dense,
+                            resolved,
+                            files,
+                            authors,
+                            scope,
+                            handle,
+                            &name,
+                            &operand.path,
+                            author_source,
+                            graph,
+                            &rejoin_by_path,
+                        )?;
+                        Some(captured)
+                    } else {
+                        None
+                    };
+                    Ok(SideTableProviderSelectionIdentity::from_operand(
                         symbol,
-                        path: Box::from(operand.path.as_ref()),
-                        application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
-                        application_graph: application
-                            .as_ref()
-                            .map(|(graph, _)| std::sync::Arc::new(graph.clone())),
-                    },
-                    application,
-                ))
-            };
+                        Box::from(operand.path.as_ref()),
+                        application,
+                    ))
+                };
             for (ordinal, event) in policy.executed.iter().enumerate() {
                 if event.request.operation != BuildOperation::ProviderSelection {
                     continue;
@@ -417,9 +406,8 @@ impl PackageHandoffDeclarations {
                     Some(ordinal as u64),
                 )
                 .map_err(invalid)?;
-                let (slot_identity, slot_application) = provider_operand(slot, true)?;
-                let (provider_identity, provider_application) =
-                    provider_operand(implementation, false)?;
+                let slot_identity = provider_operand(slot, true)?;
+                let provider_identity = provider_operand(implementation, false)?;
                 let provider_scope = provider_declarations::SideTableProviderScope {
                     syntax,
                     dense_index: dense,
@@ -431,9 +419,7 @@ impl PackageHandoffDeclarations {
                 let choice = provider_declarations::form_provider_selection_from_side_tables(
                     provider_scope,
                     slot_identity,
-                    slot_application.as_ref().map(|(_, id)| id.as_str()),
                     provider_identity,
-                    provider_application.as_ref().map(|(_, id)| id.as_str()),
                     provider_declarations::ProviderSelectionContext {
                         target: event.target,
                         composition_mode: event.composition.unwrap_or(
@@ -446,9 +432,7 @@ impl PackageHandoffDeclarations {
                 result.providers.push(
                     provider_declarations::capture_provider_selection_from_side_tables(
                         provider_scope,
-                        &choice.selection,
-                        slot_application,
-                        provider_application,
+                        choice.selection,
                         choice.composition_mode,
                         origin,
                     )
@@ -2339,11 +2323,7 @@ impl crate::InterpretedProviderSelections {
         let resolve_operand = |operand: &ProductDeclarationOperand,
                                subject: bool|
          -> Result<
-            (
-                SideTableProviderSelectionIdentity,
-                Option<(ProductStaticOperandGraph, String)>,
-                DependencyScope,
-            ),
+            (SideTableProviderSelectionIdentity, DependencyScope),
             Vec<Diagnostic>,
         > {
             let (target, name) = lookup(operand)?;
@@ -2404,15 +2384,11 @@ impl crate::InterpretedProviderSelections {
                 None
             };
             Ok((
-                SideTableProviderSelectionIdentity {
+                SideTableProviderSelectionIdentity::from_operand(
                     symbol,
-                    path: Box::from(operand.path.as_ref()),
-                    application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
-                    application_graph: application
-                        .as_ref()
-                        .map(|(graph, _)| std::sync::Arc::new(graph.clone())),
-                },
-                application,
+                    Box::from(operand.path.as_ref()),
+                    application,
+                ),
                 scope,
             ))
         };
@@ -2454,9 +2430,8 @@ impl crate::InterpretedProviderSelections {
                 Some(ordinal as u64),
             )
             .map_err(invalid)?;
-            let (slot_identity, slot_application, slot_scope) = resolve_operand(slot, true)?;
-            let (provider_identity, provider_application, _provider_scope) =
-                resolve_operand(implementation, false)?;
+            let (slot_identity, slot_scope) = resolve_operand(slot, true)?;
+            let (provider_identity, _provider_scope) = resolve_operand(implementation, false)?;
             let provider_scope = provider_declarations::SideTableProviderScope {
                 syntax,
                 dense_index: dense,
@@ -2468,9 +2443,7 @@ impl crate::InterpretedProviderSelections {
             let choice = provider_declarations::form_provider_selection_from_side_tables(
                 provider_scope,
                 slot_identity,
-                slot_application.as_ref().map(|(_, id)| id.as_str()),
                 provider_identity,
-                provider_application.as_ref().map(|(_, id)| id.as_str()),
                 provider_declarations::ProviderSelectionContext {
                     target: event.target,
                     composition_mode: event
@@ -2482,9 +2455,7 @@ impl crate::InterpretedProviderSelections {
             .map_err(|error| vec![error])?;
             let retained = provider_declarations::capture_provider_selection_from_side_tables(
                 provider_scope,
-                &choice.selection,
-                slot_application,
-                provider_application,
+                choice.selection,
                 choice.composition_mode,
                 origin,
             )
@@ -3189,6 +3160,19 @@ machine build() {}
                 .get(captured_reading.root)
                 .declaration
                 .is_some()
+        );
+
+        let root = std::ptr::from_ref(captured_reading.operands.get(captured_reading.root));
+        let identity = SideTableProviderSelectionIdentity::from_operand(
+            symbol_resolved_trees::side_table::SymbolId::new(1).unwrap(),
+            "Reading".into(),
+            Some((captured_reading, reading_id)),
+        );
+        let (_, retained) = identity.into_retained(&files).unwrap();
+        let retained = retained.unwrap();
+        assert_eq!(
+            root,
+            std::ptr::from_ref(retained.graph.operands.get(retained.graph.root))
         );
 
         // Positive 2: FirstReading<[Holder<u64>; 2], 17u64>

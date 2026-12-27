@@ -170,9 +170,7 @@ pub(crate) struct ProviderSelectionContext {
 pub(crate) fn form_provider_selection_from_side_tables(
     scope_ctx: SideTableProviderScope<'_>,
     slot: SideTableProviderSelectionIdentity,
-    slot_application_identity: Option<&str>,
     provider: SideTableProviderSelectionIdentity,
-    provider_application_identity: Option<&str>,
     selection_ctx: ProviderSelectionContext,
 ) -> Result<SideTableFormedProviderSelection, Diagnostic> {
     let SideTableProviderScope {
@@ -188,6 +186,8 @@ pub(crate) fn form_provider_selection_from_side_tables(
         composition_mode,
         source_span,
     } = selection_ctx;
+    let slot_application_identity = slot.application.as_deref();
+    let provider_application_identity = provider.application.as_deref();
     let slot_item = match scope_index {
         Some(index) => index.item_in_scope(slot.symbol),
         None => record::item_in_scope(syntax, dense_index, resolved, sources, scope, slot.symbol),
