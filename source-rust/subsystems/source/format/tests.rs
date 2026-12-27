@@ -15,6 +15,33 @@ fn temp_dir_path(label: &str) -> PathBuf {
 }
 
 #[test]
+fn aligns_bodies_with_their_declarations_after_clauses() {
+    let input = "\
+data Limit requires true { value: u32; }
+machine outer() blocks? { machine nested() requires true { } }
+";
+    let expected = "\
+data Limit
+    requires true
+{
+    value: u32;
+}
+
+machine outer()
+    blocks?
+{
+    machine nested()
+        requires true
+    {
+    }
+}
+";
+    let formatted = format_text(input).expect("format declaration and nested machine");
+    assert_eq!(formatted, expected);
+    assert_eq!(format_text(&formatted).unwrap(), expected);
+}
+
+#[test]
 fn keeps_header_delimiters_out_of_trailing_clause_comments() {
     let input = "\
 machine finish() reaches none // last effect
@@ -65,25 +92,29 @@ asm machine done requires ecx == 0 {ret}}
 asm machine drain(
     count: u32
 )
-    registers ecx = count {
+    registers ecx = count
+{
     transition -> check; // enter
 
     asm machine check
-        terminates by ecx -> |nat|::Nat::Descending {
+        terminates by ecx -> |nat|::Nat::Descending
+    {
         test ecx, ecx;
         jz done;
         transition -> step;
 
         asm machine step
             requires ecx > 0
-            terminates by ecx -> |nat|::Nat::Descending {
+            terminates by ecx -> |nat|::Nat::Descending
+        {
             sub ecx, 1;
             jmp check;
         }
     } // repeat
 
     asm machine done
-        requires ecx == 0 {
+        requires ecx == 0
+    {
         ret
     }
 }
@@ -108,7 +139,8 @@ machine has_duplicate(
     prior: u64
 ) -> bool8
     requires i < 4u64
-    terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
+    terminates by prior -> |nat|::Nat::IncreasingTo(4u64)
+{
     transition prior < i {
         true -> compare(entries, i, contract, prior),
         _ -> (false)
@@ -186,7 +218,8 @@ machine with_ret(
 
 machine with_ret_clause(
 ) -> bool8
-    reaches none {
+    reaches none
+{
     true
 }
 

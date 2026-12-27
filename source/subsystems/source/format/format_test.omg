@@ -24,7 +24,8 @@ public trait FormatTests {
 public data FormatTestFn = machine(bufs: @mutable FormatTestBufs) crashes? Trap;
 
 public machine with_format_workspace<const Test: FormatTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FormatTestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_format_workspace<const Test: FormatTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -42,7 +44,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -63,7 +66,8 @@ machine check_format_exact(
         len1: u64,
         expected: @[u8]
     ) -> bool8
-        requires len1 <= 4096 {
+        requires len1 <= 4096
+    {
         let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
         r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, expected, 0, expected.length)
     }
@@ -90,7 +94,8 @@ machine contains_bytes(
         index: u64
     ) -> bool8
         requires index <= max_i, max_i < hay.length
-        terminates by max_i - index {
+        terminates by max_i - index
+    {
         transition |st|::spans_eq(hay, index, needle.length, needle, 0, needle.length) {
             true -> true,
             _ -> {
@@ -107,7 +112,8 @@ public machine fmt_header_delimiters_after_clause_comments(
     buffers: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: @[u8] = "machine finish() reaches none // last effect\n{ transition true // condition\n// branches\n{ true -> {}, false -> {} } }\ntrait Channel {machine close() requires true // final condition\n; }\ndata Counter requires true // invariant\n{ value: u32; }\n";
     let expected: @[u8] = "machine finish()\n    reaches none // last effect\n{\n    transition true // condition\n    // branches\n    {\n        true -> {},\n        false -> {}\n    }\n}\n\ntrait Channel {\n    machine close()\n        requires true // final condition\n    ;\n}\ndata Counter\n    requires true // invariant\n{\n    value: u32;\n}\n";
     require_true(check_format_exact(buffers, input, expected));
@@ -117,9 +123,10 @@ public machine fmt_nested_assembly_machines_and_transitions(
     buffers: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: @[u8] = "asm machine drain(count: u32) registers ecx = count {transition -> check; // enter\nasm machine check terminates by ecx -> |nat|::Nat::Descending {test ecx,ecx;jz done; transition -> step; asm machine step requires ecx > 0 terminates by ecx -> |nat|::Nat::Descending {sub ecx,1; jmp check;}} // repeat\nasm machine done requires ecx == 0 {ret}}\n";
-    let expected: @[u8] = "asm machine drain(\n    count: u32\n)\n    registers ecx = count {\n    transition -> check; // enter\n\n    asm machine check\n        terminates by ecx -> |nat|::Nat::Descending {\n        test ecx, ecx;\n        jz done;\n        transition -> step;\n\n        asm machine step\n            requires ecx > 0\n            terminates by ecx -> |nat|::Nat::Descending {\n            sub ecx, 1;\n            jmp check;\n        }\n    } // repeat\n\n    asm machine done\n        requires ecx == 0 {\n        ret\n    }\n}\n";
+    let expected: @[u8] = "asm machine drain(\n    count: u32\n)\n    registers ecx = count\n{\n    transition -> check; // enter\n\n    asm machine check\n        terminates by ecx -> |nat|::Nat::Descending\n    {\n        test ecx, ecx;\n        jz done;\n        transition -> step;\n\n        asm machine step\n            requires ecx > 0\n            terminates by ecx -> |nat|::Nat::Descending\n        {\n            sub ecx, 1;\n            jmp check;\n        }\n    } // repeat\n\n    asm machine done\n        requires ecx == 0\n    {\n        ret\n    }\n}\n";
     require_true(check_format_exact(buffers, input, expected));
 }
 
@@ -128,10 +135,14 @@ public machine fmt_machine_vertical_params_clauses_hybrid_braces(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 262] = "machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool8 requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }\n}\n";
-    let expected: [u8; 308] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool8\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
+    let expected: [u8; 308] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool8\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64)\n{\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
+    let nested: @[u8] = "data Limit requires true { value: u32; }\nmachine outer() blocks? { machine nested() requires true { } }\n";
+    let aligned: @[u8] = "data Limit\n    requires true\n{\n    value: u32;\n}\n\nmachine outer()\n    blocks?\n{\n    machine nested()\n        requires true\n    {\n    }\n}\n";
+    require_true(check_format_exact(bufs, nested, aligned));
 }
 
 // 1:1 port of `compacts_only_empty_transition_and_match_arms`
@@ -139,7 +150,8 @@ public machine fmt_compact_empty_transition_and_match_arms(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 261] = "machine update(ready: bool8) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    match ready { true -> { /* unchanged */ }, false -> { // nothing to do\n    } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
     let expected: [u8; 354] = "machine update(\n    ready: bool8\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    match ready {\n        true -> { /* unchanged */ },\n        false -> { // nothing to do\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
@@ -150,9 +162,10 @@ public machine fmt_zero_arg_and_single_arg_machines(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 212] = "machine asdf() {}\nmachine with_ret() -> bool8 { true }\nmachine with_ret_clause() -> bool8 reaches none { true }\nmachine mark_tile(context: @mutable |context|::UiContext) -> bool8 { context.changed = true; true }\n";
-    let expected: [u8; 244] = "machine asdf() {\n}\n\nmachine with_ret(\n) -> bool8 {\n    true\n}\n\nmachine with_ret_clause(\n) -> bool8\n    reaches none {\n    true\n}\n\nmachine mark_tile(\n    context: @mutable |context|::UiContext\n) -> bool8 {\n    context.changed = true;\n    true\n}\n";
+    let expected: [u8; 244] = "machine asdf() {\n}\n\nmachine with_ret(\n) -> bool8 {\n    true\n}\n\nmachine with_ret_clause(\n) -> bool8\n    reaches none\n{\n    true\n}\n\nmachine mark_tile(\n    context: @mutable |context|::UiContext\n) -> bool8 {\n    context.changed = true;\n    true\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
@@ -160,7 +173,8 @@ public machine fmt_numeric_boundaries(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: @[u8] = "machine f(){let a:u64=0xFF_0au64;let b:f64=.5e-2f64;let c:u64=1.abs();let d:u64=0O755;}";
     let expected: @[u8] = "machine f() {\n    let a: u64 = 0xFF_0au64;\n    let b: f64 = .5e-2f64;\n    let c: u64 = 1.abs();\n    let d: u64 = 0O755;\n}\n";
     require_true(check_format_exact(bufs, input, expected));
@@ -171,7 +185,8 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 277] = "// Leading module comment\nuse {omega}/language/core/math/nat.omg;\n\n// Machine doc comment\npublic machine shift_and_mask(x: u64) -> u64 reaches none {\n    // Inline step comment\n    let a: u64 = (x >> 8u64) & 0x00ff_u64; // trailing comment\n    let b: u64 = a >>% 1u64;\n    b\n}\n";
     let second_value: |fmt|::FormatResult = |fmt|::format_text(@input[..], @mutable bufs.ws, @mutable bufs.out1[..]);
     let n0: [u8; 25] = "// Leading module comment";
@@ -205,7 +220,8 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
         bufs: @mutable FormatTestBufs,
         len1: u64
     ) -> bool8
-        requires len1 <= 4096 {
+        requires len1 <= 4096
+    {
         let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
         r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, @bufs.out1[..], 0, len1)
     }
@@ -216,7 +232,8 @@ public machine fmt_strips_trailing_commas_in_records(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 91] = "data Pair [copy] { a: u64; b: u64; }\nmachine make() -> Pair { Pair { a: 1u64, b: 2u64, } }\n";
     let expected: [u8; 104] = "data Pair [copy] {\n    a: u64;\n    b: u64;\n}\n\nmachine make(\n) -> Pair {\n    Pair { a: 1u64, b: 2u64 }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
@@ -227,7 +244,8 @@ public machine fmt_strips_redundant_default_import_aliases(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 365] = "use {hardware}/simd/i16x16.omg as i16x16;\nuse bar.omg as bar;\nuse a/b/c.omg as c; // trailing comment\nuse {hardware}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ as /* alias */ keep_inline;\nuse keep_line.omg // after omg\n    as keep_line;\n\nmachine main() -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
     let expected: [u8; 318] = "use {hardware}/simd/i16x16.omg;\nuse bar.omg;\nuse a/b/c.omg; // trailing comment\nuse {hardware}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ /* alias */ ;\nuse keep_line.omg // after omg\n    ;\n\nmachine main(\n) -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
@@ -238,7 +256,8 @@ public machine fmt_neg_invalid_inputs_fail_closed(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bad_utf8: [u8; 4] = [47, 47, 255, 10]; // "//\xff\n"
     let bad_cmt: [u8; 8] = "/* open ";
     let bad_tok: [u8; 10] = "let x = `;";
@@ -259,7 +278,8 @@ public machine fmt_generics_lifetimes_and_no_punct_glue(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let input: [u8; 143] = "public data BootMemory {}\nmachine f<'a, T>(x: @'a T) -> bool8 {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
     let expected: [u8; 150] = "public data BootMemory {}\n\nmachine f<'a, T>(\n    x: @'a T\n) -> bool8 {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
@@ -286,7 +306,8 @@ public machine fmt_crlf_line_comments_match_lf_byte_for_byte(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let crlf_input: @[u8] = "// leading comment\r\n//\r\nmachine main() -> u64 {\r\n    let value: u64 = 1u64; // trailing comment\r\n    // body comment\r\n    value\r\n}\r\n";
     let expected_lf: @[u8] = "// leading comment\n//\nmachine main(\n) -> u64 {\n    let value: u64 = 1u64; // trailing comment\n    // body comment\n    value\n}\n";
     require_true(check_format_exact(bufs, crlf_input, expected_lf));
@@ -299,7 +320,8 @@ public machine fmt_adversarial_nesting_and_escape_bounds(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Delimiter nesting exceeding `delim_stack` capacity must fail closed with FMT_ERR_OUT_CAP.
     mutable tiny_delim_stack: [u32; 4];
     let deep_parens: @[u8] = "machine f() -> u64 { (((((1u64))))) }\n";
@@ -341,7 +363,8 @@ public machine fmt_preserves_order_for_inline_block_before_line_or_leading_comme
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Same-line block comment followed by same-line `//` comment before closing brace.
     let block_then_line: @[u8] = "machine f() -> u64 {\n    1u64 /* block */ // line\n}\n";
     let expected_block_then_line: @[u8] = "machine f(\n) -> u64 {\n    1u64\n    /* block */\n    // line\n}\n";
@@ -366,7 +389,8 @@ public machine fmt_hardened_outbuf_overflow_numeric_lex_and_delim_bounds(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rules: |rl|::FormatRules = |rl|::default_rules();
 
     // 1. Once overflowed, push_newline / start_line / ensure_blank_line must not mutate len, line_start, or bytes.
@@ -423,7 +447,8 @@ public machine fmt_packs_wide_scalar_literal_arrays(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sixty_four_bytes_input: @[u8] = "machine main() {\n    let values: Values = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];\n}\n";
     let sixty_four_bytes_expected: @[u8] = "machine main() {\n    let values: Values = [\n        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8\n    ];\n}\n";
     require_true(check_format_exact(bufs, sixty_four_bytes_input, sixty_four_bytes_expected));
@@ -446,7 +471,8 @@ public machine fmt_packs_signed_float_and_boolean_literals(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let negative_with_trailing_comma_input: @[u8] = "machine main() {\n    let values: Values = [-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32];\n}\n";
     let negative_with_trailing_comma_expected: @[u8] = "machine main() {\n    let values: Values = [\n        -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32\n    ];\n}\n";
     require_true(check_format_exact(bufs, negative_with_trailing_comma_input, negative_with_trailing_comma_expected));
@@ -461,7 +487,8 @@ public machine fmt_keeps_non_scalar_arrays_vertical(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let comment_input: @[u8] = "machine main() {\n    let values: Values = [\n10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, // last byte\n 0u8];\n}\n";
     let comment_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8, // last byte\n        0u8\n    ];\n}\n";
     require_true(check_format_exact(bufs, comment_input, comment_expected));
@@ -491,7 +518,8 @@ public machine fmt_formats_invoke_runtime_machine_calls(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let invoke_input: @[u8] = "machine run(cb: Fn, ops: @Ops, r: u32) -> u32 {\n    let a: u32 = invoke cb(r);\n    let b: u32 = invoke ops.value(r);\n    let c: u32 = invoke (open_reader(r))(0u32);\n    let d: u32 = suspends? invoke cb(a);\n    b\n}\n";
     let invoke_expected: @[u8] = "machine run(\n    cb: Fn,\n    ops: @Ops,\n    r: u32\n) -> u32 {\n    let a: u32 = invoke cb(r);\n    let b: u32 = invoke ops.value(r);\n    let c: u32 = invoke (open_reader(r))(0u32);\n    let d: u32 = suspends? invoke cb(a);\n    b\n}\n";
     require_true(check_format_exact(bufs, invoke_input, invoke_expected));
@@ -501,7 +529,8 @@ public machine fmt_invoke_unary_minus_and_comma_separated_attributes(
     bufs: @mutable FormatTestBufs
 )
     satisfies FormatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive: unary minus after `invoke` stays attached; comma-separated attributes keep a space before `[`.
     let positive_input: @[u8] = "data Handle[linear,erased]{raw:u64;}\ndata Token [copy, relevant] { id: u64; }\ndata Full[copy,linear,erased,relevant]{value:u64;}\nmachine call(cb: Fn, value: i32) -> i32 {\n    let neg: i32 = invoke -cb(value);\n    let diff: i32 = foo -cb(value);\n    neg + diff\n}\n";
     let positive_expected: @[u8] = "data Handle [linear, erased] {\n    raw: u64;\n}\ndata Token [copy, relevant] {\n    id: u64;\n}\ndata Full [copy, linear, erased, relevant] {\n    value: u64;\n}\n\nmachine call(\n    cb: Fn,\n    value: i32\n) -> i32 {\n    let neg: i32 = invoke -cb(value);\n    let diff: i32 = foo - cb(value);\n    neg + diff\n}\n";

@@ -274,7 +274,7 @@ impl<'a> Printer<'a> {
         // :ScratchStackRestore
         let first_scratch_clause_index = self.scratch_clause_token_ranges.len();
         self.collect_machine_clause_ranges(first_clause_token_index, header_limit_token_index);
-        self.emit_header_clauses(
+        let has_clauses = self.emit_header_clauses(
             declaration_start_index..first_clause_token_index,
             first_scratch_clause_index,
             indent,
@@ -288,7 +288,12 @@ impl<'a> Printer<'a> {
                 if self.tokens[semicolon_index].kind
                     == TokenKind::Punctuation(PunctuationKind::Semicolon) =>
             {
-                self.emit_header_delimiter(semicolon_index, indent, self.rules.machine_brace_style);
+                self.emit_header_delimiter(
+                    semicolon_index,
+                    indent,
+                    self.rules.machine_brace_style,
+                    has_clauses,
+                );
                 semicolon_index + 1
             }
             Some(open_brace_index)
@@ -302,6 +307,7 @@ impl<'a> Printer<'a> {
                     open_brace_index,
                     indent,
                     self.rules.machine_brace_style,
+                    has_clauses,
                 );
 
                 let body_kind = if has_assembly_body_modifier {
@@ -342,7 +348,8 @@ impl<'a> Printer<'a> {
         prefix: std::ops::Range<usize>,
         first_clause: usize,
         indent: usize,
-    ) {
+    ) -> bool {
+        let has_clauses = first_clause < self.scratch_clause_token_ranges.len();
         if let Some(last_token) = prefix.last() {
             self.emit_trailing_comment(last_token);
         }
@@ -357,6 +364,7 @@ impl<'a> Printer<'a> {
             }
         }
         self.scratch_clause_token_ranges.truncate(first_clause);
+        has_clauses
     }
 
     pub(super) fn emit_header_delimiter(
@@ -364,18 +372,19 @@ impl<'a> Printer<'a> {
         delimiter: usize,
         indent: usize,
         brace_style: BraceStyle,
+        has_clauses: bool,
     ) {
         let leading_comments = self.tokens[delimiter].has_leading_comments();
         if leading_comments {
             self.emit_leading_comments_and_blank_lines(delimiter, indent, false);
         }
-        if leading_comments || self.tokens[delimiter - 1].has_trailing_comment() {
+        let is_brace =
+            self.tokens[delimiter].kind == TokenKind::Punctuation(PunctuationKind::LeftBrace);
+        let after_clause = is_brace && has_clauses && brace_style == BraceStyle::HybridByClauses;
+        if after_clause || leading_comments || self.tokens[delimiter - 1].has_trailing_comment() {
             self.start_line(indent);
-        } else if self.tokens[delimiter].kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-        {
-            match brace_style {
-                BraceStyle::SameLine => self.output.push(' '),
-            }
+        } else if is_brace {
+            self.output.push(' ');
         }
         self.emit_token_text(delimiter);
         self.emit_trailing_comment(delimiter);
@@ -690,8 +699,7 @@ impl<'a> Printer<'a> {
             header_prefix_limit_token_index,
             opening_brace_token_index,
         );
-        let has_clauses = self.scratch_clause_token_ranges.len() > first_scratch_clause_index;
-        self.emit_header_clauses(
+        let has_clauses = self.emit_header_clauses(
             declaration_start_token_index..header_prefix_limit_token_index,
             first_scratch_clause_index,
             indent,
@@ -718,6 +726,7 @@ impl<'a> Printer<'a> {
             opening_brace_token_index,
             indent,
             self.rules.declaration_brace_style,
+            has_clauses,
         );
 
         if opening_brace_token_index + 1 < closing_brace_token_index {
