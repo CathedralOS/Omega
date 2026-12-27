@@ -118,6 +118,8 @@ public const SCALAR_BIT_OP_SWAP_BYTES: u32 = 2u32;
 public const SCALAR_BIT_OP_COUNT_ONES: u32 = 3u32;
 
 public const OP_FLOAT_OPERATION: u8 = 60u8;
+// Service-free CPU hint with no operands and a Unit result.
+public const OP_CPU_PAUSE: u8 = 61u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;
@@ -355,6 +357,15 @@ public data LoweredInst [copy] {
     type_id: u32;
     op: u8;
     implicit_discard: bool8;
+}
+
+public machine valid_cpu_pause(
+    instruction: LoweredInst
+) -> bool8
+    reaches none
+{
+    instruction.op == OP_CPU_PAUSE && instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a == 0
+        && instruction.arg_b == 0 && instruction.imm_u64 == 0 && instruction.selection == 0
 }
 
 public machine needs_exact_arithmetic_proof(

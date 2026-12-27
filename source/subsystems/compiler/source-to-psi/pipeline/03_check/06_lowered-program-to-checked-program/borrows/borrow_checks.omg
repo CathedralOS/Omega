@@ -246,6 +246,7 @@ machine classify_ssa_use_shape(
         |lpir|::OP_SIZE_OF -> SsaUseShape::None,
         |lpir|::OP_ALIGN_OF -> SsaUseShape::None,
         |lpir|::OP_CPU_SUPPORTS -> SsaUseShape::None,
+        |lpir|::OP_CPU_PAUSE -> SsaUseShape::None,
         |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> SsaUseShape::None,
         |lpir|::OP_STORE_LOCAL -> SsaUseShape::ArgB,
         |lpir|::OP_BIT_NOT -> SsaUseShape::ArgA,
@@ -3873,7 +3874,7 @@ machine deferred_call_arg_non_overlapping(
             op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE ->
                 row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
             op == |lpir|::OP_STORE_LOCAL -> row.arg_b == target_id,
-            op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_CPU_SUPPORTS ->
+            op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_CPU_SUPPORTS || op == |lpir|::OP_CPU_PAUSE ->
                 false,
             _ -> row.arg_a == target_id || row.arg_b == target_id
         }

@@ -4337,6 +4337,14 @@ machine finish_lower_expr(
                                                 span_start,
                                                 span_end
                                             ),
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_CPU_HINT && installed.intrinsic.aux == |sealed|::CPU_HINT_CPU_PAUSE ->
+                                            match value.arguments.count == 0 && expr_ty == |tside|::TYPE_UNIT {
+                                                true -> |lpir|::append_inst(program, block_id, |lpir|::OP_CPU_PAUSE, expr_ty, 0, 0, 0),
+                                                false -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+                                                    |lpir|::VALUE_NONE
+                                                }
+                                            },
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS ->
                                             emit_cpu_supports(
                                                 tables,
