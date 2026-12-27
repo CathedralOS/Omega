@@ -231,7 +231,7 @@ machine write_roster_prefix_if_enabled(
 {
     transition emit_roster {
         false -> true,
-        true -> write_roster_bytes(file)
+        true -> blocks? write_roster_bytes(file)
     }
 
     machine write_roster_bytes(
