@@ -32,7 +32,6 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 
 public data CanonicalNativeTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
-    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     psiart_bytes: [u8; 16384];
     // Direct and artifact tests share the same program and pipeline storage.
     ids: [|semantic_prefix|::IdentitySlot; 8192];
@@ -48,6 +47,33 @@ public data CanonicalNativeTestBufs {
     ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     wasm_workspace: |driver|::WasmCompileWorkspace;
     image_output: [u8; 131072];
+}
+
+// Keep the publication scratch alive only while writing the artifact.
+// The subsequent inspection and native pipeline own their own tables.
+public machine publish_fixture(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    output: @mutable [u8]
+) -> |canonical_publish|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let result: |canonical_publish|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|canonical_publish|::CanonicalPublishScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable page: |vm_pages|::PageBuffer<|canonical_publish|::CanonicalPublishScratch> = move storage;
+            let scratch: @mutable [|canonical_publish|::CanonicalPublishScratch] = |vm_pages|::as_mut_slice::<|canonical_publish|::CanonicalPublishScratch>(@mutable page);
+            let published: |canonical_publish|::CanonicalPublishResult = match scratch.length == 1u64 {
+                true -> |canonical_publish|::publish_canonical_psiart_v4(input, @mutable scratch[0], output),
+                false -> |canonical_publish|::CanonicalPublishResult { .. }
+            };
+            |vm_pages|::release_plain::<|canonical_publish|::CanonicalPublishScratch>(move page);
+            published
+        }
+    };
+    result
 }
 
 public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -1118,11 +1144,7 @@ machine compile_sum_with_helper(
     // The full register domain needs a larger receipt than the small
     // fixtures in CanonicalNativeTestBufs.
     mutable artifact: [u8; 131072];
-    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable artifact[..]
-    );
+    let published: |canonical_publish|::CanonicalPublishResult = publish_fixture(@buffers.publish_input, @mutable artifact[..]);
     require_ok(published.ok && published.written > 0 && published.written <= artifact.length);
     |psiart_bridge|::compile_saved_psi(
         @artifact[..published.written],
@@ -1184,11 +1206,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     crashes? Trap
 {
     seed_published_sum(bufs);
-    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let published: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(published.ok && published.written > 0 && published.written <= bufs.psiart_bytes.length);
     // The stack target must not report the previous register allocation.
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_LINUX_X64, |target_profile_mod|::FMT_ELF);
@@ -1393,11 +1411,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
 {
     seed_published_sum(bufs);
 
-    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let pub_result: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
     // 1. Compile sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages!
@@ -1440,11 +1454,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
 
     // A synchronous entry can declare MayBlock without suspending.
     bufs.publish_input.machines[0].may_block = true;
-    let blocked: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let blocked: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(blocked.ok && blocked.written > 0u64 && blocked.written <= 16384u64);
     let blocking: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..blocked.written],
@@ -1459,11 +1469,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     // A suspension contract cannot reuse that admission or write output.
     bufs.publish_input.machines[0].may_block = false;
     bufs.publish_input.machines[0].may_suspend = true;
-    let suspending: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let suspending: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
     bufs.image_output[0] = 91u8;
     let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1610,11 +1616,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     };
     bufs.publish_input.machine_count = 1u64;
 
-    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let pub_result: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
     // 1. Multi-block branching sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages.
@@ -1706,11 +1708,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     };
     bufs.publish_input.machine_count = 1u64;
 
-    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
+    let pub_result: |canonical_publish|::CanonicalPublishResult = publish_fixture(@bufs.publish_input, @mutable bufs.psiart_bytes[..]);
     require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
     let alpha_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(

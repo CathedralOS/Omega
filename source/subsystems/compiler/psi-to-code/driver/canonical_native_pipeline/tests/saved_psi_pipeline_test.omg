@@ -50,11 +50,7 @@ machine publish(
     ensures result > 0 && result <= 16384
     crashes? Trap
 {
-    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.psiart_bytes[..]
-    );
+    let artifact: |canonical_publish|::CanonicalPublishResult = |fixtures|::publish_fixture(@buffers.publish_input, @mutable buffers.psiart_bytes[..]);
     |fixtures|::require_ok(artifact.ok && artifact.written > 0 && artifact.written <= 16384);
     artifact.written
 }

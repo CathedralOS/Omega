@@ -921,7 +921,7 @@ machine finish_stage06_workspace_create(
                     Stage06WorkspaceCreateOutcome::Failed
                 },
                 |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
-                    match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1) {
+                    match |vm_pages|::allocate_empty_zeroed::<CanonicalPsiartWorkspace>() {
                         |vm_pages|::ZeroedAllocation::Failed -> {
                             |cverdict|::verdict_release(move verdict);
                             |lowered_program|::lowered_program_release(move lowered);
@@ -1530,6 +1530,29 @@ public machine bind_product_owner(
     outcome
 }
 
+// Checking a file needs no retained publication. Acquire the columns on
+// the first Product wave, then reuse the same allocation across entries.
+machine ensure_product_storage(
+    slot: @mutable |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let available: bool8 = match slot.count == 0u64 {
+        false -> true,
+        true ->
+            match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> false,
+                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+                    let empty: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = move $slot;
+                    $slot = move storage;
+                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move empty);
+                    true
+                }
+            }
+    };
+    available
+}
+
 public machine stage_product_waves(
     source: @[u8],
     entry: @|resolve_batch|::ResolvedPage,
@@ -1551,15 +1574,16 @@ public machine stage_product_waves(
     |cverdict|::init_checked_verdict(@mutable workspace.verdict);
     let total: u32 = workspace.lowered.machine_count;
     let ownership: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, 1);
+    let available: bool8 = total == 0 || ensure_product_storage(@mutable workspace.product);
     let columns: @mutable [CanonicalPsiartWorkspace] = |vm_pages|::as_mut_slice::<CanonicalPsiartWorkspace>(@mutable workspace.product);
     let ready: bool8 = match {
-        columns.length != 1 -> false,
         total == 0 -> {
             // A declaration-only package has no callable entry.
             |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.machine, terms, 0, 0, @mutable workspace.verdict);
             |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.machine, @mutable workspace.verdict);
             |stage06_check|::is_admitted(@workspace.verdict)
         },
+        !available || columns.length != 1 -> false,
         _ ->
             match |stage07_canonical|::begin_waves(
                     @workspace.lowered,

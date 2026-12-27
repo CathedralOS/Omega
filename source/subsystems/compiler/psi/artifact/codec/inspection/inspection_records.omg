@@ -1,3 +1,4 @@
+use {psi_packed_tables}/columns.omg;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 // Decode the independently framed records a saved-program inspector needs before
 // closing the semantic module and attaching publication declarations and seals.
@@ -81,6 +82,47 @@ public machine read(
     mutable storage: |expanded|::Storage;
     mutable evidence_rows: [u8; 65536];
     read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0], @mutable storage, @mutable evidence_rows[..])
+}
+
+// Storage hints only. An invalid envelope or frame leaves the ordinary
+// inspector responsible for refusing the artifact and reporting the reason.
+public data RowReservation [copy] {
+    parameters: u64;
+    operations: u64;
+    arguments: u64;
+    layout: u64;
+}
+
+public machine row_reservation(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits
+) -> RowReservation {
+    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
+    let at: |envelope|::EnvelopeSlices = envelope.slices;
+    let outcome: RowReservation = match {
+        envelope.status != |envelope|::ENV_OK || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> RowReservation { .. },
+        _ -> {
+            let tables: |columns|::EncodedTables = |columns|::inspect(@bytes[at.semantic_start..at.semantic_start + at.semantic_len]);
+            match !tables.ok || tables.total_uncompressed > |expanded|::CAPACITY {
+                true -> RowReservation { .. },
+                false -> {
+                    // Machine and block parameters each carry two fixed-width IDs.
+                    // Operation headers carry a varint ID and a flag byte before
+                    // the opcode. Arguments also occur on control-flow edges.
+                    let machines: u64 = tables.machines.uncompressed_len;
+                    let parameters: u64 = machines +| tables.blocks.uncompressed_len;
+                    let operations: u64 = tables.operations.uncompressed_len;
+                    RowReservation {
+                        parameters: parameters / 16u64,
+                        operations: operations / 3u64,
+                        arguments: (parameters +| operations) / 8u64,
+                        layout: machines / 8u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // The ordered names and catalog scratch each need one row per identity.

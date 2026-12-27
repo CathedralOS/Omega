@@ -6,6 +6,9 @@ use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/operations.omg;
 use {psi_packed_tables}/columns.omg;
 use codec_test.omg as fixture;
+use envelope.omg;
+use inspection/inspection_records.omg as records;
+use publication/closed_module.omg as closed;
 
 public trait PackedTests {
     machine run(
@@ -267,6 +270,29 @@ machine check_columns(
         }
     };
     outcome
+}
+
+public machine test_reserve_rows_from_compressed_columns(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    mutable repeated: [u8; 4096];
+    let output: @mutable [u8] = @mutable buffers.artifact[..];
+    let dictionary: @mutable [u32] = @mutable buffers.scratch.machine_id_idx[..];
+    let model: @mutable [u32] = @mutable buffers.scratch.identity_heads[..];
+    let stream: @mutable [u8] = @mutable buffers.scratch.identity_text[..];
+    let written: u64 = |columns|::write("name", "d", "p", @repeated[..256], @repeated[..128], @repeated[..], output, dictionary, model, stream);
+    check(written > 0 && written < 4096 && written < output.length);
+    mutable artifact: [u8; 8192];
+    let encoded: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode(@output[..written], "", false, "", false, "", @mutable artifact[..]);
+    check(encoded.status == |envelope|::ENV_OK && encoded.written > 0 && encoded.written <= artifact.length);
+    let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    let rows: |records|::RowReservation = |records|::row_reservation(@artifact[..encoded.written], limits);
+    check(rows.parameters == 24 && rows.operations == 1365 && rows.arguments == 560 && rows.layout == 32);
+    let truncated: |records|::RowReservation = |records|::row_reservation(@artifact[..encoded.written - 1], limits);
+    check(truncated.parameters == 0 && truncated.operations == 0 && truncated.arguments == 0 && truncated.layout == 0);
 }
 
 public machine test_table_order_and_exact_end(

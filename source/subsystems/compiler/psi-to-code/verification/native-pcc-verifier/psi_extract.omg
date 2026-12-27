@@ -22,7 +22,6 @@ use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as 
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 
 public const NO_INDEX: u64 = 18446744073709551615u64;
@@ -731,6 +730,7 @@ machine extract_envelope_seals(
     slices: @|envelope|::EnvelopeSlices,
     identity: |loading|::TerminalPsiIdentity,
     machine_count: u64,
+    evidence_index_size: u64,
     index: @mutable PsiVerificationIndex
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -741,7 +741,7 @@ machine extract_envelope_seals(
             let pub_slice: @[u8] = @psi_bytes[slices.publication_start..slices.publication_start + slices.publication_len];
             let ev_span: |ledger|::PublicationEvidenceSpan = |ledger|::extract_publication_evidence(pub_slice);
             match ev_span.valid && ev_span.start <= ev_span.end && ev_span.end <= pub_slice.length {
-                true -> extract_psioevd_seals(@pub_slice[ev_span.start..ev_span.end], identity, machine_count, true, index),
+                true -> extract_psioevd_seals(@pub_slice[ev_span.start..ev_span.end], identity, machine_count, evidence_index_size, index),
                 false -> true
             }
         },
@@ -778,142 +778,45 @@ machine extract_envelope_seals(
     }
 }
 
+// Section 4 has already been inspected. Revalidate the seals against the
+// complete module while building the independent Native PCC index. The
+// publication reader owns its page scratch and expanded evidence rows.
 machine extract_psioevd_seals(
     ev_bytes: @[u8],
     identity: |loading|::TerminalPsiIdentity,
     machine_count: u64,
-    is_publication: bool8,
+    evidence_index_size: u64,
     index: @mutable PsiVerificationIndex
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(4096u64) {
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(evidence_index_size) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_raw } -> {
             mutable slots: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move slots_raw;
-            match |pages|::allocate_zeroed::<|prefix|::PageScratch>(1u64) {
-                |pages|::ZeroedAllocation::Failed -> {
-                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                    false
-                },
-                |pages|::ZeroedAllocation::Ready { storage as page_raw } -> {
-                    mutable page_buf: |pages|::PageBuffer<|prefix|::PageScratch> = move page_raw;
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(|expanded|::CAPACITY) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
-                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                            false
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_raw } -> {
-                            mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move rows_raw;
-                            let read_ok: bool8 = run_read_psioevd(
-                                ev_bytes,
-                                identity,
-                                machine_count,
-                                is_publication,
-                                @mutable slots,
-                                @mutable page_buf,
-                                @mutable rows,
-                                index
-                            );
-                            |dynamic_buffer|::release::<u8>(move rows);
-                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
-                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
-                            read_ok
-                        }
-                    }
-                }
-            }
+            mutable empty_goals: [|evidence|::GoalLink; 0] = [];
+            mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: |closed|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
+            let receipt: |evidence|::Receipt = |evidence|::read_publication_evidence(
+                ev_bytes,
+                identity,
+                machine_count,
+                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable slots),
+                @mutable empty_goals[..],
+                @mutable work
+            );
+            let ok: bool8 = match receipt {
+                |evidence|::Receipt::Intact { seal_count } ->
+                    seal_count <= evidence_index_size && collect_slots(|dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(@slots), index, 0u64),
+                _ -> false
+            };
+            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
+            ok
         }
     };
     outcome
 
-    machine run_read_psioevd(
-        ev: @[u8],
-        id: |loading|::TerminalPsiIdentity,
-        m_count: u64,
-        is_pub: bool8,
-        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
-        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
-        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        idx: @mutable PsiVerificationIndex
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let intact: bool8 = read_psioevd_into_slots(ev, id, m_count, is_pub, slots_buf, page_buf, rows_buf);
-        let outcome: bool8 = match intact {
-            false -> false,
-            true -> collect_slots(|dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(slots_buf), is_pub, idx, 0u64)
-        };
-        outcome
-    }
-
-    machine read_psioevd_into_slots(
-        ev: @[u8],
-        id: |loading|::TerminalPsiIdentity,
-        m_count: u64,
-        is_pub: bool8,
-        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
-        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
-        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
-    ) -> bool8
-        reaches none
-    {
-        let page_sl: @mutable [|prefix|::PageScratch] = |pages|::as_mut_slice::<|prefix|::PageScratch>(page_buf);
-        let outcome: bool8 = match page_sl.length == 0u64 {
-            true -> false,
-            false ->
-                run_read_with_page(
-                    ev,
-                    id,
-                    m_count,
-                    is_pub,
-                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(slots_buf),
-                    @mutable page_sl[0u64],
-                    |dynamic_buffer|::as_mut_slice::<u8>(rows_buf)
-                )
-        };
-        outcome
-    }
-
-    machine run_read_with_page(
-        ev: @[u8],
-        id: |loading|::TerminalPsiIdentity,
-        m_count: u64,
-        is_pub: bool8,
-        slots_mut: @mutable [|prefix|::IdentitySlot],
-        page: @mutable |prefix|::PageScratch,
-        rows_mut: @mutable [u8]
-    ) -> bool8
-        reaches none
-    {
-        mutable empty_goals: [|evidence|::GoalLink; 0] = [];
-        mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: |closed|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
-        let receipt: |evidence|::Receipt = match is_pub {
-            true -> |evidence|::read_publication_evidence(ev, id, m_count, slots_mut, @mutable empty_goals[..], @mutable work),
-            false ->
-                |evidence|::read_packed(
-                    ev,
-                    id,
-                    slots_mut,
-                    @mutable empty_goals[..],
-                    @mutable work,
-                    rows_mut,
-                    @mutable page.dictionary[..],
-                    @mutable page.model[..],
-                    @mutable page.stream[..]
-                )
-        };
-        let outcome: bool8 = match receipt {
-            |evidence|::Receipt::Intact { seal_count as _ } -> true,
-            _ -> false
-        };
-        outcome
-    }
-
     machine collect_slots(
         slots: @[|prefix|::IdentitySlot],
-        is_pub: bool8,
         idx: @mutable PsiVerificationIndex,
         pos: u64
     ) -> bool8
@@ -933,16 +836,13 @@ machine extract_psioevd_seals(
                             cert_index: MAX_U32_SENTINEL,
                             intact: true
                         };
-                        let pushed: bool8 = match is_pub {
-                            true -> psi_index_push_published_seal(idx, rec),
-                            false -> psi_index_push_ledger_seal(idx, rec)
-                        };
+                        let pushed: bool8 = psi_index_push_published_seal(idx, rec);
                         match pushed {
                             false -> false,
-                            true -> collect_slots(slots, is_pub, idx, pos + 1u64)
+                            true -> collect_slots(slots, idx, pos + 1u64)
                         }
                     },
-                    false -> collect_slots(slots, is_pub, idx, pos + 1u64)
+                    false -> collect_slots(slots, idx, pos + 1u64)
                 }
             }
         };
@@ -1029,7 +929,14 @@ public machine extract_psi_index_from_inspected_psi_with_policy(
                                         PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
                                         PsiExtractOutcome::Ok { index as raw_idx } -> {
                                             mutable idx: PsiVerificationIndex = move raw_idx;
-                                            let seals_ok: bool8 = extract_envelope_seals(psi_bytes, @env.slices, derived, program.count, @mutable idx);
+                                            let seals_ok: bool8 = extract_envelope_seals(
+                                                psi_bytes,
+                                                @env.slices,
+                                                derived,
+                                                program.declared_machine_count,
+                                                program.evidence_index_size,
+                                                @mutable idx
+                                            );
                                             let machines_ok: bool8 = match seals_ok {
                                                 true ->
                                                     extract_all_machines(

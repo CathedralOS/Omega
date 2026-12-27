@@ -69,6 +69,10 @@ public data ScalarProgram {
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
     contract: |providers|::ProgramEntryContractRow;
+    // Publication seals use the original module IDs, including machines
+    // outside the selected entry's call graph. Only count rows are retained.
+    declared_machine_count: u64;
+    evidence_index_size: u64;
     count: u64;
     layouts: |retained|::Tables;
 }
@@ -718,6 +722,8 @@ public machine inspect_program_with_tables(
                         true -> summary.counts.structural_type_count,
                         false -> 0
                     };
+                    scratch.summary.declared_machine_count = 0u64;
+                    scratch.summary.evidence_index_size = 0u64;
                     scratch.summary.count = 0u64;
                     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
                     match {
@@ -755,6 +761,8 @@ public machine inspect_program_with_tables(
                             scratch.summary.identity = summary.identity;
                             scratch.summary.entry = summary.entry;
                             scratch.summary.contract = contract;
+                            scratch.summary.declared_machine_count = summary.counts.machine_count;
+                            scratch.summary.evidence_index_size = summary.evidence_index_size;
                             scratch.summary.count = scratch.graph.count;
                             |retained|::reset(@mutable scratch.summary.layouts);
                             mutable saved: SavedWrappers;
@@ -2825,6 +2833,8 @@ machine close_scalar_with_sites(
         true -> module.counts.structural_type_count,
         false -> 0
     };
+    scratch.summary.declared_machine_count = 0u64;
+    scratch.summary.evidence_index_size = 0u64;
     scratch.summary.count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     let outcome: InspectionStatus = match {
@@ -2848,6 +2858,8 @@ machine close_scalar_with_sites(
             scratch.summary.identity = module.identity;
             scratch.summary.entry = module.entry;
             scratch.summary.contract = contract;
+            scratch.summary.declared_machine_count = module.counts.machine_count;
+            scratch.summary.evidence_index_size = module.evidence_index_size;
             scratch.summary.count = scratch.graph.count;
             |retained|::reset(@mutable scratch.summary.layouts);
             let total_blocks: u64 = match module.counts.machine_count <= catalog_machines.length {
@@ -6155,6 +6167,8 @@ public machine reset_capacity_requests(
 public machine reset_inspection_workspace(
     scratch: @mutable InspectionWorkspace
 ) {
+    scratch.summary.declared_machine_count = 0u64;
+    scratch.summary.evidence_index_size = 0u64;
     scratch.summary.count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     reset_capacity_requests(scratch);
