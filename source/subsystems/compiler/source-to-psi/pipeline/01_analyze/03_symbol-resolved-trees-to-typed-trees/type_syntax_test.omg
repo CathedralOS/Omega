@@ -13356,10 +13356,8 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                         |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fn_sym, @mutable typed);
                         match accepted {
                             true ->
-                                require_ok(|tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && (leaf == 0 || |tside|::member_fields_get(
-                                    @typed,
-                                    4
-                                ) == leaf) && |tside|::expr_types_get(@typed, tables.expressions.count - 1) == |tside|::TYPE_BOOL),
+                                require_ok(|tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 3) == expected_field && (expected_field != field_a
+                                    || |tside|::member_fields_get(@typed, 4) == leaf) && |tside|::expr_types_get(@typed, tables.expressions.count - 1) == |tside|::TYPE_BOOL),
                             false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
                         };
                         |tside|::typed_syntax_side_table_release(move typed);

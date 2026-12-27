@@ -401,6 +401,15 @@ machine sole_payload_field(
     }
 }
 
+data PayloadRead [copy] {
+    handle: |rel|::PageHandle;
+    subject: u32;
+    by_result: bool8;
+    variant: u32;
+}
+
+// For one competing case, record which outcomes exclude it and whether
+// the selected read still needs a guard from an enclosing expression.
 data Guard [copy] {
     on_true: bool8;
     on_false: bool8;
@@ -422,6 +431,12 @@ machine guarded_read(
     by_result: bool8,
     variant: u32
 ) -> bool8 {
+    let payload: PayloadRead = PayloadRead {
+        handle: read,
+        subject: subject,
+        by_result: by_result,
+        variant: variant
+    };
     let last: u64 = slot(root, 0);
     transition last < table.count && last < |exprs|::EXPRESSION_CAPACITY && variant > 0 && variant <= resolved.symbol_count && (variant as u64) <= resolved.symbol_parent.length {
         false -> false,
@@ -429,7 +444,7 @@ machine guarded_read(
             match last < 64u64 {
                 true -> {
                     mutable small_rows: [Guard; 64];
-                    check_cases(table, resolved, typed, read, subject, by_result, variant, @mutable small_rows[..], last)
+                    check_cases(table, resolved, typed, payload, @mutable small_rows[..], last)
                 },
                 false -> {
                     let needed: u64 = last + 1u64;
@@ -438,7 +453,7 @@ machine guarded_read(
                         |dyn|::CreateOutcome::Ok { buffer as rows_init } -> {
                             mutable rows: |dyn|::DynamicBuffer<Guard> = move rows_init;
                             let view: @mutable [Guard] = |dyn|::as_mut_slice::<Guard>(@mutable rows);
-                            let res: bool8 = check_cases(table, resolved, typed, read, subject, by_result, variant, view, last);
+                            let res: bool8 = check_cases(table, resolved, typed, payload, view, last);
                             |dyn|::release::<Guard>(move rows);
                             res
                         }
@@ -451,20 +466,17 @@ machine guarded_read(
         table: @|exprs|::ExpressionTable,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        read: |rel|::PageHandle,
-        subject: u32,
-        by_result: bool8,
-        variant: u32,
+        payload: PayloadRead,
         rows: @mutable [Guard],
         last: u64
     ) -> bool8
-        requires last < |exprs|::EXPRESSION_CAPACITY && last < rows.length && variant > 0 && (variant as u64) <= resolved.symbol_parent.length {
-        collect(table, resolved, typed, read, subject, by_result, variant, 0, rows, 0, last);
+        requires last < |exprs|::EXPRESSION_CAPACITY && last < rows.length && payload.variant > 0 && (payload.variant as u64) <= resolved.symbol_parent.length {
+        collect(table, resolved, typed, payload, 0, rows, 0, last);
         transition {
             !rows[last].unguarded -> rows[last].guarded,
             _ -> {
-                let owner: u32 = |symbols|::symbol_parent_get(resolved, (variant - 1) as u64);
-                exclude(table, resolved, typed, read, subject, by_result, variant, rows, last, owner, 0, false, resolved.symbol_count)
+                let owner: u32 = |symbols|::symbol_parent_get(resolved, (payload.variant - 1) as u64);
+                exclude(table, resolved, typed, payload, rows, last, owner, 0, false, resolved.symbol_count)
             }
         }
     }
@@ -473,10 +485,7 @@ machine guarded_read(
         table: @|exprs|::ExpressionTable,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        read: |rel|::PageHandle,
-        subject: u32,
-        by_result: bool8,
-        variant: u32,
+        payload: PayloadRead,
         rows: @mutable [Guard],
         last: u64,
         owner: u32,
@@ -490,13 +499,13 @@ machine guarded_read(
         transition {
             child == |symbols|::SYMBOL_NONE -> checked,
             remaining == 0 || (child as u64) > resolved.symbol_kind.length -> false,
-            child == variant || |symbols|::symbol_kind_get(resolved, (child - 1) as u64) != |symbols|::KIND_VARIANT ->
-                exclude(table, resolved, typed, read, subject, by_result, variant, rows, last, owner, child, checked, remaining - 1),
+            child == payload.variant || |symbols|::symbol_kind_get(resolved, (child - 1) as u64) != |symbols|::KIND_VARIANT ->
+                exclude(table, resolved, typed, payload, rows, last, owner, child, checked, remaining - 1),
             _ -> {
-                collect(table, resolved, typed, read, subject, by_result, variant, child, rows, 0, last);
+                collect(table, resolved, typed, payload, child, rows, 0, last);
                 transition rows[last].guarded && !rows[last].unguarded {
                     false -> false,
-                    true -> exclude(table, resolved, typed, read, subject, by_result, variant, rows, last, owner, child, true, remaining - 1)
+                    true -> exclude(table, resolved, typed, payload, rows, last, owner, child, true, remaining - 1)
                 }
             }
         }
@@ -506,10 +515,7 @@ machine guarded_read(
         table: @|exprs|::ExpressionTable,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        read: |rel|::PageHandle,
-        subject: u32,
-        by_result: bool8,
-        variant: u32,
+        payload: PayloadRead,
         alternative: u32,
         rows: @mutable [Guard],
         index: u64,
@@ -519,21 +525,21 @@ machine guarded_read(
         terminates by last - index {
         let empty: Guard = Guard { .. };
         let row: Guard = match {
-            index == slot(read, 0) -> Guard { unguarded: true, .. },
+            index == slot(payload.handle, 0) -> Guard { unguarded: true, .. },
             _ ->
                 match |exprs|::expr_nodes_get(table, index) {
                     |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < table.membership_expressions.length -> {
                         let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(table, mem_slot as u64);
                         let operand: u64 = slot(expression.value, 0);
-                        let matches_subject: bool8 = match by_result {
-                            true -> operand < resolved.result_owner.length && |symbols|::result_owner_get(resolved, operand) == subject,
-                            false -> operand < resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, operand) == subject
+                        let matches_subject: bool8 = match payload.by_result {
+                            true -> operand < resolved.result_owner.length && |symbols|::result_owner_get(resolved, operand) == payload.subject,
+                            false -> operand < resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, operand) == payload.subject
                         };
                         let tested: u32 = |symbols|::expr_syms_get(resolved, index);
-                        let same: bool8 = |types|::expr_types_get(typed, index) == |types|::TYPE_BOOL && expression.value.generation == read.generation
+                        let same: bool8 = |types|::expr_types_get(typed, index) == |types|::TYPE_BOOL && expression.value.generation == payload.handle.generation
                             && operand < index && matches_subject && |exprs|::expr_nodes_get(table, operand) in |exprs|::ExpressionNode::Name;
                         Guard {
-                            on_true: same && tested == variant,
+                            on_true: same && tested == payload.variant,
                             on_false: same && alternative != 0 && tested == alternative,
                             ..
                         }
@@ -541,7 +547,7 @@ machine guarded_read(
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < table.member_expressions.length -> {
                         let receiver: |rel|::PageHandle = |exprs|::expr_member_expressions_get(table, member_slot as u64).receiver;
                         let operand: u64 = slot(receiver, 0);
-                        match receiver.generation == read.generation && operand < index {
+                        match receiver.generation == payload.handle.generation && operand < index {
                             false -> empty,
                             true -> Guard {
                                     guarded: rows[operand].guarded,
@@ -552,7 +558,7 @@ machine guarded_read(
                     },
                     |exprs|::ExpressionNode::Unary { expression } -> {
                         let operand: u64 = slot(expression.operand, 0);
-                        match expression.operand.generation == read.generation && operand < index {
+                        match expression.operand.generation == payload.handle.generation && operand < index {
                             false -> empty,
                             true -> {
                                 let inner: Guard = rows[operand];
@@ -572,16 +578,17 @@ machine guarded_read(
                         // Its result never establishes a case tested by an argument.
                         let first: u64 = value.arguments.start.arena_index as u64;
                         let count: u64 = value.arguments.count as u64;
-                        match first > 0 && value.arguments.start.generation == read.generation && first - 1 <= table.expression_handles.length
+                        match first > 0 && value.arguments.start.generation == payload.handle.generation && first - 1 <= table.expression_handles.length
                                 && count <= table.expression_handles.length - (first - 1) && first - 1 + count <= (table.handle_count as u64) {
-                            true -> argument_reads(|exprs|::expr_expression_handles_slice(table), rows, index, read.generation, first - 1, count, empty),
+                            true ->
+                                argument_reads(|exprs|::expr_expression_handles_slice(table), rows, index, payload.handle.generation, first - 1, count, empty),
                             false -> empty
                         }
                     },
                     |exprs|::ExpressionNode::Binary { expression } -> {
                         let left_value: u64 = slot(expression.left, 0);
                         let second: u64 = slot(expression.right, 0);
-                        match left_value < index && second < index && expression.left.generation == read.generation && expression.right.generation == read.generation {
+                        match left_value < index && second < index && expression.left.generation == payload.handle.generation && expression.right.generation == payload.handle.generation {
                             false -> empty,
                             true -> {
                                 let builtin: bool8 = !expression.negation && |symbols|::expr_syms_get(resolved, index) == 0;
@@ -604,7 +611,7 @@ machine guarded_read(
         };
         rows[index] = row;
         transition index < last {
-            true -> collect(table, resolved, typed, read, subject, by_result, variant, alternative, rows, index + 1, last),
+            true -> collect(table, resolved, typed, payload, alternative, rows, index + 1, last),
             false -> {}
         }
     }
