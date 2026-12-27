@@ -575,7 +575,7 @@ fn arguments(plan: &SelectedInstructionPlan, serial: usize) {
         for (slot, (&actual, formal)) in invocation
             .scalar_arguments
             .iter()
-            .zip(&callee.scalar_parameters)
+            .zip(callee.scalar_parameters.iter())
             .enumerate()
         {
             let Some(parameter) = caller
