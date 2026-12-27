@@ -376,6 +376,24 @@ machine zero_range(
     }
 }
 
+machine elf_entry_instruction_valid(
+    arch: u8,
+    text: @[u8],
+    entry_offset: u64
+) -> bool8 {
+    transition entry_offset >= text.length {
+        true -> false,
+        false ->
+            match {
+                arch == |tp|::ARCH_X86_64 -> true,
+                arch == |tp|::ARCH_AARCH64 -> (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64,
+                arch == |tp|::ARCH_RISCV64 ->
+                    (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64 && (text[entry_offset] & 3u8) == 3u8 && (text[entry_offset] & 31u8) != 31u8,
+                _ -> false
+            }
+    }
+}
+
 public machine emit_static_elf_executable(
     out: @mutable [u8],
     arch: u8,
@@ -411,7 +429,7 @@ public machine emit_static_elf_executable(
                                 sections: sections
                             },
                         false ->
-                            match entry_offset >= text.length || entry_offset > 18446744073709551615u64 - sections.text_address {
+                            match !elf_entry_instruction_valid(arch, text, entry_offset) || entry_offset > 18446744073709551615u64 - sections.text_address {
                                 true -> StaticEmitResult {
                                         status: ELF_ERR_INVALID_ENTRY,
                                         total_bytes: 0u64,

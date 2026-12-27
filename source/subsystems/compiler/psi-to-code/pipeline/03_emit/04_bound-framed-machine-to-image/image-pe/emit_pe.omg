@@ -147,8 +147,10 @@ public machine emit_pe_container(
             let valid_isa: bool8 = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
             let valid_kind: bool8 = spec.kind == PE_KIND_EXECUTABLE || spec.kind == PE_KIND_DLL;
             let entry_off: u64 = spec.entry_text_offset;
+            let arm64_entry_bad: bool8 = spec.isa == |hdr|::PE_ISA_AARCH64 && spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length
+                || (entry_off & 3u64) != 0u64 || text_bytes.length - entry_off < 4u64);
             match {
-                !valid_isa || !valid_kind || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
+                !valid_isa || !valid_kind || arm64_entry_bad || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 - plan.reloc_raw_size || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
                     fail_emit(plan, false),
                 plan.reloc_raw_size > out.length || plan.reloc_raw > out.length - plan.reloc_raw_size -> fail_emit(plan, true),
                 _ -> {
@@ -500,57 +502,61 @@ public machine emit_pe_executable_with_imports(
                 false ->
                     match iat_call_sites.length > 0u64 {
                         true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
-                        false -> {
-                            let spec: PeContainerSpec = PeContainerSpec {
-                                isa: isa,
-                                kind: PE_KIND_EXECUTABLE,
-                                subsystem: subsystem,
-                                stack_reserve: stack_reserve,
-                                entry_text_offset: entry_text_offset,
-                                bss_size: bss_size,
-                                import_directory_rva: 0u32,
-                                import_directory_size: 0u32,
-                                iat_rva: 0u32,
-                                iat_size: 0u32,
-                                export_directory_rva: 0u32,
-                                export_directory_size: 0u32,
-                                exception_directory_rva: 0u32,
-                                exception_directory_size: 0u32
-                            };
-                            let emitted: PeEmitResult = emit_pe_container(
-                                spec,
-                                @text_bytes[0u64..text_length],
-                                @empty_section[..],
-                                data_bytes,
-                                reloc_bytes,
-                                out
-                            );
-                            match !emitted.ok {
-                                true -> {
-                                    let status: u8 = match emitted.output_too_small {
-                                        true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
-                                        false -> PE_IMPORT_EMIT_ERR_CONTAINER
-                                    };
-                                    fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
-                                },
-                                false ->
-                                    PeEmitWithImportsResult {
-                                        ok: true,
-                                        status: PE_IMPORT_EMIT_OK,
-                                        detail_code: 0u8,
-                                        output_too_small: false,
-                                        bytes_written: emitted.bytes_written,
-                                        plan: emitted.plan,
-                                        layout: emitted.layout,
-                                        entry_rva: emitted.entry_rva,
+                        false ->
+                            match text_length == 0u64 {
+                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
+                                false -> {
+                                    let spec: PeContainerSpec = PeContainerSpec {
+                                        isa: isa,
+                                        kind: PE_KIND_EXECUTABLE,
+                                        subsystem: subsystem,
+                                        stack_reserve: stack_reserve,
+                                        entry_text_offset: entry_text_offset,
+                                        bss_size: bss_size,
                                         import_directory_rva: 0u32,
                                         import_directory_size: 0u32,
                                         iat_rva: 0u32,
                                         iat_size: 0u32,
-                                        library_count: 0u64
+                                        export_directory_rva: 0u32,
+                                        export_directory_size: 0u32,
+                                        exception_directory_rva: 0u32,
+                                        exception_directory_size: 0u32
+                                    };
+                                    let emitted: PeEmitResult = emit_pe_container(
+                                        spec,
+                                        @text_bytes[0u64..text_length],
+                                        @empty_section[..],
+                                        data_bytes,
+                                        reloc_bytes,
+                                        out
+                                    );
+                                    match !emitted.ok {
+                                        true -> {
+                                            let status: u8 = match emitted.output_too_small {
+                                                true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
+                                                false -> PE_IMPORT_EMIT_ERR_CONTAINER
+                                            };
+                                            fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
+                                        },
+                                        false ->
+                                            PeEmitWithImportsResult {
+                                                ok: true,
+                                                status: PE_IMPORT_EMIT_OK,
+                                                detail_code: 0u8,
+                                                output_too_small: false,
+                                                bytes_written: emitted.bytes_written,
+                                                plan: emitted.plan,
+                                                layout: emitted.layout,
+                                                entry_rva: emitted.entry_rva,
+                                                import_directory_rva: 0u32,
+                                                import_directory_size: 0u32,
+                                                iat_rva: 0u32,
+                                                iat_size: 0u32,
+                                                library_count: 0u64
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
             },
         false ->
@@ -558,7 +564,7 @@ public machine emit_pe_executable_with_imports(
                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
                 false -> {
                     let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
-                    match !rdata_rva_opt.some {
+                    match text_length == 0u64 || !rdata_rva_opt.some {
                         true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                         false -> {
                             let import_table: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
@@ -1131,7 +1137,7 @@ public machine emit_pe_executable_with_imports_and_unwind(
         true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
         false -> {
             let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
-            transition !rdata_rva_opt.some {
+            transition text_length == 0u64 || !rdata_rva_opt.some {
                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                 false -> {
                     let staged_imp: PeImportStageResult = stage_pe_imports_if_any(
