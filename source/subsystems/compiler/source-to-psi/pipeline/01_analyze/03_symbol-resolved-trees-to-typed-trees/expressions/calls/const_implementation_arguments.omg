@@ -29,25 +29,44 @@ machine literal_matches_carrier(
 ) -> bool8 {
     let sign: u32 = |types|::type_data_a(pool, carrier);
     let width: u32 = |types|::type_data_b(pool, carrier);
-    transition width == 0u32 || |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || literal.is_large {
+    let unbounded: u32 = |types|::type_data_c(pool, carrier);
+    let exact_landing: bool8 = literal.landing.domain == |numeric|::ARITH_EXACT;
+    transition |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || literal.is_large {
         true -> false,
-        false -> {
-            let expected_carrier_sign: u8 = match sign == 1u32 {
-                true -> |carriers|::SIGN_SIGNED,
-                false -> |carriers|::SIGN_UNSIGNED
-            };
-            let landing_ok: bool8 = !literal.has_landing || (literal.landing.domain == |numeric|::ARITH_EXACT && literal.landing.landed_type.kind == |numbers|::LANDED_FIXED
-                && literal.landing.landed_type.carrier.sign == expected_carrier_sign && literal.landing.landed_type.carrier.width == (width as u64));
-            let range_ok: bool8 = match {
-                sign == 0u32 -> !literal.negative && (width >= 64u32 || literal.magnitude < (1u64 << (width as u64))),
-                sign == 1u32 ->
-                    width > 64u32 || (width == 64u32 && ((!literal.negative && literal.magnitude < 9223372036854775808u64) || (literal.negative
-                        && literal.magnitude <= 9223372036854775808u64))) || (width < 64u32 && ((!literal.negative && literal.magnitude < (1u64 << ((width - 1u32) as u64)))
-                        || (literal.negative && literal.magnitude <= (1u64 << ((width - 1u32) as u64))))),
-                _ -> false
-            };
-            landing_ok && range_ok
-        }
+        false ->
+            match width == 0u32 {
+                true ->
+                    match {
+                        sign == 0u32 && unbounded == 0u32 ->
+                            !literal.negative && (!literal.has_landing || (exact_landing && literal.landing.landed_type.kind == |numbers|::LANDED_ADDR)),
+                        sign == 0u32 && unbounded != 0u32 ->
+                            !literal.negative && (!literal.has_landing || (exact_landing && literal.landing.landed_type.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED)),
+                        sign == 1u32 && unbounded != 0u32 ->
+                            !literal.has_landing || (exact_landing && literal.landing.landed_type.kind == |numbers|::LANDED_UNBOUNDED_SIGNED),
+                        _ -> false
+                    },
+                false ->
+                    match unbounded != 0u32 {
+                        true -> false,
+                        false -> {
+                            let expected_carrier_sign: u8 = match sign == 1u32 {
+                                true -> |carriers|::SIGN_SIGNED,
+                                false -> |carriers|::SIGN_UNSIGNED
+                            };
+                            let landing_ok: bool8 = !literal.has_landing || (exact_landing && literal.landing.landed_type.kind == |numbers|::LANDED_FIXED
+                                && literal.landing.landed_type.carrier.sign == expected_carrier_sign && literal.landing.landed_type.carrier.width == (width as u64));
+                            let range_ok: bool8 = match {
+                                sign == 0u32 -> !literal.negative && (width >= 64u32 || literal.magnitude < (1u64 << (width as u64))),
+                                sign == 1u32 ->
+                                    width > 64u32 || (width == 64u32 && ((!literal.negative && literal.magnitude < 9223372036854775808u64) || (literal.negative
+                                        && literal.magnitude <= 9223372036854775808u64))) || (width < 64u32 && ((!literal.negative && literal.magnitude < (1u64 << ((width - 1u32) as u64)))
+                                        || (literal.negative && literal.magnitude <= (1u64 << ((width - 1u32) as u64))))),
+                                _ -> false
+                            };
+                            landing_ok && range_ok
+                        }
+                    }
+            }
     }
 }
 

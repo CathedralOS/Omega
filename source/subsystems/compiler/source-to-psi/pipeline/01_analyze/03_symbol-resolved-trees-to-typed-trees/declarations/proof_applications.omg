@@ -1,5 +1,5 @@
 use expressions/walk/expression_queries.omg as queries;
-use types/values/value_destinations.omg as destinations;
+use expressions/calls/const_implementation_arguments.omg as static_values;
 use expressions/walk/work_stack.omg as work;
 use declarations/mathematical_predicates.omg as predicates;
 use declarations/saved_subjects.omg;
@@ -261,8 +261,10 @@ machine proof_application(
         };
         let start: u64 = |queries|::expr_span_start(tables, handle);
         let end: u64 = |queries|::expr_span_end(tables, handle);
-        let arity_ok: bool8 = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && |rside|::data_lifetime_count_get(resolved, sym_slot) == 0
-            && call.machine_arguments.count == |rside|::type_parameters_get(resolved, sym_slot).count;
+        let arity_ok: bool8 = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && |rside|::data_lifetime_count_get(
+            resolved,
+            sym_slot
+        ) == 0 && call.machine_arguments.count == |rside|::type_parameters_get(resolved, sym_slot).count;
         transition {
             !arity_ok || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
@@ -324,13 +326,14 @@ machine proof_application(
                                 match |exprs|::expr_static_arguments_get(@tables.expressions, arg_slot) {
                                     |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
                                         |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
-                                    |exprs|::StaticMachineArgument::Name { .. } -> |type_declarations|::get_sym_type(typed, |rside|::static_syms_get(resolved, arg_slot)),
+                                    |exprs|::StaticMachineArgument::Name { .. } ->
+                                        |type_declarations|::get_sym_type(typed, |rside|::static_syms_get(resolved, arg_slot)),
                                     _ -> |tside|::TYPE_NONE
                                 },
                             binder_kind == |tside|::TY_KIND_INT ->
                                 match |exprs|::expr_static_arguments_get(@tables.expressions, arg_slot) {
                                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
-                                        match |destinations|::integer_fits(value, |destinations|::integer_carrier(@typed.pool, binder_ty)) {
+                                        match |static_values|::literal_matches_carrier(@typed.pool, binder_ty, value) {
                                             true -> binder_ty,
                                             false -> |tside|::TYPE_NONE
                                         },
@@ -512,8 +515,22 @@ machine proof_application(
                                 |tside|::expr_types_set(typed, index - 1, sort);
                                 |tside|::call_targets_set(typed, index - 1, symbol);
                                 |tside|::static_types_set(typed, argument - 1, carrier);
-                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, |exprs|::expr_expression_handles_get(@tables.expressions, first), carrier, 0, typed);
-                                |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), carrier, 0, typed);
+                                |work|::push_expr_work(
+                                    stack,
+                                    |work|::WORK_CHECK_RETURN,
+                                    |exprs|::expr_expression_handles_get(@tables.expressions, first),
+                                    carrier,
+                                    0,
+                                    typed
+                                );
+                                |work|::push_expr_work(
+                                    stack,
+                                    |work|::WORK_CHECK_RETURN,
+                                    |exprs|::expr_expression_handles_get(@tables.expressions, first - 1),
+                                    carrier,
+                                    0,
+                                    typed
+                                );
                                 |work|::push_expr_handle_span(tables, call.arguments, 0, stack, typed);
                             }
                         }

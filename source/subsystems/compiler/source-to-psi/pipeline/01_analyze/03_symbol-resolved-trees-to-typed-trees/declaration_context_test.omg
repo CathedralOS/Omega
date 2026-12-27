@@ -1,5 +1,7 @@
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use expressions/calls/const_implementation_arguments.omg as static_values;
+use declarations/proof_applications.omg as proofs;
+use expressions/walk/work_stack.omg as work;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -1686,5 +1688,496 @@ public machine test_const_implementation_literals_and_landings_twins()
             }
         );
         run_check_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, false);
+    }
+}
+
+public machine test_proof_application_and_width_zero_carrier_twins()
+    satisfies DeclarationContextTests::wiring
+    crashes? Trap {
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+            |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
+            run_with_resolved(@mutable resolved);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+
+    machine landed_literal(
+        magnitude: u64,
+        negative: bool8,
+        kind: u8,
+        sign: u8,
+        width: u64,
+        domain: u8
+    ) -> |numbers|::IntegerLiteral {
+        |numbers|::IntegerLiteral {
+            magnitude: magnitude,
+            negative: negative,
+            is_large: false,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: kind,
+                    carrier: |carriers|::FixedInteger { sign: sign, width: width }
+                },
+                domain: domain
+            },
+            ..
+        }
+    }
+
+    machine plain_literal(
+        magnitude: u64,
+        negative: bool8
+    ) -> |numbers|::IntegerLiteral {
+        |numbers|::IntegerLiteral {
+            magnitude: magnitude,
+            negative: negative,
+            is_large: false,
+            has_landing: false,
+            ..
+        }
+    }
+
+    machine large_literal(
+    ) -> |numbers|::IntegerLiteral {
+        |numbers|::IntegerLiteral {
+            magnitude: 8u64,
+            negative: false,
+            is_large: true,
+            has_landing: false,
+            ..
+        }
+    }
+
+    machine set_int_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        slot: u64,
+        literal: |numbers|::IntegerLiteral
+    ) {
+        |expressions|::expr_nodes_set(
+            @mutable tables.expressions,
+            slot,
+            |expressions|::ExpressionNode::Integer {
+                slot: |expressions|::store_integer(@mutable tables.expressions, literal, |rel|::SyntaxSpan { .. }, 0)
+            }
+        );
+    }
+
+    machine run_with_resolved(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap {
+        match |trees|::syntax_tree_tables_create() {
+            |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                |trees|::clear(@mutable tables);
+                shrink_test_tables(@mutable tables);
+                tables.text.sources[0].generation = 1u32;
+                run_checks(@mutable tables, resolved);
+                |trees|::syntax_tree_tables_release(move tables);
+            }
+        };
+    }
+
+    machine run_conformance_case(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        n_sym: u32,
+        m_sym: u32,
+        args: |rel|::PageHandleSpan,
+        carrier_kind: u32,
+        expect_ok: bool8
+    )
+        crashes? Trap {
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                |declarations|::init_typed_side_table(resolved, @mutable typed);
+                |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+                let unbounded_u_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 0u32, 1u32);
+                let unbounded_i_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 1u32);
+                let carrier: u32 = match carrier_kind {
+                    0u32 -> |types|::TYPE_ADDRESS,
+                    1u32 -> unbounded_u_ty,
+                    _ -> unbounded_i_ty
+                };
+                |declarations|::set_sym_type(@mutable typed, n_sym, carrier);
+                |declarations|::set_sym_type(@mutable typed, m_sym, carrier);
+                |static_values|::check(@tables.spellings, tables, resolved, owner, args, 0u64, 10u64, @mutable typed);
+                match expect_ok {
+                    true -> check(|types|::is_ok(@typed)),
+                    false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH)
+                };
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+    }
+
+    machine run_proof_case(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        core_strict: u32,
+        pred_sym: u32,
+        binder_sym: u32,
+        supplied: |numbers|::IntegerLiteral,
+        carrier_kind: u32,
+        expect_ok: bool8
+    )
+        crashes? Trap {
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: supplied, digits: |rel|::SyntaxSpan { .. } }
+        );
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                |declarations|::init_typed_side_table(resolved, @mutable typed);
+                |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+                let strict_sort: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MATHEMATICAL_SORT, core_strict, 0u32, 0u32);
+                let unbounded_u_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 0u32, 1u32);
+                let unbounded_i_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 1u32);
+                let carrier: u32 = match carrier_kind {
+                    0u32 -> |types|::TYPE_U64,
+                    1u32 -> |types|::TYPE_ADDRESS,
+                    2u32 -> unbounded_u_ty,
+                    _ -> unbounded_i_ty
+                };
+                |declarations|::set_sym_type(@mutable typed, pred_sym, strict_sort);
+                |declarations|::set_sym_type(@mutable typed, binder_sym, carrier);
+                mutable stack: |work|::ExprWorkStack;
+                let formed: bool8 = |proofs|::proof_application(tables, resolved, handle(1u32), @mutable stack, @mutable typed);
+                check(formed);
+                match expect_ok {
+                    true -> check(|types|::is_ok(@typed) && |types|::static_types_get(@typed, 0u64) == carrier),
+                    false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+                };
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+    }
+
+    machine run_checks(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap {
+        let core_level: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0u32);
+        let core_type: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1u32);
+        let core_strict: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2u32);
+        let core_squash: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Squash", 3u32);
+        let core_identity: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Identity", 4u32);
+        let core_box: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Box", 5u32);
+        resolved.first_fixed_core = core_level;
+        check(core_type != 0u32 && core_squash != 0u32 && core_identity != 0u32 && core_box != 0u32);
+
+        let pred_sym: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Pred", 6u32);
+        let pred_binder: u32 = declare(resolved, |symbols|::KIND_GENERIC_PARAM, pred_sym, "K", 0u32);
+        let trait_sym: u32 = declare(resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Trait", 0u32);
+        let owner_sym: u32 = declare(resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "Foo", 1u32);
+        let n_sym: u32 = declare(resolved, |symbols|::KIND_GENERIC_PARAM, owner_sym, "N", 0u32);
+        let provider_sym: u32 = declare(resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Provider", 2u32);
+        let m_sym: u32 = declare(resolved, |symbols|::KIND_GENERIC_PARAM, provider_sym, "M", 0u32);
+        let trait_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Trait");
+        let m_name: u32 = |symbols|::intern_name(@mutable resolved.names, "M");
+        match pred_sym > 0u32 && (pred_sym as u64) <= resolved.type_parameters.length && owner_sym > 0u32 && (owner_sym as u64) <= resolved.type_parameters.length
+                && provider_sym > 0u32 && (provider_sym as u64) <= resolved.type_parameters.length && (provider_sym as u64) <= resolved.implementation_heads.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                |symbols|::type_parameters_set(resolved, (pred_sym - 1u32) as u64, one(1u32));
+                |symbols|::type_parameters_set(resolved, (owner_sym - 1u32) as u64, |rel|::PageHandleSpan { start: handle(1u32), count: 2u32 });
+                |symbols|::generic_binders_set(resolved, (owner_sym - 1u32) as u64, |symbols|::GenericBinders { plain_types: false,.. });
+                |symbols|::type_parameters_set(resolved, (provider_sym - 1u32) as u64, one(1u32));
+                |symbols|::implementation_heads_set(
+                    resolved,
+                    (provider_sym - 1u32) as u64,
+                    |symbols|::ImplementationHead { name: trait_name, qualifier: 0u32, subject_name: m_name, .. }
+                );
+            }
+        };
+
+        tables.generics.type_count = 2u32;
+        |decl|::gen_types_set(@mutable tables.generics, 0u64, |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Value { .. },.. });
+        |decl|::gen_types_set(
+            @mutable tables.generics,
+            1u64,
+            |decl|::TypeParameter {
+                kind: |decl|::TypeParameterKind::Const { type_reference: handle(2u32) },
+                ..
+            }
+        );
+        |refs|::tref_arguments_set(@mutable tables.type_references, 0u64, handle(1u32));
+        tables.type_references.argument_count = 1u64;
+        |refs|::tref_nodes_set(@mutable tables.type_references, 0u64, |refs|::TypeReferenceNode::Named { .. });
+        |refs|::tref_nodes_set(@mutable tables.type_references, 1u64, |refs|::TypeReferenceNode::Generic { arguments: one(1u32),.. });
+        |refs|::tref_nodes_set(@mutable tables.type_references, 2u64, |refs|::TypeReferenceNode::ConstExpression { expression: handle(2u32) });
+        tables.type_references.count = 3u64;
+        |symbols|::type_syms_set(resolved, 0u64, n_sym);
+        |symbols|::type_syms_set(resolved, 1u64, trait_sym);
+
+        // Expression slot 0 is the premise call Pred::<arg>() (1-based handle 1).
+        |expressions|::expr_nodes_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::ExpressionNode::Call {
+                slot: |expressions|::store_call(
+                    @mutable tables.expressions,
+                    |expressions|::TableCallExpression {
+                        machine_arguments: one(1u32),
+                        arguments: |rel|::PageHandleSpan { .. },
+                        ..
+                    }
+                )
+            }
+        );
+        |symbols|::expr_syms_set(resolved, 0u64, pred_sym);
+
+        let lit_8_addr: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_ADDR,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_addr_none: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_ADDR,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_NONE
+        );
+        let lit_8_u: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_UNSIGNED,
+            |carriers|::SIGN_UNSIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_u_wrap: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_UNSIGNED,
+            |carriers|::SIGN_UNSIGNED,
+            0u64,
+            |numeric|::ARITH_WRAPPING
+        );
+        let lit_8_i: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_SIGNED,
+            |carriers|::SIGN_SIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg8_i: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            true,
+            |numbers|::LANDED_UNBOUNDED_SIGNED,
+            |carriers|::SIGN_SIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_i_none: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_SIGNED,
+            |carriers|::SIGN_SIGNED,
+            0u64,
+            |numeric|::ARITH_NONE
+        );
+        let lit_8_u64: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_u32: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            32u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_i64: |numbers|::IntegerLiteral = landed_literal(8u64, false, |numbers|::LANDED_FIXED, |carriers|::SIGN_SIGNED, 64u64, |numeric|::ARITH_EXACT);
+        let lit_8_u64_none: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_NONE
+        );
+        let lit_8_u64_wrap: |numbers|::IntegerLiteral = landed_literal(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_WRAPPING
+        );
+        let lit_8_plain: |numbers|::IntegerLiteral = plain_literal(8u64, false);
+        let lit_neg8_plain: |numbers|::IntegerLiteral = plain_literal(8u64, true);
+        let lit_neg1_plain: |numbers|::IntegerLiteral = plain_literal(1u64, true);
+        let lit_large: |numbers|::IntegerLiteral = large_literal();
+
+        set_int_expr(tables, 1u64, lit_8_addr);
+        set_int_expr(tables, 2u64, lit_8_plain);
+        set_int_expr(tables, 3u64, lit_8_addr_none);
+        set_int_expr(tables, 4u64, lit_8_u);
+        set_int_expr(tables, 5u64, lit_8_u_wrap);
+        set_int_expr(tables, 6u64, lit_8_i);
+        set_int_expr(tables, 7u64, lit_neg8_i);
+        set_int_expr(tables, 8u64, lit_neg8_plain);
+        set_int_expr(tables, 9u64, lit_8_i_none);
+        set_int_expr(tables, 10u64, lit_8_u64);
+        set_int_expr(tables, 11u64, lit_8_i64);
+        set_int_expr(tables, 12u64, lit_neg1_plain);
+        set_int_expr(tables, 13u64, lit_large);
+        tables.expressions.count = 14u64;
+
+        // `same_value` twins for address (handle 2), unbounded u (handle 5), unbounded i (handle 7..9), is_large (handle 14), and invalid carriers.
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                |declarations|::init_typed_side_table(resolved, @mutable typed);
+                let unbounded_u_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 0u32, 1u32);
+                let unbounded_i_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 1u32);
+                let invalid_signed_zero_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 0u32);
+                let invalid_wide_unbounded_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 64u32, 1u32);
+
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(2u32), handle(2u32), |types|::TYPE_ADDRESS, @typed));
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(3u32), handle(2u32), |types|::TYPE_ADDRESS, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(5u32), handle(5u32), |types|::TYPE_ADDRESS, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(11u32), handle(11u32), |types|::TYPE_ADDRESS, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(13u32), handle(13u32), |types|::TYPE_ADDRESS, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(4u32), handle(4u32), |types|::TYPE_ADDRESS, @typed));
+
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(5u32), handle(5u32), unbounded_u_ty, @typed));
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(3u32), handle(5u32), unbounded_u_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(2u32), handle(2u32), unbounded_u_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(11u32), handle(11u32), unbounded_u_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(13u32), handle(13u32), unbounded_u_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(6u32), handle(6u32), unbounded_u_ty, @typed));
+
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(7u32), handle(7u32), unbounded_i_ty, @typed));
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(8u32), handle(8u32), unbounded_i_ty, @typed));
+                check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(9u32), handle(8u32), unbounded_i_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(5u32), handle(5u32), unbounded_i_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(12u32), handle(12u32), unbounded_i_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(10u32), handle(10u32), unbounded_i_ty, @typed));
+
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(5u32), handle(5u32), |types|::TYPE_U64, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(2u32), handle(2u32), |types|::TYPE_U64, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(14u32), handle(14u32), |types|::TYPE_U64, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(14u32), handle(14u32), |types|::TYPE_ADDRESS, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(14u32), handle(14u32), unbounded_u_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(14u32), handle(14u32), unbounded_i_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(3u32), handle(3u32), invalid_signed_zero_ty, @typed));
+                check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(3u32), handle(3u32), invalid_wide_unbounded_ty, @typed));
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+
+        // Conformance static argument twins for address, u, and i.
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |expressions|::StaticMachineArgument::Name {
+                application: |expressions|::StaticSymbolApplication { arguments: one(3u32), .. },
+                ..
+            }
+        );
+        |symbols|::static_syms_set(resolved, 1u64, provider_sym);
+        tables.expressions.static_count = 3u32;
+        let call_args: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: handle(1u32), count: 2u32 };
+
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_8_addr, digits: |rel|::SyntaxSpan { .. } }
+        );
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_8_addr, digits: |rel|::SyntaxSpan { .. } }
+        );
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 0u32, true);
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 1u32, false);
+
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_8_u, digits: |rel|::SyntaxSpan { .. } }
+        );
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_8_u, digits: |rel|::SyntaxSpan { .. } }
+        );
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 1u32, true);
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 0u32, false);
+
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_neg8_i, digits: |rel|::SyntaxSpan { .. } }
+        );
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |expressions|::StaticMachineArgument::ConstLiteral { value: lit_neg8_i, digits: |rel|::SyntaxSpan { .. } }
+        );
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 2u32, true);
+        run_conformance_case(tables, resolved, owner_sym, n_sym, m_sym, call_args, 1u32, false);
+
+        // Live `proof_application` -> `check_premise` -> `bind_premise_static_args` twins.
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u64, 0u32, true);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_plain, 0u32, true);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_addr, 1u32, true);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u, 2u32, true);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_neg8_i, 3u32, true);
+
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u32, 0u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_i64, 0u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u64_none, 0u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u64_wrap, 0u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u, 0u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_addr, 2u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_neg1_plain, 2u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u64, 1u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u, 3u32, false);
+        run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_large, 0u32, false);
     }
 }
