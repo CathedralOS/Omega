@@ -25,6 +25,7 @@ installation-conditions = { path = "../subsystems/compiler/psi-to-code/verificat
 product-publication = { path = "../subsystems/compiler/build/publication" }
 worker-budget = { path = "../subsystems/compiler/foundation/worker-budget" }
 terminal-runtime = { path = "../subsystems/interpreter/host" }
+libmimalloc-sys = "0.1.49"
 mimalloc = { version = "0.1", default-features = false }
 compiler = { path = "../subsystems/compiler", default-features = false }
 project-build = { path = "../subsystems/compiler/build", default-features = false }
@@ -46,6 +47,9 @@ psi-authorization = { path = "../subsystems/compiler/psi/artifact/authorization"
 build-model = { path = "../subsystems/compiler/build/model" }
 terminal-work = { path = "../subsystems/compiler/psi/semantics/work" }
 published-runtime-input = { path = "../subsystems/compiler/psi-to-code/verification/runtime-publication" }
+
+[build-dependencies]
+cc = "1.2"
 
 [dev-dependencies]
 access-vocabulary = { path = "../subsystems/compiler/psi/access/policies" }
