@@ -27,6 +27,7 @@ use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const SRC_CAP: u64 = 393216;
 const MAX_FILES: u64 = 64;
@@ -174,43 +175,54 @@ machine fingerprint(
     stream: @|tokens|::CompactTokenStream,
     state: u64
 ) -> u64
-    requires stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && stream.decoded_len <= |tokens|::COMPACT_MAX_LITERALS
+    requires stream.token_len <= stream.kinds.length && stream.token_len < stream.starts.length && stream.decoded_len <= stream.decoded_entries.length
     terminates? {
-    rows(stream, 0u64, mix64(state, stream.token_len))
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let entries: @[|tokens|::DecodedLiteralEntry] = |tokens|::stream_decoded_entries(stream);
+    let decoded_bytes: @[u8] = |tokens|::stream_decoded_bytes(stream);
+    rows(starts, kinds, entries, decoded_bytes, stream.token_len, stream.decoded_len, 0u64, mix64(state, stream.token_len))
 
     machine rows(
-        stream: @|tokens|::CompactTokenStream,
+        starts: @[u32],
+        kinds: @[u8],
+        entries: @[|tokens|::DecodedLiteralEntry],
+        decoded_bytes: @[u8],
+        token_len: u64,
+        decoded_len: u64,
         index: u64,
         state: u64
     ) -> u64
-        requires stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && stream.decoded_len <= |tokens|::COMPACT_MAX_LITERALS && index <= stream.token_len
+        requires token_len <= kinds.length && token_len < starts.length && decoded_len <= entries.length && index <= token_len
         terminates? {
-        transition index < stream.token_len {
+        transition index < token_len {
             true -> {
-                let entry: u64 = ((stream.starts[index] as u64) <<% 8u64) | (stream.kinds[index] as u64);
-                rows(stream, index + 1u64, mix64(state, entry))
+                let entry: u64 = ((starts[index] as u64) <<% 8u64) | (kinds[index] as u64);
+                rows(starts, kinds, entries, decoded_bytes, token_len, decoded_len, index + 1u64, mix64(state, entry))
             },
-            false -> literals(stream, 0u64, 0u64, mix64(state, stream.starts[index] as u64))
+            false -> literals(entries, decoded_bytes, decoded_len, 0u64, 0u64, mix64(state, starts[index] as u64))
         }
     }
 
     machine literals(
-        stream: @|tokens|::CompactTokenStream,
+        entries: @[|tokens|::DecodedLiteralEntry],
+        decoded_bytes: @[u8],
+        decoded_len: u64,
         index: u64,
         start: u64,
         state: u64
     ) -> u64
-        requires stream.decoded_len <= |tokens|::COMPACT_MAX_LITERALS && index <= stream.decoded_len
+        requires decoded_len <= entries.length && index <= decoded_len
         terminates? {
-        transition index < stream.decoded_len {
+        transition index < decoded_len {
             true -> {
-                let entry: |tokens|::DecodedLiteralEntry = stream.decoded_entries[index];
+                let entry: |tokens|::DecodedLiteralEntry = entries[index];
                 let end: u64 = entry.byte_end as u64;
-                transition start <= end && end <= |tokens|::COMPACT_MAX_LITERAL_BYTES {
+                transition start <= end && end <= decoded_bytes.length {
                     true -> {
                         let header: u64 = mix64(mix64(state, entry.token_index as u64), end - start);
-                        let hash: u64 = payload(@stream.decoded_bytes[start..end], 0u64, header);
-                        literals(stream, index + 1u64, end, hash)
+                        let hash: u64 = payload(@decoded_bytes[start..end], 0u64, header);
+                        literals(entries, decoded_bytes, decoded_len, index + 1u64, end, hash)
                     },
                     false -> 0u64
                 }
@@ -239,6 +251,7 @@ machine run_pass(
     verify: bool8
 ) -> RunOut
     requires st.file_count <= MAX_FILES
+    reaches |vm|::OsPageMemory
     terminates? {
     walk(st, stream, verify, 0, 0, 14695981039346656037)
 
@@ -251,6 +264,7 @@ machine run_pass(
         state: u64
     ) -> RunOut
         requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
         terminates? {
         transition file < st.file_count {
             false -> RunOut { ok: true, total_tokens: total, run_acc: state },
@@ -279,8 +293,8 @@ machine run_pass(
                             },
                             false -> {
                                 let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
-                                transition result.status == |lexer|::OK && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
-                                        && stream.decoded_len <= |tokens|::COMPACT_MAX_LITERALS {
+                                transition result.status == |lexer|::OK && stream.finished && stream.token_len <= stream.kinds.length && stream.token_len < stream.starts.length
+                                        && stream.decoded_len <= stream.decoded_entries.length {
                                     true -> {
                                         let next: u64 = match verify {
                                             true -> fingerprint(stream, state),
@@ -306,6 +320,7 @@ machine run_timed_lex(
     iters: u64
 ) -> RunOut
     requires st.file_count <= MAX_FILES
+    reaches |vm|::OsPageMemory
     terminates? {
     outer(st, stream, 0, iters, 0, 0)
 
@@ -318,6 +333,7 @@ machine run_timed_lex(
         accumulator: u64
     ) -> RunOut
         requires st.file_count <= MAX_FILES && iter <= iters
+        reaches |vm|::OsPageMemory
         terminates? {
         transition iter < iters {
             true -> {
@@ -334,7 +350,7 @@ machine run_timed_lex(
 
 public machine main()
     blocks?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
@@ -360,7 +376,7 @@ public machine main()
     )
         requires args.count >= 3 && args.count <= |h|::MAX_ARGS
         blocks?
-        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         mutable st: LexBenchState;
         let option: |h|::ArgToken = args.items[2];
@@ -383,15 +399,38 @@ public machine main()
         iters: u64
     )
         requires st.file_count <= MAX_FILES
-        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |vm|::OsPageMemory
         terminates? {
-        mutable stream: |tokens|::CompactTokenStream;
+        let exit_code: i32 = match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                |console|::Console::write_line("omega_lexer error: failed to allocate token stream");
+                4i32
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as raw_stream } -> run_with_stream(st, move raw_stream, iters)
+        };
+        |proc_exit|::ProcessExit::exit_process(exit_code);
+    }
+
+    machine run_with_stream(
+        st: @LexBenchState,
+        raw_stream: |tokens|::CompactTokenStream,
+        iters: u64
+    ) -> i32
+        requires st.file_count <= MAX_FILES
+        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
+        terminates? {
+        mutable stream: |tokens|::CompactTokenStream = move raw_stream;
         let ver: RunOut = run_pass(st, @mutable stream, true);
         transition ver.ok {
-            true -> time_it(st, @mutable stream, iters, ver.run_acc),
+            true -> {
+                let exit_code: i32 = time_it(st, @mutable stream, iters, ver.run_acc);
+                |tokens|::compact_token_stream_release(move stream);
+                exit_code
+            },
             false -> {
+                |tokens|::compact_token_stream_release(move stream);
                 |console|::Console::write_line("omega_lexer error: lexing failed during verification pass");
-                |proc_exit|::ProcessExit::exit_process(4);
+                4i32
             }
         }
     }
@@ -401,9 +440,9 @@ public machine main()
         stream: @mutable |tokens|::CompactTokenStream,
         iters: u64,
         fp: u64
-    )
+    ) -> i32
         requires st.file_count <= MAX_FILES
-        reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
         terminates? {
         let start: |time|::Instant = |time|::instant_now();
         let out: RunOut = run_timed_lex(st, stream, iters);
@@ -422,11 +461,11 @@ public machine main()
                 |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
                 |h|::format_timing_line(@mutable tbuf, elapsed_ns);
                 |console|::Console::write(@tbuf.bytes[0..tbuf.len]);
-                |proc_exit|::ProcessExit::exit_process(0);
+                0i32
             },
             false -> {
                 |console|::Console::write_line("omega_lexer error: lexing failed during timed loop");
-                |proc_exit|::ProcessExit::exit_process(5);
+                5i32
             }
         }
     }
