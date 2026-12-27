@@ -69,22 +69,36 @@ pub struct CheckedProgramJudgment {
 impl CheckedProgram {
     /// Wraps a checker-accepted program. Only Stage 06 can supply `CheckerIssuer`,
     /// enforced by `./target/release/xtask check-boundary`.
-    pub fn from_judgment(_issuer: CheckerIssuer, judgment: CheckedProgramJudgment) -> Self {
+    pub fn from_judgment(
+        _issuer: CheckerIssuer,
+        judgment: CheckedProgramJudgment,
+    ) -> Result<Self, terminal_codec::CodecError> {
         let CheckedProgramJudgment {
             elaboration,
             seals,
             optimization,
             semantic_facts,
         } = judgment;
-        let cached_identity = std::sync::OnceLock::new();
-        Self {
+        // The optimizer has withheld non-portable guarantees. Bind the
+        // rechecked output now, while the rest of the judgment is retired.
+        // The image owns the module that produced its wire bytes.
+        let published = if optimization.is_some() {
+            let image = terminal_codec::ClosedTerminalModule::for_publication(
+                clone_terminal_module(&elaboration.module),
+            )?;
+            let _identity = image.identity();
+            Some(image)
+        } else {
+            None
+        };
+        Ok(Self {
             elaboration,
             seals,
             optimization,
             semantic_facts,
-            published: None,
-            cached_identity,
-        }
+            published,
+            cached_identity: Default::default(),
+        })
     }
 
     /// Returns the canonical `TerminalPsiIdentity` of `self.elaboration().module`,
@@ -119,8 +133,8 @@ impl CheckedProgram {
         self.prepare_for(self.elaboration.purpose)
     }
 
-    /// Moves `elaboration.module` directly into publication without cloning
-    /// the entire `TerminalModule`. Returns the remainder of `self` so
+    /// Uses the optimization image or moves the module directly into
+    /// publication. Returns the remainder of `self` so
     /// downstream summaries can still inspect `elaboration.sources`, `tables`,
     /// `names`, and `calling_policy_requests` alongside the published `Arc`.
     pub fn prepare_publication_owned(
@@ -140,17 +154,32 @@ impl CheckedProgram {
             &mut self.elaboration.module,
             terminal_psi::TerminalModule::declarations(),
         );
-        let (prepared, semantic_facts) = finalize_publication_module(
-            FinalizePublicationRequest {
-                purpose,
-                waits: &[],
-                optimization: self.optimization.as_ref(),
-                semantic_facts: self.semantic_facts.as_ref(),
-                lowered_instructions,
-            },
-            module,
-            self.seals.clone(),
-        )?;
+        let request = FinalizePublicationRequest {
+            purpose,
+            waits: &[],
+            optimization: self.optimization.as_ref(),
+            semantic_facts: self.semantic_facts.as_ref(),
+            lowered_instructions,
+        };
+        let (prepared, semantic_facts) = if let Some(published) = self.published.take() {
+            let mut module = module;
+            if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
+                use worker_budget::prelude::*;
+                std::mem::take(&mut module.machines)
+                    .into_par_iter()
+                    .with_max_len(16)
+                    .for_each(drop);
+            }
+            drop(module);
+            finish_closed_publication(
+                request,
+                published,
+                self.seals.clone(),
+                self.semantic_facts.clone(),
+            )?
+        } else {
+            finalize_publication_module(request, module, self.seals.clone())?
+        };
         self.published = Some(prepared.module.clone());
         self.semantic_facts = semantic_facts;
         Ok((prepared, self))
@@ -177,6 +206,29 @@ impl CheckedProgram {
         purpose: PublicationPurpose,
         waits: &[terminal_codec::BuildTransfer],
     ) -> Result<CheckedPublicationModule, PublicationError> {
+        if let Some(published) = &self.published {
+            if self.elaboration.purpose == PublicationPurpose::PackageReview
+                && purpose != self.elaboration.purpose
+            {
+                return Err(PublicationError::Semantic(
+                    "a reviewed inventory cannot be published as a program".into(),
+                ));
+            }
+            validate(&self.elaboration)?;
+            return finish_closed_publication(
+                FinalizePublicationRequest {
+                    purpose,
+                    waits,
+                    optimization: self.optimization.as_ref(),
+                    semantic_facts: self.semantic_facts.as_ref(),
+                    lowered_instructions: self.elaboration.lowered_instruction_count(),
+                },
+                published.clone(),
+                self.seals.clone(),
+                self.semantic_facts.clone(),
+            )
+            .map(|(prepared, _)| prepared);
+        }
         prepare(
             purpose,
             waits,
@@ -412,13 +464,7 @@ fn finalize_publication_module(
     mut module: terminal_psi::TerminalModule,
     seals: EvidenceSealList,
 ) -> Result<(CheckedPublicationModule, Option<Arc<CheckedSemanticFacts>>), PublicationError> {
-    let FinalizePublicationRequest {
-        purpose,
-        waits,
-        optimization,
-        semantic_facts,
-        lowered_instructions,
-    } = request;
+    let semantic_facts = request.semantic_facts;
     let (withheld, _) = withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
     let semantic_facts = match (semantic_facts, withheld.is_empty()) {
         (None, _) => None,
@@ -430,13 +476,24 @@ fn finalize_publication_module(
             Some(Arc::new(combined))
         }
     };
-    let mut module = if optimization.is_some() {
-        // A rewrite receipt must bind the exact output as well as the input.
-        terminal_codec::ClosedTerminalModule::for_publication(module)
-    } else {
-        terminal_codec::ClosedTerminalModule::new(module)
-    }
-    .map_err(PublicationError::Seals)?;
+    let module =
+        terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
+    finish_closed_publication(request, module, seals, semantic_facts)
+}
+
+fn finish_closed_publication(
+    request: FinalizePublicationRequest<'_>,
+    mut module: terminal_codec::ClosedTerminalModule,
+    seals: EvidenceSealList,
+    semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+) -> Result<(CheckedPublicationModule, Option<Arc<CheckedSemanticFacts>>), PublicationError> {
+    let FinalizePublicationRequest {
+        purpose,
+        waits,
+        optimization,
+        lowered_instructions,
+        ..
+    } = request;
     match purpose {
         PublicationPurpose::Program if !waits.is_empty() => {
             module

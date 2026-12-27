@@ -62,8 +62,8 @@ use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
-    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructures,
-    ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
+    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructures, ModuleCheckContext,
+    prepare_inhabitation, with_prepared_machine,
 };
 pub(crate) use substitution::{
     Bindings, CallClauseMode, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,

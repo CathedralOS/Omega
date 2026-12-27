@@ -8,19 +8,14 @@ use semantic_vocabulary::PlaceId;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Node {
-    parent: u32, // Zero for a root.
-    label: u32,  // Root ID or segment index.
-    first_child: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Geometry {
     Open(IdTable<ExactPlaceId, PlaceRow>),
     Compact {
-        nodes: Vec<Node>,
+        // Parent (zero for a root), segment index or root ID, and
+        // offset in the flat list of child identities.
+        nodes: super::indices::Indices<3>,
         labels: Vec<Segment>,
-        children: Vec<ExactPlaceId>,
+        children: super::indices::Indices<1>,
     },
 }
 
@@ -49,19 +44,71 @@ impl Default for PlaceRows {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlaceView<'rows> {
     pub origin: PlaceOrigin,
-    pub children: &'rows [ExactPlaceId],
+    pub children: ChildIds<'rows>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ChildIds<'rows> {
+    Open(&'rows [ExactPlaceId]),
+    Narrow(&'rows [[u16; 1]]),
+    Wide(&'rows [[u32; 1]]),
+}
+
+impl ChildIds<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Open(rows) => rows.len(),
+            Self::Narrow(rows) => rows.len(),
+            Self::Wide(rows) => rows.len(),
+        }
+    }
+
+    fn at(self, slot: usize) -> ExactPlaceId {
+        match self {
+            Self::Open(rows) => rows[slot],
+            Self::Narrow(rows) => ExactPlaceId::new(u64::from(rows[slot][0])).expect("child ID"),
+            Self::Wide(rows) => ExactPlaceId::new(u64::from(rows[slot][0])).expect("child ID"),
+        }
+    }
+
+    pub fn iter(self) -> impl ExactSizeIterator<Item = ExactPlaceId> {
+        (0..self.len()).map(move |slot| self.at(slot))
+    }
+}
+
+impl PartialEq for ChildIds<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for ChildIds<'_> {}
+
+impl std::hash::Hash for ChildIds<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for child in self.iter() {
+            child.hash(state);
+        }
+    }
 }
 
 impl PlaceView<'_> {
     pub fn child(&self, places: &PlaceRows, segment: Segment) -> Option<ExactPlaceId> {
-        let position = self
-            .children
-            .binary_search_by_key(&Some(segment), |child| match places.get(*child)?.origin {
-                PlaceOrigin::Projection { segment, .. } => Some(segment),
-                PlaceOrigin::Root(_) => None,
-            })
-            .ok()?;
-        Some(self.children[position])
+        let (mut start, mut end) = (0, self.children.len());
+        while start < end {
+            let middle = start + (end - start) / 2;
+            let child = self.children.at(middle);
+            let PlaceOrigin::Projection { segment: found, .. } = places.get(child)?.origin else {
+                return None;
+            };
+            match found.cmp(&segment) {
+                std::cmp::Ordering::Equal => return Some(child),
+                std::cmp::Ordering::Less => start = middle + 1,
+                std::cmp::Ordering::Greater => end = middle,
+            }
+        }
+        None
     }
 }
 
@@ -83,18 +130,16 @@ impl Geometry {
                     (u32::try_from(parent.get()).ok()?, label)
                 }
             };
-            nodes.push(Node {
-                parent,
-                label,
-                first_child: u32::try_from(children.len()).ok()?,
-            });
-            children.extend_from_slice(row.children.as_slice());
+            nodes.push([parent, label, u32::try_from(children.len()).ok()?]);
+            for child in row.children.as_slice() {
+                children.push([u32::try_from(child.get()).ok()?]);
+            }
         }
         labels.shrink_to_fit();
         Some(Self::Compact {
-            nodes,
+            nodes: super::indices::Indices::new(nodes),
             labels,
-            children,
+            children: super::indices::Indices::new(children),
         })
     }
 }
@@ -125,7 +170,7 @@ impl PlaceRows {
         match self.0.as_ref() {
             Geometry::Open(table) => table.get(id).map(|row| PlaceView {
                 origin: row.origin,
-                children: row.children.as_slice(),
+                children: ChildIds::Open(row.children.as_slice()),
             }),
             Geometry::Compact {
                 nodes,
@@ -133,22 +178,27 @@ impl PlaceRows {
                 children,
             } => {
                 let slot = usize::try_from(id.get() - 1).ok()?;
-                let node = nodes.get(slot)?;
-                let origin = match ExactPlaceId::new(u64::from(node.parent)) {
+                let [parent, label, first_child] = nodes.get(slot)?;
+                let origin = match ExactPlaceId::new(u64::from(parent)) {
                     Some(parent) => PlaceOrigin::Projection {
                         parent,
-                        segment: labels[node.label as usize],
+                        segment: labels[label as usize],
                     },
-                    None => {
-                        PlaceOrigin::Root(PlaceId::new(u64::from(node.label)).expect("root ID"))
-                    }
+                    None => PlaceOrigin::Root(PlaceId::new(u64::from(label)).expect("root ID")),
                 };
                 let end = nodes
                     .get(slot + 1)
-                    .map_or(children.len(), |next| next.first_child as usize);
+                    .map_or(children.len(), |next| next[2] as usize);
                 Some(PlaceView {
                     origin,
-                    children: &children[node.first_child as usize..end],
+                    children: match children {
+                        super::indices::Indices::Narrow(rows) => {
+                            ChildIds::Narrow(&rows[first_child as usize..end])
+                        }
+                        super::indices::Indices::Wide(rows) => {
+                            ChildIds::Wide(&rows[first_child as usize..end])
+                        }
+                    },
                 })
             }
         }
@@ -173,10 +223,10 @@ impl PlaceRows {
     pub(super) fn edit(&mut self) -> &mut IdTable<ExactPlaceId, PlaceRow> {
         if self.open().is_none() {
             let table = IdTable::from_rows(self.iter().map(|(id, view)| {
-                let children = match view.children {
-                    [] => Children::Empty,
-                    [only] => Children::One(*only),
-                    many => Children::Many(Arc::new(many.to_vec())),
+                let children = match view.children.len() {
+                    0 => Children::Empty,
+                    1 => Children::One(view.children.at(0)),
+                    _ => Children::Many(Arc::new(view.children.iter().collect())),
                 };
                 (
                     id,

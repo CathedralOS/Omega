@@ -313,23 +313,35 @@ mod tests {
         });
         let machine = MachineId::new(1).unwrap();
         let field = Segment::Field(StructuralFieldId::new(1).unwrap());
-        for index in 0..4096 {
+        for index in 0..32768 {
             let element =
                 intern_projection(machine, &mut places, root, Segment::FixedIndex(index)).unwrap();
             let leaf = intern_projection(machine, &mut places, element, field).unwrap();
             assert_eq!(leaf.get(), 3 + index * 2);
         }
         places.compact();
-        for index in 0..4096 {
+        for index in 0..32768 {
             let element =
                 intern_projection(machine, &mut places, root, Segment::FixedIndex(index)).unwrap();
             let leaf = intern_projection(machine, &mut places, element, field).unwrap();
             assert_eq!((element.get(), leaf.get()), (2 + index * 2, 3 + index * 2));
-            assert_eq!(places.get(root).unwrap().children[index as usize], element);
-            assert_eq!(places.get(element).unwrap().children, [leaf]);
+            assert_eq!(
+                places
+                    .get(root)
+                    .unwrap()
+                    .children
+                    .iter()
+                    .nth(index as usize),
+                Some(element)
+            );
+            assert!(places.get(element).unwrap().children.iter().eq([leaf]));
         }
         let additional = intern_projection(machine, &mut places, root, Segment::Extent).unwrap();
-        assert_eq!(additional.get(), 8194);
+        assert_eq!(additional.get(), 65538);
+        assert_eq!(
+            places.get(root).unwrap().child(&places, Segment::Extent),
+            Some(additional)
+        );
     }
 
     #[test]
@@ -344,7 +356,11 @@ mod tests {
         let children =
             [3, 1, 2].map(|raw| intern_projection(machine, &mut places, root, field(raw)).unwrap());
         let row = places.get(root).unwrap();
-        assert_eq!(row.children, [children[1], children[2], children[0]]);
+        assert!(
+            row.children
+                .iter()
+                .eq([children[1], children[2], children[0]])
+        );
         assert_eq!(row.child(&places, field(2)), Some(children[2]));
         assert_eq!(row.child(&places, field(4)), None);
         assert_eq!(

@@ -33,6 +33,7 @@ pub use knowledge::MachineKnowledge;
 mod machine_values;
 mod propositions;
 pub use machine_values::MachineValues;
+mod indices;
 mod place_rows;
 pub use place_rows::PlaceRows;
 pub use propositions::{FactId, MachinePropositions, PropId};

@@ -24,7 +24,7 @@ fn empty_value_rows() -> Arc<Vec<ValueRow>> {
 /// for edits. Neither representation changes a logical ValueId.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Observations {
-    rows: Vec<(u32, u32)>,
+    rows: super::indices::Indices<2>, // Exact place and descriptor index.
     descriptors: Vec<ValueRow>,
 }
 
@@ -50,17 +50,20 @@ impl Observations {
                 descriptors.push(descriptor);
                 next
             });
-            rows.push((u32::try_from(place.get()).ok()?, slot));
+            rows.push([u32::try_from(place.get()).ok()?, slot]);
         }
         descriptors.shrink_to_fit();
         (std::mem::size_of_val(rows.as_slice()) + std::mem::size_of_val(descriptors.as_slice())
             < std::mem::size_of_val(source))
-        .then_some(Self { rows, descriptors })
+        .then(|| Self {
+            rows: super::indices::Indices::new(rows),
+            descriptors,
+        })
     }
 
     #[inline]
     fn row(&self, offset: usize) -> ValueRow {
-        let (raw, slot) = self.rows[offset];
+        let [raw, slot] = self.rows.get(offset).expect("observation offset");
         let mut row = self.descriptors[slot as usize];
         match &mut row.origin {
             ValueOrigin::StorageContent { place, .. } | ValueOrigin::StorageCase { place, .. } => {
@@ -287,6 +290,26 @@ mod tests {
         assert!(values.get(appended).is_none());
         for (id, expected_row) in expected {
             assert_eq!(values.get(id), Some(expected_row));
+        }
+    }
+
+    #[test]
+    fn observation_indices_never_truncate_wide_exact_places() {
+        for last in [
+            u64::from(u16::MAX),
+            u64::from(u16::MAX) + 1,
+            u64::from(u32::MAX) + 1,
+        ] {
+            let mut values = MachineValues::default();
+            for raw in (last - 127)..=last {
+                values.push(row(ValueOrigin::StorageContent {
+                    place: ExactPlaceId::new(raw).unwrap(),
+                    after: None,
+                }));
+            }
+            let expected = values.iter().collect::<Vec<_>>();
+            values.compact();
+            assert!(values.iter().eq(expected));
         }
     }
 

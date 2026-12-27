@@ -277,21 +277,31 @@ pub fn judge_publication<Input: CompilationForPublication>(
         optimization: executed,
         semantic_facts,
     } = closure;
-    if original_advisories.is_some() {
-        drop_discharge_parallel(discharge);
-        discharge = crate::Discharge::default();
+    let issue_program = || {
+        CheckedProgram::from_judgment(
+            CHECKER,
+            CheckedProgramJudgment {
+                elaboration,
+                seals: terminal_codec::EvidenceSealList::new(seals),
+                optimization: executed,
+                semantic_facts: semantic_facts.map(Arc::new),
+            },
+        )
+    };
+    let (program, discharge) = if original_advisories.is_some() {
+        worker_budget::join(issue_program, || {
+            drop_discharge_parallel(discharge);
+            crate::Discharge::default()
+        })
     } else {
         discharge.release_accepted_proofs();
-    }
-    let program = Arc::new(CheckedProgram::from_judgment(
-        CHECKER,
-        CheckedProgramJudgment {
-            elaboration,
-            seals: terminal_codec::EvidenceSealList::new(seals),
-            optimization: executed,
-            semantic_facts: semantic_facts.map(Arc::new),
-        },
-    ));
+        (issue_program(), discharge)
+    };
+    let program = Arc::new(
+        program
+            .map_err(optimization_publication_failure)
+            .map_err(PublicationRejection::non_witness)?,
+    );
     let additional: Vec<_> = additional
         .into_iter()
         .map(|mut part| {

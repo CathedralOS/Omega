@@ -116,6 +116,24 @@ pub struct DescriptorFlowStep {
 }
 
 impl DescriptorFlowStep {
+    pub(crate) fn compact(&mut self) {
+        self.definitions.shrink_to_fit();
+        self.consumed.shrink_to_fit();
+        self.derivations.shrink_to_fit();
+        self.value_transfers.shrink_to_fit();
+        self.scalar_value_stores.shrink_to_fit();
+        self.authority_derivations.shrink_to_fit();
+        self.inputs.shrink_to_fit();
+        self.invocation_addresses.shrink_to_fit();
+        self.successors.shrink_to_fit();
+        for edge in &mut self.successors {
+            edge.definitions.shrink_to_fit();
+            edge.effects.shrink_to_fit();
+            edge.parameters.shrink_to_fit();
+            edge.bindings.shrink_to_fit();
+        }
+    }
+
     pub(crate) fn copy_value(
         &mut self,
         source: DescriptorLocation,

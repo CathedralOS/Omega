@@ -485,5 +485,10 @@ fn adapt_flow(
         .into_iter()
         .map(|location| location.root)
         .collect();
+    // The complete graph lives through judgment. Retain just the inputs
+    // and edges that were emitted, especially for single-successor steps.
+    for (_, step) in &mut adapter.graph.flow {
+        step.compact();
+    }
     adapter.graph.finish_index_literals()
 }
