@@ -387,11 +387,13 @@ machine verify_package_witnesses_stage(
                         witness_bindings_scratch
                     );
                     let witness_store_status: u64 = |package_witnesses|::validate_package_store(config.witness_store_check);
-                    match {
-                        !bind_result.admitted -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
-                        witness_store_status != |package_witnesses|::ERR_OK ->
-                            |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status),
-                        _ -> |refusals|::Verification::Admitted
+                    match bind_result.admitted && witness_store_status == |package_witnesses|::ERR_OK {
+                        true -> |refusals|::Verification::Admitted,
+                        false ->
+                            match !bind_result.admitted {
+                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
+                                false -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status)
+                            }
                     }
                 }
             }
