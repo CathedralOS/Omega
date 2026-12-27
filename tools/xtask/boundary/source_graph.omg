@@ -4310,18 +4310,8 @@ public machine read_tree(
                     |byte_buffers|::FindOutcome::NotFound -> 0u64
                 };
                 let relative_slice: @[u8] = @source_file_path[relative_offset..source_file_path.length];
-                let ParseScratch {
-                    file_buffer,
-                    path_buffer,
-                    decoded_literals,
-                    tokens,
-                    newlines,
-                    delimiter_stack,
-                    entry_call_offsets,
-                    scratch_bytes,
-                    allocated_bytes
-                } = move scratch;
-                match path_buffer.run.count >= relative_slice.length +| 16u64 {
+                mutable scratch_mut: ParseScratch = move scratch;
+                match scratch_mut.path_buffer.run.count >= relative_slice.length +| 16u64 {
                     true ->
                         blocks? continue_with_path_buffer(
                             root,
@@ -4330,36 +4320,19 @@ public machine read_tree(
                             path_arena,
                             file_spans,
                             file_index,
-                            move file_buffer,
-                            move path_buffer,
-                            move decoded_literals,
-                            move tokens,
-                            move newlines,
-                            move delimiter_stack,
-                            move entry_call_offsets,
-                            move scratch_bytes,
-                            allocated_bytes,
+                            move scratch_mut,
                             move graph,
                             move violations
                         ),
                     false ->
-                        match |byte_buffers|::buffer_reallocate_exact(move path_buffer, relative_slice.length +| 256u64) {
+                        match |byte_buffers|::buffer_reallocate_exact(move scratch_mut.path_buffer, relative_slice.length +| 256u64) {
                             |byte_buffers|::BufferReuseOutcome::Failed { buffer as failed_path_buffer } -> {
-                                let empty_scratch: ParseScratch = ParseScratch {
-                                    file_buffer: move file_buffer,
-                                    path_buffer: move failed_path_buffer,
-                                    decoded_literals: move decoded_literals,
-                                    tokens: move tokens,
-                                    newlines: move newlines,
-                                    delimiter_stack: move delimiter_stack,
-                                    entry_call_offsets: move entry_call_offsets,
-                                    scratch_bytes: move scratch_bytes,
-                                    allocated_bytes: allocated_bytes
-                                };
-                                scratch_release(move empty_scratch);
+                                scratch_mut.path_buffer = move failed_path_buffer;
+                                scratch_release(move scratch_mut);
                                 fail_read(move graph, move violations)
                             },
-                            |byte_buffers|::BufferReuseOutcome::Ok { buffer as prepared_path_buffer } ->
+                            |byte_buffers|::BufferReuseOutcome::Ok { buffer as prepared_path_buffer } -> {
+                                scratch_mut.path_buffer = move prepared_path_buffer;
                                 blocks? continue_with_path_buffer(
                                     root,
                                     source_file_path,
@@ -4367,18 +4340,11 @@ public machine read_tree(
                                     path_arena,
                                     file_spans,
                                     file_index,
-                                    move file_buffer,
-                                    move prepared_path_buffer,
-                                    move decoded_literals,
-                                    move tokens,
-                                    move newlines,
-                                    move delimiter_stack,
-                                    move entry_call_offsets,
-                                    move scratch_bytes,
-                                    allocated_bytes,
+                                    move scratch_mut,
                                     move graph,
                                     move violations
                                 )
+                            }
                         }
                 }
             }
@@ -4392,15 +4358,7 @@ public machine read_tree(
         path_arena: @|runtime|::TextArena,
         file_spans: @|runtime|::RecordList,
         file_index: u64,
-        file_buffer: |byte_buffers|::DynamicBytes,
-        path_buffer: |byte_buffers|::DynamicBytes,
-        decoded_literals: |byte_buffers|::DynamicBytes,
-        tokens: |runtime|::RecordList,
-        newlines: |runtime|::RecordList,
-        delimiter_stack: |runtime|::RecordList,
-        entry_call_offsets: |runtime|::RecordList,
-        scratch_bytes: |byte_buffers|::DynamicBytes,
-        allocated_bytes: u64,
+        scratch: ParseScratch,
         graph: SourceGraph,
         violations: |dependencies|::ViolationList
     ) -> SourceGraphReadOutcome
@@ -4409,19 +4367,8 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        mutable next_path_buffer: |byte_buffers|::DynamicBytes = move path_buffer;
-        let wrote_norm: bool8 = normalize_slash_path_to_buffer(relative_slice, @mutable next_path_buffer);
-        let next_scratch_base: ParseScratch = ParseScratch {
-            file_buffer: move file_buffer,
-            path_buffer: move next_path_buffer,
-            decoded_literals: move decoded_literals,
-            tokens: move tokens,
-            newlines: move newlines,
-            delimiter_stack: move delimiter_stack,
-            entry_call_offsets: move entry_call_offsets,
-            scratch_bytes: move scratch_bytes,
-            allocated_bytes: allocated_bytes
-        };
+        mutable next_scratch_base: ParseScratch = move scratch;
+        let wrote_norm: bool8 = normalize_slash_path_to_buffer(relative_slice, @mutable next_scratch_base.path_buffer);
         transition wrote_norm {
             false -> {
                 scratch_release(move next_scratch_base);
@@ -4479,38 +4426,18 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let ParseScratch {
-            file_buffer,
-            path_buffer,
-            decoded_literals,
-            tokens,
-            newlines,
-            delimiter_stack,
-            entry_call_offsets,
-            scratch_bytes,
-            allocated_bytes
-        } = move scratch;
-        let read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(source_file_path, move file_buffer);
+        mutable restored: ParseScratch = move scratch;
+        let read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(source_file_path, move restored.file_buffer);
         transition read_outcome {
             |runtime|::FileReadOutcome::Failed { contents as failed_file_bytes } -> {
-                let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-                let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, repo_backing_bytes.length)];
+                restored.file_buffer = move failed_file_bytes;
+                let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
+                let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, repo_backing_bytes.length)];
                 let next_violations: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
                     move violations,
                     repo_relative,
                     ": could not read file"
                 );
-                let restored: ParseScratch = ParseScratch {
-                    file_buffer: move failed_file_bytes,
-                    path_buffer: move path_buffer,
-                    decoded_literals: move decoded_literals,
-                    tokens: move tokens,
-                    newlines: move newlines,
-                    delimiter_stack: move delimiter_stack,
-                    entry_call_offsets: move entry_call_offsets,
-                    scratch_bytes: move scratch_bytes,
-                    allocated_bytes: allocated_bytes
-                };
                 match next_violations {
                     |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                         scratch_release(move restored);
@@ -4521,19 +4448,8 @@ public machine read_tree(
                 }
             },
             |runtime|::FileReadOutcome::Ok { contents as loaded_file_buffer } -> {
-                let source_length: u64 = loaded_file_buffer.length;
-                let required_capacity: u64 = |byte_buffers|::max_u64(source_length +| path_buffer.length +| 64u64, 4096u64);
-                let restored: ParseScratch = ParseScratch {
-                    file_buffer: move loaded_file_buffer,
-                    path_buffer: move path_buffer,
-                    decoded_literals: move decoded_literals,
-                    tokens: move tokens,
-                    newlines: move newlines,
-                    delimiter_stack: move delimiter_stack,
-                    entry_call_offsets: move entry_call_offsets,
-                    scratch_bytes: move scratch_bytes,
-                    allocated_bytes: allocated_bytes
-                };
+                let required_capacity: u64 = |byte_buffers|::max_u64(loaded_file_buffer.length +| restored.path_buffer.length +| 64u64, 4096u64);
+                restored.file_buffer = move loaded_file_buffer;
                 match scratch_ensure_capacity(move restored, required_capacity) {
                     ParseScratchEnsureOutcome::Failed -> fail_read(move graph, move violations),
                     ParseScratchEnsureOutcome::Ok { scratch as sized_scratch } ->
@@ -4557,27 +4473,19 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let ParseScratch {
-            file_buffer,
-            path_buffer,
-            decoded_literals,
-            tokens,
-            newlines,
-            delimiter_stack,
-            entry_call_offsets,
-            scratch_bytes,
-            allocated_bytes
-        } = move scratch;
-        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
-        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
-        let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-        let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, repo_backing_bytes.length)];
-        mutable next_decoded: |byte_buffers|::DynamicBytes = move decoded_literals;
-        mutable next_tokens: |runtime|::RecordList = move tokens;
-        mutable next_newlines: |runtime|::RecordList = move newlines;
-        mutable next_delimiters: |runtime|::RecordList = move delimiter_stack;
+        mutable restored: ParseScratch = move scratch;
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.file_buffer.run);
+        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(restored.file_buffer.length, source_backing_bytes.length)];
+        let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
+        let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, repo_backing_bytes.length)];
         let utf8_valid: bool8 = validate_utf8_bytes(source_slice);
-        let lex_succeeded: bool8 = lex_source(source_slice, @mutable next_decoded, @mutable next_tokens, @mutable next_newlines, @mutable next_delimiters);
+        let lex_succeeded: bool8 = lex_source(
+            source_slice,
+            @mutable restored.decoded_literals,
+            @mutable restored.tokens,
+            @mutable restored.newlines,
+            @mutable restored.delimiter_stack
+        );
         transition utf8_valid && lex_succeeded {
             false -> {
                 let next_violations: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
@@ -4585,17 +4493,6 @@ public machine read_tree(
                     repo_relative,
                     ": cannot audit invalid Omega syntax: lexical error"
                 );
-                let restored: ParseScratch = ParseScratch {
-                    file_buffer: move file_buffer,
-                    path_buffer: move path_buffer,
-                    decoded_literals: move next_decoded,
-                    tokens: move next_tokens,
-                    newlines: move next_newlines,
-                    delimiter_stack: move next_delimiters,
-                    entry_call_offsets: move entry_call_offsets,
-                    scratch_bytes: move scratch_bytes,
-                    allocated_bytes: allocated_bytes
-                };
                 match next_violations {
                     |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                         scratch_release(move restored);
@@ -4607,40 +4504,26 @@ public machine read_tree(
             },
             true -> {
                 let import_start: u64 = graph.imports.count;
-                let import_outcome: ParseImportsOutcome = parse_root_imports(source_slice, @next_tokens, @next_newlines, move graph, move scratch_bytes);
+                let import_outcome: ParseImportsOutcome = parse_root_imports(
+                    source_slice,
+                    @restored.tokens,
+                    @restored.newlines,
+                    move graph,
+                    move restored.scratch_bytes
+                );
                 match import_outcome {
                     ParseImportsOutcome::MemoryError { graph as error_graph, path_scratch as error_scratch } -> {
-                        let restored: ParseScratch = ParseScratch {
-                            file_buffer: move file_buffer,
-                            path_buffer: move path_buffer,
-                            decoded_literals: move next_decoded,
-                            tokens: move next_tokens,
-                            newlines: move next_newlines,
-                            delimiter_stack: move next_delimiters,
-                            entry_call_offsets: move entry_call_offsets,
-                            scratch_bytes: move error_scratch,
-                            allocated_bytes: allocated_bytes
-                        };
+                        restored.scratch_bytes = move error_scratch;
                         scratch_release(move restored);
                         fail_read(move error_graph, move violations)
                     },
                     ParseImportsOutcome::SyntaxError { graph as syntax_error_graph, path_scratch as syntax_error_scratch } -> {
+                        restored.scratch_bytes = move syntax_error_scratch;
                         let next_violations: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
                             move violations,
                             repo_relative,
                             ": cannot audit invalid Omega syntax: invalid use statement"
                         );
-                        let restored: ParseScratch = ParseScratch {
-                            file_buffer: move file_buffer,
-                            path_buffer: move path_buffer,
-                            decoded_literals: move next_decoded,
-                            tokens: move next_tokens,
-                            newlines: move next_newlines,
-                            delimiter_stack: move next_delimiters,
-                            entry_call_offsets: move entry_call_offsets,
-                            scratch_bytes: move syntax_error_scratch,
-                            allocated_bytes: allocated_bytes
-                        };
                         match next_violations {
                             |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                                 scratch_release(move restored);
@@ -4658,7 +4541,8 @@ public machine read_tree(
                                 )
                         }
                     },
-                    ParseImportsOutcome::Ok { graph as imported_graph, path_scratch as next_scratch_bytes, count as import_count } ->
+                    ParseImportsOutcome::Ok { graph as imported_graph, path_scratch as next_scratch_bytes, count as import_count } -> {
+                        restored.scratch_bytes = move next_scratch_bytes;
                         blocks? finish_module_after_imports(
                             root,
                             path_arena,
@@ -4666,18 +4550,11 @@ public machine read_tree(
                             file_index,
                             import_start,
                             import_count,
-                            move file_buffer,
-                            move path_buffer,
-                            move next_decoded,
-                            move next_tokens,
-                            move next_newlines,
-                            move next_delimiters,
-                            move entry_call_offsets,
-                            move next_scratch_bytes,
-                            allocated_bytes,
+                            move restored,
                             move imported_graph,
                             move violations
                         )
+                    }
                 }
             }
         }
@@ -4690,15 +4567,7 @@ public machine read_tree(
         file_index: u64,
         import_start: u64,
         import_count: u64,
-        file_buffer: |byte_buffers|::DynamicBytes,
-        path_buffer: |byte_buffers|::DynamicBytes,
-        decoded_literals: |byte_buffers|::DynamicBytes,
-        tokens: |runtime|::RecordList,
-        newlines: |runtime|::RecordList,
-        delimiter_stack: |runtime|::RecordList,
-        entry_call_offsets: |runtime|::RecordList,
-        scratch_bytes: |byte_buffers|::DynamicBytes,
-        allocated_bytes: u64,
+        scratch: ParseScratch,
         graph: SourceGraph,
         violations: |dependencies|::ViolationList
     ) -> SourceGraphReadOutcome
@@ -4707,15 +4576,15 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(path_buffer.length, current_path_bytes.length)];
-        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
-        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
+        mutable restored: ParseScratch = move scratch;
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
+        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.file_buffer.run);
+        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(restored.file_buffer.length, source_backing_bytes.length)];
         let is_entry_manifest: bool8 = is_build_manifest_path(current_repo_relative) || is_product_manifest_path(current_repo_relative);
         let is_product_manifest: bool8 = is_subsystem_build_manifest_path(current_repo_relative);
         let needs_registrations: bool8 = is_entry_manifest || contains_substring(source_slice, "dependency");
-        mutable next_calls: |runtime|::RecordList = move entry_call_offsets;
-        next_calls.count = 0u64;
+        restored.entry_call_offsets.count = 0u64;
         let saved_path_start: u64 = graph.paths.count;
         transition needs_registrations {
             false -> {
@@ -4731,15 +4600,7 @@ public machine read_tree(
                     empty_product,
                     saved_path_start,
                     0u64,
-                    move file_buffer,
-                    move path_buffer,
-                    move decoded_literals,
-                    move tokens,
-                    move newlines,
-                    move delimiter_stack,
-                    move next_calls,
-                    move scratch_bytes,
-                    allocated_bytes,
+                    move restored,
                     move graph,
                     move violations
                 )
@@ -4747,19 +4608,8 @@ public machine read_tree(
             true ->
                 match is_entry_manifest {
                     true ->
-                        match collect_build_entry_calls(source_slice, @tokens, @mutable next_calls) {
+                        match collect_build_entry_calls(source_slice, @restored.tokens, @mutable restored.entry_call_offsets) {
                             false -> {
-                                let restored: ParseScratch = ParseScratch {
-                                    file_buffer: move file_buffer,
-                                    path_buffer: move path_buffer,
-                                    decoded_literals: move decoded_literals,
-                                    tokens: move tokens,
-                                    newlines: move newlines,
-                                    delimiter_stack: move delimiter_stack,
-                                    entry_call_offsets: move next_calls,
-                                    scratch_bytes: move scratch_bytes,
-                                    allocated_bytes: allocated_bytes
-                                };
                                 scratch_release(move restored);
                                 fail_read(move graph, move violations)
                             },
@@ -4773,15 +4623,7 @@ public machine read_tree(
                                     is_product_manifest,
                                     import_start,
                                     import_count,
-                                    move file_buffer,
-                                    move path_buffer,
-                                    move decoded_literals,
-                                    move tokens,
-                                    move newlines,
-                                    move delimiter_stack,
-                                    move next_calls,
-                                    move scratch_bytes,
-                                    allocated_bytes,
+                                    move restored,
                                     move graph,
                                     move violations
                                 )
@@ -4796,15 +4638,7 @@ public machine read_tree(
                             is_product_manifest,
                             import_start,
                             import_count,
-                            move file_buffer,
-                            move path_buffer,
-                            move decoded_literals,
-                            move tokens,
-                            move newlines,
-                            move delimiter_stack,
-                            move next_calls,
-                            move scratch_bytes,
-                            allocated_bytes,
+                            move restored,
                             move graph,
                             move violations
                         )
@@ -4821,15 +4655,7 @@ public machine read_tree(
         is_product_manifest: bool8,
         import_start: u64,
         import_count: u64,
-        file_buffer: |byte_buffers|::DynamicBytes,
-        path_buffer: |byte_buffers|::DynamicBytes,
-        decoded_literals: |byte_buffers|::DynamicBytes,
-        tokens: |runtime|::RecordList,
-        newlines: |runtime|::RecordList,
-        delimiter_stack: |runtime|::RecordList,
-        next_calls: |runtime|::RecordList,
-        scratch_bytes: |byte_buffers|::DynamicBytes,
-        allocated_bytes: u64,
+        scratch: ParseScratch,
         graph: SourceGraph,
         violations: |dependencies|::ViolationList
     ) -> SourceGraphReadOutcome
@@ -4838,43 +4664,35 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(path_buffer.length, current_path_bytes.length)];
-        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
-        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
-        let decoded_bytes: @[u8] = |pages|::as_slice::<u8>(@decoded_literals.run);
-        let decoded_slice: @[u8] = @decoded_bytes[0..|byte_buffers|::min_u64(decoded_literals.length, decoded_bytes.length)];
+        mutable restored: ParseScratch = move scratch;
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
+        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.file_buffer.run);
+        let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(restored.file_buffer.length, source_backing_bytes.length)];
+        let decoded_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.decoded_literals.run);
+        let decoded_slice: @[u8] = @decoded_bytes[0..|byte_buffers|::min_u64(restored.decoded_literals.length, decoded_bytes.length)];
         match extract_registrations(
                 current_repo_relative,
                 is_entry_manifest,
                 is_product_manifest,
                 source_slice,
                 decoded_slice,
-                @tokens,
-                @newlines,
-                @next_calls,
+                @restored.tokens,
+                @restored.newlines,
+                @restored.entry_call_offsets,
                 import_start,
                 import_count,
                 move graph,
                 move violations,
-                move scratch_bytes
+                move restored.scratch_bytes
             ) {
             RegistrationScanOutcome::Failed { graph as failed_graph, violations as failed_violations, scratch_bytes as failed_scratch } -> {
-                let restored: ParseScratch = ParseScratch {
-                    file_buffer: move file_buffer,
-                    path_buffer: move path_buffer,
-                    decoded_literals: move decoded_literals,
-                    tokens: move tokens,
-                    newlines: move newlines,
-                    delimiter_stack: move delimiter_stack,
-                    entry_call_offsets: move next_calls,
-                    scratch_bytes: move failed_scratch,
-                    allocated_bytes: allocated_bytes
-                };
+                restored.scratch_bytes = move failed_scratch;
                 scratch_release(move restored);
                 fail_read(move failed_graph, move failed_violations)
             },
-            RegistrationScanOutcome::Ok { graph as registered_graph, violations as registered_violations, scratch_bytes as next_scratch_bytes, has_product, product_span, path_start, path_count } ->
+            RegistrationScanOutcome::Ok { graph as registered_graph, violations as registered_violations, scratch_bytes as next_scratch_bytes, has_product, product_span, path_start, path_count } -> {
+                restored.scratch_bytes = move next_scratch_bytes;
                 blocks? finish_after_registrations(
                     root,
                     path_arena,
@@ -4886,18 +4704,11 @@ public machine read_tree(
                     product_span,
                     path_start,
                     path_count,
-                    move file_buffer,
-                    move path_buffer,
-                    move decoded_literals,
-                    move tokens,
-                    move newlines,
-                    move delimiter_stack,
-                    move next_calls,
-                    move next_scratch_bytes,
-                    allocated_bytes,
+                    move restored,
                     move registered_graph,
                     move registered_violations
                 )
+            }
         }
     }
 
@@ -4912,15 +4723,7 @@ public machine read_tree(
         product_span: |runtime|::TextSpan,
         path_start: u64,
         path_count: u64,
-        file_buffer: |byte_buffers|::DynamicBytes,
-        path_buffer: |byte_buffers|::DynamicBytes,
-        decoded_literals: |byte_buffers|::DynamicBytes,
-        tokens: |runtime|::RecordList,
-        newlines: |runtime|::RecordList,
-        delimiter_stack: |runtime|::RecordList,
-        entry_call_offsets: |runtime|::RecordList,
-        scratch_bytes: |byte_buffers|::DynamicBytes,
-        allocated_bytes: u64,
+        scratch: ParseScratch,
         graph: SourceGraph,
         violations: |dependencies|::ViolationList
     ) -> SourceGraphReadOutcome
@@ -4929,19 +4732,8 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let restored: ParseScratch = ParseScratch {
-            file_buffer: move file_buffer,
-            path_buffer: move path_buffer,
-            decoded_literals: move decoded_literals,
-            tokens: move tokens,
-            newlines: move newlines,
-            delimiter_stack: move delimiter_stack,
-            entry_call_offsets: move entry_call_offsets,
-            scratch_bytes: move scratch_bytes,
-            allocated_bytes: allocated_bytes
-        };
-        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
-        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@scratch.path_buffer.run);
+        let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(scratch.path_buffer.length, current_path_bytes.length)];
         let pushed: SourceGraphPushOutcome = push_parsed_module(
             move graph,
             current_repo_relative,
@@ -4954,11 +4746,11 @@ public machine read_tree(
         );
         transition pushed {
             SourceGraphPushOutcome::Failed { graph as push_failed_graph } -> {
-                scratch_release(move restored);
+                scratch_release(move scratch);
                 fail_read(move push_failed_graph, move violations)
             },
             SourceGraphPushOutcome::Ok { graph as next_graph, index as _ } ->
-                blocks? parse_each_file(root, path_arena, file_spans, file_index +| 1u64, move next_graph, move violations, move restored)
+                blocks? parse_each_file(root, path_arena, file_spans, file_index +| 1u64, move next_graph, move violations, move scratch)
         }
     }
 

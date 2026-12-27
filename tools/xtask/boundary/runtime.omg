@@ -2909,6 +2909,55 @@ public data CollectFilesOutcome {
     case Failed(arena: TextArena, files: RecordList, violations: RecordList);
 }
 
+machine fail_collect(
+    output_arena: TextArena,
+    output_files: RecordList,
+    violations: RecordList
+) -> CollectFilesOutcome
+    reaches none {
+    CollectFilesOutcome::Failed {
+        arena: move output_arena,
+        files: move output_files,
+        violations: move violations
+    }
+}
+
+machine fail_collect_stack(
+    stack_arena: TextArena,
+    stack_directories: RecordList,
+    output_arena: TextArena,
+    output_files: RecordList,
+    violations: RecordList
+) -> CollectFilesOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    arena_release(move stack_arena);
+    record_list_release(move stack_directories);
+    fail_collect(move output_arena, move output_files, move violations)
+}
+
+machine fail_collect_local(
+    local_arena: TextArena,
+    subdirectories: RecordList,
+    local_files: RecordList,
+    stack_arena: TextArena,
+    stack_directories: RecordList,
+    output_arena: TextArena,
+    output_files: RecordList,
+    violations: RecordList
+) -> CollectFilesOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    arena_release(move local_arena);
+    record_list_release(move subdirectories);
+    record_list_release(move local_files);
+    fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
+}
+
 public machine collect_files_with_ext(
     directory: @[u8],
     extension: @[u8],
@@ -2922,49 +2971,25 @@ public machine collect_files_with_ext(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     transition |byte_observation|::no_nul(directory) {
-        false -> CollectFilesOutcome::Failed {
-                arena: move arena,
-                files: move files,
-                violations: move violations
-            },
+        false -> fail_collect(move arena, move files, move violations),
         true ->
             match arena_create(4096u64) {
-                TextArenaCreateOutcome::Failed -> CollectFilesOutcome::Failed {
-                        arena: move arena,
-                        files: move files,
-                        violations: move violations
-                    },
+                TextArenaCreateOutcome::Failed -> fail_collect(move arena, move files, move violations),
                 TextArenaCreateOutcome::Ok { arena as stack_arena_init } ->
                     match record_list_create(16u64, 32u64) {
                         RecordListCreateOutcome::Failed -> {
                             arena_release(move stack_arena_init);
-                            CollectFilesOutcome::Failed {
-                                arena: move arena,
-                                files: move files,
-                                violations: move violations
-                            }
+                            fail_collect(move arena, move files, move violations)
                         },
                         RecordListCreateOutcome::Ok { list as stack_directories_init } ->
                             match arena_push_bytes(move stack_arena_init, directory) {
                                 TextArenaPushOutcome::Failed { arena as stack_failed } -> {
-                                    arena_release(move stack_failed);
-                                    record_list_release(move stack_directories_init);
-                                    CollectFilesOutcome::Failed {
-                                        arena: move arena,
-                                        files: move files,
-                                        violations: move violations
-                                    }
+                                    fail_collect_stack(move stack_failed, move stack_directories_init, move arena, move files, move violations)
                                 },
                                 TextArenaPushOutcome::Ok { arena as stack_with_root, span as root_span } ->
                                     match span_list_push(move stack_directories_init, root_span) {
                                         RecordListPushOutcome::Failed { list as directories_failed } -> {
-                                            arena_release(move stack_with_root);
-                                            record_list_release(move directories_failed);
-                                            CollectFilesOutcome::Failed {
-                                                arena: move arena,
-                                                files: move files,
-                                                violations: move violations
-                                            }
+                                            fail_collect_stack(move stack_with_root, move directories_failed, move arena, move files, move violations)
                                         },
                                         RecordListPushOutcome::Ok { list as stack_with_root_span, index as _ } -> {
                                             let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
@@ -3003,28 +3028,14 @@ public machine collect_files_with_ext(
                 arena_release(move stack_arena);
                 record_list_release(move stack_directories);
                 match arena_ensure_flat_or_keep(move output_arena) {
-                    TextArenaFlattenOutcome::Failed { arena as kept_output } ->
-                        CollectFilesOutcome::Failed {
-                            arena: move kept_output,
-                            files: move output_files,
-                            violations: move violations
-                        },
+                    TextArenaFlattenOutcome::Failed { arena as kept_output } -> fail_collect(move kept_output, move output_files, move violations),
                     TextArenaFlattenOutcome::Ok { arena as flat_output } ->
                         match record_list_ensure_flat_or_keep(move output_files) {
-                            RecordListFlattenOutcome::Failed { list as kept_files } ->
-                                CollectFilesOutcome::Failed {
-                                    arena: move flat_output,
-                                    files: move kept_files,
-                                    violations: move violations
-                                },
+                            RecordListFlattenOutcome::Failed { list as kept_files } -> fail_collect(move flat_output, move kept_files, move violations),
                             RecordListFlattenOutcome::Ok { list as flat_files } ->
                                 match record_list_ensure_flat_or_keep(move violations) {
                                     RecordListFlattenOutcome::Failed { list as kept_violations } ->
-                                        CollectFilesOutcome::Failed {
-                                            arena: move flat_output,
-                                            files: move flat_files,
-                                            violations: move kept_violations
-                                        },
+                                        fail_collect(move flat_output, move flat_files, move kept_violations),
                                     RecordListFlattenOutcome::Ok { list as flat_violations } ->
                                         CollectFilesOutcome::Ok {
                                             arena: move flat_output,
@@ -3039,21 +3050,13 @@ public machine collect_files_with_ext(
                 match arena_ensure_flat(move stack_arena) {
                     TextArenaCreateOutcome::Failed -> {
                         record_list_release(move stack_directories);
-                        CollectFilesOutcome::Failed {
-                            arena: move output_arena,
-                            files: move output_files,
-                            violations: move violations
-                        }
+                        fail_collect(move output_arena, move output_files, move violations)
                     },
                     TextArenaCreateOutcome::Ok { arena as flat_stack_arena } ->
                         match record_list_ensure_flat(move stack_directories) {
                             RecordListCreateOutcome::Failed -> {
                                 arena_release(move flat_stack_arena);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect(move output_arena, move output_files, move violations)
                             },
                             RecordListCreateOutcome::Ok { list as flat_stack_directories } -> {
                                 mutable working_stack_directories: RecordList = move flat_stack_directories;
@@ -3073,13 +3076,13 @@ public machine collect_files_with_ext(
                                         record_list_pop(@mutable working_stack_directories);
                                         match arena_copy_to_new_buffer(@flat_stack_arena, current_span) {
                                             |byte_buffers|::BufferCreateOutcome::Failed -> {
-                                                arena_release(move flat_stack_arena);
-                                                record_list_release(move working_stack_directories);
-                                                CollectFilesOutcome::Failed {
-                                                    arena: move output_arena,
-                                                    files: move output_files,
-                                                    violations: move violations
-                                                }
+                                                fail_collect_stack(
+                                                    move flat_stack_arena,
+                                                    move working_stack_directories,
+                                                    move output_arena,
+                                                    move output_files,
+                                                    move violations
+                                                )
                                             },
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_buffer } -> {
                                                 let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
@@ -3095,13 +3098,13 @@ public machine collect_files_with_ext(
                                                         |byte_buffers|::buffer_release(move directory_buffer);
                                                         match violation_outcome {
                                                             TextArenaListOutcome::Failed { arena as failed_arena, list as failed_violations } -> {
-                                                                arena_release(move flat_stack_arena);
-                                                                record_list_release(move working_stack_directories);
-                                                                CollectFilesOutcome::Failed {
-                                                                    arena: move failed_arena,
-                                                                    files: move output_files,
-                                                                    violations: move failed_violations
-                                                                }
+                                                                fail_collect_stack(
+                                                                    move flat_stack_arena,
+                                                                    move working_stack_directories,
+                                                                    move failed_arena,
+                                                                    move output_files,
+                                                                    move failed_violations
+                                                                )
                                                             },
                                                             TextArenaListOutcome::Ok { arena as next_output, list as next_violations } ->
                                                                 blocks? drain_directory_stack(
@@ -3170,26 +3173,14 @@ public machine collect_files_with_ext(
         transition arena_create(4096u64) {
             TextArenaCreateOutcome::Failed -> {
                 _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
-                arena_release(move stack_arena);
-                record_list_release(move stack_directories);
-                CollectFilesOutcome::Failed {
-                    arena: move output_arena,
-                    files: move output_files,
-                    violations: move violations
-                }
+                fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
             },
             TextArenaCreateOutcome::Ok { arena as local_arena } ->
                 match record_list_create(16u64, 32u64) {
                     RecordListCreateOutcome::Failed -> {
                         _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
                         arena_release(move local_arena);
-                        arena_release(move stack_arena);
-                        record_list_release(move stack_directories);
-                        CollectFilesOutcome::Failed {
-                            arena: move output_arena,
-                            files: move output_files,
-                            violations: move violations
-                        }
+                        fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
                     },
                     RecordListCreateOutcome::Ok { list as subdirectories } ->
                         match record_list_create(16u64, 32u64) {
@@ -3197,13 +3188,7 @@ public machine collect_files_with_ext(
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
                                 arena_release(move local_arena);
                                 record_list_release(move subdirectories);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
                             },
                             RecordListCreateOutcome::Ok { list as local_files } ->
                                 blocks? read_all_entries(
@@ -3251,16 +3236,16 @@ public machine collect_files_with_ext(
                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
                 match arena_copy_to_new_buffer(@stack_arena, directory_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> {
-                        arena_release(move local_arena);
-                        record_list_release(move subdirectories);
-                        record_list_release(move local_files);
-                        arena_release(move stack_arena);
-                        record_list_release(move stack_directories);
-                        CollectFilesOutcome::Failed {
-                            arena: move output_arena,
-                            files: move output_files,
-                            violations: move violations
-                        }
+                        fail_collect_local(
+                            move local_arena,
+                            move subdirectories,
+                            move local_files,
+                            move stack_arena,
+                            move stack_directories,
+                            move output_arena,
+                            move output_files,
+                            move violations
+                        )
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_buffer } -> {
                         let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
@@ -3274,16 +3259,16 @@ public machine collect_files_with_ext(
                         |byte_buffers|::buffer_release(move directory_buffer);
                         match pushed_error {
                             TextArenaListOutcome::Failed { arena as failed_output, list as failed_violations } -> {
-                                arena_release(move local_arena);
-                                record_list_release(move subdirectories);
-                                record_list_release(move local_files);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move failed_output,
-                                    files: move output_files,
-                                    violations: move failed_violations
-                                }
+                                fail_collect_local(
+                                    move local_arena,
+                                    move subdirectories,
+                                    move local_files,
+                                    move stack_arena,
+                                    move stack_directories,
+                                    move failed_output,
+                                    move output_files,
+                                    move failed_violations
+                                )
                             },
                             TextArenaListOutcome::Ok { arena as next_output, list as next_violations } ->
                                 blocks? finish_directory(
@@ -3340,16 +3325,16 @@ public machine collect_files_with_ext(
                         match arena_copy_to_new_buffer(@stack_arena, directory_span) {
                             |byte_buffers|::BufferCreateOutcome::Failed -> {
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
-                                arena_release(move local_arena);
-                                record_list_release(move subdirectories);
-                                record_list_release(move local_files);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect_local(
+                                    move local_arena,
+                                    move subdirectories,
+                                    move local_files,
+                                    move stack_arena,
+                                    move stack_directories,
+                                    move output_arena,
+                                    move output_files,
+                                    move violations
+                                )
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_bytes_buffer } -> {
                                 let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_bytes_buffer.run);
@@ -3359,16 +3344,16 @@ public machine collect_files_with_ext(
                                 match pushed_path {
                                     TextArenaPushOutcome::Failed { arena as failed_local } -> {
                                         _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
-                                        arena_release(move failed_local);
-                                        record_list_release(move subdirectories);
-                                        record_list_release(move local_files);
-                                        arena_release(move stack_arena);
-                                        record_list_release(move stack_directories);
-                                        CollectFilesOutcome::Failed {
-                                            arena: move output_arena,
-                                            files: move output_files,
-                                            violations: move violations
-                                        }
+                                        fail_collect_local(
+                                            move failed_local,
+                                            move subdirectories,
+                                            move local_files,
+                                            move stack_arena,
+                                            move stack_directories,
+                                            move output_arena,
+                                            move output_files,
+                                            move violations
+                                        )
                                     },
                                     TextArenaPushOutcome::Ok { arena as next_local, span } ->
                                         blocks? route_classified_entry(
@@ -3557,16 +3542,16 @@ public machine collect_files_with_ext(
                         match span_list_push(move subdirectories, span) {
                             RecordListPushOutcome::Failed { list as failed_subdirs } -> {
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
-                                arena_release(move next_local);
-                                record_list_release(move failed_subdirs);
-                                record_list_release(move local_files);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect_local(
+                                    move next_local,
+                                    move failed_subdirs,
+                                    move local_files,
+                                    move stack_arena,
+                                    move stack_directories,
+                                    move output_arena,
+                                    move output_files,
+                                    move violations
+                                )
                             },
                             RecordListPushOutcome::Ok { list as next_subdirs, index as _ } ->
                                 blocks? read_all_entries(
@@ -3606,16 +3591,16 @@ public machine collect_files_with_ext(
                         match span_list_push(move local_files, span) {
                             RecordListPushOutcome::Failed { list as failed_files } -> {
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
-                                arena_release(move next_local);
-                                record_list_release(move subdirectories);
-                                record_list_release(move failed_files);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect_local(
+                                    move next_local,
+                                    move subdirectories,
+                                    move failed_files,
+                                    move stack_arena,
+                                    move stack_directories,
+                                    move output_arena,
+                                    move output_files,
+                                    move violations
+                                )
                             },
                             RecordListPushOutcome::Ok { list as next_local_files, index as _ } ->
                                 blocks? read_all_entries(
@@ -3658,39 +3643,21 @@ public machine collect_files_with_ext(
             TextArenaCreateOutcome::Failed -> {
                 record_list_release(move subdirectories);
                 record_list_release(move local_files);
-                arena_release(move stack_arena);
-                record_list_release(move stack_directories);
-                CollectFilesOutcome::Failed {
-                    arena: move output_arena,
-                    files: move output_files,
-                    violations: move violations
-                }
+                fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
             },
             TextArenaCreateOutcome::Ok { arena as flat_local_arena } ->
                 match record_list_ensure_flat(move subdirectories) {
                     RecordListCreateOutcome::Failed -> {
                         arena_release(move flat_local_arena);
                         record_list_release(move local_files);
-                        arena_release(move stack_arena);
-                        record_list_release(move stack_directories);
-                        CollectFilesOutcome::Failed {
-                            arena: move output_arena,
-                            files: move output_files,
-                            violations: move violations
-                        }
+                        fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
                     },
                     RecordListCreateOutcome::Ok { list as flat_subdirs } ->
                         match record_list_ensure_flat(move local_files) {
                             RecordListCreateOutcome::Failed -> {
                                 arena_release(move flat_local_arena);
                                 record_list_release(move flat_subdirs);
-                                arena_release(move stack_arena);
-                                record_list_release(move stack_directories);
-                                CollectFilesOutcome::Failed {
-                                    arena: move output_arena,
-                                    files: move output_files,
-                                    violations: move violations
-                                }
+                                fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
                             },
                             RecordListCreateOutcome::Ok { list as flat_local_files } -> {
                                 mutable sorted_subdirs: RecordList = move flat_subdirs;
@@ -3699,16 +3666,16 @@ public machine collect_files_with_ext(
                                 let sorted_files_succeeded: bool8 = span_list_sort_and_dedup(@flat_local_arena, @mutable sorted_local_files, false);
                                 match sorted_subdirs_succeeded && sorted_files_succeeded {
                                     false -> {
-                                        arena_release(move flat_local_arena);
-                                        record_list_release(move sorted_subdirs);
-                                        record_list_release(move sorted_local_files);
-                                        arena_release(move stack_arena);
-                                        record_list_release(move stack_directories);
-                                        CollectFilesOutcome::Failed {
-                                            arena: move output_arena,
-                                            files: move output_files,
-                                            violations: move violations
-                                        }
+                                        fail_collect_local(
+                                            move flat_local_arena,
+                                            move sorted_subdirs,
+                                            move sorted_local_files,
+                                            move stack_arena,
+                                            move stack_directories,
+                                            move output_arena,
+                                            move output_files,
+                                            move violations
+                                        )
                                     },
                                     true -> {
                                         let merged_files: TextArenaListOutcome = append_all_spans(
@@ -3723,13 +3690,13 @@ public machine collect_files_with_ext(
                                             TextArenaListOutcome::Failed { arena as failed_arena, list as failed_files } -> {
                                                 arena_release(move flat_local_arena);
                                                 record_list_release(move sorted_subdirs);
-                                                arena_release(move stack_arena);
-                                                record_list_release(move stack_directories);
-                                                CollectFilesOutcome::Failed {
-                                                    arena: move failed_arena,
-                                                    files: move failed_files,
-                                                    violations: move violations
-                                                }
+                                                fail_collect_stack(
+                                                    move stack_arena,
+                                                    move stack_directories,
+                                                    move failed_arena,
+                                                    move failed_files,
+                                                    move violations
+                                                )
                                             },
                                             TextArenaListOutcome::Ok { arena as next_output, list as next_files } -> {
                                                 let pushed_directories: TextArenaListOutcome = push_subdirs_reversed(
@@ -3743,13 +3710,13 @@ public machine collect_files_with_ext(
                                                 record_list_release(move sorted_subdirs);
                                                 match pushed_directories {
                                                     TextArenaListOutcome::Failed { arena as failed_stack_arena, list as failed_stack_directories } -> {
-                                                        arena_release(move failed_stack_arena);
-                                                        record_list_release(move failed_stack_directories);
-                                                        CollectFilesOutcome::Failed {
-                                                            arena: move next_output,
-                                                            files: move next_files,
-                                                            violations: move violations
-                                                        }
+                                                        fail_collect_stack(
+                                                            move failed_stack_arena,
+                                                            move failed_stack_directories,
+                                                            move next_output,
+                                                            move next_files,
+                                                            move violations
+                                                        )
                                                     },
                                                     TextArenaListOutcome::Ok { arena as next_stack_arena, list as next_stack_directories } ->
                                                         blocks? drain_directory_stack(
