@@ -367,21 +367,33 @@ unsafe fn gather_4_dispatch(
     }
 }
 
-/// Pure call-free, zero-spill 16-wide NEON leaf classifying `group_count * 16` tokens
-/// into `kinds` (one 16-byte `vst1q_u8` store per iteration) and recording 16-bit prefix
-/// and special fixup masks.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
+#[derive(Clone, Copy)]
+struct NeonBlockBuffers {
     bytes_ptr: *const u8,
     starts_ptr: *const u32,
     ends_ptr: *const u32,
     kinds_ptr: *mut u8,
-    block_start: usize,
-    group_count: usize,
     prefix_masks: *mut u16,
     special_masks: *mut u16,
+}
+
+/// Pure call-free, zero-spill 16-wide NEON leaf classifying `group_count * 16` tokens
+/// into `kinds` (one 16-byte `vst1q_u8` store per iteration) and recording 16-bit prefix
+/// and special fixup masks.
+#[inline(never)]
+unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
+    buffers: NeonBlockBuffers,
+    block_start: usize,
+    group_count: usize,
 ) {
+    let NeonBlockBuffers {
+        bytes_ptr,
+        starts_ptr,
+        ends_ptr,
+        kinds_ptr,
+        prefix_masks,
+        special_masks,
+    } = buffers;
     unsafe {
         let table_ptr = FAST_DISPATCH_REV.0.as_ptr();
         let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
@@ -513,18 +525,20 @@ unsafe fn find_next_boundary_u32(
 /// # Safety
 /// - NEON is mandatory on AArch64.
 /// - `starts_masks` and `non_trivia_masks` must have matching lengths covering `bytes.len()`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn compact_and_fill_non_trivia_with_ends_neon(
-    bytes: &[u8],
-    starts_masks: &[u64],
-    non_trivia_masks: &[u64],
-    non_trivia_count: usize,
+    input: crate::simd::NonTriviaInput<'_>,
     starts: &mut Vec<u32>,
     ends: &mut Vec<u32>,
     kinds: &mut Vec<u8>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
+    let crate::simd::NonTriviaInput {
+        bytes,
+        starts_masks,
+        non_trivia_masks,
+        non_trivia_count,
+    } = input;
     let source_len = bytes.len();
     starts.clear();
     ends.clear();
@@ -670,14 +684,16 @@ unsafe fn fill_kinds_neon_inner<const HAS_ENDS: bool>(
             }
 
             classify_block_neon_16_leaf::<HAS_ENDS>(
-                bytes_ptr,
-                starts_ptr,
-                ends_ptr,
-                kinds_ptr,
+                NeonBlockBuffers {
+                    bytes_ptr,
+                    starts_ptr,
+                    ends_ptr,
+                    kinds_ptr,
+                    prefix_masks: prefix_ptr,
+                    special_masks: special_ptr,
+                },
                 block_start,
                 group_count,
-                prefix_ptr,
-                special_ptr,
             );
 
             // Phase 2: 2-wide unrolled prefix drain over 64-token u64 words.
