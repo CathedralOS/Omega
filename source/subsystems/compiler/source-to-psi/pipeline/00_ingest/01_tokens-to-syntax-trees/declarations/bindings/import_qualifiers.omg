@@ -63,9 +63,67 @@ machine ensure_pending_row_slot(
     }
 }
 
-public data QualifierPage {
-    rows: [|page|::FileQualifier; |page|::FILE_QUALIFIER_CAPACITY];
+public data QualifierPage [linear] {
+    rows: |dyn|::DynamicBuffer<|page|::FileQualifier>;
     used: u64;
+}
+
+public data QualifierPageCreateOutcome {
+    case Ok(page: QualifierPage);
+    case Failed;
+}
+
+public machine qualifier_page_create(
+) -> QualifierPageCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: QualifierPageCreateOutcome = match |dyn|::allocate_zeroed::<|page|::FileQualifier>(0u64) {
+        |dyn|::CreateOutcome::Failed -> QualifierPageCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as rows } -> QualifierPageCreateOutcome::Ok { page: QualifierPage { rows: move rows, used: 0u64 } }
+    };
+    outcome
+}
+
+public machine qualifier_page_release(
+    page: QualifierPage
+)
+    reaches |vm|::OsPageMemory
+{
+    let { rows, used as _ } = move page;
+    |dyn|::release::<|page|::FileQualifier>(move rows);
+}
+
+public machine qualifier_rows_slice(
+    page: @QualifierPage
+) -> @[|page|::FileQualifier]
+    reaches none
+    ensures result.length == page.rows.length
+{
+    |dyn|::as_slice::<|page|::FileQualifier>(@page.rows)
+}
+
+public machine qualifier_rows_mut_slice(
+    page: @mutable QualifierPage
+) -> @mutable [|page|::FileQualifier]
+    reaches none
+    ensures result.length == page.rows.length
+{
+    |dyn|::as_mut_slice::<|page|::FileQualifier>(@mutable page.rows)
+}
+
+public machine ensure_qualifier_row_slot(
+    page: @mutable QualifierPage,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures page.used == old(page.used)
+    ensures !result || (slot < page.rows.length && slot < 4294967294u64)
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |dyn|::ensure_len_zeroed_in_place::<|page|::FileQualifier>(@mutable page.rows, slot + 1u64) && slot < page.rows.length
+    };
+    outcome
 }
 
 public data Start [copy] {
@@ -461,7 +519,7 @@ machine group_sorted(
                         true -> false,
                         false -> {
                             let end: u64 = output.used;
-                            match first < end && end <= output.rows.length {
+                            match first < end && end <= output.rows.length && end <= 4294967295u64 {
                                 true -> {
                                     items[index].qualifiers = |spans|::PageHandleSpan {
                                         start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
@@ -502,12 +560,13 @@ machine append_run_matches(
                 !|keywords|::lexeme_equals(@source[start..end], alias) -> append_run_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 _ -> {
                     let slot: u64 = output.used;
-                    match slot >= output.rows.length {
+                    match !ensure_qualifier_row_slot(output, slot) {
                         true -> false,
                         false -> {
                             let row: |uses|::Occurrence = rows[index];
                             let reflect: bool8 = is_reflect_use(source, row.role, reflect_alias);
-                            output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
+                            let out_rows: @mutable [|page|::FileQualifier] = qualifier_rows_mut_slice(output);
+                            out_rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
                             output.used = slot + 1;
                             append_run_matches(source, alias, key, reflect_alias, rows, output, index + 1)
                         }
@@ -542,7 +601,7 @@ machine group_linear(
                     false,
                 _ -> {
                     let end: u64 = output.used;
-                    match first < end && end <= output.rows.length {
+                    match first < end && end <= output.rows.length && end <= 4294967295u64 {
                         true -> {
                             items[index].qualifiers = |spans|::PageHandleSpan {
                                 start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
@@ -582,12 +641,13 @@ machine append_matches(
                 !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 _ -> {
                     let slot: u64 = output.used;
-                    match slot >= output.rows.length {
+                    match !ensure_qualifier_row_slot(output, slot) {
                         true -> false,
                         false -> {
                             let row: |uses|::Occurrence = rows[index];
                             let reflect: bool8 = is_reflect_use(source, row.role, reflect_alias);
-                            output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
+                            let out_rows: @mutable [|page|::FileQualifier] = qualifier_rows_mut_slice(output);
+                            out_rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
                             output.used = slot + 1;
                             append_matches(source, alias, key, reflect_alias, rows, output, index + 1)
                         }
@@ -664,8 +724,9 @@ public machine product_only(
 ) -> bool8 {
     let first: u64 = item.qualifiers.start.arena_index as u64;
     let count: u64 = item.qualifiers.count as u64;
-    let outcome: bool8 = match first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
-        true -> !|page|::used_in_build(item.root.kind != |ids|::IDENT_KIND_MISSING, @page.rows[first - 1..first - 1 + count]),
+    let rows: @[|page|::FileQualifier] = qualifier_rows_slice(page);
+    let outcome: bool8 = match first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= rows.length {
+        true -> !|page|::used_in_build(item.root.kind != |ids|::IDENT_KIND_MISSING, @rows[first - 1..first - 1 + count]),
         false -> false
     };
     outcome
@@ -682,10 +743,12 @@ public machine description_only(
 ) -> bool8 {
     let first: u64 = item.qualifiers.start.arena_index as u64;
     let count: u64 = item.qualifiers.count as u64;
-    transition first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
-        true -> scan_roles(@page.rows[first - 1..first - 1 + count], 0, false),
+    let rows: @[|page|::FileQualifier] = qualifier_rows_slice(page);
+    let outcome: bool8 = match first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= rows.length {
+        true -> scan_roles(@rows[first - 1..first - 1 + count], 0, false),
         false -> false
-    }
+    };
+    outcome
 
     machine scan_roles(
         rows: @[|page|::FileQualifier],

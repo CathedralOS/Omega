@@ -573,7 +573,7 @@ public machine test_machine_qualifiers_belong_only_to_complete_paths()
             // The import follows the machine's three members on the same page.
             check(text.roots.used == 4 && |parser|::root_imports_get(@text.roots, 0).components.start.arena_index == 4);
             check(|parser|::root_imports_get(@text.roots, 0).qualifiers.count == 1);
-            check(text.roots.qualifiers.rows[0].offset == 8 && text.roots.qualifiers.rows[0].declaration.end == 54);
+            check(|parser|::root_qualifiers_get(@text.roots, 0).offset == 8 && |parser|::root_qualifiers_get(@text.roots, 0).declaration.end == 54);
             match |parser|::root_items_get(@text.roots, 0) {
                 |parser|::Root::Machine { declaration } -> {
                     check(declaration.path.start.arena_index == 1 && declaration.path.count == 3);
@@ -1143,9 +1143,9 @@ public machine test_nested_machine_imports_belong_to_nearest_declaration()
             let source: @[u8] = "machine outer() { |lib|::f() machine child(x: |lib|::T) { |lib|::g(x) } } use lib.omg;";
             check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
             check(text.roots.qualifiers.used == 3 && |parser|::root_imports_get(@text.roots, 0).qualifiers.count == 3);
-            check(text.roots.qualifiers.rows[0].in_machine_body && text.roots.qualifiers.rows[0].declaration.start == 8);
-            check(!text.roots.qualifiers.rows[1].in_machine_body && text.roots.qualifiers.rows[1].declaration.start == 37);
-            check(text.roots.qualifiers.rows[2].in_machine_body && text.roots.qualifiers.rows[2].declaration.start == 37);
+            check(|parser|::root_qualifiers_get(@text.roots, 0).in_machine_body && |parser|::root_qualifiers_get(@text.roots, 0).declaration.start == 8);
+            check(!|parser|::root_qualifiers_get(@text.roots, 1).in_machine_body && |parser|::root_qualifiers_get(@text.roots, 1).declaration.start == 37);
+            check(|parser|::root_qualifiers_get(@text.roots, 2).in_machine_body && |parser|::root_qualifiers_get(@text.roots, 2).declaration.start == 37);
             |syntax|::parsed_text_release(move text);
         }
     };

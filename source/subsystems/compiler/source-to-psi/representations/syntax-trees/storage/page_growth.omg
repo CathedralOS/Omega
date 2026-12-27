@@ -34,3 +34,20 @@ public machine ensure_slot<Element [copy]>(
     };
     outcome
 }
+
+public machine ensure_len<Element [copy]>(
+    buffer: @mutable |dyn|::DynamicBuffer<Element>,
+    min_length: u64
+) -> bool8
+    requires buffer.length <= 4294967294u64
+    ensures buffer.length <= 4294967294u64
+    ensures !result || buffer.length >= min_length
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        min_length == 0u64 -> true,
+        min_length > 4294967294u64 -> false,
+        _ -> ensure_slot::<Element>(buffer, (min_length - 1u64) as u32)
+    };
+    outcome
+}

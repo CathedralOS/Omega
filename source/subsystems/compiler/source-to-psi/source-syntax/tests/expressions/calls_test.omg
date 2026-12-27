@@ -215,7 +215,7 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
                     crash Trap;
                 }
             };
-            check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 48);
+            check(file.roots.qualifiers.used == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 48);
             match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
                 |values|::StaticMachineArgument::Name { path,.. } -> {
                     check(path.start.arena_index == 2 && path.count == 2);
@@ -403,7 +403,7 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
                 }
             };
             check(file.roots.qualifiers.used == 1 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1);
-            check(file.roots.qualifiers.rows[0].offset == 88 && file.roots.qualifiers.rows[0].in_machine_body);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).offset == 88 && |parser|::root_qualifiers_get(@file.roots, 0).in_machine_body);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
                 |values|::ExpressionNode::Call { slot as call_slot } -> {
                     let value: |values|::TableCallExpression = |values|::call_at(@file.roots.tables.expressions, call_slot);
@@ -583,7 +583,7 @@ public machine test_static_paths_keep_qualified_heads_and_individual_members()
             mutable file: |syntax|::ParsedText = move file_init;
             let source: @[u8] = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-            check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 34);
+            check(file.roots.qualifiers.used == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 34);
             check(file.roots.tables.expressions.path_count == 5 && file.roots.tables.expressions.static_count == 2);
             check(|values|::expr_spans_get(@file.roots.tables.expressions, 0).span.start == 26 && |values|::expr_spans_get(@file.roots.tables.expressions, 0).span.end == 81);
             check(|values|::expr_path_members_get(@file.roots.tables.expressions, 1).kind == |ids|::IDENT_KIND_OWNED);

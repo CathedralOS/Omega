@@ -1742,8 +1742,10 @@ public machine fast_cast_leaf(
                     let name_slot: u64 = types.used;
                     let type_slot: u64 = types.count;
                     let expr_slot: u64 = table.count;
-                    match name_slot < types.names.length && name_slot < 4294967295u64 && type_slot < types.nodes.length && type_slot < 4294967295u64
-                            && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                    match name_slot < 4294967295u64 && |types|::ensure_name_slot(types, name_slot) && type_slot < 4294967295u64 && |types|::ensure_node_slot(
+                            types,
+                            type_slot
+                        ) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             let sid: u64 = source_id as u64;

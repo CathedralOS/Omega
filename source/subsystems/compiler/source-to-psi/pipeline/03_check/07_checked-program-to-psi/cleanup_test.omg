@@ -626,7 +626,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
 
             mutable flow: |cleanup|::ParameterFlow = make_flow();
             check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
-            let entry_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+            let entry_roots: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
                 true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
@@ -636,7 +636,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             check(input.cleanup_action_count == 0u64);
 
             // Arm 1 (block index 1) creates arm-local place 2 and exits via bare jump.
-            let arm1_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+            let arm1_roots: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
                 true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
@@ -650,7 +650,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             check(input.block_ext_count == 1u64 && input.block_exts[0].block_slot == 1u32 && input.block_exts[0].cleanup_count == 1u32);
 
             // Arm 2 (block index 2) jumps bare with the same inherited place 1.
-            let arm2_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+            let arm2_roots: |cleanup|::BlockRoots = match 2u64 < flow.blocks.length {
                 true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
@@ -658,7 +658,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             check(|cleanup|::carry(@input, @arm2_roots, @mutable flow, 4u64));
 
             // Continuation (block index 3) settles inherited place 1 once on return.
-            let join_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+            let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
                 true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };

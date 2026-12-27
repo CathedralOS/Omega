@@ -41,7 +41,7 @@ public machine test_static_names_commit_the_qualifier_with_the_complete_path()
             check(file.roots.tables.type_references.used == 0 && file.roots.qualifiers.used == 0);
             let source: @[u8] = "data Envelope = | wire | :: Packet /* gap */ :: Header :: Tag; use wire.omg;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 16);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 16);
             check(file.roots.tables.type_references.used == 3);
             match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
                 |types|::TypeReferenceNode::Named { name } -> {
@@ -188,8 +188,8 @@ public machine test_nested_applications_keep_order_and_qualifiers()
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.type_references.count == 8 && file.roots.tables.type_references.argument_count == 6);
             check(file.roots.tables.type_references.lifetime_count == 1 && file.roots.tables.expressions.count == 2);
-            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && file.roots.qualifiers.rows[0].offset == 11);
-            check(file.roots.qualifiers.rows[1].offset == 27);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 11);
+            check(|parser|::root_qualifiers_get(@file.roots, 1).offset == 27);
             match |types|::tref_nodes_get(@file.roots.tables.type_references, 7) {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
                     check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
@@ -224,7 +224,7 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
             mutable file: |syntax|::ParsedText = move file_init;
             applied(@mutable file, "data Packet = Layout<(Selector::<Width>)>; use wire.omg;", 39, "Selector::<Width>", true);
             applied(@mutable file, "data Packet = Layout<(|wire|::Selector::<Width>::Value)>; use wire.omg;", 54, "|wire|::Selector::<Width>::Value", true);
-            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 22);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 22);
             applied(
                 @mutable file,
                 "data Packet = Layout<(Selector /* gap */ ::<Pair<Width,Height>,0x0A_u8>::Value)>; use wire.omg;",
@@ -351,7 +351,7 @@ public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
                 },
                 _ -> check(false)
             };
-            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 60);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 60);
             check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::ConstExpression);
             check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.qualifier_count == 0);
             check(|syntax|::parse_text("data Packet = Layout<(Limit) Extra>;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -383,7 +383,10 @@ public machine test_qualified_static_arguments_distinguish_members_from_types()
             check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Named);
             check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Generic);
             check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3);
-            check(file.roots.qualifiers.rows[0].offset == 21 && file.roots.qualifiers.rows[1].offset == 56 && file.roots.qualifiers.rows[2].offset == 70);
+            check(|parser|::root_qualifiers_get(@file.roots, 0).offset == 21 && |parser|::root_qualifiers_get(@file.roots, 1).offset == 56 && |parser|::root_qualifiers_get(
+                @file.roots,
+                2
+            ).offset == 70);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -411,7 +414,7 @@ public machine test_selected_types_keep_applications_on_their_own_names()
                 @file.roots.tables.type_references,
                 4
             ) in |types|::TypeReferenceNode::Generic);
-            check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 19);
+            check(file.roots.qualifiers.used == 1 && |parser|::root_qualifiers_get(@file.roots, 0).offset == 19);
             check(file.roots.tables.expressions.static_count == 5 && file.roots.tables.expressions.path_count == 5);
             check(file.roots.tables.expressions.lifetime_count == 1);
             match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
