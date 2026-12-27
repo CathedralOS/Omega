@@ -319,6 +319,9 @@ pub(crate) mod request_validation;
 
 mod scalar_forms;
 
+#[allow(unsafe_code)]
+pub mod simd_batch;
+
 #[path = "materialization/materialization.rs"]
 pub(crate) mod materialization;
 

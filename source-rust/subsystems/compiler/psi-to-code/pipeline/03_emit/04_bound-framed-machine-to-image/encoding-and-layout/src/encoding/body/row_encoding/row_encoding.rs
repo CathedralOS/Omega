@@ -192,12 +192,17 @@ fn route_of(
     })
 }
 
-/// Worker-batch-local table reusing immutable `EncodedControlAlternatives`
-/// values across repeated branch forms with matching `(kind, alternative.key)`
-/// and exact `MachineEncodedEffects` equality (zero cross-thread sharing).
-#[derive(Default)]
+/// Worker-batch-local O(1) direct-indexed table reusing immutable
+/// `EncodedControlAlternatives` across repeated branch forms with matching
+/// `(kind, alternative.key, source_view)` and exact `MachineEncodedEffects`
+/// equality (zero cross-thread sharing).
 pub(super) struct ControlFormTable {
-    entries: Vec<(
+    direct: [Option<(
+        selected_instructions::MachineAlternativeKey,
+        Option<register_model::RegisterViewId>,
+        std::sync::Arc<machine_code::EncodedControlAlternatives>,
+    )>; 11],
+    overflow: Vec<(
         SelectedInstructionKind,
         selected_instructions::MachineAlternativeKey,
         Option<register_model::RegisterViewId>,
@@ -205,12 +210,43 @@ pub(super) struct ControlFormTable {
     )>,
 }
 
+impl Default for ControlFormTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ControlFormTable {
     pub(super) fn new() -> Self {
-        Self::default()
+        Self {
+            direct: std::array::from_fn(|_| None),
+            overflow: Vec::new(),
+        }
     }
 
-    fn get_or_encode(
+    #[inline(always)]
+    fn direct_slot(kind: SelectedInstructionKind) -> Option<usize> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over deferred control-flow variants"
+        )]
+        match kind {
+            SelectedInstructionKind::Jump => Some(0),
+            SelectedInstructionKind::ConditionalBranchNonZero => Some(1),
+            SelectedInstructionKind::ConditionalBranchZero => Some(2),
+            SelectedInstructionKind::BranchIfNonZeroI64 => Some(3),
+            SelectedInstructionKind::BranchIfZeroI64 => Some(4),
+            SelectedInstructionKind::ConditionalBranchU64LessThan => Some(5),
+            SelectedInstructionKind::ConditionalBranchI64LessThan => Some(6),
+            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => Some(7),
+            SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => Some(8),
+            SelectedInstructionKind::ConditionalBranchU64LessOrEqual => Some(9),
+            SelectedInstructionKind::ConditionalBranchU64GreaterThan => Some(10),
+            _ => None,
+        }
+    }
+
+    pub(in super::super) fn get_or_encode(
         &mut self,
         target: NativeTarget,
         kind: SelectedInstructionKind,
@@ -232,7 +268,15 @@ impl ControlFormTable {
         } else {
             None
         };
-        for (entry_kind, entry_key, entry_view, alternatives) in &self.entries {
+        if let Some(slot_index) = Self::direct_slot(kind)
+            && let Some((entry_key, entry_view, alternatives)) = &self.direct[slot_index]
+            && *entry_key == key
+            && *entry_view == source_view
+            && alternatives.baseline.footprint.encoded == *expected
+        {
+            return Ok(std::sync::Arc::clone(alternatives));
+        }
+        for (entry_kind, entry_key, entry_view, alternatives) in &self.overflow {
             if *entry_kind == kind
                 && *entry_key == key
                 && *entry_view == source_view
@@ -244,8 +288,12 @@ impl ControlFormTable {
         let encoded = std::sync::Arc::new(super::control_encoding::encode(
             target, kind, machine, physical,
         )?);
-        if self.entries.len() < 1024 {
-            self.entries
+        if let Some(slot_index) = Self::direct_slot(kind)
+            && self.direct[slot_index].is_none()
+        {
+            self.direct[slot_index] = Some((key, source_view, std::sync::Arc::clone(&encoded)));
+        } else if self.overflow.len() < 1024 {
+            self.overflow
                 .push((kind, key, source_view, std::sync::Arc::clone(&encoded)));
         }
         Ok(encoded)

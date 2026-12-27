@@ -187,6 +187,8 @@ mod arithmetic;
 mod counterexample;
 mod flat;
 mod floats;
+#[allow(unsafe_code)]
+mod simd_kernels;
 pub(crate) use flat::FlatFacts;
 use terminal_check_tables::PropId;
 mod ordering;

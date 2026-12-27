@@ -31,7 +31,7 @@
 // register allocation, branch relaxation, and binary emission keeps register
 // reads, clobbers, flags, memory footprints, and traps in agreement end to end.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "../../x86_64-encoding/src/lib.rs"]
@@ -186,6 +186,7 @@ pub use selected_form_encoding::hosted_exit_process::{
     encode_x86_64_selected_hosted_exit_process_form,
     validate_x86_64_selected_hosted_exit_process_form,
 };
+pub use selected_form_encoding::simd_batch;
 pub use selected_form_encoding::{
     ValidatedX86_64SelectedFormEncoding, X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET,
     X86_64CallbackAddressMaterialization, X86_64CallbackMaterializationDestination,
