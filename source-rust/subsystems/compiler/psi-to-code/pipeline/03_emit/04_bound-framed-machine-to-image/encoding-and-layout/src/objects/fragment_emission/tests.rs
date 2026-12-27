@@ -436,28 +436,6 @@ fn ordered_projection_preserves_zero_byte_rows() {
 }
 
 #[test]
-#[ignore = "manual fragment-emission scaling measurement"]
-fn ordered_projection_scaling() {
-    for instruction_count in [4096, 8192, 16384] {
-        let (selected, layout) = fixture(instruction_count);
-        let expected = emit_ordinary_function(&selected, &layout).unwrap();
-        let mut timings = Vec::new();
-        for _ in 0..7 {
-            let started = std::time::Instant::now();
-            let actual = std::hint::black_box(emit_ordinary_function(&selected, &layout).unwrap());
-            timings.push(started.elapsed());
-            assert_eq!(actual, expected);
-        }
-        timings.sort_unstable();
-        eprintln!(
-            "fragment rows={} median_ns={}",
-            instruction_count + 1,
-            timings[3].as_nanos()
-        );
-    }
-}
-
-#[test]
 fn continuation_retains_exact_successor_role_and_destination() {
     let source = SelectedSuccessor {
         structural_case: None,
