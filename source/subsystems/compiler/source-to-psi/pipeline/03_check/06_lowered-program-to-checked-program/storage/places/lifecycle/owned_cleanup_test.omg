@@ -1421,3 +1421,238 @@ public machine test_generic_storage_declared_validates_binders_ordering_bounds_a
     assert_true(bad_binder_res.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(bad_binder_res.detail_code == |owned|::DETAIL_GENERIC_CHANGED_BINDER);
 }
+
+public machine test_unknown_origin_and_route_tags_fail_closed()
+    satisfies OwnedCleanupTests::run
+    crashes? Trap {
+    let type_decl: |owned|::OwnedCleanupTypeDecl = |owned|::OwnedCleanupTypeDecl {
+        type_id: 1u64,
+        identity_id: 10u64,
+        multiplicity: |owned|::MULT_AFFINE,
+        has_nominal_cleanup: true,
+        nominal_cleanup_machine_id: 1u64,
+        nominal_cleanup_declaration_identity_id: 10u64
+    };
+    let cleanup_machine: |owned|::OwnedCleanupMachineDecl = |owned|::OwnedCleanupMachineDecl {
+        machine_id: 1u64,
+        result_is_unit: true,
+        scalar_parameter_count: 0u64,
+        structural_parameter_count: 1u64,
+        first_param_position: 0u64,
+        first_param_structural_type: 1u64,
+        first_param_access: |eff|::ACCESS_OWNED,
+        first_param_multiplicity: |owned|::MULT_AFFINE,
+        erased_scalar_count: 0u64,
+        erased_proof_count: 0u64,
+        requires_clause_count: 0u64,
+        has_published_writes: true,
+        published_writes_empty: false
+    };
+    let types: [|owned|::OwnedCleanupTypeDecl; 1] = [type_decl];
+    let machines: [|owned|::OwnedCleanupMachineDecl; 1] = [cleanup_machine];
+    mutable type_slots: [u64; 1] = [0u64];
+    mutable machine_slots: [u64; 1] = [0u64];
+    let empty_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 1u64, path_start: 0u64, path_len: 0u64 };
+
+    // Twin 1: DescriptorSourceOrigin tag 8 (native address, non-local) passes; unknown tag 99 fails closed.
+    let view_slot: |owned|::CarriedViewSlotRow = |owned|::CarriedViewSlotRow {
+        carrier_shape: |owned|::VIEW_CARRIER_ELEMENT_VIEW,
+        access_opt: |owned|::OPT_ACCESS_MUTABLE_BORROW,
+        projection_accessible: true,
+        captured_location: empty_place,
+        origin_start: 0u64,
+        origin_len: 1u64
+    };
+    let view_slots: [|owned|::CarriedViewSlotRow; 1] = [view_slot];
+    mutable native_src: |owned|::DescriptorSourceOriginRow = default_source_origin();
+    native_src.kind = |owned|::SRC_ORIGIN_BACKING_NATIVE_ADDRESS;
+    native_src.origin_machine_id = 999u64;
+    mutable bad_src: |owned|::DescriptorSourceOriginRow = native_src;
+    bad_src.kind = 99u64;
+    let view_action: |owned|::WriteCeilingActionInput = |owned|::WriteCeilingActionInput {
+        edge_id: 7u64,
+        action_ordinal: 0u64,
+        structural_type_id: 1u64,
+        cleanup_machine_id: 1u64,
+        subject_access: |eff|::ACCESS_OWNED,
+        subject_has_type: true,
+        subject_has_inline_storage: true,
+        subject_location: empty_place,
+        has_view_inventory: true,
+        view_unknown_start: 0u64,
+        view_unknown_len: 0u64,
+        view_slot_start: 0u64,
+        view_slot_len: 1u64,
+        has_ref_inventory: true,
+        ref_unknown_start: 0u64,
+        ref_unknown_len: 0u64,
+        ref_slot_start: 0u64,
+        ref_slot_len: 0u64
+    };
+    let view_actions: [|owned|::WriteCeilingActionInput; 1] = [view_action];
+    let unknowns: [|owned|::UnknownContentsRow; 1] = [|owned|::UnknownContentsRow { kind: 0u64, has_permission_path: false, mutable_accessible: false, write_only_accessible: false }];
+    let debt_indices: [u64; 1] = [0u64];
+    let contents_steps: [|owned|::ContentsStepRow; 1] = [|owned|::ContentsStepRow { step_kind: 0u64, segment: default_segment() }];
+    let ref_slots_empty: [|owned|::CarriedReferenceSlotRow; 1] = [|owned|::CarriedReferenceSlotRow { is_reference_shape: true, access: |eff|::ACCESS_MUTABLE_BORROW, projection_accessible: true, captured_location: empty_place, has_direct_backing: false, direct_backing: empty_place, family_status: |owned|::FAMILY_OK, family_detail: 0u64, family_origin_start: 0u64, family_origin_len: 1u64, has_provider_footprint: false, provider_origin_start: 0u64, provider_origin_len: 0u64 }];
+    let call_origins_empty: [|owned|::DescriptorCallOriginRow; 1] = [|owned|::DescriptorCallOriginRow { kind: |owned|::CALL_ORIGIN_NATIVE_ADDRESS, source_place_id: 0u64, source_has_type: false, source_path_is_typed: false, projection_status: |owned|::PROJ_VALID_NONE, projection_detail: 0u64, projection_path_start: 0u64, projection_path_len: 0u64, has_enclosing_storage: false, enclosing_path_start: 0u64, enclosing_path_len: 0u64, origin_machine_id: 999u64, origin_operation_id: 0u64, origin_place_id: 0u64, origin_place_has_type: false, origin_place_is_reference: false }];
+    let access_ops: [|owned|::AccessFormationOpRow; 1] = [|owned|::AccessFormationOpRow { operation_id: 0u64, is_establish_access_without_resident: false, source_has_type: false, source_place: empty_place, source_path_is_typed: false }];
+    let input_segs: [|cln|::PathSeg; 1] = [default_segment()];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable writes_out: [|owned|::OwnedCleanupWrite; 4] = [
+        default_cleanup_write(),
+        default_cleanup_write(),
+        default_cleanup_write(),
+        default_cleanup_write()
+    ];
+    mutable segs_out: [|cln|::PathSeg; 8] = [
+        default_segment(),
+        default_segment(),
+        default_segment(),
+        default_segment(),
+        default_segment(),
+        default_segment(),
+        default_segment(),
+        default_segment()
+    ];
+
+    let native_src_arr: [|owned|::DescriptorSourceOriginRow; 1] = [native_src];
+    let bad_src_arr: [|owned|::DescriptorSourceOriginRow; 1] = [bad_src];
+    let ok_view_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+        1u64,
+        @view_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @mutable type_slots[..],
+        @machines[..],
+        1u64,
+        @mutable machine_slots[..],
+        @unknowns[..],
+        @view_slots[..],
+        @native_src_arr[..],
+        @debt_indices[..],
+        @contents_steps[..],
+        @ref_slots_empty[..],
+        @call_origins_empty[..],
+        @access_ops[..],
+        0u64,
+        @input_segs[..],
+        @mutable worklist[..],
+        @mutable writes_out[..],
+        @mutable segs_out[..]
+    );
+    assert_true(ok_view_origin.refusal.reason == |owned|::REFUSAL_NONE);
+    let bad_view_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+        1u64,
+        @view_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @mutable type_slots[..],
+        @machines[..],
+        1u64,
+        @mutable machine_slots[..],
+        @unknowns[..],
+        @view_slots[..],
+        @bad_src_arr[..],
+        @debt_indices[..],
+        @contents_steps[..],
+        @ref_slots_empty[..],
+        @call_origins_empty[..],
+        @access_ops[..],
+        0u64,
+        @input_segs[..],
+        @mutable worklist[..],
+        @mutable writes_out[..],
+        @mutable segs_out[..]
+    );
+    assert_true(bad_view_origin.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Twin 2: DescriptorCallOrigin tag 4 (native address, non-local) passes; unknown tag 99 fails closed.
+    mutable ref_action: |owned|::WriteCeilingActionInput = view_action;
+    ref_action.view_slot_len = 0u64;
+    ref_action.ref_slot_len = 1u64;
+    let ref_actions: [|owned|::WriteCeilingActionInput; 1] = [ref_action];
+    let ok_call_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+        1u64,
+        @ref_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @mutable type_slots[..],
+        @machines[..],
+        1u64,
+        @mutable machine_slots[..],
+        @unknowns[..],
+        @view_slots[..],
+        @native_src_arr[..],
+        @debt_indices[..],
+        @contents_steps[..],
+        @ref_slots_empty[..],
+        @call_origins_empty[..],
+        @access_ops[..],
+        0u64,
+        @input_segs[..],
+        @mutable worklist[..],
+        @mutable writes_out[..],
+        @mutable segs_out[..]
+    );
+    assert_true(ok_call_origin.refusal.reason == |owned|::REFUSAL_NONE);
+
+    mutable bad_call: |owned|::DescriptorCallOriginRow = call_origins_empty[0u64];
+    bad_call.kind = 99u64;
+    let bad_call_arr: [|owned|::DescriptorCallOriginRow; 1] = [bad_call];
+    let bad_call_origin: |owned|::CollectWritesResult = |owned|::collect_owned_cleanup_writes(
+        1u64,
+        @ref_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @mutable type_slots[..],
+        @machines[..],
+        1u64,
+        @mutable machine_slots[..],
+        @unknowns[..],
+        @view_slots[..],
+        @native_src_arr[..],
+        @debt_indices[..],
+        @contents_steps[..],
+        @ref_slots_empty[..],
+        @bad_call_arr[..],
+        @access_ops[..],
+        0u64,
+        @input_segs[..],
+        @mutable worklist[..],
+        @mutable writes_out[..],
+        @mutable segs_out[..]
+    );
+    assert_true(bad_call_origin.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Twin 3: route_kind == ROUTE_UNWIND skips when requires_cleanup_on_unwind=false; unknown route_kind 99 fails closed.
+    let slots: [|owned|::OwnedObligationSlot; 1] = [|owned|::OwnedObligationSlot { place: empty_place, ownership_state: |owned|::OWNED_STATE_LIVE, requires_cleanup_on_exit: true, requires_cleanup_on_crash: false, requires_cleanup_on_unwind: false, has_open_restoration_window: false }];
+    let cln_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 0u64, action_ordinal: 0u64, backing: empty_place, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    let ok_unwind: |owned|::RouteDisposalResult = |owned|::verify_route_disposal_and_windows(
+        1u64,
+        1u64,
+        5u64,
+        |owned|::ROUTE_UNWIND,
+        @slots[..],
+        1u64,
+        @cln_writes[..],
+        0u64,
+        @input_segs[..]
+    );
+    assert_true(ok_unwind.refusal.reason == |owned|::REFUSAL_NONE);
+    let bad_route: |owned|::RouteDisposalResult = |owned|::verify_route_disposal_and_windows(
+        1u64,
+        1u64,
+        5u64,
+        99u64,
+        @slots[..],
+        1u64,
+        @cln_writes[..],
+        0u64,
+        @input_segs[..]
+    );
+    assert_true(bad_route.refusal.reason == |owned|::REFUSAL_FOREIGN_IDENTITY);
+}

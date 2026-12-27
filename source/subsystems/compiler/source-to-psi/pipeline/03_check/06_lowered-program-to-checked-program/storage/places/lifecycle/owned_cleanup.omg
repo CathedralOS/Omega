@@ -2404,46 +2404,67 @@ machine expand_view_fallback_origin(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length {
-    let opt_backing: OptionalBackingResult = match origin.kind == SRC_ORIGIN_BACKING_ACCESS_FORMATION {
-        true ->
-            resolve_local_access_formation_backing(
+    match {
+        origin.kind == SRC_ORIGIN_BACKING_ACCESS_FORMATION ->
+            append_optional_backing_write(
                 caller_machine_id,
                 edge_id,
-                origin.origin_machine_id,
-                origin.origin_operation_id,
-                origin.origin_place_id,
-                origin.origin_place_has_type,
-                origin.origin_place_is_reference,
-                origin.source_path_is_typed,
-                origin.projection_status,
-                origin.projection_detail,
-                origin.projection_path_start,
-                origin.projection_path_len,
-                access_ops,
-                access_op_count,
-                input_segments,
-                output_segments,
-                segment_count
+                action_ordinal,
+                write_captured,
+                resolve_local_access_formation_backing(
+                    caller_machine_id,
+                    edge_id,
+                    origin.origin_machine_id,
+                    origin.origin_operation_id,
+                    origin.origin_place_id,
+                    origin.origin_place_has_type,
+                    origin.origin_place_is_reference,
+                    origin.source_path_is_typed,
+                    origin.projection_status,
+                    origin.projection_detail,
+                    origin.projection_path_start,
+                    origin.projection_path_len,
+                    access_ops,
+                    access_op_count,
+                    input_segments,
+                    output_segments,
+                    segment_count
+                ),
+                output_writes,
+                write_count
             ),
-        false ->
-            resolve_local_native_reference_backing(
+        origin.kind == SRC_ORIGIN_BACKING_NATIVE_ADDRESS ->
+            append_optional_backing_write(
                 caller_machine_id,
                 edge_id,
-                origin.origin_machine_id,
-                origin.origin_place_id,
-                origin.origin_place_has_type,
-                origin.origin_place_is_reference,
-                origin.source_path_is_typed,
-                origin.projection_status,
-                origin.projection_detail,
-                origin.projection_path_start,
-                origin.projection_path_len,
-                input_segments,
-                output_segments,
-                segment_count
-            )
-    };
-    append_optional_backing_write(caller_machine_id, edge_id, action_ordinal, write_captured, opt_backing, output_writes, write_count)
+                action_ordinal,
+                write_captured,
+                resolve_local_native_reference_backing(
+                    caller_machine_id,
+                    edge_id,
+                    origin.origin_machine_id,
+                    origin.origin_place_id,
+                    origin.origin_place_has_type,
+                    origin.origin_place_is_reference,
+                    origin.source_path_is_typed,
+                    origin.projection_status,
+                    origin.projection_detail,
+                    origin.projection_path_start,
+                    origin.projection_path_len,
+                    input_segments,
+                    output_segments,
+                    segment_count
+                ),
+                output_writes,
+                write_count
+            ),
+        _ ->
+            CollectWritesResult {
+                refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_VIEW_NO_CAPTURED_ORIGINS),
+                write_count: write_count,
+                segment_count: segment_count
+            }
+    }
 }
 
 machine step_expand_view_origin(
@@ -2915,48 +2936,65 @@ machine expand_one_call_origin(
             );
             append_resolved_backing_write(caller_machine_id, edge_id, action_ordinal, captured, resolved, output_writes, write_count)
         },
-        _ -> {
-            let opt_backing: OptionalBackingResult = match origin.kind == CALL_ORIGIN_ACCESS_FORMATION {
-                true ->
-                    resolve_local_access_formation_backing(
-                        caller_machine_id,
-                        edge_id,
-                        origin.origin_machine_id,
-                        origin.origin_operation_id,
-                        origin.origin_place_id,
-                        origin.origin_place_has_type,
-                        origin.origin_place_is_reference,
-                        origin.source_path_is_typed,
-                        origin.projection_status,
-                        origin.projection_detail,
-                        origin.projection_path_start,
-                        origin.projection_path_len,
-                        access_ops,
-                        access_op_count,
-                        input_segments,
-                        output_segments,
-                        segment_count
-                    ),
-                false ->
-                    resolve_local_native_reference_backing(
-                        caller_machine_id,
-                        edge_id,
-                        origin.origin_machine_id,
-                        origin.origin_place_id,
-                        origin.origin_place_has_type,
-                        origin.origin_place_is_reference,
-                        origin.source_path_is_typed,
-                        origin.projection_status,
-                        origin.projection_detail,
-                        origin.projection_path_start,
-                        origin.projection_path_len,
-                        input_segments,
-                        output_segments,
-                        segment_count
-                    )
-            };
-            append_optional_backing_write(caller_machine_id, edge_id, action_ordinal, captured, opt_backing, output_writes, write_count)
-        }
+        origin.kind == CALL_ORIGIN_ACCESS_FORMATION ->
+            append_optional_backing_write(
+                caller_machine_id,
+                edge_id,
+                action_ordinal,
+                captured,
+                resolve_local_access_formation_backing(
+                    caller_machine_id,
+                    edge_id,
+                    origin.origin_machine_id,
+                    origin.origin_operation_id,
+                    origin.origin_place_id,
+                    origin.origin_place_has_type,
+                    origin.origin_place_is_reference,
+                    origin.source_path_is_typed,
+                    origin.projection_status,
+                    origin.projection_detail,
+                    origin.projection_path_start,
+                    origin.projection_path_len,
+                    access_ops,
+                    access_op_count,
+                    input_segments,
+                    output_segments,
+                    segment_count
+                ),
+                output_writes,
+                write_count
+            ),
+        origin.kind == CALL_ORIGIN_NATIVE_ADDRESS ->
+            append_optional_backing_write(
+                caller_machine_id,
+                edge_id,
+                action_ordinal,
+                captured,
+                resolve_local_native_reference_backing(
+                    caller_machine_id,
+                    edge_id,
+                    origin.origin_machine_id,
+                    origin.origin_place_id,
+                    origin.origin_place_has_type,
+                    origin.origin_place_is_reference,
+                    origin.source_path_is_typed,
+                    origin.projection_status,
+                    origin.projection_detail,
+                    origin.projection_path_start,
+                    origin.projection_path_len,
+                    input_segments,
+                    output_segments,
+                    segment_count
+                ),
+                output_writes,
+                write_count
+            ),
+        _ ->
+            CollectWritesResult {
+                refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_STORAGE_FAMILY_FAILURE),
+                write_count: write_count,
+                segment_count: segment_count
+            }
     }
 }
 
@@ -3923,7 +3961,8 @@ public machine compute_edge_entry_points(
 machine route_requires_disposal(
     slot: OwnedObligationSlot,
     route_kind: u64
-) -> bool8 {
+) -> bool8
+    requires route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND {
     match route_kind == ROUTE_NORMAL_EXIT {
         true -> slot.requires_cleanup_on_exit,
         false ->
@@ -3974,6 +4013,7 @@ machine verify_route_disposal_step(
     write_count: u64,
     segments: @[|cln|::PathSeg]
 ) -> RouteDisposalResult
+    requires route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND
     requires slot_count <= slots.length
     requires slot_index <= slot_count
     requires write_count <= cleanup_writes.length
@@ -4046,7 +4086,14 @@ public machine verify_route_disposal_and_windows(
 ) -> RouteDisposalResult
     requires slot_count <= slots.length
     requires write_count <= cleanup_writes.length {
-    verify_route_disposal_step(machine_id, block_id, edge_id, route_kind, slots, slot_count, 0u64, cleanup_writes, write_count, segments)
+    match route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND {
+        false ->
+            RouteDisposalResult {
+                refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_UNDISPOSED_AFFINE_OBLIGATION),
+                failing_slot_index: |cln|::ABSENT_U64
+            },
+        true -> verify_route_disposal_step(machine_id, block_id, edge_id, route_kind, slots, slot_count, 0u64, cleanup_writes, write_count, segments)
+    }
 }
 
 // ---------------------------------------------------------------------------
