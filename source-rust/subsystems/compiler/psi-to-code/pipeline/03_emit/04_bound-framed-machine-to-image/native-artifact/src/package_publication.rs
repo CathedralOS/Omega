@@ -457,11 +457,10 @@ fn publish_package_with_observers(
         },
     ];
     let expected_shape = expected_package_tree(&components);
-    let commitment = executable_bytes.commitment();
     let app_root = build_dir.join(format!("{application_name}.app"));
     let staged = build_dir.join(format!(".{application_name}.app.{}.tmp", id()));
     let _ = std::fs::remove_dir_all(&staged);
-    let stage_result = (|| -> Result<(), String> {
+    let stage_result = (|| -> Result<_, String> {
         let destination = staged.join(&executable_leaf);
         let parent = destination
             .parent()
@@ -474,17 +473,16 @@ fn publish_package_with_observers(
         if std::fs::read(&plist_path).map_err(|error| error.to_string())? != plist {
             return Err("staged package member failed exact replay".into());
         }
-        executable_bytes.install(&destination, true)?;
+        let commitment = executable_bytes.install(&destination, true)?;
         (observers.after_staging)(&staged);
         if package_tree_entries(&staged)? != expected_shape {
             return Err("staged macOS package shape is not the exact contract tree".to_owned());
         }
-        Ok(())
+        Ok(commitment)
     })();
-    if let Err(error) = stage_result {
+    let commitment = stage_result.inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&staged);
-        return Err(error);
-    }
+    })?;
     if app_root.exists() {
         std::fs::remove_dir_all(&app_root)
             .map_err(|error| format!("failed to replace {}: {error}", app_root.display()))?;

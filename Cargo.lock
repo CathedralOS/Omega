@@ -1063,7 +1063,6 @@ dependencies = [
  "native-object",
  "operation-operands",
  "optimization-core",
- "platform-custody",
  "program-entry-contracts",
  "provider-admission",
  "provider-stack-contribution",

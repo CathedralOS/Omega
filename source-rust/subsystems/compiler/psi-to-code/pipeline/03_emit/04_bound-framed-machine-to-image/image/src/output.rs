@@ -59,7 +59,7 @@ impl ImageCommitment {
 }
 
 impl ImageBytes {
-    pub fn commitment(&self) -> ImageCommitment {
+    fn commitment(&self) -> ImageCommitment {
         ImageCommitment {
             length: self.len(),
             digest: wire::crypto::blake3::hash(self),
@@ -76,7 +76,11 @@ impl ImageBytes {
 
     /// Install only a complete, uniquely held image. In particular, a caller
     /// cannot expose the file while any validator holds a slice of its bytes.
-    pub fn install(self, destination: &std::path::Path, executable: bool) -> Result<(), String> {
+    pub fn install(
+        self,
+        destination: &std::path::Path,
+        executable: bool,
+    ) -> Result<ImageCommitment, String> {
         let commitment = self.commitment();
         let ImageBytesBacking::Mapped(image) = self.backing else {
             return Err("publication requires a mapped image".into());
@@ -92,7 +96,7 @@ impl ImageBytes {
             let _ = std::fs::remove_file(destination);
             return Err(error);
         }
-        Ok(())
+        Ok(commitment)
     }
 
     pub const fn new() -> Self {

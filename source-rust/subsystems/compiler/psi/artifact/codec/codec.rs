@@ -1689,11 +1689,34 @@ mod tests {
         assert_eq!(rebound_from_encoded.manifest(), fresh.manifest());
         assert_eq!(rebound_from_encoded.to_bytes(), fresh.to_bytes());
 
-        let unmaterialized_prior = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        // Two independent decodes are not the same seal allocation, even
+        // when their bytes agree. Only the originating bundle can be rebound.
+        if changed_evidence.is_some() {
+            let unrelated = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+            let base = CanonicalTerminalArtifact::from_closed_parts(
+                changed_closed.clone(),
+                changed_record.clone(),
+                None,
+            )
+            .unwrap();
+            assert!(
+                base.with_publication_from_prior(&unrelated, changed_evidence.clone())
+                    .is_err()
+            );
+        }
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
         let rebound_from_lazy =
             CanonicalTerminalArtifact::from_closed_parts(changed_closed, changed_record, None)
                 .unwrap()
-                .with_publication_from_prior(&unmaterialized_prior, changed_evidence)
+                .with_publication_from_prior(&received, changed_evidence)
                 .unwrap();
         assert_eq!(rebound_from_lazy.manifest(), fresh.manifest());
         assert_eq!(rebound_from_lazy.to_bytes(), fresh.to_bytes());
