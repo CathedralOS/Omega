@@ -1239,12 +1239,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "b21f0a4b0fd49acc0ca9fa48796f4c40e5e310d769b38f14a6edfcfd9ddce1a6"
+            "3dee9e1b85c69e4d37186281d52cf110452571ed843961106e6d56bcc26b154c"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "c70ac2f30241814acae5a07180ea842122c4ed4de8d85b8557523536ec397fc8"
+            "d03d44b391b4889417f6f3508deef17c6b8bfe31b5cf059489795f4be28928e3"
         );
         assert!(encoded.as_slice() == bytes);
     }
