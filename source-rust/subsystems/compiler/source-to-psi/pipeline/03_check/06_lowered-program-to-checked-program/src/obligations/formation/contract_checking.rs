@@ -149,18 +149,17 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 .iter()
                 .all(|&changed| !changed)
     });
+    let should_recheck = |slot: usize| {
+        !(filter_changed_bodies
+            && pass_one_reuse.is_some_and(|reuse| reuse.machine_changed(slot) == Some(false)))
+    };
     let bodies = if elaboration.requirements.is_empty() {
         elaboration
             .module
             .machines
             .iter()
             .enumerate()
-            .filter(|(slot, _)| {
-                !filter_changed_bodies
-                    || pass_one_reuse
-                        .and_then(|reuse| reuse.machine_changed(*slot))
-                        .unwrap_or(true)
-            })
+            .filter(|(slot, _)| should_recheck(*slot))
             .map(|(_, machine)| machine.id)
             .collect::<Vec<_>>()
     } else {
@@ -174,11 +173,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             .iter()
             .enumerate()
             .filter(|(slot, machine)| {
-                requirements.binary_search(&machine.id).is_err()
-                    && (!filter_changed_bodies
-                        || pass_one_reuse
-                            .and_then(|reuse| reuse.machine_changed(*slot))
-                            .unwrap_or(true))
+                requirements.binary_search(&machine.id).is_err() && should_recheck(*slot)
             })
             .map(|(_, machine)| machine.id)
             .collect::<Vec<_>>()

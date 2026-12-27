@@ -93,7 +93,8 @@ fn remap_segments<'a>(
     path: &[Segment],
 ) -> Result<(Vec<Segment>, Option<(StructuralTypeId, StructuralTypeId)>), &'static str> {
     let mut mapped = path.to_vec();
-    for segment in &mut mapped {
+    let mapped_len = mapped.len();
+    for (segment_index, segment) in mapped.iter_mut().enumerate() {
         match segment {
             Segment::Field(id) => {
                 let (pub_fields, act_fields) = match cursor {
@@ -140,7 +141,37 @@ fn remap_segments<'a>(
                     (StructuralFieldType::Structural(pt), StructuralFieldType::Structural(at)) => {
                         cursor = FieldCursor::Types(*pt, *at);
                     }
-                    _ => return Ok((mapped, None)),
+                    (StructuralFieldType::Structural(_), _)
+                    | (_, StructuralFieldType::Structural(_)) => {
+                        return Err(
+                            "record requirement field path stepped into incompatible field type",
+                        );
+                    }
+                    (
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. },
+                    ) => {
+                        if segment_index + 1 < mapped_len {
+                            return Err("record requirement field path stepped past leaf field");
+                        }
+                        return Ok((mapped, None));
+                    }
                 }
             }
             Segment::Case(case_id) => {
@@ -761,5 +792,61 @@ fn closed_structural_geometry(
         | StructuralTypeShape::ElementView { .. }
         | StructuralTypeShape::FixedArray { .. }
         | StructuralTypeShape::AtomicCell(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralFieldId;
+    use terminal_psi::{BindingRelevance, TerminalIdentityIndex};
+
+    fn field(id: u64, field_type: StructuralFieldType) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).expect("nonzero field id"),
+            identity: TerminalIdentityIndex::default(),
+            relevance: BindingRelevance::Relevant,
+            field_type,
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn remap_segments_refuses_structural_scalar_mismatch_and_trailing_leaf_segments() {
+        let module = TerminalModule::declarations();
+        let pub_field_id = StructuralFieldId::new(1).expect("nonzero");
+        let act_field_id = StructuralFieldId::new(2).expect("nonzero");
+        let nested_type = StructuralTypeId::new(1).expect("nonzero");
+
+        let pub_scalar = [field(1, StructuralFieldType::Scalar(ScalarType::Boolean))];
+        let act_scalar = [field(2, StructuralFieldType::Scalar(ScalarType::Boolean))];
+        let act_structural = [field(2, StructuralFieldType::Structural(nested_type))];
+
+        assert_eq!(
+            remap_segments(
+                &module,
+                FieldCursor::Fields(&pub_scalar, &act_scalar),
+                &[Segment::Field(pub_field_id)],
+            ),
+            Ok((vec![Segment::Field(act_field_id)], None))
+        );
+        assert!(
+            remap_segments(
+                &module,
+                FieldCursor::Fields(&pub_scalar, &act_structural),
+                &[Segment::Field(pub_field_id)],
+            )
+            .is_err()
+        );
+        assert!(
+            remap_segments(
+                &module,
+                FieldCursor::Fields(&pub_scalar, &act_scalar),
+                &[Segment::Field(pub_field_id), Segment::Referent],
+            )
+            .is_err()
+        );
     }
 }

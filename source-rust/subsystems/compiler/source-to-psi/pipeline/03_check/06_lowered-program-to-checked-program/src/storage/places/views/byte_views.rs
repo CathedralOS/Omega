@@ -1419,16 +1419,17 @@ impl<'a> Storage<'a> {
                 .declared_requires(source.structural_type)
                 .is_some_and(<[_]>::is_empty)
         } else {
-            self.declared_requires(source.structural_type)
-                .is_none_or(|clauses| {
-                    clauses.iter().any(|clause| {
+            !self
+                .declared_requires(source.structural_type)
+                .is_some_and(|clauses| {
+                    clauses.iter().all(|clause| {
                         let mut mentions_byte_predicate = false;
                         clause.visit_scalar_terms(|term| {
                             if matches!(term, ScalarTerm::ByteSequencePredicate { .. }) {
                                 mentions_byte_predicate = true;
                             }
                         });
-                        mentions_byte_predicate
+                        !mentions_byte_predicate
                     })
                 })
         };
