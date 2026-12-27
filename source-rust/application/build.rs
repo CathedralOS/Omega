@@ -10,6 +10,14 @@
 // bundled library digest changes.
 
 fn main() {
+    // The extended Rust bindings omit both purge option names. Use the header
+    // exported by the same libmimalloc-sys that builds the allocator.
+    println!("cargo:rerun-if-changed=src/mimalloc_defaults.c");
+    cc::Build::new()
+        .include(std::env::var_os("DEP_MIMALLOC_INCLUDE_DIR").expect("mimalloc headers"))
+        .file("src/mimalloc_defaults.c")
+        .compile("omega_mimalloc_defaults");
+
     for name in [
         "OMEGA_RELEASE_VERSION",
         "OMEGA_RELEASE_COMMIT",

@@ -129,6 +129,20 @@ stack size. This is not a scheduler, command bus
 or new pipeline protocol. [The compiler](../subsystems/compiler/compiler.rs)
 still passes representations through ordinary functions.
 
+## Allocator defaults
+
+The Rust CLI keeps freed pages available for later compiler stages. Before
+starting workers it sets mimalloc's `MIMALLOC_PURGE_DELAY` default to `-1`
+and `MIMALLOC_PURGE_DECOMMITS` to `0`. This avoids repeated page faults but
+can keep more memory resident until exit. Set `MIMALLOC_PURGE_DELAY=1000`
+and `MIMALLOC_PURGE_DECOMMITS=1` to restore timed decommit.
+
+On Linux the CLI also defaults `MIMALLOC_ALLOW_LARGE_OS_PAGES` to `1`.
+mimalloc falls back to ordinary mappings if large pages are unavailable.
+Windows and macOS keep mimalloc's page-size defaults. On Windows this avoids
+requesting the lock-pages privilege. Explicit environment settings take
+precedence over each CLI default.
+
 ## Page faults during repeated native builds
 
 A long-lived Linux x86-64 host can reuse committed memory across builds.
@@ -141,7 +155,7 @@ proofs and publish the same ELF bytes as its first build.
 On a dedicated Linux VM under the repository heavy-job lock, run from the
 worker root with a new output path. The test starts a dedicated process
 with mimalloc settings for repeated compilation. Explicit settings override
-the defaults below. The normal CLI keeps its allocator defaults.
+the test worker's defaults below.
 
 | Worker setting | Default |
 | --- | --- |

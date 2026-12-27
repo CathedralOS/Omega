@@ -27,3 +27,16 @@ mod unreachable_branch_warnings;
 mod unreachable_statement_warnings;
 mod validation_subjects;
 mod workspace_check;
+
+#[test]
+fn version_is_quiet_with_allocator_warnings_enabled() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .arg("--version")
+        .env_clear()
+        .env("MIMALLOC_SHOW_ERRORS", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.starts_with(b"omega "), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
