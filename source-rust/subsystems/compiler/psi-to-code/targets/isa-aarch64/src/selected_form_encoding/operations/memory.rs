@@ -133,20 +133,39 @@ fn frame_ldst_encoded(
     }
 }
 
-// Selects the shortest valid sp-relative addressing tier: dynamic alignment
-// masking, single scaled immediate (<= 4095*scale), single unscaled ldur/stur
-// (<= 255), page-stepped `add` + scaled immediate, or general materialization.
-#[allow(clippy::too_many_arguments)]
-fn encode_frame_ldst_bytes(
+#[derive(Clone, Copy)]
+struct FrameLdStEncoding {
     scaled_op: u32,
     unscaled_op: u32,
     scale: u32,
-    rt: u8,
-    addr_reg: u8,
+}
+
+#[derive(Clone, Copy)]
+struct FrameSlotAddress {
     displacement: u32,
     alignment_bytes: u16,
     byte_offset: u32,
+}
+
+// Selects the shortest valid sp-relative addressing tier: dynamic alignment
+// masking, single scaled immediate (<= 4095*scale), single unscaled ldur/stur
+// (<= 255), page-stepped `add` + scaled immediate, or general materialization.
+fn encode_frame_ldst_bytes(
+    encoding: FrameLdStEncoding,
+    rt: u8,
+    addr_reg: u8,
+    address: FrameSlotAddress,
 ) -> Result<Vec<u8>, Error> {
+    let FrameLdStEncoding {
+        scaled_op,
+        unscaled_op,
+        scale,
+    } = encoding;
+    let FrameSlotAddress {
+        displacement,
+        alignment_bytes,
+        byte_offset,
+    } = address;
     if alignment_bytes != 1 {
         let mut bytes =
             aligned_frame_address_bytes(addr_reg, displacement, alignment_bytes, byte_offset)
@@ -254,14 +273,18 @@ pub fn encode_aarch64_selected_frame_form(
             }
         };
         let bytes = encode_frame_ldst_bytes(
-            scaled_op,
-            unscaled_op,
-            scale,
+            FrameLdStEncoding {
+                scaled_op,
+                unscaled_op,
+                scale,
+            },
             rt,
             addr_reg,
-            displacement,
-            alignment_bytes,
-            byte_offset,
+            FrameSlotAddress {
+                displacement,
+                alignment_bytes,
+                byte_offset,
+            },
         )?;
         return Ok(frame_ldst_encoded(
             physical,
