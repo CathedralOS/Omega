@@ -114,7 +114,9 @@ impl CompactFlows {
 /// Compute and stage validated live ranges directly from compact bitset
 /// liveness flow, skipping full per-block `FunctionLiveness` materialization
 /// when downstream stages do not need retained liveness replay evidence.
-pub fn stage_optimized_live_ranges_compact(
+pub fn stage_optimized_live_ranges_compact<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     selected: SelectedOptimizationInput,
 ) -> Result<StagedOptimizedLiveRanges, CompactLiveRangeStageError> {
     let selected_view = selected.selected();
@@ -170,21 +172,25 @@ pub fn stage_optimized_live_ranges_compact(
             std::sync::Arc::new(flow),
         ))
     };
-    let mut scratches = (
-        crate::liveness::compute::FlowScratch::default(),
-        crate::live_ranges::compute::FromFlowScratch::default(),
-    );
-    let computed: Vec<_> = (0..function_count)
-        .map(|function_index| compute_one(&mut scratches, function_index))
-        .collect();
+    let computed =
+        optimization_core::function_ranges::map_ranges::<Workers, _>(function_count, |range| {
+            let mut scratches = (
+                crate::liveness::compute::FlowScratch::default(),
+                crate::live_ranges::compute::FromFlowScratch::default(),
+            );
+            range
+                .map(|index| compute_one(&mut scratches, index))
+                .collect::<Result<Vec<_>, _>>()
+        });
     let mut liveness_functions = Vec::with_capacity(function_count);
     let mut range_functions = Vec::with_capacity(function_count);
     let mut flow_functions = Vec::with_capacity(function_count);
-    for result in computed {
-        let (function_liveness, function_ranges, function_flow) = result?;
-        liveness_functions.push(function_liveness);
-        range_functions.push(function_ranges);
-        flow_functions.push(function_flow);
+    for part in computed {
+        for (function_liveness, function_ranges, function_flow) in part? {
+            liveness_functions.push(function_liveness);
+            range_functions.push(function_ranges);
+            flow_functions.push(function_flow);
+        }
     }
     let shared_plan = selected_view.shared_selected_plan();
     let optimization_unit = selected_view.optimization_unit_identity();

@@ -462,7 +462,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated<
     ),
     LegalizationError,
 > {
-    let uses = super::OperationUses::collect(target);
+    let mut uses = super::OperationUseSummary::default();
     let function_count = target.functions.len();
     let mut owned_functions = std::mem::take(&mut target.functions);
     let catalogs = collect_unique_catalogs(&owned_functions);
@@ -471,7 +471,9 @@ pub(crate) fn derive_target_function_rosters_taking_validated<
         |functions| {
             let geometries = build_geometries_from(&catalogs, target.target)?;
             let mut projected = Vec::with_capacity(functions.len());
+            let mut summary = super::OperationUseSummary::default();
             for function in functions {
+                summary.record(function);
                 projected.push(project_function_taking(
                     target,
                     evidence,
@@ -485,15 +487,18 @@ pub(crate) fn derive_target_function_rosters_taking_validated<
                 // preparation, but release the blocks before projecting the next function.
                 function.graph.blocks = std::sync::Arc::from([]);
             }
-            Ok::<_, LegalizationError>(projected)
+            Ok::<_, LegalizationError>((projected, summary))
         },
     );
     target.functions = owned_functions;
     let mut projected = Vec::with_capacity(function_count);
     for part in parts {
-        projected.extend(part?);
+        let (functions, summary) = part?;
+        projected.extend(functions);
+        uses.installations.extend(summary.installations);
+        uses.workers.extend(summary.workers);
     }
-    finalize_rosters(uses, projected)
+    finalize_rosters(uses.finish(), projected)
 }
 
 fn finalize_rosters(

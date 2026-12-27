@@ -27,10 +27,15 @@ impl PreparedCallableInvocations {
         unit: &optimization_unit::PsiOptimizationUnit,
         bindings: &NativeCallableBindings,
     ) -> Result<Self, &'static str> {
-        Self::new_reusing(unit, bindings, None, &[])
+        Self::new_reusing::<legalized_operations::function_ranges::SingleRange>(
+            unit,
+            bindings,
+            None,
+            &[],
+        )
     }
 
-    pub fn new_reusing(
+    pub fn new_reusing<Workers: legalized_operations::function_ranges::FunctionRanges>(
         unit: &optimization_unit::PsiOptimizationUnit,
         bindings: &NativeCallableBindings,
         reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
@@ -77,12 +82,20 @@ impl PreparedCallableInvocations {
                 )?;
             Ok::<_, &'static str>((entry, std::sync::Arc::new(summary)))
         };
-        let entry_invocations = secondary_entries
-            .into_iter()
-            .map(compute_entry)
-            .collect::<Result<Vec<_>, _>>()?;
-        // `CallableValueRows::drop` releases descriptor flows, SSA bodies, and
-        // site lists in parallel on the worker pool.
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            secondary_entries.len(),
+            |range| {
+                secondary_entries[range]
+                    .iter()
+                    .copied()
+                    .map(compute_entry)
+                    .collect::<Result<Vec<_>, _>>()
+            },
+        );
+        let mut entry_invocations = Vec::with_capacity(secondary_entries.len());
+        for part in parts {
+            entry_invocations.extend(part?);
+        }
         drop(rows);
         Ok(Self {
             psi: unit.psi,

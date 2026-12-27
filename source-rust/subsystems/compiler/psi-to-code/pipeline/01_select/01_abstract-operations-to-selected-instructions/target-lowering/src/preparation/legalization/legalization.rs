@@ -52,28 +52,51 @@ struct OperationUses {
 
 impl OperationUses {
     fn collect(target: &TargetOperationPlan) -> Self {
-        use target_vocabulary::FixedActivationAction as Action;
-        let mut installations = Vec::new();
-        let mut workers = arena::IdSet::default();
+        let mut summary = OperationUseSummary::default();
         for function in &target.functions {
-            for operation in function.graph.operations() {
-                if let Some(id) = operation.installation_operation() {
-                    installations.push((function.machine, id));
-                }
-                if let target_operations::TargetUnitOperation::NormalizedForeignCall {
-                    binding, ..
-                } = operation
-                    && let Some(fixed) = binding.fixed_activation()
-                    && let Action::Prepare { worker, .. }
-                    | Action::Step { worker, .. }
-                    | Action::StepSplit { worker, .. } = fixed.action
-                {
-                    workers.insert(worker);
-                }
+            summary.record(function);
+        }
+        summary.finish()
+    }
+}
+
+#[derive(Default)]
+struct OperationUseSummary {
+    installations: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )>,
+    workers: Vec<semantic_vocabulary::MachineId>,
+}
+
+impl OperationUseSummary {
+    fn record(&mut self, function: &target_operations::TargetFunction) {
+        use target_vocabulary::FixedActivationAction as Action;
+        for operation in function.graph.operations() {
+            if let Some(id) = operation.installation_operation() {
+                self.installations.push((function.machine, id));
+            }
+            if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
+                operation
+                && let Some(fixed) = binding.fixed_activation()
+                && let Action::Prepare { worker, .. }
+                | Action::Step { worker, .. }
+                | Action::StepSplit { worker, .. } = fixed.action
+            {
+                self.workers.push(worker);
             }
         }
-        Self {
-            installations: arena::NormalizedIdentitySet::from_normalized_identities(installations),
+    }
+
+    fn finish(self) -> OperationUses {
+        let mut workers = arena::IdSet::default();
+        for worker in self.workers {
+            workers.insert(worker);
+        }
+        OperationUses {
+            installations: arena::NormalizedIdentitySet::from_normalized_identities(
+                self.installations,
+            ),
             workers,
         }
     }

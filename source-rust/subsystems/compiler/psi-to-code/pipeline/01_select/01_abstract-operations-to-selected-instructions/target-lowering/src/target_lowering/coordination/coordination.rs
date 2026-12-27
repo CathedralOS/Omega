@@ -79,19 +79,32 @@ pub(crate) fn lower_to_target_operations<
         .map(|function| (function.machine, function))
         .collect::<DenseIdMap<_, _>>();
     let scalar_abis = {
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            plan.functions.len(),
+            |range| {
+                let mut entries = Vec::with_capacity(range.len());
+                for function in &plan.functions[range] {
+                    let selected = verified_input
+                        .and_then(|facts| facts.assembly_call_plan(function.machine))
+                        .map(|checked| &checked.call);
+                    if let Some(abi) = derive_fixed_scalar_function_abi(
+                        function,
+                        target,
+                        selected,
+                        verified_input.is_some_and(|facts| {
+                            facts.permits_extended_arguments(function.machine)
+                        }),
+                    )? {
+                        entries.push((function.machine, abi));
+                    }
+                }
+                Ok::<_, LoweringError>(entries)
+            },
+        );
         let mut map = DenseIdMap::new();
-        for function in &plan.functions {
-            let selected = verified_input
-                .and_then(|facts| facts.assembly_call_plan(function.machine))
-                .map(|checked| &checked.call);
-            if let Some(abi) = derive_fixed_scalar_function_abi(
-                function,
-                target,
-                selected,
-                verified_input
-                    .is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
-            )? {
-                map.insert(function.machine, abi);
+        for part in parts {
+            for (machine, abi) in part? {
+                map.insert(machine, abi);
             }
         }
         map

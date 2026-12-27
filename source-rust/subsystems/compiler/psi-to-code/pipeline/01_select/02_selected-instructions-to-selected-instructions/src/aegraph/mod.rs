@@ -124,10 +124,12 @@ use self::emit_rows::{EmitRows, integer_value_to_u64};
 #[cfg(test)]
 use self::emit_rows::{checked_arithmetic_kind, make_operands, merge_provenance_into};
 use self::liveness::LiveImplicitUnits;
+#[cfg(test)]
+use self::region::RegionContext;
+#[cfg(any(test, feature = "dag-bytes"))]
+use self::region::RegionScratch;
 #[cfg(feature = "dag-profile")]
 use self::region::schedule_peak_live_regs;
-#[cfg(any(test, feature = "dag-bytes"))]
-use self::region::{RegionContext, RegionScratch};
 #[cfg(any(test, feature = "dag-bytes"))]
 use operation_evidence::value_ranges::MachineValueRanges;
 #[cfg(test)]

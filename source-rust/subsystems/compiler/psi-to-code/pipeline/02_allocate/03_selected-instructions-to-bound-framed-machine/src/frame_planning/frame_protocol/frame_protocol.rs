@@ -52,8 +52,9 @@ pub(crate) fn plan_target_frame_protocols(
         .continuation;
     // All bare leaves in this target share one empty save/restore recipe.
     // Keep the canonical target plan and its effects for correspondence.
-    let bare_leaf = std::sync::OnceLock::<(u64, PlannedFrameFunction)>::new();
-    let plan_one = |function: &machine_code::FunctionTargetFrameLayout| {
+    use worker_budget::prelude::*;
+    let plan_one = |bare_leaf: &mut Option<(u64, PlannedFrameFunction)>,
+                    function: &machine_code::FunctionTargetFrameLayout| {
         let committed_bytes = committed_extent(function)
             .ok_or(TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
         if !continuation.admits(function.return_address) {
@@ -68,7 +69,7 @@ pub(crate) fn plan_target_frame_protocols(
             && function.stack_probe.touches == 0;
         let interval = function.stack_probe.interval_bytes;
         if frameless
-            && let Some((cached_interval, plan)) = bare_leaf.get()
+            && let Some((cached_interval, plan)) = bare_leaf.as_ref()
             && *cached_interval == interval
         {
             return Ok(PlannedFrameFunction {
@@ -145,15 +146,15 @@ pub(crate) fn plan_target_frame_protocols(
             recipe,
         };
         if frameless {
-            bare_leaf.get_or_init(|| (interval, plan.clone()));
+            bare_leaf.get_or_insert_with(|| (interval, plan.clone()));
         }
         Ok(plan)
     };
     let functions = frame
         .plan()
         .functions
-        .iter()
-        .map(plan_one)
+        .par_iter()
+        .map_init(|| None, plan_one)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PlannedTargetFrameProtocols::from_planner(
         crate::FrameRecipeOrigin(()),

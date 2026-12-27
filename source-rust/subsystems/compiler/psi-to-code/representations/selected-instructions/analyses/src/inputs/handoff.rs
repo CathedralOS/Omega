@@ -99,16 +99,20 @@ fn decompose_facts(
 /// whole program first is wasted once any function needs it. `needs_recovery`
 /// tests the leading functions of a large program and stops the derivation at
 /// the first that does.
-pub fn prepare_allocation_legality_for_recovery(
+pub fn prepare_allocation_legality_for_recovery<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     facts: SelectedFacts,
     required: Option<AllocatorAvailabilityRequirement>,
     needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let (ranges, legality, required) = decompose_facts(facts, required);
     match legality {
-        None => {
-            stage_optimized_allocation_legality_before_recovery(ranges, required, needs_recovery)
-        }
+        None => stage_optimized_allocation_legality_before_recovery::<Workers>(
+            ranges,
+            required,
+            needs_recovery,
+        ),
         Some(legality) => {
             let environment = ranges.register_environment();
             let availability = ValidatedAllocatorAvailability::from_plan(
@@ -126,7 +130,7 @@ pub fn prepare_allocation_legality_for_recovery(
                     function_counts: legality.function_counts,
                 },
             )
-            .for_availability_before_recovery(required, needs_recovery)
+            .for_availability_before_recovery::<Workers>(required, needs_recovery)
         }
     }
 }

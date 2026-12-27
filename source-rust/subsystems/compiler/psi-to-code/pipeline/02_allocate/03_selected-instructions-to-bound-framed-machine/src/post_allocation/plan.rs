@@ -416,13 +416,17 @@ fn lower_functions(
             write_units: RegisterUnitList::from_slice(&view.write_units),
         };
     }
-    let (block_count, instruction_count) = selected
-        .functions
-        .iter()
-        .flat_map(|function| function.blocks.iter())
-        .fold((0, 0), |(blocks, instructions), block| {
-            (blocks + 1, instructions + block.instructions.len() + 1)
-        });
+    use worker_budget::prelude::*;
+    let ranges = optimization_core::function_ranges::instruction_ranges(
+        selected.functions.iter().map(|function| {
+            function
+                .blocks
+                .iter()
+                .map(|block| block.instructions.len() + 1)
+                .sum()
+        }),
+        worker_budget::current_workers(),
+    );
     let lowering = LoweringContext {
         effects,
         views: InstructionLoweringViews {
@@ -431,38 +435,58 @@ fn lower_functions(
         },
         rules,
     };
-    let mut rows =
-        MachineRowsBuilder::with_capacity(selected.functions.len(), block_count, instruction_count);
+    let parts = ranges
+        .into_par_iter()
+        .map(|(range, instruction_count)| {
+            let block_count = range
+                .clone()
+                .map(|index| selected.functions[index].blocks.len())
+                .sum();
+            let mut rows =
+                MachineRowsBuilder::with_capacity(range.len(), block_count, instruction_count);
+            let mut runs = Vec::with_capacity(range.len());
+            let mut scratch = LoweringScratch::default();
+            let mut candidates = Vec::new();
+            for function_index in range {
+                let function = &selected.functions[function_index];
+                let home_function = homes
+                    .functions
+                    .get(function_index)
+                    .filter(|home| home.machine == function.machine)
+                    .or_else(|| homes.function(function.machine))
+                    .ok_or(PostAllocationMachineError::FunctionMismatch {
+                        function: function_index,
+                    })
+                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+                lowering
+                    .lower_function(
+                        function_index,
+                        function,
+                        home_function,
+                        &mut rows,
+                        &mut candidates,
+                        &mut scratch,
+                    )
+                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+                runs.push(
+                    rules
+                        .run_with_candidates(function_index, function, &mut rows, &candidates)
+                        .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?,
+                );
+            }
+            Ok::<_, OptimizedPostAllocationMachinePipelineError>((rows, runs))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut runs = Vec::with_capacity(selected.functions.len());
-    let mut scratch = LoweringScratch::default();
-    let mut candidates = Vec::new();
-    for (function_index, function) in selected.functions.iter().enumerate() {
-        let home_function = homes
-            .functions
-            .get(function_index)
-            .filter(|home| home.machine == function.machine)
-            .or_else(|| homes.function(function.machine))
-            .ok_or(PostAllocationMachineError::FunctionMismatch {
-                function: function_index,
-            })
-            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-        lowering
-            .lower_function(
-                function_index,
-                function,
-                home_function,
-                &mut rows,
-                &mut candidates,
-                &mut scratch,
-            )
-            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-        runs.push(
-            rules
-                .run_with_candidates(function_index, function, &mut rows, &candidates)
-                .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?,
-        );
+    let mut builders = Vec::with_capacity(parts.len());
+    for (rows, local_runs) in parts {
+        runs.extend(local_runs);
+        builders.push(rows);
     }
-    Ok((rows.finish(), runs))
+    let rows = MachineRowsBuilder::join_ranges(builders).map_err(|error| {
+        OptimizedPostAllocationMachinePipelineError::PostAllocation(error.into())
+    })?;
+    Ok((rows, runs))
 }
 
 #[derive(Clone, Copy)]

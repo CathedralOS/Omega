@@ -56,7 +56,9 @@ pub fn analyze_allocation_legality(
     validate::admit(plan, &[], &[])
 }
 
-pub(crate) fn analyze_allocation_legality_partial(
+pub(crate) fn analyze_allocation_legality_partial<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     ranges: &ValidatedLiveRanges,
     availability: &ValidatedAllocatorAvailability,
     register_environment: TargetRegisterEnvironmentIdentity,
@@ -72,7 +74,7 @@ pub(crate) fn analyze_allocation_legality_partial(
     >,
     AllocationLegalityError,
 > {
-    match compute::compute_terminal_allocation_legality_partial(
+    match compute::compute_terminal_allocation_legality_partial::<Workers>(
         ranges,
         availability,
         register_environment,

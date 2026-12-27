@@ -171,7 +171,8 @@ fn recover_from_partial_legality(
             budget,
         )
     };
-    let recovered_sites: Vec<_> = sites.iter().copied().map(recover_site).collect();
+    use worker_budget::prelude::*;
+    let recovered_sites: Vec<_> = sites.par_iter().copied().map(recover_site).collect();
     let mut merged_plan = base_plan.clone();
     let mut recorded = recorded;
     let mut fact_updates = Vec::with_capacity(recovered_sites.len());
@@ -449,33 +450,37 @@ fn recover_over_unsealed(
         let callees =
             callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
         failing.sort_unstable_by_key(|(function_index, _, _)| *function_index);
-        let mut recovery_scratch = single_function::SingleFunctionRecoveryScratch::default();
-        let mut recovered: Vec<(
+        use worker_budget::prelude::*;
+        // Call summaries are frozen before recovery. Build each single-function
+        // view on the worker so its temporary facts die before the next job.
+        let recovered: Vec<(
             usize,
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
         )> = failing
-            .into_iter()
-            .map(build_job)
-            .map(|(func_idx, prog, facts, error, pending)| {
-                let recovery_result = single_function::recover_with_callees(
-                    single_function::SingleFunctionRecoveryInput {
-                        function_index: func_idx,
-                        initial_program: prog,
-                        initial_facts: facts,
-                        initial_failure: error,
-                        pending_pressure: pending,
-                        environment,
-                        availability,
-                        budget,
-                    },
-                    callees,
-                    search,
-                    &mut recovery_scratch,
-                );
-                (func_idx, recovery_result)
-            })
+            .into_par_iter()
+            .map_init(
+                single_function::SingleFunctionRecoveryScratch::default,
+                |recovery_scratch, job| {
+                    let (func_idx, prog, facts, error, pending) = build_job(job);
+                    let recovery_result = single_function::recover_with_callees(
+                        single_function::SingleFunctionRecoveryInput {
+                            function_index: func_idx,
+                            initial_program: prog,
+                            initial_facts: facts,
+                            initial_failure: error,
+                            pending_pressure: pending,
+                            environment,
+                            availability,
+                            budget,
+                        },
+                        callees,
+                        search,
+                        recovery_scratch,
+                    );
+                    (func_idx, recovery_result)
+                },
+            )
             .collect();
-        recovered.sort_unstable_by_key(|(func_idx, _)| *func_idx);
         let mut merged_plan = base_plan.clone();
         let mut fact_updates = Vec::with_capacity(recovered.len());
         for (_, item) in recovered {

@@ -371,9 +371,15 @@ pub mod test_support {
 pub fn stage_register_allocation(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
+    stage_register_allocation_in::<optimization_core::function_ranges::SingleRange>(input)
+}
+
+pub fn stage_register_allocation_in<Workers: optimization_core::function_ranges::FunctionRanges>(
+    input: selected_body::SelectedBody,
+) -> Result<AllocationResult, RegisterAllocationError> {
     #[cfg(feature = "allocation-research")]
     let start = std::time::Instant::now();
-    let result = allocate(input);
+    let result = allocate::<Workers>(input);
     #[cfg(feature = "allocation-research")]
     record(
         "stage.csv",
@@ -388,7 +394,7 @@ pub fn stage_register_allocation(
     result
 }
 
-fn allocate(
+fn allocate<Workers: optimization_core::function_ranges::FunctionRanges>(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
     let (body, facts) = input.into_parts();
@@ -419,7 +425,7 @@ fn allocate(
             | AllocationRecoveryRule::PressureRematerialization { .. },
         ) => false,
     };
-    let prepared = prepare_allocation_legality_for_recovery(
+    let prepared = prepare_allocation_legality_for_recovery::<Workers>(
         facts,
         recovery.map(|entry| entry.availability()),
         |function| recovers_on_pressure && allocation::exceeds_registers(function),

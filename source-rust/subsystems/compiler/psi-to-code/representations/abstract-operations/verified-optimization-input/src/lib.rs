@@ -306,7 +306,9 @@ impl VerifiedPsiOptimizationInput {
         Ok(input)
     }
 
-    pub fn reconstruct_unit_with_context_taking(
+    pub fn reconstruct_unit_with_context_taking<
+        Workers: optimization_unit::function_ranges::FunctionRanges,
+    >(
         &mut self,
         work_schedule: semantic_vocabulary::WorkScheduleIdentity,
     ) -> Result<optimization_unit::PsiOptimizationUnit, &'static str> {
@@ -329,7 +331,7 @@ impl VerifiedPsiOptimizationInput {
         } else {
             optimization_unit::OptimizationPlanSource::Taking(&mut self.plan)
         };
-        optimization_unit::reconstruct_psi_optimization_unit(
+        optimization_unit::reconstruct_psi_optimization_unit_in::<Workers>(
             source,
             optimization_unit::OptimizationUnitRequest {
                 work_schedule,

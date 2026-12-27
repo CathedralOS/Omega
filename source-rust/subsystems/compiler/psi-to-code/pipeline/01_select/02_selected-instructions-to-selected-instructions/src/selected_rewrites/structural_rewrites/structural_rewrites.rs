@@ -166,11 +166,14 @@ impl StructuralRewrite {
                     };
                 // Entry facts are frozen before any body changes. Indexed mutable slots
                 // preserve the correspondence with entries and the publication order.
-                let mut machines = contexts();
+                use worker_budget::prelude::*;
                 let changed: Vec<semantic_vocabulary::MachineId> = functions
-                    .iter_mut()
+                    .par_iter_mut()
                     .enumerate()
-                    .filter_map(|item| optimize(&mut machines, item))
+                    .map_init(contexts, optimize)
+                    .collect_vec()
+                    .into_iter()
+                    .flatten()
                     .collect();
                 Ok((Vec::new(), Vec::new(), Some(changed)))
             }
@@ -293,22 +296,8 @@ pub(crate) fn run_structural_rewrites_in_place(
     }
 
     let entry = plan.entry;
-    let uniquely_owned = Arc::strong_count(plan) == 1;
-    let (plan_mut, mut functions) = if uniquely_owned {
-        let plan_mut = Arc::make_mut(plan);
-        let original_len = plan_mut.functions.len();
-        let owned_entries = plan_mut.functions.take_owned_entries();
-        debug_assert_eq!(owned_entries.len(), original_len);
-        let functions: Vec<SelectedFunction> = owned_entries
-            .into_iter()
-            .map(Arc::unwrap_or_clone)
-            .collect();
-        (plan_mut, functions)
-    } else {
-        let cloned: Vec<SelectedFunction> = plan.functions.iter().cloned().collect();
-        let plan_mut = Arc::make_mut(plan);
-        (plan_mut, cloned)
-    };
+    let plan_mut = Arc::make_mut(plan);
+    let mut functions = plan_mut.functions.take_functions();
     let mut contracts = Arc::clone(&plan_mut.contracts);
 
     let has_packed_vector = rewrites.contains(&StructuralRewrite::PackedVectorPromotion);

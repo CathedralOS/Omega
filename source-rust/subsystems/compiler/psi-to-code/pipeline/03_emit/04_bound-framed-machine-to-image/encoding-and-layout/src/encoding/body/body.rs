@@ -224,50 +224,62 @@ fn encode_functions(
             Ok(())
         };
     use worker_budget::prelude::*;
-    // Each range starts at byte offset zero. Only the ordered join assigns
-    // global offsets, address handles and interned footprint identities.
-    let workers = worker_budget::current_workers().min(functions.len()).max(1);
-    let width = functions.len().div_ceil(workers).max(1);
-    let ranges = functions.len().div_ceil(width).max(1);
-    let encode_range = |ordinal: usize| {
-        let start = ordinal * width;
-        let end = (start + width).min(functions.len());
-        let capacity = row_count.div_ceil(ranges);
-        let mut rows = Vec::with_capacity(capacity);
-        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(capacity);
-        let mut control_forms = row_encoding::ControlFormTable::new();
-        let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
-        let mut slot_table = frame_address::FunctionSlotTable::new();
-        for index in start..end {
-            encode_function(
-                &functions[index],
-                &machine.functions().at(index),
-                shared_frame.functions.get(index),
-                &mut rows,
-                &mut encoded,
-                &mut control_forms,
-                &mut x86_64_scratch,
-                &mut slot_table,
-            )?;
-        }
-        Ok::<_, OptimizedSelectedFormEncodingError>((rows, encoded))
-    };
-    let (rows, mut encoded) = if ranges == 1 {
-        encode_range(0)?
-    } else {
-        let parts: Vec<_> = (0..ranges).into_par_iter().map(encode_range).collect();
-        let mut parts = parts.into_iter();
-        let (mut rows, mut encoded) = parts
-            .next()
-            .ok_or(OptimizedSelectedFormEncodingError::FunctionRosterMismatch)??;
-        rows.reserve(row_count - rows.len());
-        for part in parts {
-            let (mut local_rows, local_store) = part?;
-            encoded.append_from(&local_store, &mut local_rows);
-            rows.append(&mut local_rows);
-        }
-        (rows, encoded)
-    };
+    let machines = machine.functions();
+    let ranges = optimization_core::function_ranges::instruction_ranges(
+        machines
+            .iter()
+            .map(|function| function.instructions().len()),
+        worker_budget::current_workers(),
+    );
+    let parts = ranges
+        .into_par_iter()
+        .map(|(range, capacity)| {
+            let mut rows = Vec::with_capacity(capacity);
+            let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(capacity);
+            let mut control_forms = row_encoding::ControlFormTable::new();
+            let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
+            let mut slot_table = frame_address::FunctionSlotTable::new();
+            for index in range {
+                let machine_function = machines
+                    .get(index)
+                    .ok_or(OptimizedSelectedFormEncodingError::FunctionRosterMismatch)?;
+                encode_function(
+                    &functions[index],
+                    &machine_function,
+                    shared_frame.functions.get(index),
+                    &mut rows,
+                    &mut encoded,
+                    &mut control_forms,
+                    &mut x86_64_scratch,
+                    &mut slot_table,
+                )?;
+            }
+            Ok::<_, OptimizedSelectedFormEncodingError>((rows, encoded))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Deferred controls and call/address fixups stay in their row positions.
+    // Only byte, address and interned footprint handles are local to a range.
+    let mut parts = parts.into_iter();
+    let (mut rows, mut encoded) = parts.next().unwrap_or_default();
+    rows.reserve_exact(row_count - rows.len());
+    encoded.reserve_bytes(
+        parts
+            .as_slice()
+            .iter()
+            .map(|(_, store)| store.byte_len())
+            .sum(),
+    );
+    encoded.reserve_addresses(
+        parts
+            .as_slice()
+            .iter()
+            .map(|(_, store)| store.address_len())
+            .sum(),
+    );
+    for (mut local_rows, store) in parts {
+        encoded.append_from(&store, &mut local_rows);
+        rows.append(&mut local_rows);
+    }
     let counts = counts_of(&rows)?;
     encoded.seal();
     Ok(SelectedFormEncoding {

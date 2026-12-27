@@ -331,7 +331,7 @@ impl Expected {
 }
 
 #[test]
-fn hosted_ranges_preserve_checked_calls_and_text_across_worker_counts() {
+fn hosted_ranges_preserve_checked_calls_and_object_layout_across_worker_counts() {
     let bytes = include_bytes!("../fixtures/physical_publication/positive/call_paths/checked.psi");
     for target in super::scalar::TARGETS {
         let profile = target.profile;
@@ -364,12 +364,18 @@ fn hosted_ranges_preserve_checked_calls_and_text_across_worker_counts() {
                         )
                         .unwrap();
                     }
-                    object.text_bytes().to_vec()
+                    (
+                        object.object().clone(),
+                        object.text_bytes().to_vec(),
+                        object.data_bytes().to_vec(),
+                        object.relocations().clone(),
+                    )
                 })
         };
         let serial = emit(1, false);
         assert_eq!(serial, emit(2, false), "{profile:?}");
         assert_eq!(serial, emit(4, true), "{profile:?} with audit");
+        assert_eq!(serial, emit(16, false), "{profile:?} with 16 workers");
     }
 }
 

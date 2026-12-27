@@ -126,7 +126,7 @@ impl<'request> NativeScopePreparation<'request> {
         })
     }
 
-    pub(crate) fn lower(
+    pub(crate) fn lower<Workers: optimization_core::function_ranges::FunctionRanges>(
         self,
         establishments: &[TerminalAccessViewEstablishment],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
@@ -220,7 +220,7 @@ impl<'request> NativeScopePreparation<'request> {
                 .map(|(original, replacement)| replacement.unwrap_or(original).clone())
                 .collect()
         };
-        let plan = crate::abstract_lowering::operations::lower_selected_module(
+        let plan = crate::abstract_lowering::operations::lower_selected_module::<Workers>(
             artifact.closed_module(),
             entry,
             structural_types,
@@ -290,7 +290,8 @@ impl VerifiedNativeArtifactInput {
         establishments: &[TerminalAccessViewEstablishment],
         selection: &NativeExecutionSelection<'_>,
     ) -> Result<Self, ArtifactLoweringError> {
-        NativeScopePreparation::prepare(artifact, profile, root, selection)?.lower(
+        NativeScopePreparation::prepare(artifact, profile, root, selection)?
+            .lower::<optimization_core::function_ranges::SingleRange>(
             establishments,
             selection.providers,
             None,
@@ -310,7 +311,11 @@ impl VerifiedNativeArtifactInput {
         selection: &NativeExecutionSelection<'_>,
     ) -> Result<Self, ArtifactLoweringError> {
         NativeScopePreparation::prepare(artifact, profile, root, selection)?
-            .lower_with_private_entry_ram(recipes, selection.providers, None)
+            .lower_with_private_entry_ram::<optimization_core::function_ranges::SingleRange>(
+            recipes,
+            selection.providers,
+            None,
+        )
     }
 
     pub fn plan(&self) -> &AbstractOperationPlan {
@@ -333,14 +338,16 @@ impl VerifiedNativeArtifactInput {
 }
 
 impl NativeScopePreparation<'_> {
-    pub(crate) fn lower_with_private_entry_ram(
+    pub(crate) fn lower_with_private_entry_ram<
+        Workers: optimization_core::function_ranges::FunctionRanges,
+    >(
         self,
         recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
         evidence: Option<&terminal_codec::EncodedOperationEvidence>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
         if recipes.is_empty() {
-            return self.lower(&[], scalar_providers, evidence);
+            return self.lower::<Workers>(&[], scalar_providers, evidence);
         }
         let artifact = self.authorization.artifact();
         let expected_terminal = artifact.view().identity();
@@ -382,7 +389,7 @@ impl NativeScopePreparation<'_> {
                 })
             })
             .collect::<Result<Vec<_>, ArtifactLoweringError>>()?;
-        let mut input = self.lower(&establishments, scalar_providers, evidence)?;
+        let mut input = self.lower::<Workers>(&establishments, scalar_providers, evidence)?;
         input.private_entry_ram = recipes.to_vec();
         Ok(input)
     }
@@ -412,11 +419,12 @@ impl VerifiedNativeArtifactInput {
         self.optimization_input.context()
     }
 
-    pub(crate) fn seal_native_calls(
+    pub(crate) fn seal_native_calls<Workers: optimization_core::function_ranges::FunctionRanges>(
         &mut self,
         installation: Option<&provider_admission::AdmittedProviderInstallation>,
     ) -> Result<(), String> {
-        self.optimization_input.seal_native_calls(installation)
+        self.optimization_input
+            .seal_native_calls::<Workers>(installation)
     }
 
     pub(crate) fn bind_stack_abi(

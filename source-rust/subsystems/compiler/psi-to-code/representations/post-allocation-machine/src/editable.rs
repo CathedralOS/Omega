@@ -282,6 +282,33 @@ mod tests {
     }
 
     #[test]
+    fn joining_ranges_rebases_operands_and_addresses_and_interns_shared_forms() {
+        let shared = alternative(4);
+        let second = alternative(5);
+        let functions = [
+            function(1, vec![vec![instruction(1, &shared, 2, Some(save(4)))]]),
+            function(2, vec![]),
+            function(
+                3,
+                vec![
+                    vec![instruction(2, &second, 1, Some(save(9)))],
+                    vec![instruction(3, &shared, 0, None)],
+                ],
+            ),
+        ];
+        let expected = MachineRows::from_editable(&functions);
+        for width in 1..=functions.len() {
+            let parts = functions
+                .chunks(width)
+                .map(MachineRowsBuilder::from_editable)
+                .collect();
+            let joined = MachineRowsBuilder::join_ranges(parts).unwrap();
+            assert_eq!(joined, expected);
+            assert_eq!(joined.alternatives.len(), 2);
+        }
+    }
+
+    #[test]
     fn equality_follows_content_and_not_table_positions() {
         let shared = alternative(0);
         let original = MachineRows::from_editable(&[function(

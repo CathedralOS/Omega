@@ -41,7 +41,7 @@ pub(crate) fn lower_native_callable(
     )
     .map_err(crate::abstract_lowering::admit_providers::artifact_lowering_error)?;
     let input = scope
-        .lower(
+        .lower::<optimization_core::function_ranges::SingleRange>(
             &[],
             checked_scope.local_adapters(),
             execution.authorization().artifact().encoded_evidence(),
@@ -62,7 +62,7 @@ pub(crate) fn lower_native_callable(
 /// pass. The execution scope, its provider demand and the scalar values it
 /// reads are all settled before Omega 00 starts, so this stage runs once,
 /// front to back, with no caller work between preparing and lowering.
-pub fn lower_native_execution(
+pub fn lower_native_execution<Workers: optimization_core::function_ranges::FunctionRanges>(
     proposal: &TerminalNativeRealizationProposal,
     execution: &PreparedNativeExecution,
     private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
@@ -95,7 +95,7 @@ pub fn lower_native_execution(
     )
     .map_err(crate::abstract_lowering::admit_providers::artifact_lowering_error)?;
     let input = scope
-        .lower_with_private_entry_ram(
+        .lower_with_private_entry_ram::<Workers>(
             private_entry_ram,
             execution.local_adapters(),
             execution.authorization().artifact().encoded_evidence(),
