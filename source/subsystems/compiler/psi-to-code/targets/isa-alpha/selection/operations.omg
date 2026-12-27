@@ -2271,16 +2271,29 @@ machine emit_direct_register(
                         }
                     }
                 },
-                (code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK) && left_in_reg && (operation.immediate_value == 0u64 || operation.immediate_value == 18446744073709551615u64) -> {
-                    match operation.immediate_value == 0u64 {
-                        true -> |tape|::immediate(table, out, dst_reg, 0u64),
-                        false ->
+                |machine_forms|::is_extension(code) && left_in_reg -> {
+                    let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(code, operation.word_extension);
+                    transition form.bits == 0u8 || form.bits >= 64u8 {
+                        true -> DIRECT_REJECTED,
+                        false -> reduce_direct(table, out, dst_reg, left_reg, form.bits as u16, form.signed)
+                    }
+                },
+                (code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK) && left_in_reg && (operation.immediate_value == 0u64 || operation.immediate_value == 18446744073709551615u64 || low_bit_mask_width(operation.immediate_value) > 0u16) -> {
+                    let mask_imm: u64 = operation.immediate_value;
+                    match {
+                        mask_imm == 0u64 -> {
+                            |tape|::immediate(table, out, dst_reg, 0u64);
+                            DIRECT_EMITTED
+                        },
+                        mask_imm == 18446744073709551615u64 -> {
                             match dst_reg != left_reg {
                                 true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, left_reg),
                                 false -> {}
-                            }
-                    };
-                    DIRECT_EMITTED
+                            };
+                            DIRECT_EMITTED
+                        },
+                        _ -> reduce_direct(table, out, dst_reg, left_reg, low_bit_mask_width(mask_imm), false)
+                    }
                 },
                 code == |machine_forms|::OP_OR_RI && left_in_reg && (operation.immediate_value == 0u64 || operation.immediate_value == 18446744073709551615u64) -> {
                     match operation.immediate_value == 0u64 {
@@ -2317,6 +2330,32 @@ machine emit_direct_register(
                 },
                 _ -> DIRECT_FALLBACK
             }
+        }
+    }
+
+    machine reduce_direct(
+        table: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        dst_reg: u8,
+        left_reg: u8,
+        width: u16,
+        signed: bool8
+    ) -> u8 {
+        let saved_tracking: bool8 = table.const_tracking;
+        table.const_tracking = false;
+        match dst_reg != left_reg {
+            true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, left_reg),
+            false -> {}
+        };
+        let ok: bool8 = reduce(table, out, dst_reg, width, signed);
+        table.const_tracking = saved_tracking;
+        match saved_tracking {
+            true -> |tape|::reset_const_cache(table),
+            false -> {}
+        };
+        match ok {
+            true -> DIRECT_EMITTED,
+            false -> DIRECT_REJECTED
         }
     }
 }

@@ -1336,12 +1336,17 @@ machine test_bit_branch(
         blocks_sorted,
         term.fallthrough_target_block
     );
+    let bit_idx: u64 = raw_cond & 63u64;
+    let is_tbnz: bool8 = (raw_cond & 64u64) != 0u64;
+    let direct_sign_bit: bool8 = bit_idx == 63u64 && term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
+    let test_reg: u8 = match direct_sign_bit {
+        true -> term.condition_preg,
+        false -> 5u8
+    };
     transition {
         raw_cond >= 128u64 || taken_idx >= labels.length || fall_idx >= labels.length -> false,
-        !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
+        !direct_sign_bit && !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
         _ -> {
-            let bit_idx: u64 = raw_cond & 63u64;
-            let is_tbnz: bool8 = (raw_cond & 64u64) != 0u64;
             match bit_idx < 63u64 {
                 true -> {
                     let scale: u64 = 1u64 <<% (63u64 - bit_idx);
@@ -1359,7 +1364,7 @@ machine test_bit_branch(
                 false -> taken_idx
             };
             |tape|::immediate(table, out, 3, 0u64);
-            |tape|::pair(table, out, |tape|::JLT, 5, 3);
+            |tape|::pair(table, out, |tape|::JLT, test_reg, 3);
             |tape|::word(table, out, labels[one_idx]);
             match zero_idx != next_block_index {
                 true -> {
