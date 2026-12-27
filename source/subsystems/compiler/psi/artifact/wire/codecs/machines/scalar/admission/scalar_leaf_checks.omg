@@ -71,6 +71,7 @@ public machine valid_scalar_operation(
     let kind: u8 = normal_return_kind(operation);
     let result: |scalar|::ScalarType = operation.result.scalar_type;
     transition {
+        |scalar|::cpu_pause(operation) -> true,
         kind == |scalar|::SELECT_MACHINE -> operation.callee != 0 && |scalar|::same_type(result, |scalar|::callable_type(result.contract_id)),
         kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
         kind == |structural|::OP_IEEE_FLOAT_CONSTANT ->

@@ -622,6 +622,14 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     require_true(arm.admitted && arm.abstract_operation_count == 1 && arm.text_file_offset == 65536);
     require_true(read_u32_le(@buffers.image_output[..], 65536) == 0xd503203fu32);
 
+    // A full fence has the same unprivileged, operand-free envelope. It
+    // cannot be lowered as a pause, even though it is a valid catalog row.
+    buffers.publish_input.struct_ops[0].first_a = 0x0502u32;
+    let fence: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(fence.ok && fence.written > 0 && fence.written <= 16384);
+    let other: |pipeline|::CanonicalNativeResult = compile_image(buffers, fence.written, load_limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_true(!other.admitted && other.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && other.image_byte_length == 0);
+
     // 3. Comparisons, booleans, shifts (signed & unsigned), and integer widening (signed & unsigned).
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
