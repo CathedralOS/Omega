@@ -1325,6 +1325,7 @@ public machine retain_build(
                 display_path,
                 |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
                 inputs,
+                @slabs.scratch.sources,
                 |page_slabs|::slice_bytes(@slabs.product_pool),
                 |page_slabs|::slice_bytes(@slabs.successor_pool),
                 ""
@@ -1861,7 +1862,7 @@ machine finish_lower_product_resolution(
                 logical_path,
                 |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
                 inputs,
-                |build_sources|::source_files(inputs, @slabs.scratch.sources),
+                @slabs.scratch.sources,
                 |page_slabs|::slice_bytes(@slabs.product_pool),
                 ""
             );
@@ -1883,7 +1884,7 @@ machine finish_lower_product_resolution(
                 !(resolved in |resolver|::ModuleResult::Complete) ->
                     match resolved {
                         |resolver|::ModuleResult::Refused { source_id, refusal } ->
-                            match source_id == inputs.files[0].source_id.index {
+                            match source_id == 0 {
                                 true ->
                                     |plan_core|::finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
                                 false -> |plan_core|::SourceCheck::ImportedResolution { source_id: source_id, refusal: refusal }
@@ -1905,15 +1906,7 @@ machine finish_lower_product_resolution(
                                 @workspace.lowered
                             ),
                         |resolver|::ModuleResult::InvalidPage { index } -> {
-                            report_query_file(
-                                SourceCommand::Build { verbose: true },
-                                logical_path,
-                                inputs,
-                                |page_slabs|::slice_bytes(@slabs.product_pool),
-                                index,
-                                0,
-                                "stage 02 invalid page"
-                            );
+                            report_query_file(SourceCommand::Build { verbose: true }, inputs, slabs, index, 0, "stage 02 invalid page");
                             |plan_core|::SourceCheck::InvalidImports
                         },
                         _ -> |plan_core|::SourceCheck::InvalidImports
@@ -1936,23 +1929,14 @@ machine finish_lower_product_resolution(
                                         |preparation|::ModuleResult::Refused { source_id, refusal } ->
                                             report_query_file(
                                                 SourceCommand::Build { verbose: true },
-                                                logical_path,
                                                 inputs,
-                                                |page_slabs|::slice_bytes(@slabs.product_pool),
+                                                slabs,
                                                 source_id,
                                                 refusal.span_start,
                                                 source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused { refusal: refusal })
                                             ),
                                         |preparation|::ModuleResult::InvalidPage { source_id } ->
-                                            report_query_file(
-                                                SourceCommand::Build { verbose: true },
-                                                logical_path,
-                                                inputs,
-                                                |page_slabs|::slice_bytes(@slabs.product_pool),
-                                                source_id,
-                                                0,
-                                                "stage 04 invalid page"
-                                            ),
+                                            report_query_file(SourceCommand::Build { verbose: true }, inputs, slabs, source_id, 0, "stage 04 invalid page"),
                                         _ -> {}
                                     };
                                     |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal }
@@ -1962,23 +1946,14 @@ machine finish_lower_product_resolution(
                                         |lowering|::ModuleResult::Refused { source_id, refusal } ->
                                             report_query_file(
                                                 SourceCommand::Build { verbose: true },
-                                                logical_path,
                                                 inputs,
-                                                |page_slabs|::slice_bytes(@slabs.product_pool),
+                                                slabs,
                                                 source_id,
                                                 refusal.span_start,
                                                 source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused { refusal: refusal })
                                             ),
                                         |lowering|::ModuleResult::InvalidPage { source_id } ->
-                                            report_query_file(
-                                                SourceCommand::Build { verbose: true },
-                                                logical_path,
-                                                inputs,
-                                                |page_slabs|::slice_bytes(@slabs.product_pool),
-                                                source_id,
-                                                0,
-                                                "stage 05 invalid page"
-                                            ),
+                                            report_query_file(SourceCommand::Build { verbose: true }, inputs, slabs, source_id, 0, "stage 05 invalid page"),
                                         _ -> {}
                                     };
                                     |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
@@ -1994,9 +1969,8 @@ machine finish_lower_product_resolution(
                                 |typing|::ModuleResult::Refused { source_id, refusal } -> {
                                     report_query_file(
                                         SourceCommand::Build { verbose: true },
-                                        logical_path,
                                         inputs,
-                                        |page_slabs|::slice_bytes(@slabs.product_pool),
+                                        slabs,
                                         source_id,
                                         refusal.span_start,
                                         source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
@@ -2004,15 +1978,7 @@ machine finish_lower_product_resolution(
                                     |plan_core|::finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal }, @workspace.lowered)
                                 },
                                 |typing|::ModuleResult::InvalidPage { source_id } -> {
-                                    report_query_file(
-                                        SourceCommand::Build { verbose: true },
-                                        logical_path,
-                                        inputs,
-                                        |page_slabs|::slice_bytes(@slabs.product_pool),
-                                        source_id,
-                                        0,
-                                        "stage 03 invalid page"
-                                    );
+                                    report_query_file(SourceCommand::Build { verbose: true }, inputs, slabs, source_id, 0, "stage 03 invalid page");
                                     |plan_core|::finished(
                                         source,
                                         |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
@@ -2459,26 +2425,29 @@ machine report_imported_resolution(
     command: SourceCommand,
     prefix: @[u8],
     inputs: @|build_sources|::Workspace,
-    files: @[|custody|::SourceFile],
+    rows: @|page_slabs|::SourceRows,
     inputs_pool: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     id: u64,
     refusal: |symbols|::ResolveRefusal
 ) -> bool8
     reaches |process|::StandardError {
+    let view: |build_sources|::ProductView = |build_sources|::product_view(inputs, rows);
     let used: u64 = inputs.prepared.byte_count;
     let reason: @[u8] = resolve_refusal_label(refusal);
     transition {
-        files.length == 0 || id == 0 || id >= inputs.prepared.file_count || id >= files.length || used > inputs_pool.length -> failure(reason),
+        view.files.length == 0 || id == 0 || id >= inputs.prepared.file_count || id >= view.files.length || used > inputs_pool.length ->
+            fail_child(command, "<unknown source>", reason),
         _ -> {
-            let file: |custody|::SourceFile = files[id];
+            let file: |custody|::SourceFile = view.files[id];
             let name: |custody|::TextSpan = file.path;
             let body: |custody|::TextSpan = file.source;
             transition {
-                file.source_id.index != id || name.len == 0 || name.start > used || name.len > used - name.start -> failure(reason),
-                body.start > used || body.len > used - body.start -> failure(reason),
+                view.files[0].source_id.index != 0 || file.source_id.index != id || name.len == 0 || name.start > used || name.len > used - name.start ->
+                    fail_child(command, "<unknown source>", reason),
+                body.start > used || body.len > used - body.start -> fail_child(command, "<unknown source>", reason),
                 _ -> {
-                    let entry: |custody|::SourceFile = files[0];
+                    let entry: |custody|::SourceFile = view.files[0];
                     let local: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER && file.has_package_identity == entry.has_package_identity
                         && (!file.has_package_identity || |provenance|::package_key_eq(file.package_identity, entry.package_identity));
                     let root: @[u8] = match local {
@@ -2517,7 +2486,7 @@ machine report_imported_resolution(
 
 machine report_standalone_failure(
     project: @Project,
-    inputs_pool: @[u8],
+    slabs: @|page_slabs|::PageStorage,
     workspace: @|frontend|::Stage06Workspace,
     path: @[u8],
     prefix: @[u8],
@@ -2532,8 +2501,8 @@ machine report_standalone_failure(
                 SourceCommand::Build { verbose: verbose },
                 prefix,
                 @project.build_inputs,
-                @project.build_inputs.files[..],
-                inputs_pool,
+                @slabs.scratch.sources,
+                |page_slabs|::slice_bytes(@slabs.product_pool),
                 workspace,
                 source_id,
                 refusal
@@ -2847,6 +2816,7 @@ machine follow(
                         issuer,
                         |local|::Admission::NotApplication,
                         inputs,
+                        @root_slabs.scratch.sources,
                         |page_slabs|::slice_bytes(@root_slabs.product_pool),
                         |page_slabs|::slice_bytes(@root_slabs.successor_pool),
                         @frontend_workspace.parsed,
@@ -3477,6 +3447,7 @@ public machine report_build_input_error(
     root_path: @[u8],
     outcome: |plan_core|::BuildInputResult,
     inputs: @|build_sources|::Workspace,
+    rows: @|page_slabs|::SourceRows,
     inputs_pool: @[u8],
     successor_pool: @[u8],
     product_text: @[u8]
@@ -3491,11 +3462,11 @@ public machine report_build_input_error(
                 @successor_pool[selected.start..selected.start + selected.len],
                 outcome,
                 inputs,
-                @inputs.files[..],
+                rows,
                 inputs_pool,
                 product_text
             ),
-        false -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, @inputs.files[..], inputs_pool, product_text)
+        false -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, rows, inputs_pool, product_text)
     }
 }
 
@@ -3505,14 +3476,16 @@ machine report_build_input_error_with_path(
     path: @[u8],
     outcome: |plan_core|::BuildInputResult,
     inputs: @|build_sources|::Workspace,
-    files: @[|custody|::SourceFile],
+    rows: @|page_slabs|::SourceRows,
     inputs_pool: @[u8],
     product_text: @[u8]
 )
     reaches |process|::StandardError {
+    let view: |build_sources|::ProductView = |build_sources|::product_view(inputs, rows);
     let location: |plan_core|::BuildLocation = build_location(outcome);
     let installed: bool8 = match location {
-        |plan_core|::BuildLocation::File { source_id,.. } -> source_id < files.length && |custody|::source_origin_is_toolchain(files[source_id].origin),
+        |plan_core|::BuildLocation::File { source_id,.. } ->
+            source_id < view.files.length && view.files[source_id].source_id.index == source_id && |custody|::source_origin_is_toolchain(view.files[source_id].origin),
         _ -> false
     };
     let reason: @[u8] = build_input_error(outcome, installed);
@@ -3528,27 +3501,12 @@ machine report_build_input_error_with_path(
             },
         |plan_core|::BuildLocation::File { source_id, start } -> {
             transition {
+                source_id >= view.files.length || view.files[source_id].source_id.index != source_id ->
+                    source_error(command, "", "<unknown source>", "", ": ", reason),
                 source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs_pool.length ->
                     report_source_error(command, path, @inputs_pool[..inputs.source_length], start, reason),
-                source_id == 0 || source_id >= files.length -> source_error(command, "", path, "", ": ", reason),
-                _ -> {
-                    let name_start: u64 = files[source_id].path.start;
-                    let name_length: u64 = files[source_id].path.len;
-                    let offset: u64 = files[source_id].source.start;
-                    let length: u64 = files[source_id].source.len;
-                    transition {
-                        name_start > inputs_pool.length || name_length == 0 || name_length > inputs_pool.length - name_start || offset > inputs_pool.length || length > inputs_pool.length - offset || start > length ->
-                            source_error(command, "", path, "", ": ", reason),
-                        _ ->
-                            report_source_error(
-                                command,
-                                @inputs_pool[name_start..name_start + name_length],
-                                @inputs_pool[offset..offset + length],
-                                start,
-                                reason
-                            )
-                    }
-                }
+                source_id == 0 -> source_error(command, "", path, "", ": ", reason),
+                _ -> report_file_location(command, view.files[source_id], inputs_pool, start, reason)
             }
         }
     }
@@ -4756,22 +4714,14 @@ machine report_child(
                 refusal.kind == |symbols|::REFUSAL_DEPTH_LIMIT -> "queried Product exceeds name resolution depth",
                 _ -> resolve_refusal_label(refusal)
             };
-            report_query_file(command, name, @child.query.inputs, |page_slabs|::slice_bytes(@query_slabs.product_pool), source_id, refusal.span_start, reason)
+            report_query_file(command, @child.query.inputs, query_slabs, source_id, refusal.span_start, reason)
         },
         |resolver|::ModuleResult::Capacity -> source_error(command, "", name, "", ": ", "queried Product exceeds name resolution storage"),
         |resolver|::ModuleResult::InvalidPage { .. } -> source_error(command, "", name, "", ": ", "invalid declaration page in queried Product"),
         |resolver|::ModuleResult::Complete -> {
             transition child.query.typing_result {
                 |typing|::ModuleResult::Refused { source_id, refusal } ->
-                    report_query_file(
-                        command,
-                        name,
-                        @child.query.inputs,
-                        |page_slabs|::slice_bytes(@query_slabs.product_pool),
-                        source_id,
-                        refusal.span_start,
-                        type_refusal_label(refusal)
-                    ),
+                    report_query_file(command, @child.query.inputs, query_slabs, source_id, refusal.span_start, type_refusal_label(refusal)),
                 |typing|::ModuleResult::Capacity -> source_error(command, "", name, "", ": ", "queried Product exceeds type storage"),
                 |typing|::ModuleResult::Complete ->
                     report_build_input_error(
@@ -4779,6 +4729,7 @@ machine report_child(
                         name,
                         outcome,
                         @child.inputs,
+                        @child_slabs.scratch.sources,
                         |page_slabs|::slice_bytes(@child_slabs.product_pool),
                         |page_slabs|::slice_bytes(@child_slabs.successor_pool),
                         @child.execution.product_text[..]
@@ -4791,33 +4742,38 @@ machine report_child(
 
 machine report_query_file(
     command: SourceCommand,
-    name: @[u8],
     inputs: @|build_sources|::Workspace,
-    inputs_pool: @[u8],
+    slabs: @|page_slabs|::PageStorage,
     id: u64,
     start: u64,
     reason: @[u8]
 )
     reaches |process|::StandardError {
+    let view: |build_sources|::ProductView = |build_sources|::product_view(inputs, @slabs.scratch.sources);
+    let inputs_pool: @[u8] = |page_slabs|::slice_bytes(@slabs.product_pool);
     let used: u64 = inputs.prepared.byte_count;
     transition {
-        id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs_pool.length -> source_error(command, "", name, "", ": ", reason),
-        _ -> {
-            let path: |custody|::TextSpan = inputs.files[id].path;
-            let text: |custody|::TextSpan = inputs.files[id].source;
-            transition {
-                path.start > used || path.len == 0 || path.len > used - path.start -> source_error(command, "", name, "", ": ", reason),
-                text.start > used || text.len > used - text.start || start > text.len -> source_error(command, "", name, "", ": ", reason),
-                _ ->
-                    report_source_error(
-                        command,
-                        @inputs_pool[path.start..path.start + path.len],
-                        @inputs_pool[text.start..text.start + text.len],
-                        start,
-                        reason
-                    )
-            }
-        }
+        id >= inputs.prepared.file_count || id >= view.files.length || view.files[id].source_id.index != id || used > inputs_pool.length ->
+            source_error(command, "", "<unknown source>", "", ": ", reason),
+        _ -> report_file_location(command, view.files[id], @inputs_pool[..used], start, reason)
+    }
+}
+
+machine report_file_location(
+    command: SourceCommand,
+    file: |custody|::SourceFile,
+    inputs_pool: @[u8],
+    start: u64,
+    reason: @[u8]
+)
+    reaches |process|::StandardError {
+    let used: u64 = inputs_pool.length;
+    let path: |custody|::TextSpan = file.path;
+    let text: |custody|::TextSpan = file.source;
+    transition {
+        path.start > used || path.len == 0 || path.len > used - path.start -> source_error(command, "", "<unknown source>", "", ": ", reason),
+        text.start > used || text.len > used - text.start || start > text.len -> source_error(command, "", "<unknown source>", "", ": ", reason),
+        _ -> report_source_error(command, @inputs_pool[path.start..path.start + path.len], @inputs_pool[text.start..text.start + text.len], start, reason)
     }
 }
 
@@ -5585,6 +5541,7 @@ machine acquire_children(
     path: @[u8],
     outcome: |plan_core|::BuildInputResult,
     inputs: @|build_sources|::Workspace,
+    rows: @|page_slabs|::SourceRows,
     inputs_pool: @[u8],
     inputs_successor_pool: @[u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
@@ -5608,7 +5565,7 @@ machine acquire_children(
     let used: u64 = inputs.prepared.byte_count;
     transition {
         !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 -> {
-            report_build_input_error(command, path, outcome, inputs, inputs_pool, inputs_successor_pool, @runtime.product_text[..]);
+            report_build_input_error(command, path, outcome, inputs, rows, inputs_pool, inputs_successor_pool, @runtime.product_text[..]);
             false
         },
         inputs.child || used > inputs_pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start -> {
@@ -5698,6 +5655,7 @@ machine continue_build(
     outcome: |plan_core|::BuildInputResult,
     admission: |local|::Admission,
     inputs: @|build_sources|::Workspace,
+    rows: @|page_slabs|::SourceRows,
     inputs_pool: @[u8],
     inputs_successor_pool: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -5721,6 +5679,7 @@ machine continue_build(
         path,
         outcome,
         inputs,
+        rows,
         inputs_pool,
         inputs_successor_pool,
         runtime,
@@ -5856,7 +5815,7 @@ machine check_named_product_pending(
                                 command,
                                 @path[..prefix],
                                 @project.child.inputs,
-                                |build_sources|::source_files(@project.child.inputs, @child_slabs.scratch.sources),
+                                @child_slabs.scratch.sources,
                                 |page_slabs|::slice_bytes(@child_slabs.product_pool),
                                 workspace,
                                 source_id,
@@ -5963,15 +5922,7 @@ machine check_named_product(
                 },
                 |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } -> {
                     // The per-target analysis workspace has already been released.
-                    report_query_file(
-                        command,
-                        path,
-                        @project.child.inputs,
-                        |page_slabs|::slice_bytes(@child_slabs.product_pool),
-                        source_id,
-                        refusal.span_start,
-                        resolve_refusal_label(refusal)
-                    );
+                    report_query_file(command, @project.child.inputs, child_slabs, source_id, refusal.span_start, resolve_refusal_label(refusal));
                     false
                 },
                 |plan_core|::SourceCheck::Reported -> false,
@@ -6272,6 +6223,7 @@ public machine prepare_application(
         request,
         outcome,
         inputs,
+        @root_slabs.scratch.sources,
         |page_slabs|::slice_bytes(@root_slabs.product_pool),
         |page_slabs|::slice_bytes(@root_slabs.successor_pool),
         |page_slabs|::slice_bytes(@root_slabs.original_pool),
@@ -6339,6 +6291,7 @@ machine prepare_after_admission(
     request: |planner|::BuildPlanRequest,
     outcome: |plan_core|::BuildInputResult,
     inputs: @|build_sources|::Workspace,
+    rows: @|page_slabs|::SourceRows,
     root_product_pool: @[u8],
     root_successor_pool: @[u8],
     root_original_pool: @[u8],
@@ -6387,6 +6340,7 @@ machine prepare_after_admission(
                 outcome,
                 admission,
                 inputs,
+                rows,
                 root_product_pool,
                 root_successor_pool,
                 parsed,
@@ -6406,7 +6360,7 @@ machine prepare_after_admission(
             source_error(command, "", root_display, "", ": ", "entry binding has no captured Build source");
             false
         },
-        !children_acquired && |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children(command, root_display, outcome, inputs, root_product_pool, root_successor_pool, execution, children, library_bytes, target, root, child, child_slabs, query_slabs, buffers) ->
+        !children_acquired && |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children(command, root_display, outcome, inputs, rows, root_product_pool, root_successor_pool, execution, children, library_bytes, target, root, child, child_slabs, query_slabs, buffers) ->
             false,
         _ -> {
             mutable stage: |planner|::BuildPlanRequest = request;
@@ -7252,7 +7206,7 @@ machine finish_application<'stage, 'library>(
                                 command,
                                 prefix,
                                 pages,
-                                |build_sources|::source_files(pages, @page_slabs.scratch.sources),
+                                @page_slabs.scratch.sources,
                                 |page_slabs|::slice_bytes(@page_slabs.product_pool),
                                 product_checked,
                                 source_id,
@@ -7377,7 +7331,7 @@ machine prepare_test_sources<'a>(
             fail_child(build.command, build.display_path, "registered test group requires a local Product import"),
         registered && execution.dependencies.query_serial != 0 ->
             fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
-        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query, buffers) ->
             false,
         registered && !close_test_package(build, inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), build_workspace, file, execution, child, @mutable product.planning, buffers) ->
             false,
@@ -7658,7 +7612,7 @@ machine prepare_registered_test_product<'library, 'children>(
                                         command,
                                         prefix,
                                         pages,
-                                        |build_sources|::source_files(pages, @page_slabs.scratch.sources),
+                                        @page_slabs.scratch.sources,
                                         |page_slabs|::slice_bytes(@page_slabs.product_pool),
                                         product_checked,
                                         source_id,
@@ -7782,6 +7736,7 @@ machine prepare_test_run<'a>(
                         build.display_path,
                         build.outcome,
                         inputs,
+                        @slabs.root.scratch.sources,
                         |page_slabs|::slice_bytes(@slabs.root.product_pool),
                         |page_slabs|::slice_bytes(@slabs.root.successor_pool),
                         @execution.product_text[..]
@@ -7796,6 +7751,7 @@ machine prepare_test_run<'a>(
                 build.display_path,
                 build.outcome,
                 inputs,
+                @slabs.root.scratch.sources,
                 |page_slabs|::slice_bytes(@slabs.root.product_pool),
                 |page_slabs|::slice_bytes(@slabs.root.successor_pool),
                 @execution.product_text[..]
@@ -8626,6 +8582,7 @@ public machine plan_target(
                         manifest_path,
                         outcome,
                         @project.build_inputs,
+                        @slabs.pages.full.root.scratch.sources,
                         |page_slabs|::slice_bytes(@slabs.pages.full.root.product_pool),
                         |page_slabs|::slice_bytes(@slabs.pages.full.root.successor_pool),
                         @project.execution.product_text[..]
@@ -8664,16 +8621,7 @@ public machine plan_target(
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         plan_request.check_only -> {
             transition {
-                check_error.length != 0 ->
-                    report_standalone_failure(
-                        project,
-                        |page_slabs|::slice_bytes(@slabs.pages.root.product_pool),
-                        workspace,
-                        manifest_path,
-                        prefix,
-                        request.verbose,
-                        check_error
-                    ),
+                check_error.length != 0 -> report_standalone_failure(project, @slabs.pages.root, workspace, manifest_path, prefix, request.verbose, check_error),
                 slot.exists && !|executable|::check_default_application(workspace, slot) -> failure("omega: unsupported program entry contract"),
                 slot.exists && request.verify && !|executable|::verify_checked_default_application(workspace, slot, emission, artifact_buf) ->
                     failure("omega: Psi semantic verification failed"),
@@ -8689,16 +8637,7 @@ public machine plan_target(
                 false -> {}
             };
             transition check_error.length != 0 {
-                true ->
-                    report_standalone_failure(
-                        project,
-                        |page_slabs|::slice_bytes(@slabs.pages.root.product_pool),
-                        workspace,
-                        manifest_path,
-                        prefix,
-                        request.verbose,
-                        check_error
-                    ),
+                true -> report_standalone_failure(project, @slabs.pages.root, workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
                     let published: bool8 = blocks? emit_source(
                         |rollback|::rollback_settle(request.optimization_rollback, |selections|::opt_selections_default_enabled()),
@@ -8880,6 +8819,7 @@ machine build_returned_product(
                                 display_path,
                                 outcome,
                                 @project.build_inputs,
+                                @slabs.root.scratch.sources,
                                 |page_slabs|::slice_bytes(@slabs.root.product_pool),
                                 |page_slabs|::slice_bytes(@slabs.root.successor_pool),
                                 @mutable project.execution,
@@ -8918,6 +8858,7 @@ machine build_returned_product(
                                 app_request,
                                 outcome,
                                 @project.build_inputs,
+                                @slabs.root.scratch.sources,
                                 |page_slabs|::slice_bytes(@slabs.root.product_pool),
                                 |page_slabs|::slice_bytes(@slabs.root.successor_pool),
                                 |page_slabs|::slice_bytes(@slabs.root.original_pool),
@@ -9049,7 +8990,7 @@ machine check_package_with_dependencies(
     let length: u64 = project.build_inputs.source_length;
     let pending: u64 = |installed|::pending(@project.execution.dependencies);
     transition {
-        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), @mutable project.execution, @mutable project.children, library_bytes, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, @slabs.root.scratch.sources, |page_slabs|::slice_bytes(@slabs.root.product_pool), |page_slabs|::slice_bytes(@slabs.root.successor_pool), @mutable project.execution, @mutable project.children, library_bytes, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
             false,
         length == 0 || length > slabs.root.product_pool.length -> fail_child(command, display_path, "missing local Build source for Package check"),
         project.execution.dependencies.query_serial != 0 ->
@@ -9255,7 +9196,7 @@ machine check_package_with_dependencies(
                             command,
                             @path[..prefix_len],
                             @project.child.query.inputs,
-                            |build_sources|::source_files(@project.child.query.inputs, @slabs.query.scratch.sources),
+                            @slabs.query.scratch.sources,
                             |page_slabs|::slice_bytes(@slabs.query.product_pool),
                             @slabs.bound_checked,
                             source_id,
