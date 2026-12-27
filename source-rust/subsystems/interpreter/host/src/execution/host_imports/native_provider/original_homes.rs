@@ -968,6 +968,42 @@ pub(super) fn exact_layout(
     Ok(layout)
 }
 
+fn checked_array_offset(
+    offset: usize,
+    index: u64,
+    byte_stride: u32,
+) -> Result<usize, TerminalEffectRejection> {
+    let scaled = index
+        .checked_mul(u64::from(byte_stride))
+        .ok_or_else(|| rejection("native array displacement overflow"))?;
+    let displacement = usize::try_from(scaled)
+        .map_err(|_| rejection("native array displacement exceeds host range"))?;
+    offset
+        .checked_add(displacement)
+        .ok_or_else(|| rejection("native array displacement overflow"))
+}
+
+fn record_ref_slot(
+    selected: &mut Option<usize>,
+    byte_size: u32,
+    offset: usize,
+    layout_byte_size: u32,
+) -> Result<(), TerminalEffectRejection> {
+    if selected.is_some()
+        || byte_size != 8
+        || !offset.is_multiple_of(8)
+        || !offset
+            .checked_add(8)
+            .is_some_and(|end| end <= layout_byte_size as usize)
+    {
+        return Err(rejection(
+            "native reference slot is ambiguous or outside its original allocation",
+        ));
+    }
+    *selected = Some(offset);
+    Ok(())
+}
+
 fn scalar_location(
     layout: &NativeBorrowedStorageLayout,
     actual: &[Path],
@@ -994,16 +1030,7 @@ fn scalar_location(
                     matched = false;
                     break;
                 }
-                offset = offset
-                    .checked_add(
-                        usize::try_from(
-                            index
-                                .checked_mul(u64::from(dimension.byte_stride))
-                                .ok_or_else(|| rejection("native array displacement overflow"))?,
-                        )
-                        .map_err(|_| rejection("native array displacement exceeds host range"))?,
-                    )
-                    .ok_or_else(|| rejection("native array displacement overflow"))?;
+                offset = checked_array_offset(offset, *index, dimension.byte_stride)?;
             } else if expected != *actual_segment {
                 matched = false;
                 break;
@@ -1036,19 +1063,12 @@ fn reference_location(
         if repetitions.is_empty() {
             let path = layout.opaque_region_path(recipe);
             if path.len() == actual.len() && path.eq(actual.iter().copied()) {
-                let offset = recipe.byte_offset as usize;
-                if selected.is_some()
-                    || recipe.byte_size != 8
-                    || !offset.is_multiple_of(8)
-                    || !offset
-                        .checked_add(8)
-                        .is_some_and(|end| end <= layout.byte_size as usize)
-                {
-                    return Err(rejection(
-                        "native reference slot is ambiguous or outside its original allocation",
-                    ));
-                }
-                selected = Some(offset);
+                record_ref_slot(
+                    &mut selected,
+                    recipe.byte_size,
+                    recipe.byte_offset as usize,
+                    layout.byte_size,
+                )?;
             }
             continue;
         }
@@ -1064,18 +1084,7 @@ fn reference_location(
                 repetitions,
                 &mut |path, offset| {
                     if path == actual {
-                        if selected.is_some()
-                            || recipe.byte_size != 8
-                            || offset % 8 != 0
-                            || !offset
-                                .checked_add(8)
-                                .is_some_and(|end| end <= layout.byte_size as usize)
-                        {
-                            return Err(rejection(
-                                "native reference slot is ambiguous or outside its original allocation",
-                            ));
-                        }
-                        selected = Some(offset);
+                        record_ref_slot(&mut selected, recipe.byte_size, offset, layout.byte_size)?;
                     }
                     Ok(())
                 },
@@ -1101,13 +1110,8 @@ fn reference_location(
                     "native reference slot has an invalid repetition template",
                 ));
             }
-            let max_displacement = (dimension.length - 1)
-                .checked_mul(u64::from(dimension.byte_stride))
-                .and_then(|value| usize::try_from(value).ok())
-                .ok_or_else(|| rejection("native array displacement overflow"))?;
-            max_offset = max_offset
-                .checked_add(max_displacement)
-                .ok_or_else(|| rejection("native array displacement overflow"))?;
+            max_offset =
+                checked_array_offset(max_offset, dimension.length - 1, dimension.byte_stride)?;
         }
         if empty_expansion {
             continue;
@@ -1131,31 +1135,14 @@ fn reference_location(
                     matched = false;
                     break;
                 }
-                let displacement = element_index
-                    .checked_mul(u64::from(dimension.byte_stride))
-                    .and_then(|value| usize::try_from(value).ok())
-                    .ok_or_else(|| rejection("native array displacement overflow"))?;
-                offset = offset
-                    .checked_add(displacement)
-                    .ok_or_else(|| rejection("native array displacement overflow"))?;
+                offset = checked_array_offset(offset, *element_index, dimension.byte_stride)?;
             } else if expected != *actual_segment {
                 matched = false;
                 break;
             }
         }
         if matched {
-            if selected.is_some()
-                || recipe.byte_size != 8
-                || !offset.is_multiple_of(8)
-                || !offset
-                    .checked_add(8)
-                    .is_some_and(|end| end <= layout.byte_size as usize)
-            {
-                return Err(rejection(
-                    "native reference slot is ambiguous or outside its original allocation",
-                ));
-            }
-            selected = Some(offset);
+            record_ref_slot(&mut selected, recipe.byte_size, offset, layout.byte_size)?;
         }
     }
     selected

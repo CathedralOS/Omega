@@ -23,6 +23,118 @@ use super::TerminalRuntimeError;
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 use super::linux_arguments::LinuxArgumentFiles;
 
+fn signed_scalar_result(
+    word: IntegerType,
+    value: IntegerValue,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+        scalar_type: word,
+        value,
+    }))
+}
+
+fn checked_signed_result(
+    signature: &TerminalImportSignature,
+    word: IntegerType,
+    status: i32,
+    overflow_message: &'static str,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    if signature.result.is_unit() {
+        return Ok(TerminalEffectResult::Unit);
+    }
+    let value = IntegerValue::Signed(i128::from(status));
+    if !word.admits(value) {
+        return Err(TerminalEffectRejection::new(overflow_message));
+    }
+    signed_scalar_result(word, value)
+}
+
+fn i32_or_unit_shape(
+    signature: &TerminalImportSignature,
+    word: IntegerType,
+    invalid: impl Fn() -> TerminalRuntimeError,
+) -> Result<Option<ValueShape>, TerminalRuntimeError> {
+    let scalar = ScalarType::Integer(word);
+    if signature.result.is_unit() {
+        Ok(None)
+    } else if signature.result == BoundaryMachineResult::Scalar(scalar.into()) {
+        Ok(Some(ValueShape::integer(4, 4)))
+    } else {
+        Err(invalid())
+    }
+}
+
+fn expect_unrestricted_formal(
+    formal: &terminal_interpreter::TerminalImportStructuralParameter,
+    access: StructuralAccess,
+) -> bool {
+    formal.access == access
+        && formal.multiplicity == StructuralMultiplicity::Unrestricted
+        && formal.qualifications.is_empty()
+        && formal.projected_qualifications.is_empty()
+}
+
+fn find_storage_layout(
+    layouts: &[NativeBorrowedStorageLayout],
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    invalid: impl Fn() -> TerminalRuntimeError,
+) -> Result<NativeBorrowedStorageLayout, TerminalRuntimeError> {
+    layouts
+        .iter()
+        .find(|layout| layout.structural_type == structural_type)
+        .ok_or_else(invalid)
+        .cloned()
+}
+
+fn expect_signed_arg(
+    value: &TerminalScalarValue,
+    word: IntegerType,
+    invalid: impl Fn() -> TerminalEffectRejection,
+) -> Result<i128, TerminalEffectRejection> {
+    let TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Signed(raw),
+    } = value
+    else {
+        return Err(invalid());
+    };
+    if *scalar_type != word || !word.admits(IntegerValue::Signed(*raw)) {
+        return Err(invalid());
+    }
+    Ok(*raw)
+}
+
+fn expect_unsigned_arg(
+    value: &TerminalScalarValue,
+    word: IntegerType,
+    invalid: impl Fn() -> TerminalEffectRejection,
+) -> Result<u128, TerminalEffectRejection> {
+    let TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Unsigned(raw),
+    } = value
+    else {
+        return Err(invalid());
+    };
+    if *scalar_type != word || !word.admits(IntegerValue::Unsigned(*raw)) {
+        return Err(invalid());
+    }
+    Ok(*raw)
+}
+
+fn push_nul_str(bytes: &mut Vec<u8>, value: &str) {
+    bytes.extend_from_slice(value.as_bytes());
+    bytes.push(0);
+}
+
+fn storage_buffer_index(buffer: &TerminalBoundaryStorageBuffer) -> usize {
+    match buffer {
+        TerminalBoundaryStorageBuffer::Scalar(b) => b.argument_index(),
+        TerminalBoundaryStorageBuffer::Structural(b) => b.argument_index(),
+        TerminalBoundaryStorageBuffer::ByteView(b) => b.argument_index(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LinuxProcessIdentityOperation {
     GetPid,
@@ -67,13 +179,7 @@ impl LinuxProcessIdentityImport {
         let word = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
         let scalar = ScalarType::Integer(word);
         let signature = TerminalImportSignature::from(declaration);
-        let result = if signature.result.is_unit() {
-            None
-        } else if signature.result == BoundaryMachineResult::Scalar(scalar.into()) {
-            Some(ValueShape::integer(4, 4))
-        } else {
-            return Err(invalid());
-        };
+        let result = i32_or_unit_shape(&signature, word, invalid)?;
         let (parameters_match, native_parameters) = match operation {
             LinuxProcessIdentityOperation::GetPid => (
                 signature.scalar_parameters.is_empty()
@@ -117,22 +223,6 @@ impl LinuxProcessIdentityImport {
             word,
         }))
     }
-
-    fn result(&self, status: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        if self.signature.result.is_unit() {
-            return Ok(TerminalEffectResult::Unit);
-        }
-        let value = IntegerValue::Signed(i128::from(status));
-        if !self.word.admits(value) {
-            return Err(TerminalEffectRejection::new(
-                "Linux process identity result exceeds its signed 32-bit carrier",
-            ));
-        }
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.word,
-            value,
-        }))
-    }
 }
 
 import_signature_via_clone!(LinuxProcessIdentityImport);
@@ -165,26 +255,23 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
                 native_provider_runtime::linux_getpid()
             }
             LinuxProcessIdentityOperation::GetPgid => {
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type,
-                        value: IntegerValue::Signed(pid),
-                    },
-                ] = call.arguments
-                else {
+                let [arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *scalar_type != self.word || !self.word.admits(IntegerValue::Signed(*pid)) {
-                    return Err(invalid());
-                }
-                let pid = i32::try_from(*pid).map_err(|_| invalid())?;
+                let pid = i32::try_from(expect_signed_arg(arg, self.word, invalid)?)
+                    .map_err(|_| invalid())?;
                 native_provider_runtime::linux_getpgid(pid)
             }
         }
         .map_err(|error| {
             TerminalEffectRejection::new(format!("host Linux process identity syscall: {error}"))
         })?;
-        self.result(status)
+        checked_signed_result(
+            &self.signature,
+            self.word,
+            status,
+            "Linux process identity result exceeds its signed 32-bit carrier",
+        )
     }
 }
 
@@ -229,15 +316,8 @@ impl HostedProcessIdentityImport {
             "hosted process identity import differs from its exact declaration/ABI",
         );
         let word = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
-        let scalar = ScalarType::Integer(word);
         let signature = TerminalImportSignature::from(declaration);
-        let result = if signature.result.is_unit() {
-            None
-        } else if signature.result == BoundaryMachineResult::Scalar(scalar.into()) {
-            Some(ValueShape::integer(4, 4))
-        } else {
-            return Err(invalid());
-        };
+        let result = i32_or_unit_shape(&signature, word, invalid)?;
         if !signature.scalar_parameters.is_empty()
             || !signature.structural_parameters.is_empty()
             || !declaration.parameter_order.is_empty()
@@ -266,22 +346,6 @@ impl HostedProcessIdentityImport {
             signature,
             boundary: declaration.id,
             word,
-        }))
-    }
-
-    fn result(&self, pid: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        if self.signature.result.is_unit() {
-            return Ok(TerminalEffectResult::Unit);
-        }
-        let value = IntegerValue::Signed(i128::from(pid));
-        if !self.word.admits(value) {
-            return Err(TerminalEffectRejection::new(
-                "hosted process identity result exceeds its signed 32-bit carrier",
-            ));
-        }
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.word,
-            value,
         }))
     }
 }
@@ -314,7 +378,12 @@ impl TerminalEffectHandler for HostedProcessIdentityImport {
                 "hosted process identity result exceeds its signed 32-bit carrier",
             )
         })?;
-        self.result(pid)
+        checked_signed_result(
+            &self.signature,
+            self.word,
+            pid,
+            "hosted process identity result exceeds its signed 32-bit carrier",
+        )
     }
 }
 
@@ -508,19 +577,12 @@ impl WindowsCommandLineImport {
                             BoundaryParameterKind::Scalar,
                             BoundaryParameterKind::Scalar,
                         ]
-                    || formal.access != StructuralAccess::MutableBorrow
-                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !formal.qualifications.is_empty()
-                    || !formal.projected_qualifications.is_empty()
+                    || !expect_unrestricted_formal(formal, StructuralAccess::MutableBorrow)
                     || program.structural_type(formal.structural_type).is_none()
                 {
                     return Err(invalid());
                 }
-                let layout = storage_layouts
-                    .iter()
-                    .find(|layout| layout.structural_type == formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                let layout = find_storage_layout(storage_layouts, formal.structural_type, invalid)?;
                 (
                     vec![
                         ValueShape::integer(8, 8),
@@ -563,10 +625,7 @@ impl WindowsCommandLineImport {
                 "Windows command-line result exceeds u64",
             ));
         }
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.u64_type,
-            value: integer,
-        }))
+        signed_scalar_result(self.u64_type, integer)
     }
 }
 
@@ -626,28 +685,15 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                 {
                     return Err(invalid());
                 }
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type: src_type,
-                        value: IntegerValue::Unsigned(source),
-                    },
-                    TerminalScalarValue::Integer {
-                        scalar_type: len_type,
-                        value: IntegerValue::Signed(max_len),
-                    },
-                ] = call.arguments
-                else {
+                let [src_arg, len_arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *src_type != self.u64_type
-                    || *len_type != self.i32_type
-                    || !self.u64_type.admits(IntegerValue::Unsigned(*source))
-                    || !self.i32_type.admits(IntegerValue::Signed(*max_len))
-                    || *max_len <= 0
-                {
+                let source = expect_unsigned_arg(src_arg, self.u64_type, invalid)?;
+                let max_len = expect_signed_arg(len_arg, self.i32_type, invalid)?;
+                if max_len <= 0 {
                     return Err(invalid());
                 }
-                let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
+                let max_len = usize::try_from(max_len).map_err(|_| invalid())?;
                 let unit = encoding.unit_bytes();
                 let Some(offset) = source
                     .checked_sub(encoding.base())
@@ -675,7 +721,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                 captured.bytes[..copy_len].copy_from_slice(&tail[..copy_len]);
                 captured.bytes[copy_len..write_len].fill(0);
                 captured.stage(storage_buffers, write_len)?;
-                self.u64_result(*source)
+                self.u64_result(source)
             }
         }
     }
@@ -703,11 +749,9 @@ fn format_linux_proc_cmdline<S: AsRef<str>>(guest_arguments: &[S]) -> Vec<u8> {
             .map(|arg| arg.as_ref().len() + 1)
             .sum::<usize>();
     let mut bytes = Vec::with_capacity(capacity);
-    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
-    bytes.push(0);
+    push_nul_str(&mut bytes, MODELED_POSIX_ARGV0);
     for arg in guest_arguments {
-        bytes.extend_from_slice(arg.as_ref().as_bytes());
-        bytes.push(0);
+        push_nul_str(&mut bytes, arg.as_ref());
     }
     bytes
 }
@@ -722,13 +766,10 @@ fn format_macos_procargs2<S: AsRef<str>>(guest_arguments: &[S]) -> Vec<u8> {
             .sum::<usize>();
     let mut bytes = Vec::with_capacity(capacity);
     bytes.extend_from_slice(&argc.to_le_bytes());
-    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
-    bytes.push(0);
+    push_nul_str(&mut bytes, MODELED_POSIX_ARGV0);
+    push_nul_str(&mut bytes, MODELED_POSIX_ARGV0);
     for arg in guest_arguments {
-        bytes.extend_from_slice(arg.as_ref().as_bytes());
-        bytes.push(0);
+        push_nul_str(&mut bytes, arg.as_ref());
     }
     bytes
 }
@@ -819,18 +860,11 @@ impl LinuxCommandLineImport {
                             BoundaryParameterKind::Scalar,
                             BoundaryParameterKind::Scalar,
                         ]
-                    || formal.access != StructuralAccess::SharedBorrow
-                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !formal.qualifications.is_empty()
-                    || !formal.projected_qualifications.is_empty()
+                    || !expect_unrestricted_formal(formal, StructuralAccess::SharedBorrow)
                 {
                     return Err(invalid());
                 }
-                let layout = storage_layouts
-                    .iter()
-                    .find(|layout| layout.structural_type == formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                let layout = find_storage_layout(storage_layouts, formal.structural_type, invalid)?;
                 (
                     vec![
                         ValueShape::integer(4, 4),
@@ -862,10 +896,7 @@ impl LinuxCommandLineImport {
                             BoundaryParameterKind::Scalar,
                             BoundaryParameterKind::Structural,
                         ]
-                    || formal.access != StructuralAccess::MutableBorrow
-                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !formal.qualifications.is_empty()
-                    || !formal.projected_qualifications.is_empty()
+                    || !expect_unrestricted_formal(formal, StructuralAccess::MutableBorrow)
                 {
                     return Err(invalid());
                 }
@@ -908,20 +939,6 @@ impl LinuxCommandLineImport {
             path_layout,
             payload: format_linux_proc_cmdline(guest_arguments),
             files,
-        }))
-    }
-
-    fn i32_result(&self, value: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.i32_type,
-            value: IntegerValue::Signed(i128::from(value)),
-        }))
-    }
-
-    fn i64_result(&self, value: i64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.i64_type,
-            value: IntegerValue::Signed(i128::from(value)),
         }))
     }
 }
@@ -970,32 +987,12 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 {
                     return Err(invalid());
                 }
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type: dirfd_type,
-                        value: IntegerValue::Signed(dirfd),
-                    },
-                    TerminalScalarValue::Integer {
-                        scalar_type: flags_type,
-                        value: IntegerValue::Signed(flags),
-                    },
-                    TerminalScalarValue::Integer {
-                        scalar_type: mode_type,
-                        value: IntegerValue::Signed(mode),
-                    },
-                ] = call.arguments
-                else {
+                let [dirfd_arg, flags_arg, mode_arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *dirfd_type != self.i32_type
-                    || *flags_type != self.i32_type
-                    || *mode_type != self.i32_type
-                    || !self.i32_type.admits(IntegerValue::Signed(*dirfd))
-                    || !self.i32_type.admits(IntegerValue::Signed(*flags))
-                    || !self.i32_type.admits(IntegerValue::Signed(*mode))
-                {
-                    return Err(invalid());
-                }
+                let dirfd = expect_signed_arg(dirfd_arg, self.i32_type, invalid)?;
+                let flags = expect_signed_arg(flags_arg, self.i32_type, invalid)?;
+                let mode = expect_signed_arg(mode_arg, self.i32_type, invalid)?;
                 let layout = self.path_layout.as_ref().ok_or_else(invalid)?;
                 let byte_size = usize::try_from(layout.byte_size).map_err(|_| invalid())?;
                 let captured = CapturedStorage::capture(
@@ -1008,14 +1005,16 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 )?;
                 // AT_FDCWD (-100), O_RDONLY (0), mode 0 for NUL-terminated
                 // `/proc/self/cmdline`; else -ENOENT (-2).
-                let Some(path) = extract_nul_terminated_bytes(&captured.bytes) else {
-                    return self.i32_result(-2);
-                };
-                if *dirfd == -100 && *flags == 0 && *mode == 0 && path == b"/proc/self/cmdline" {
-                    self.i32_result(self.files.open()?)
+                let status = if dirfd == -100
+                    && flags == 0
+                    && mode == 0
+                    && extract_nul_terminated_bytes(&captured.bytes) == Some(b"/proc/self/cmdline")
+                {
+                    self.files.open()?
                 } else {
-                    self.i32_result(-2)
-                }
+                    -2
+                };
+                signed_scalar_result(self.i32_type, IntegerValue::Signed(i128::from(status)))
             }
             LinuxCommandLineOperation::Read => {
                 if call.structural_arguments.len() != 1
@@ -1028,18 +1027,10 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 let [Some(bytes)] = call.byte_sequence_arguments else {
                     return Err(invalid());
                 };
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type: fd_type,
-                        value: IntegerValue::Signed(fd),
-                    },
-                ] = call.arguments
-                else {
+                let [fd_arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *fd_type != self.i32_type || !self.i32_type.admits(IntegerValue::Signed(*fd)) {
-                    return Err(invalid());
-                }
+                let fd = expect_signed_arg(fd_arg, self.i32_type, invalid)?;
                 let [buffer] = byte_buffers else {
                     return Err(invalid());
                 };
@@ -1052,14 +1043,15 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 let destination = buffer.bytes_mut();
                 let Some(range) =
                     self.files
-                        .reserve_read(*fd, self.payload.len(), destination.len())?
+                        .reserve_read(fd, self.payload.len(), destination.len())?
                 else {
-                    return self.i64_result(-9); // -EBADF for closed or unknown descriptor.
+                    // -EBADF for closed or unknown descriptor.
+                    return signed_scalar_result(self.i64_type, IntegerValue::Signed(-9));
                 };
                 let copy_len = range.len();
                 let written = i64::try_from(copy_len).map_err(|_| invalid())?;
                 destination[..copy_len].copy_from_slice(&self.payload[range]);
-                self.i64_result(written)
+                signed_scalar_result(self.i64_type, IntegerValue::Signed(i128::from(written)))
             }
             LinuxCommandLineOperation::Close => {
                 if !call.structural_arguments.is_empty()
@@ -1069,19 +1061,12 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 {
                     return Err(invalid());
                 }
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type: fd_type,
-                        value: IntegerValue::Signed(fd),
-                    },
-                ] = call.arguments
-                else {
+                let [fd_arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *fd_type != self.i32_type || !self.i32_type.admits(IntegerValue::Signed(*fd)) {
-                    return Err(invalid());
-                }
-                self.i32_result(self.files.close(*fd)?)
+                let fd = expect_signed_arg(fd_arg, self.i32_type, invalid)?;
+                let status = self.files.close(fd)?;
+                signed_scalar_result(self.i32_type, IntegerValue::Signed(i128::from(status)))
             }
         }
     }
@@ -1199,31 +1184,16 @@ impl MacosCommandLineImport {
                             BoundaryParameterKind::Scalar,
                             BoundaryParameterKind::Scalar,
                         ]
-                    || name_formal.access != StructuralAccess::SharedBorrow
-                    || name_formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !name_formal.qualifications.is_empty()
-                    || !name_formal.projected_qualifications.is_empty()
-                    || oldp_formal.access != StructuralAccess::MutableBorrow
-                    || oldp_formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !oldp_formal.qualifications.is_empty()
-                    || !oldp_formal.projected_qualifications.is_empty()
-                    || oldlenp_formal.access != StructuralAccess::MutableBorrow
-                    || oldlenp_formal.multiplicity != StructuralMultiplicity::Unrestricted
-                    || !oldlenp_formal.qualifications.is_empty()
-                    || !oldlenp_formal.projected_qualifications.is_empty()
+                    || !expect_unrestricted_formal(name_formal, StructuralAccess::SharedBorrow)
+                    || !expect_unrestricted_formal(oldp_formal, StructuralAccess::MutableBorrow)
+                    || !expect_unrestricted_formal(oldlenp_formal, StructuralAccess::MutableBorrow)
                 {
                     return Err(invalid());
                 }
-                let name_layout = storage_layouts
-                    .iter()
-                    .find(|layout| layout.structural_type == name_formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
-                let oldp_layout = storage_layouts
-                    .iter()
-                    .find(|layout| layout.structural_type == oldp_formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                let name_layout =
+                    find_storage_layout(storage_layouts, name_formal.structural_type, invalid)?;
+                let oldp_layout =
+                    find_storage_layout(storage_layouts, oldp_formal.structural_type, invalid)?;
                 (
                     vec![
                         ValueShape::integer(8, 8),
@@ -1257,13 +1227,6 @@ impl MacosCommandLineImport {
             name_layout,
             oldp_layout,
             payload: format_macos_procargs2(guest_arguments),
-        }))
-    }
-
-    fn i32_result(&self, value: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.i32_type,
-            value: IntegerValue::Signed(i128::from(value)),
         }))
     }
 }
@@ -1316,7 +1279,10 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 {
                     return Err(invalid());
                 }
-                self.i32_result(MODELED_MACOS_PID)
+                signed_scalar_result(
+                    self.i32_type,
+                    IntegerValue::Signed(i128::from(MODELED_MACOS_PID)),
+                )
             }
             MacosCommandLineOperation::Sysctl => {
                 if call.structural_arguments.len() != 3
@@ -1330,49 +1296,19 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 {
                     return Err(invalid());
                 }
-                let [
-                    TerminalScalarValue::Integer {
-                        scalar_type: namelen_type,
-                        value: IntegerValue::Unsigned(namelen),
-                    },
-                    TerminalScalarValue::Integer {
-                        scalar_type: newp_type,
-                        value: IntegerValue::Unsigned(newp),
-                    },
-                    TerminalScalarValue::Integer {
-                        scalar_type: newlen_type,
-                        value: IntegerValue::Unsigned(newlen),
-                    },
-                ] = call.arguments
-                else {
+                let [namelen_arg, newp_arg, newlen_arg] = call.arguments else {
                     return Err(invalid());
                 };
-                if *namelen_type != self.u32_type
-                    || *newp_type != self.u64_type
-                    || *newlen_type != self.u64_type
-                    || !self.u32_type.admits(IntegerValue::Unsigned(*namelen))
-                    || !self.u64_type.admits(IntegerValue::Unsigned(*newp))
-                    || !self.u64_type.admits(IntegerValue::Unsigned(*newlen))
-                {
-                    return Err(invalid());
-                }
-                if *namelen != 3 || *newp != 0 || *newlen != 0 {
-                    return self.i32_result(-1);
+                let namelen = expect_unsigned_arg(namelen_arg, self.u32_type, invalid)?;
+                let newp = expect_unsigned_arg(newp_arg, self.u64_type, invalid)?;
+                let newlen = expect_unsigned_arg(newlen_arg, self.u64_type, invalid)?;
+                if namelen != 3 || newp != 0 || newlen != 0 {
+                    return signed_scalar_result(self.i32_type, IntegerValue::Signed(-1));
                 }
                 let slot_for = |argument: usize| -> Result<usize, TerminalEffectRejection> {
                     storage_buffers
                         .iter()
-                        .position(|buffer| match buffer {
-                            TerminalBoundaryStorageBuffer::Scalar(b) => {
-                                b.argument_index() == argument
-                            }
-                            TerminalBoundaryStorageBuffer::Structural(b) => {
-                                b.argument_index() == argument
-                            }
-                            TerminalBoundaryStorageBuffer::ByteView(b) => {
-                                b.argument_index() == argument
-                            }
-                        })
+                        .position(|buffer| storage_buffer_index(buffer) == argument)
                         .ok_or_else(invalid)
                 };
                 let name_slot = slot_for(0)?;
@@ -1393,7 +1329,7 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 let m2 = i32::from_le_bytes(mib.bytes[8..12].try_into().unwrap());
                 // Match (CTL_KERN = 1, KERN_PROCARGS2 = 49, modeled pid).
                 if (m0, m1, m2) != (1, 49, MODELED_MACOS_PID) {
-                    return self.i32_result(-1);
+                    return signed_scalar_result(self.i32_type, IntegerValue::Signed(-1));
                 }
                 let mut oldlenp = CapturedStorage::capture(
                     2,
@@ -1420,7 +1356,7 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 oldp.stage(&mut storage_buffers[oldp_slot..=oldp_slot], write_len)?;
                 oldlenp.bytes[0..8].copy_from_slice(&(write_len as u64).to_le_bytes());
                 oldlenp.stage(&mut storage_buffers[oldlenp_slot..=oldlenp_slot], 8)?;
-                self.i32_result(0)
+                signed_scalar_result(self.i32_type, IntegerValue::Signed(0))
             }
         }
     }
