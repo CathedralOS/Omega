@@ -9179,6 +9179,218 @@ machine build_branch_collection_length_sum_program(
     program.guard_count = 1u64;
 }
 
+// Canceled difference `start + (end - start) <= raw.length` against collection length:
+//   mode 0 (positive): branch `4 < nul_offset && nul_offset < raw.length`, call `callee(raw, 4, nul_offset - 4)` -> ADMITS
+//   mode 1 (positive): entry `start < end && end <= raw.length`, call `callee(raw, start, end - start)` -> ADMITS
+//   mode 2 (negative): branch `4 < nul_offset && nul_offset < raw.length`, call `callee(raw, 6, nul_offset - 4)` -> REFUSES PRECONDITION
+//   mode 3 (negative): same as mode 0 with `equal: true` (`start + length == raw.length`) -> REFUSES PRECONDITION
+machine build_canceled_diff_collection_length_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
+
+    // Machine 1: callee(raw: @[u8], start: u64, length: u64) -> u64
+    //   requires start + length <= raw.length (or == raw.length when mode == 3)
+    let p_raw: u32 = |ir|::append_local(program, 1u32, shared_slice_ty, true, false);
+    let p_start: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let p_len: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, true, false);
+    require_ok(p_raw == 1u32 && p_start == 2u32 && p_len == 3u32);
+    let b_callee: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b_callee);
+    _ = |ir|::append_inst(program, b_callee, |ir|::OP_PARAM, shared_slice_ty, p_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_callee, |ir|::OP_PARAM, |types|::TYPE_U64, p_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_callee, |ir|::OP_PARAM, |types|::TYPE_U64, p_len, 0u32, 0u64);
+    let v_ret: u32 = |ir|::append_inst(program, b_callee, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_len, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_callee, |ir|::TERM_RETURN, v_ret, 0u32, 0u32, 0u32);
+    _ = |ir|::set_machines_at(
+        program,
+        0u64,
+        |ir|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 3u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b_callee,
+            block_count: 1u32,
+            ..
+        }
+    );
+    require_ok(|ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::LinearRelation {
+                left_a: |ir|::GuardSubject { local: p_start, .. },
+                left_b: |ir|::GuardSubject { local: p_len, .. },
+                right: |ir|::GuardSubject { local: p_raw, is_length: true, .. },
+                right_const: 0u64,
+                equal: mode == 3u8
+            }
+        },
+        10u32
+    ));
+
+    // Machine 2: caller(raw: @[u8], start: u64, end_pos: u64) -> u64
+    let c_raw: u32 = |ir|::append_local(program, 4u32, shared_slice_ty, true, false);
+    let c_start: u32 = |ir|::append_local(program, 5u32, |types|::TYPE_U64, true, false);
+    let c_end: u32 = |ir|::append_local(program, 6u32, |types|::TYPE_U64, true, false);
+    require_ok(c_raw == 4u32 && c_start == 5u32 && c_end == 6u32);
+
+    let cb0: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, cb0);
+    _ = |ir|::append_inst(program, cb0, |ir|::OP_PARAM, shared_slice_ty, c_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, cb0, |ir|::OP_PARAM, |types|::TYPE_U64, c_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, cb0, |ir|::OP_PARAM, |types|::TYPE_U64, c_end, 0u32, 0u64);
+    match mode == 1u8 {
+        true -> {
+            require_ok(|ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 1u64,
+                    carrier: |types|::TYPE_U64,
+                    left: c_start,
+                    right: c_end,
+                    relation: |ir|::ParameterRelation::Less,
+                    ..
+                },
+                11u32
+            ));
+            require_ok(|ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 1u64,
+                    carrier: |types|::TYPE_U64,
+                    left: c_end,
+                    right: c_raw,
+                    right_length: true,
+                    relation: |ir|::ParameterRelation::LessOrEqual,
+                    ..
+                },
+                11u32
+            ));
+            let v_raw: u32 = |ir|::append_inst(program, cb0, |ir|::OP_LOAD_LOCAL, shared_slice_ty, c_raw, 0u32, 0u64);
+            let v_st: u32 = |ir|::append_inst(program, cb0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_start, 0u32, 0u64);
+            let v_en: u32 = |ir|::append_inst(program, cb0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_end, 0u32, 0u64);
+            let v_st2: u32 = |ir|::append_inst(program, cb0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_start, 0u32, 0u64);
+            let v_diff: u32 = |ir|::append_inst(program, cb0, |ir|::OP_SUB, |types|::TYPE_U64, v_en, v_st2, 0u64);
+            let arg_base: u32 = program.arg_count;
+            require_ok(|ir|::append_arg(program, v_raw) && |ir|::append_arg(program, v_st) && |ir|::append_arg(program, v_diff));
+            let v_call: u32 = |ir|::append_inst(program, cb0, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, arg_base, 3u64);
+            |ir|::set_block_terminator(program, cb0, |ir|::TERM_RETURN, v_call, 0u32, 0u32, 0u32);
+            _ = |ir|::set_machines_at(
+                program,
+                1u64,
+                |ir|::LoweredMachine {
+                    sym_id: 11u32,
+                    spec_id: 2u32,
+                    param_start: 3u32,
+                    param_count: 3u32,
+                    local_start: 3u32,
+                    local_count: 3u32,
+                    return_type: |types|::TYPE_U64,
+                    block_start: 1u32,
+                    entry_block: cb0,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+        },
+        false -> {
+            let v_four0: u32 = |ir|::append_inst(program, cb0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+            let v_en0: u32 = |ir|::append_inst(program, cb0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_end, 0u32, 0u64);
+            let v_gt4: u32 = |ir|::append_inst(program, cb0, |ir|::OP_GT, |types|::TYPE_BOOL, v_en0, v_four0, 0u64);
+            let cb_mid: u32 = |ir|::append_block(program);
+            let cb_ok: u32 = |ir|::append_block(program);
+            let cb_no: u32 = |ir|::append_block(program);
+            |ir|::set_block_terminator(program, cb0, |ir|::TERM_BRANCH, v_gt4, 0u32, cb_mid, cb_no);
+
+            |ir|::begin_block_insts(program, cb_mid);
+            let v_en1: u32 = |ir|::append_inst(program, cb_mid, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_end, 0u32, 0u64);
+            let v_raw1: u32 = |ir|::append_inst(program, cb_mid, |ir|::OP_LOAD_LOCAL, shared_slice_ty, c_raw, 0u32, 0u64);
+            let v_rlen: u32 = |ir|::append_inst(program, cb_mid, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_raw1, 0u32, 0u64);
+            let v_lt: u32 = |ir|::append_inst(program, cb_mid, |ir|::OP_LT, |types|::TYPE_BOOL, v_en1, v_rlen, 0u64);
+            |ir|::set_block_terminator(program, cb_mid, |ir|::TERM_BRANCH, v_lt, 0u32, cb_ok, cb_no);
+
+            let start_const: u64 = match mode == 2u8 {
+                true -> 6u64,
+                false -> 4u64
+            };
+            |ir|::begin_block_insts(program, cb_ok);
+            let v_raw2: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_LOAD_LOCAL, shared_slice_ty, c_raw, 0u32, 0u64);
+            let v_st: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, start_const);
+            let v_en2: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_end, 0u32, 0u64);
+            let v_four2: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+            let v_diff: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_SUB, |types|::TYPE_U64, v_en2, v_four2, 0u64);
+            let arg_base: u32 = program.arg_count;
+            require_ok(|ir|::append_arg(program, v_raw2) && |ir|::append_arg(program, v_st) && |ir|::append_arg(program, v_diff));
+            let v_call: u32 = |ir|::append_inst(program, cb_ok, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, arg_base, 3u64);
+            |ir|::set_block_terminator(program, cb_ok, |ir|::TERM_RETURN, v_call, 0u32, 0u32, 0u32);
+
+            |ir|::begin_block_insts(program, cb_no);
+            let v_zero: u32 = |ir|::append_inst(program, cb_no, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |ir|::set_block_terminator(program, cb_no, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+            _ = |ir|::set_machines_at(
+                program,
+                1u64,
+                |ir|::LoweredMachine {
+                    sym_id: 11u32,
+                    spec_id: 2u32,
+                    param_start: 3u32,
+                    param_count: 3u32,
+                    local_start: 3u32,
+                    local_count: 3u32,
+                    return_type: |types|::TYPE_U64,
+                    block_start: 1u32,
+                    entry_block: cb0,
+                    block_count: 4u32,
+                    ..
+                }
+            );
+        }
+    };
+    program.machine_count = 2u32;
+}
+
+public machine test_linear_relation_canceled_diff_bounded_by_collection_length_twins()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    build_canceled_diff_collection_length_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_canceled_diff_collection_length_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_canceled_diff_collection_length_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+
+    build_canceled_diff_collection_length_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+}
+
 public machine test_linear_relation_branch_collection_length_sum_twins()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
