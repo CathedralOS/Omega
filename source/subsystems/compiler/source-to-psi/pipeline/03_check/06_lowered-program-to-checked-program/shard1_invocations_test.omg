@@ -344,6 +344,87 @@ public machine test_chained_window_offset_twins()
     require_true(!check_chained_window_offset(8u64));
 }
 
+public machine test_window_on_mutable_array_view()
+    satisfies Shard1InvocationsTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_true(check_array_view_window(245) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_array_view_window(246) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine check_array_view_window(
+    offset: u64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    init_test_program(@mutable program);
+    let slice: u32 = seed_u8_slice_type(@mutable program);
+    let carrier: u32 = |types|::TYPE_U64;
+    let buffer: u32 = |ir|::append_local(@mutable program, 1, slice, true, false);
+    let position: u32 = |ir|::append_local(@mutable program, 2, carrier, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    let result: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, carrier, position, 0, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, result, 0, 0, 0);
+    let callee: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 2,
+            local_count: 2,
+            return_type: carrier,
+            entry_block: entry,
+            block_count: 1,
+            ..
+        }
+    );
+    require_true(|ir|::append_guard(
+        @mutable program,
+        |ir|::EntryGuard {
+            machine_id: callee,
+            carrier: carrier,
+            predicate: |ir|::ScalarGuard::Window { start: position, buffer: buffer, count: 96 }
+        },
+        1
+    ));
+
+    let array_type: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 341 });
+    let reference: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, array_type, |types|::REF_ACCESS_SHARED, 0);
+    let source: u32 = |ir|::append_local(@mutable program, 3, array_type, false, true);
+    let caller: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, caller);
+    let initial: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, array_type, 0, 0, 0);
+    _ = |ir|::append_inst(@mutable program, caller, |ir|::OP_STORE_LOCAL, array_type, source, initial, 0);
+    let loaded: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, array_type, source, 0, 0);
+    let borrowed: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_BORROW, reference, loaded, |types|::REF_ACCESS_SHARED, 0);
+    let view: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_COLLECTION_WINDOW, slice, borrowed, 0, 0);
+    let start: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CONST_UINT, carrier, 0, 0, offset);
+    let base: u32 = push_arg(@mutable program, view);
+    _ = push_arg(@mutable program, start);
+    let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, carrier, 1, base, 2);
+    |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, call, 0, 0, 0);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2,
+            spec_id: 2,
+            param_start: 2,
+            local_start: 2,
+            local_count: 1,
+            return_type: carrier,
+            entry_block: caller,
+            block_start: 1,
+            block_count: 1,
+            ..
+        }
+    );
+    let refusal: u8 = run_checker_kind(@program);
+    |ir|::lowered_program_release(move program);
+    refusal
+}
+
 public machine test_symmetric_difference_bound_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
