@@ -36,6 +36,18 @@ machine decode_unsafe_atom_bit(
     }
 }
 
+public machine machine_reach_unsafe_atoms(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> u8 {
+    transition machine_id > 0u32 {
+        false -> 0u8,
+        true -> collect_service_row_atoms(facts, @program.reach, (machine_id - 1u32) as u64, machine_id, verdict)
+    }
+}
+
 machine collect_service_row_atoms(
     facts: @|lowered_types|::LoweredTypes,
     rows: @|lpir|::ServiceRows,
@@ -78,7 +90,8 @@ machine collect_service_row_atoms(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u8
         requires base <= rows.symbols.length && service_count <= rows.symbols.length - base && symbol_index <= service_count
-        terminates by service_count - symbol_index {
+        terminates by service_count - symbol_index
+    {
         transition symbol_index < service_count && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
@@ -121,7 +134,8 @@ machine collect_machine_boundary_atoms(
     machine_slot: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u8
-    requires machine_slot < |lpir|::MAX_LOWERED_MACHINES {
+    requires machine_slot < |lpir|::MAX_LOWERED_MACHINES
+{
     let lowered_machine: |lpir|::LoweredMachine = |lpir|::machines_at(program, machine_slot);
     let block_start: u64 = lowered_machine.block_start as u64;
     let block_count: u64 = lowered_machine.block_count as u64;
@@ -142,7 +156,8 @@ machine collect_machine_boundary_atoms(
     ) -> u8
         requires block_end <= program.
         blocks.length && block_index <= block_end
-        terminates by block_end - block_index {
+        terminates by block_end - block_index
+    {
         transition block_index < block_end && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
@@ -168,14 +183,24 @@ machine collect_machine_boundary_atoms(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u8
         requires inst_end <= program.insts.length && inst_index <= inst_end
-        terminates by inst_end - inst_index {
+        terminates by inst_end - inst_index
+    {
         transition inst_index < inst_end && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_index);
-                let next_bits: u8 = match inst.op == |lpir|::OP_BOUNDARY_CALL {
-                    true -> accumulated | boundary_application_atoms(program, facts, inst.arg_a, machine_id, verdict),
-                    false -> accumulated
+                let next_bits: u8 = match {
+                    inst.op == |lpir|::OP_BOUNDARY_CALL -> accumulated | boundary_application_atoms(program, facts, inst.arg_a, machine_id, verdict),
+                    inst.op == |lpir|::OP_BORROW_AT ->
+                        match |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                                @facts.pool,
+                                inst.type_id as u32
+                            ) == |lowered_types|::REF_ACCESS_MUTABLE {
+                            true -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                            false -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                        },
+                    inst.op == |lpir|::OP_UPGRADE_MUTABILITY -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                    _ -> accumulated
                 };
                 scan_insts(program, facts, inst_index + 1u64, inst_end, machine_id, next_bits, verdict)
             }
@@ -192,7 +217,8 @@ machine collect_all_direct_atoms(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
-    terminates by machine_count - machine_slot {
+    terminates by machine_count - machine_slot
+{
     transition machine_slot < machine_count && |cverdict|::is_ok(verdict) {
         false -> any_nonzero,
         true -> {
@@ -218,7 +244,8 @@ machine propagate_checked_calls_pass(
 ) -> bool8
     requires edge_count <= verdict.calls.edges.length && edge_index <= edge_count
     requires machine_count <= |cverdict|::MAX_CHECKED_MACHINES
-    terminates by edge_count - edge_index {
+    terminates by edge_count - edge_index
+{
     transition edge_index < edge_count {
         false -> changed,
         true -> {
@@ -262,7 +289,8 @@ machine propagate_boundary_providers(
 ) -> bool8
     requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
     requires provider_limit <= program.boundary_provider_selections.length && provider_index <= provider_limit
-    terminates by provider_limit - provider_index {
+    terminates by provider_limit - provider_index
+{
     transition provider_index < provider_limit {
         false -> changed,
         true -> {
@@ -312,7 +340,8 @@ machine propagate_program_calls_pass(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
-    terminates by machine_count - machine_slot {
+    terminates by machine_count - machine_slot
+{
     transition machine_slot < machine_count {
         false -> changed,
         true -> {
@@ -340,7 +369,8 @@ machine propagate_program_calls_pass(
         requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
         requires block_end <= program.
         blocks.length && block_index <= block_end
-        terminates by block_end - block_index {
+        terminates by block_end - block_index
+    {
         transition block_index < block_end {
             false -> changed,
             true -> {
@@ -368,7 +398,8 @@ machine propagate_program_calls_pass(
     ) -> bool8
         requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
         requires inst_end <= program.insts.length && inst_index <= inst_end
-        terminates by inst_end - inst_index {
+        terminates by inst_end - inst_index
+    {
         transition inst_index < inst_end {
             false -> changed,
             true -> {
@@ -434,7 +465,8 @@ machine propagate_fixed_point(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
-    terminates by remaining_passes {
+    terminates by remaining_passes
+{
     transition remaining_passes == 0u64 {
         true -> {},
         false -> {
@@ -462,7 +494,8 @@ public machine export_machine_unsafe_atoms(
     include_program_calls: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES {
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES
+{
     transition !|cverdict|::is_ok(verdict) {
         true -> {},
         false -> {

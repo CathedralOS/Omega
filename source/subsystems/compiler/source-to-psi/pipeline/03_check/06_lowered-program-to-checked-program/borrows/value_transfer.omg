@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -322,7 +323,7 @@ machine transfer_value(
                                     match field {
                                         false -> {
                                             match position == 0 {
-                                                true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
+                                                true -> retire_loaded_root(program, root, block_local, inst_id as u64, workspace),
                                                 false -> {}
                                             };
                                         },
@@ -343,7 +344,7 @@ machine transfer_value(
                                             match all_affine_fields_moved(program, facts, workspace, root, resident, source.imm_u64) {
                                                 true -> {
                                                     |check_workspace|::clear_partial_moves_for_local(workspace, root);
-                                                    retire_loaded_root(program, root, block_idx, inst_id as u64, workspace);
+                                                    retire_loaded_root(program, root, block_local, inst_id as u64, workspace);
                                                 },
                                                 false -> {}
                                             };
@@ -733,15 +734,18 @@ machine transfer_value(
         }
     }
 
-    // A preloaded SSA name cannot recover a resident after the transfer.
+    // A preloaded SSA name cannot recover a resident after the transfer along
+    // this block or any block reachable from it; mutually exclusive sibling
+    // arms retain visibility of preloads defined in dominating blocks.
     machine retire_loaded_root(
         program: @|lpir|::LoweredProgram,
         root: u32,
-        block_id: u32,
+        block_local: u64,
         remaining: u64,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace
     )
         terminates by remaining
+        reaches |vm|::OsPageMemory
     {
         transition remaining > 0 && remaining <= program.insts.length {
             false -> {},
@@ -749,25 +753,10 @@ machine transfer_value(
                 let index: u64 = remaining - 1;
                 let load: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
-                    true -> {
-                        |check_workspace|::mark_val_dirty(workspace, index);
-                        let block: u64 = block_id as u64;
-                        // On a terminal arm, a sibling can still see the incoming
-                        // definition. A continuing transfer must retire preloads
-                        // before a successor can reuse the old storage.
-                        match block != 0 && block <= program.blocks.length && |lpir|::blocks_at(program, block - 1).terminator_kind == |lpir|::TERM_RETURN {
-                            true -> {
-                                |check_workspace|::set_val_retired_in(workspace, index, block_id);
-                                workspace.val_retired_dirty = true;
-                            },
-                            false -> {
-                                |check_workspace|::set_val_def_block(workspace, index, 0u32);
-                            }
-                        };
-                    },
+                    true -> |check_workspace|::record_val_retirement(workspace, index, block_local),
                     false -> {}
                 };
-                retire_loaded_root(program, root, block_id, index, workspace)
+                retire_loaded_root(program, root, block_local, index, workspace)
             }
         }
     }
@@ -788,13 +777,16 @@ public machine finish_partial_moves(
     program: @|lpir|::LoweredProgram,
     terminator_kind: u8,
     block_id: u32,
+    block_local: u64,
     block_inst_end: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
+)
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = |check_workspace|::partial_moves_slice(workspace).length;
     transition |cverdict|::is_ok(verdict) && count > 0u64 {
-        true -> check_rows(program, terminator_kind, block_id, block_inst_end, count, 0u64, workspace, verdict),
+        true -> check_rows(program, terminator_kind, block_id, block_local, block_inst_end, count, 0u64, workspace, verdict),
         false -> {}
     }
 
@@ -802,6 +794,7 @@ public machine finish_partial_moves(
         program: @|lpir|::LoweredProgram,
         terminator_kind: u8,
         block_id: u32,
+        block_local: u64,
         block_inst_end: u64,
         count: u64,
         index: u64,
@@ -810,6 +803,7 @@ public machine finish_partial_moves(
     )
         requires index <= count
         terminates by count - index
+        reaches |vm|::OsPageMemory
     {
         transition index == count || !|cverdict|::is_ok(verdict) {
             true -> {},
@@ -822,8 +816,8 @@ public machine finish_partial_moves(
                         let carried_param: bool8 = row.is_param && terminator_kind == |lpir|::TERM_BRANCH;
                         match terminator_kind == |lpir|::TERM_RETURN || carried_param {
                             true -> {
-                                retire_root_loads(program, row.root_local, block_id, block_inst_end, workspace);
-                                check_rows(program, terminator_kind, block_id, block_inst_end, count, index + 1u64, workspace, verdict)
+                                retire_root_loads(program, row.root_local, block_local, block_inst_end, workspace);
+                                check_rows(program, terminator_kind, block_id, block_local, block_inst_end, count, index + 1u64, workspace, verdict)
                             },
                             false ->
                                 |cverdict|::record_refusal(
@@ -844,11 +838,12 @@ public machine finish_partial_moves(
     machine retire_root_loads(
         program: @|lpir|::LoweredProgram,
         root: u32,
-        block_id: u32,
+        block_local: u64,
         remaining: u64,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace
     )
         terminates by remaining
+        reaches |vm|::OsPageMemory
     {
         transition remaining > 0u64 && remaining <= program.insts.length {
             false -> {},
@@ -856,22 +851,10 @@ public machine finish_partial_moves(
                 let idx: u64 = remaining - 1u64;
                 let load: |lpir|::LoweredInst = |lpir|::insts_at(program, idx);
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
-                    true -> {
-                        |check_workspace|::mark_val_dirty(workspace, idx);
-                        let blk: u64 = block_id as u64;
-                        match blk != 0u64 && blk <= program.blocks.length && |lpir|::blocks_at(program, blk - 1u64).terminator_kind == |lpir|::TERM_RETURN {
-                            true -> {
-                                |check_workspace|::set_val_retired_in(workspace, idx, block_id);
-                                workspace.val_retired_dirty = true;
-                            },
-                            false -> {
-                                |check_workspace|::set_val_def_block(workspace, idx, 0u32);
-                            }
-                        };
-                    },
+                    true -> |check_workspace|::record_val_retirement(workspace, idx, block_local),
                     false -> {}
                 };
-                retire_root_loads(program, root, block_id, idx, workspace)
+                retire_root_loads(program, root, block_local, idx, workspace)
             }
         }
     }

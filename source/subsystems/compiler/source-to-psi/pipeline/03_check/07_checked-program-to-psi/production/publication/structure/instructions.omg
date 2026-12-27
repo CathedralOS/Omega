@@ -392,6 +392,12 @@ machine emit_one_inst(
             let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(typed, program, original, inst_slot, current, workspace, arenas);
             apply_next_state(state, next);
         },
+        |lowered_ir|::OP_BORROW_AT -> {
+            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+        },
+        |lowered_ir|::OP_UPGRADE_MUTABILITY -> {
+            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+        },
         |lowered_ir|::OP_AUTHORED_ASSEMBLY -> {
             // Arbitrary authored assembly graphs have no single Psi OperationKind
             // wire tag; fail closed until Stage 05 lowers them to typed register ops.

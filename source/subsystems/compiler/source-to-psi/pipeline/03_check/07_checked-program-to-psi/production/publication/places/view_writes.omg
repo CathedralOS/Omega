@@ -181,6 +181,8 @@ machine record_uses(
         |lowered_ir|::OP_FIELD_WRITE -> field_use(typed, marks, slot, row) && invalid_use(marks, slot, row.arg_b as u64),
         |lowered_ir|::OP_INDEX_READ -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
         |lowered_ir|::OP_BYTE_WORD_READ -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BORROW_AT -> invalid_use(marks, slot, row.arg_a as u64) && (row.arg_b == 0u32 || invalid_use(marks, slot, row.arg_b as u64)),
+        |lowered_ir|::OP_UPGRADE_MUTABILITY -> invalid_use(marks, slot, row.arg_a as u64),
         |lowered_ir|::OP_INDEX_WRITE ->
             invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64) && invalid_use(marks, slot, row.imm_u64),
         |lowered_ir|::OP_BYTE_WORD_WRITE ->

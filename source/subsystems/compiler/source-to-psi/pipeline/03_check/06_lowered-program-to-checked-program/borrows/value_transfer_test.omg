@@ -482,3 +482,142 @@ public machine test_mut_ref_field_move_restored_by_case_init_twins()
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
+
+// Positive + fail-closed negative twins for sibling continuing-edge match arms
+// moving affine payloads from the same preloaded local scrutinee:
+// 1. Both sibling arms move payload fields out of preloaded `outcome_local`
+//    and jump (`TERM_JUMP`) to `b_join` -> admitted.
+// 2. If `b_join` (reachable from the retiring arms) reuses the preloaded
+//    scrutinee -> refused with `CHECK_REFUSAL_INVALID_SSA_USE`.
+// 3. Asymmetric retirement: arm1 jumps to `b_join` (which illegally reuses
+//    the preload) while sibling arm2 returns (`TERM_RETURN`) -> multi-block
+//    retirement preserves arm1's retirement so `b_join` still fails closed.
+public machine test_sibling_match_arms_retire_preload_path_sensitively()
+    satisfies ValueTransferTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |fixture_types|::seed(@mutable program.types);
+    let buffer_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
+    let outcome_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2, 0, 0);
+    |lpir|::init_lowered_program(@mutable program);
+    |lpir|::set_affine_record(@mutable program, 0, true);
+    |lpir|::set_affine_record(@mutable program, 1, true);
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 0 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Cases { first: 0, count: 3 });
+    _ = |lpir|::set_fields_at(@mutable program, 0, |lpir|::SourceField { symbol: 5, type_id: buffer_type,.. });
+    _ = |lpir|::set_fields_at(@mutable program, 1, |lpir|::SourceField { symbol: 6, type_id: buffer_type,.. });
+    _ = |lpir|::set_cases_at(@mutable program, 0, |lpir|::SourceCase { symbol: 12, first: 0, count: 0,.. });
+    _ = |lpir|::set_cases_at(@mutable program, 1, |lpir|::SourceCase { symbol: FAILED, first: 0, count: 1,.. });
+    _ = |lpir|::set_cases_at(@mutable program, 2, |lpir|::SourceCase { symbol: READY, first: 1, count: 1,.. });
+    program.field_count = 2;
+    program.case_count = 3;
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 16));
+    program.types.symbol_count = 16;
+    program.types.publication.symbol_count = 16;
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 4, buffer_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 5, buffer_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 11, outcome_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2, outcome_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 3, outcome_type);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 11, 2);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 2, 2);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 3, 2);
+
+    let seed: u32 = |lpir|::append_local(@mutable program, 7, outcome_type, true, false);
+    let outcome_local: u32 = |lpir|::append_local(@mutable program, 8, outcome_type, false, true);
+    let kept_local: u32 = |lpir|::append_local(@mutable program, 9, buffer_type, false, true);
+    let ready_local: u32 = |lpir|::append_local(@mutable program, 10, buffer_type, false, true);
+    let drop_param: u32 = |lpir|::append_local(@mutable program, 13, buffer_type, true, false);
+
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    let b_empty: u32 = |lpir|::append_block(@mutable program);
+    let b_check_fail: u32 = |lpir|::append_block(@mutable program);
+    let b_fail: u32 = |lpir|::append_block(@mutable program);
+    let b_ready: u32 = |lpir|::append_block(@mutable program);
+    let b_join: u32 = |lpir|::append_block(@mutable program);
+
+    // Entry: move parameter into local `outcome_local`, preload `loaded_enum`, test `Empty`.
+    let seed_val: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, outcome_type, seed, 0, 0);
+    _ = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_STORE_LOCAL, outcome_type, outcome_local, seed_val, 0);
+    let loaded_enum: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, outcome_type, outcome_local, 0, 0);
+    let is_empty: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CASE_TEST, |lowered_types|::TYPE_BOOL, loaded_enum, 0, 12u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, is_empty, 0, b_empty, b_check_fail);
+
+    // Arm 0 (`Empty`): jump to join with 1u64.
+    |lpir|::begin_block_insts(@mutable program, b_empty);
+    let c1: u32 = |lpir|::append_inst(@mutable program, b_empty, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_empty, |lpir|::TERM_JUMP, c1, 0, b_join, 0);
+
+    // Branch between `Failed` and `Ready`.
+    |lpir|::begin_block_insts(@mutable program, b_check_fail);
+    let is_fail: u32 = |lpir|::append_inst(@mutable program, b_check_fail, |lpir|::OP_CASE_TEST, |lowered_types|::TYPE_BOOL, loaded_enum, 0, FAILED as u64);
+    |lpir|::set_block_terminator(@mutable program, b_check_fail, |lpir|::TERM_BRANCH, is_fail, 0, b_fail, b_ready);
+
+    // Arm 1 (`Failed`): move affine payload from `loaded_enum`, drop it, jump to `b_join`.
+    |lpir|::begin_block_insts(@mutable program, b_fail);
+    let p_fail: u32 = |lpir|::append_inst(@mutable program, b_fail, |lpir|::OP_FIELD_READ, buffer_type, loaded_enum, 0, FAILED as u64);
+    _ = |lpir|::append_inst(@mutable program, b_fail, |lpir|::OP_STORE_LOCAL, buffer_type, kept_local, p_fail, 0);
+    let ld_kept: u32 = |lpir|::append_inst(@mutable program, b_fail, |lpir|::OP_LOAD_LOCAL, buffer_type, kept_local, 0, 0);
+    require_ok(|lpir|::append_arg(@mutable program, ld_kept));
+    _ = |lpir|::append_inst(@mutable program, b_fail, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 2, 0, 1);
+    let c2: u32 = |lpir|::append_inst(@mutable program, b_fail, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 2u64);
+    |lpir|::set_block_terminator(@mutable program, b_fail, |lpir|::TERM_JUMP, c2, 0, b_join, 0);
+
+    // Arm 2 (`Ready`): move affine payload from same `loaded_enum`, drop it, jump to `b_join`.
+    |lpir|::begin_block_insts(@mutable program, b_ready);
+    let p_ready: u32 = |lpir|::append_inst(@mutable program, b_ready, |lpir|::OP_FIELD_READ, buffer_type, loaded_enum, 0, READY as u64);
+    _ = |lpir|::append_inst(@mutable program, b_ready, |lpir|::OP_STORE_LOCAL, buffer_type, ready_local, p_ready, 0);
+    let ld_ready: u32 = |lpir|::append_inst(@mutable program, b_ready, |lpir|::OP_LOAD_LOCAL, buffer_type, ready_local, 0, 0);
+    require_ok(|lpir|::append_arg(@mutable program, ld_ready));
+    _ = |lpir|::append_inst(@mutable program, b_ready, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 2, 1, 1);
+    let c3: u32 = |lpir|::append_inst(@mutable program, b_ready, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 3u64);
+    |lpir|::set_block_terminator(@mutable program, b_ready, |lpir|::TERM_JUMP, c3, 0, b_join, 0);
+
+    // Join block: receives scalar block param, slot for optional illegal preload reuse test.
+    |lpir|::begin_block_insts(@mutable program, b_join);
+    let joined: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_BLOCK_PARAM, |lowered_types|::TYPE_U64, 0, 0, 0);
+    let join_probe: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, b_join, |lpir|::TERM_RETURN, joined, 0, 0, 0);
+
+    // Machine 2 (spec 2): drop_buffer(b: Buffer) -> Unit.
+    let b_drop: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_drop);
+    let _dr: u32 = |lpir|::append_inst(@mutable program, b_drop, |lpir|::OP_PARAM, buffer_type, drop_param, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, b_drop, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+
+    _ = |lpir|::set_machines_at(
+        @mutable program,
+        0,
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::frame(0, 1, 4), |fixture|::block_range(0, b_entry, 6))
+    );
+    _ = |lpir|::set_machines_at(
+        @mutable program,
+        1,
+        |fixture|::row(2, |lowered_types|::TYPE_UNIT, |fixture|::parameters(4, 1), |fixture|::block_range(6, b_drop, 1))
+    );
+    program.machine_count = 2;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `b_join` illegally reuses retired `loaded_enum` via `OP_CASE_TEST` -> refused.
+    mutable probe_inst: |lpir|::LoweredInst = |lpir|::insts_at(@program, value_slot(join_probe));
+    probe_inst.op = |lpir|::OP_CASE_TEST;
+    probe_inst.arg_a = loaded_enum;
+    probe_inst.imm_u64 = FAILED as u64;
+    _ = |lpir|::set_insts_at(@mutable program, value_slot(join_probe), probe_inst);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 2: `b_ready` terminates with `TERM_RETURN` (so only `b_fail` reaches `b_join`).
+    // Multi-block retirement must keep `b_fail`'s retirement active so `b_join` still refuses.
+    |lpir|::set_block_terminator(@mutable program, b_ready, |lpir|::TERM_RETURN, c3, 0, 0, 0);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}

@@ -5198,7 +5198,7 @@ machine proves_byte_domain_ensures(
             || op == |lpir|::OP_COLLECTION_WINDOW || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lpir|::OP_MACHINE_VALUE || op == |lpir|::OP_CONST_FLOAT
             || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS
             || op == |lpir|::OP_BYTE_PREDICATE || op == |lpir|::OP_BYTE_WORD_READ || op == |lpir|::OP_CPU_SUPPORTS || op == |lpir|::OP_SCALAR_BIT
-            || op == |lpir|::OP_FLOAT_OPERATION || op == |lpir|::OP_BORROW
+            || op == |lpir|::OP_FLOAT_OPERATION || op == |lpir|::OP_CPU_PAUSE || op == |lpir|::OP_BORROW
     }
 
     machine suffix_offsets_match(

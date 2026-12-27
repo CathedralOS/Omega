@@ -120,6 +120,13 @@ public const SCALAR_BIT_OP_COUNT_ONES: u32 = 3u32;
 public const OP_FLOAT_OPERATION: u8 = 60u8;
 // Service-free CPU hint with no operands and a Unit result.
 public const OP_CPU_PAUSE: u8 = 61u8;
+// Native address borrow (`borrow_at`, `borrow_mutable_at`, `borrow_slice_at`, `borrow_slice_mut_at`).
+// `arg_a` is the base address (`address` for single, `u64` for slice); `arg_b` is `VALUE_NONE`
+// for a single borrow or the `u64` element count for a bounded slice; `type_id` is the returned
+// reference (`@T`, `@mutable T`, `@[Element]`, or `@mutable [Element]`).
+public const OP_BORROW_AT: u8 = 62u8;
+// Exclusive mutability upgrade (`upgrade_mutability`): `arg_a` is the source `@T`, `type_id` is `@mutable T`.
+public const OP_UPGRADE_MUTABILITY: u8 = 63u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;
@@ -453,7 +460,7 @@ public data LowerRefusal [copy] {
     related_symbol: u32;
 }
 
-public const MAX_CRASH_ROUTES: u64 = 4096u64;
+public const MAX_CRASH_ROUTES: u64 = 131072u64;
 public const MAX_KERNEL_ASSUMPTIONS: u64 = 256u64;
 
 public data LoweredKernelAssumption [copy] {

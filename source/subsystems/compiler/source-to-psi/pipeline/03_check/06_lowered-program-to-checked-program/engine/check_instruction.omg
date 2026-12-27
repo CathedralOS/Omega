@@ -42,6 +42,7 @@ use invocations/boundary_checks.omg;
 use results/result_checks.omg;
 use engine/verdict_checks.omg;
 use invocations/crash_contracts.omg;
+use invocations/unsafe_atoms.omg;
 use bounds/element_bounds.omg;
 use invocations/call_guarantees.omg;
 use bounds/embed_equations.omg;
@@ -4903,7 +4904,10 @@ machine check_instruction(
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
                                             match |lpir|::insts_at(program, source_slot).op != |lpir|::OP_BORROW && |lpir|::insts_at(program, source_slot).op != |lpir|::OP_COLLECTION_WINDOW
-                                                    && |check_workspace|::val_origin_local_at(workspace, source_slot) != |lpir|::LOCAL_NONE {
+                                                    && |lpir|::insts_at(program, source_slot).op != |lpir|::OP_UPGRADE_MUTABILITY && |check_workspace|::val_origin_local_at(
+                                                    workspace,
+                                                    source_slot
+                                                ) != |lpir|::LOCAL_NONE {
                                                 true ->
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
@@ -6907,6 +6911,9 @@ machine check_instruction(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
+        op == |lpir|::OP_BORROW_AT -> check_borrow_at(program, facts, inst, inst_slot, inst_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
+        op == |lpir|::OP_UPGRADE_MUTABILITY ->
+            check_upgrade_mutability(program, facts, inst, inst_slot, inst_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
         op == |lpir|::OP_CPU_SUPPORTS -> {
             let valid_query: bool8 = |lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32) && inst.imm_u64 == 0u64 && inst.arg_a <= 255u32
                 && inst.arg_b <= 255u32 && |cpu_features|::cpu_feature_from_tags(inst.arg_a as u8, inst.arg_b as u8).found;
@@ -7462,7 +7469,7 @@ machine check_instruction(
                 || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let history_op: u8 = match {
                 op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, inst) -> |lpir|::OP_LOAD_LOCAL,
-                op == |lpir|::OP_COLLECTION_WINDOW && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED ->
+                (op == |lpir|::OP_COLLECTION_WINDOW || op == |lpir|::OP_BORROW_AT) && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED ->
                     |lpir|::OP_LOAD_LOCAL,
                 immutable_local_store || shared_borrow_only || pure_value_ctor -> |lpir|::OP_LOAD_LOCAL,
                 _ -> op
@@ -7511,6 +7518,196 @@ machine check_instruction(
         false -> {}
     };
     completed_callee
+}
+
+machine check_borrow_at(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst,
+    inst_slot: u64,
+    inst_id: u32,
+    block_local_slot: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+    match inst.arg_b != 0u32 {
+        true -> |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict),
+        false -> {}
+    };
+    transition |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let result_ty: u32 = inst.type_id as u32;
+            let is_ref: bool8 = |lowered_types|::type_kind(@facts.pool, result_ty) == |lowered_types|::TY_KIND_REFERENCE;
+            let referent: u32 = match is_ref {
+                true -> |lowered_types|::type_data_a(@facts.pool, result_ty),
+                false -> |lowered_types|::TYPE_NONE
+            };
+            let access: u32 = match is_ref {
+                true -> |lowered_types|::type_data_b(@facts.pool, result_ty),
+                false -> 0u32
+            };
+            let access_ok: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || access == |lowered_types|::REF_ACCESS_MUTABLE;
+            let is_slice: bool8 = inst.arg_b != 0u32;
+            let referent_kind: u8 = |lowered_types|::type_kind(@facts.pool, referent);
+            let addr_id: u64 = inst.arg_a as u64;
+            let count_id: u64 = inst.arg_b as u64;
+            let addr_ok: bool8 = addr_id > 0u64 && addr_id <= program.insts.length && addr_id <= (program.inst_count as u64) && match is_slice {
+                true -> |lpir|::insts_at(program, addr_id -| 1u64).type_id == |lowered_types|::TYPE_U64,
+                false -> |lpir|::insts_at(program, addr_id -| 1u64).type_id == |lowered_types|::TYPE_ADDRESS
+            };
+            let count_ok: bool8 = match is_slice {
+                false -> referent_kind != |lowered_types|::TY_KIND_SLICE,
+                true ->
+                    referent_kind == |lowered_types|::TY_KIND_SLICE && count_id > 0u64 && count_id <= program.insts.length && count_id <= (program.inst_count as u64)
+                        && |lpir|::insts_at(program, count_id -| 1u64).type_id == |lowered_types|::TYPE_U64
+            };
+            transition is_ref && access_ok && inst.imm_u64 == 0u64 && inst.selection == 0u32 && addr_ok && count_ok {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                true -> {
+                    let required_atoms: u8 = match access == |lowered_types|::REF_ACCESS_MUTABLE {
+                        true -> |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                        false -> |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                    };
+                    let machine_atoms: u8 = |unsafe_atoms|::machine_reach_unsafe_atoms(program, facts, machine_idx, verdict);
+                    transition {
+                        !|cverdict|::is_ok(verdict) -> {},
+                        (machine_atoms & required_atoms) != required_atoms ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0u32),
+                        _ -> {
+                            |check_workspace|::set_val_origin_local(workspace, inst_slot, |lpir|::LOCAL_NONE);
+                            |check_workspace|::set_val_projection_writable(workspace, inst_slot, access == |lowered_types|::REF_ACCESS_MUTABLE);
+                            match is_slice {
+                                true -> {
+                                    let count_slot: u64 = count_id -| 1u64;
+                                    let raw_len: |cverdict|::Interval = match count_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                        true -> |cverdict|::value_range_at(verdict, count_slot),
+                                        false -> |cverdict|::Interval { .. }
+                                    };
+                                    let slice_len: |cverdict|::Interval = match raw_len.known && raw_len.minimum >= 0i128 && raw_len.minimum <= raw_len.maximum {
+                                        true -> raw_len,
+                                        false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
+                                    };
+                                    |check_workspace|::set_collection_length(workspace, inst_slot, slice_len);
+                                },
+                                false -> {
+                                    match referent_kind == |lowered_types|::TY_KIND_ARRAY {
+                                        true -> {
+                                            let arr_len: u64 = |lowered_types|::type_data_b(@facts.pool, referent) as u64;
+                                            |check_workspace|::set_collection_length(workspace, inst_slot, |cverdict|::unsigned_interval(arr_len, arr_len));
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_upgrade_mutability(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst,
+    inst_slot: u64,
+    inst_id: u32,
+    block_local_slot: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+    transition |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let target: u64 = inst.arg_a as u64;
+            let result_ty: u32 = inst.type_id as u32;
+            let source_slot: u64 = target -| 1u64;
+            let target_ok: bool8 = target > 0u64 && target <= program.insts.length && target <= (program.inst_count as u64) && |check_workspace|::inst_slot_in_window(
+                workspace,
+                source_slot
+            );
+            let src_ty: u32 = match target_ok {
+                true -> |lpir|::insts_at(program, source_slot).type_id as u32,
+                false -> |lowered_types|::TYPE_NONE
+            };
+            let shape_ok: bool8 = target_ok && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 && inst.selection == 0u32 && |lowered_types|::type_kind(
+                @facts.pool,
+                src_ty
+            ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, src_ty) == |lowered_types|::REF_ACCESS_SHARED
+                && |lowered_types|::type_kind(@facts.pool, result_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                @facts.pool,
+                result_ty
+            ) == |lowered_types|::REF_ACCESS_MUTABLE && |lowered_types|::type_data_a(@facts.pool, result_ty) == |lowered_types|::type_data_a(
+                @facts.pool,
+                src_ty
+            );
+            transition shape_ok {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                true -> {
+                    let machine_atoms: u8 = |unsafe_atoms|::machine_reach_unsafe_atoms(program, facts, machine_idx, verdict);
+                    let src_root: u32 = |check_workspace|::val_origin_local_at(workspace, source_slot);
+                    let moved_origin: bool8 = src_root != 0u32 && |check_workspace|::has_partial_move(workspace, src_root) && (!|check_workspace|::val_origin_has_field_at(
+                        workspace,
+                        source_slot
+                    ) || |check_workspace|::partial_field_is_moved(workspace, src_root, |check_workspace|::val_origin_field_offset_at(workspace, source_slot)));
+                    transition {
+                        !|cverdict|::is_ok(verdict) -> {},
+                        (machine_atoms & |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE) == 0u8 ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0u32),
+                        moved_origin ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, src_root),
+                        |check_workspace|::val_opaque_owner_at(workspace, source_slot) != 0u32 && !|borrow_checks|::borrow_preserves_opaque_owner(program, facts, block_idx, inst_id) ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                |check_workspace|::val_opaque_owner_at(workspace, source_slot)
+                            ),
+                        _ -> {
+                            |borrow_checks|::register_and_check_upgrade_borrow(program, inst.arg_a, machine_idx, block_idx, inst_id, workspace, verdict);
+                            match |cverdict|::is_ok(verdict) && source_slot < |lpir|::MAX_LOWERED_INSTS {
+                                true -> {
+                                    |check_workspace|::set_val_origin_local(workspace, inst_slot, src_root);
+                                    |check_workspace|::set_val_origin_has_field(
+                                        workspace,
+                                        inst_slot,
+                                        |check_workspace|::val_origin_has_field_at(workspace, source_slot)
+                                    );
+                                    |check_workspace|::set_val_origin_field_offset(
+                                        workspace,
+                                        inst_slot,
+                                        |check_workspace|::val_origin_field_offset_at(workspace, source_slot)
+                                    );
+                                    |check_workspace|::set_val_projection_writable(workspace, inst_slot, true);
+                                    |check_workspace|::copy_collection_length(workspace, inst_slot, source_slot);
+                                    let source_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source_slot);
+                                    match source_range.known {
+                                        true -> |cverdict|::set_value_range(verdict, inst_id, source_range),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A same-carrier OP_CAST (domain addition or removal) preserves collection

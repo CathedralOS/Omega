@@ -38,7 +38,8 @@ public machine proves(
         index: u64
     ) -> bool8
         requires index <= program.result_field_identities.length
-        terminates by program.result_field_identities.length - index {
+        terminates by program.result_field_identities.length - index
+    {
         transition {
             index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
             |ir|::result_field_identities_at(program, index).owner != owner ->
@@ -114,7 +115,8 @@ machine definition(
     value: u64,
     carrier: u32
 ) -> u64
-    terminates by value {
+    terminates by value
+{
     transition value == 0 || value <= start || value > program.insts.length || value >(program.inst_count as u64) {
         true -> 0,
         false -> {
@@ -154,7 +156,8 @@ machine scalar_initializer(
     local: u32,
     carrier: u32
 ) -> u64
-    terminates by before {
+    terminates by before
+{
     transition {
         before <= start || before > program.insts.length -> 0,
         _ -> {
@@ -345,7 +348,8 @@ machine returns_parameter(
     value: u64,
     parameter: u64
 ) -> bool8
-    terminates by value {
+    terminates by value
+{
     transition {
         value <= start || value == 0 || value > program.insts.length || parameter == 0 || parameter > program.locals.length -> false,
         _ -> {
@@ -402,7 +406,8 @@ machine local_store_source(
     before: u64,
     local: u32
 ) -> u64
-    terminates by before {
+    terminates by before
+{
     transition {
         before <= start || before > program.insts.length -> 0u64,
         _ -> {
@@ -423,7 +428,8 @@ machine matches_parameter(
     value: u32,
     parameter: u32
 ) -> bool8
-    terminates by before {
+    terminates by before
+{
     let id: u64 = value as u64;
     transition id > 0 && id > start && id <= before && id <= program.insts.length {
         false -> false,
@@ -462,7 +468,8 @@ machine matches_parameter_field(
     parameter: u32,
     source_position: u32
 ) -> bool8
-    terminates by before {
+    terminates by before
+{
     let id: u64 = value as u64;
     transition id > 0 && id > start && id <= before && id <= program.insts.length {
         false -> false,
@@ -506,7 +513,8 @@ machine proves_length_from_edges(
     value: u32,
     index: u64
 ) -> bool8
-    requires index < program.result_field_identities.length {
+    requires index < program.result_field_identities.length
+{
     let goal: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
     let owner: u64 = (machine_id as u64) -| 1u64;
     let slot: u64 = (value as u64) -| 1u64;
@@ -574,7 +582,8 @@ machine length_identity_suffix_matches(
     step: u64
 ) -> bool8
     requires step <= entry_depth
-    terminates by entry_depth - step {
+    terminates by entry_depth - step
+{
     transition step == entry_depth {
         true -> true,
         false ->
@@ -593,7 +602,8 @@ machine matches_parameter_field_path(
     goal: |ir|::ResultFieldIdentity,
     prefix_len: u64
 ) -> bool8
-    terminates by before {
+    terminates by before
+{
     transition prefix_len == 0u64 {
         true -> matches_parameter(program, start, before, value, goal.parameter),
         false -> {
@@ -638,7 +648,8 @@ machine value_projects_from_param_field(
     parameter: u32,
     source_position: u32
 ) -> bool8
-    terminates by before {
+    terminates by before
+{
     let id: u64 = value as u64;
     transition id > 0u64 && id > start && id <= before && id <= program.insts.length {
         false -> false,
@@ -712,7 +723,8 @@ machine alias_of(
     alias: u32,
     target: u32
 ) -> bool8
-    terminates by cursor {
+    terminates by cursor
+{
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {
@@ -735,7 +747,8 @@ machine reaching_write(
     record_type: u32,
     goal: |ir|::ResultFieldIdentity
 ) -> bool8
-    terminates by cursor {
+    terminates by cursor
+{
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {
@@ -818,7 +831,8 @@ machine proves_slice_length_identity(
     end: u64,
     goal: |ir|::ResultFieldIdentity
 ) -> bool8
-    requires start < end && end <= program.insts.length {
+    requires start < end && end <= program.insts.length
+{
     let return_ok: bool8 = |types|::type_kind(@facts.pool, row.return_type) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
         @facts.pool,
         |types|::type_data_a(@facts.pool, row.return_type)
@@ -938,7 +952,8 @@ machine call_uses_value_directly(
         offset: u64
     ) -> bool8
         requires offset <= arg_count
-        terminates by arg_count - offset {
+        terminates by arg_count - offset
+    {
         transition offset == arg_count {
             true -> false,
             false -> {
@@ -962,7 +977,8 @@ machine param_field_unmodified_before_call(
     final_call: |ir|::LoweredInst
 ) -> bool8
     requires cursor <= before_call && before_call <= program.insts.length
-    terminates by before_call - cursor {
+    terminates by before_call - cursor
+{
     transition cursor == before_call {
         true -> true,
         false -> {
@@ -1035,7 +1051,8 @@ machine scan_callee_length_identities(
     index: u64
 ) -> bool8
     requires callee < program.machines.length && index <= program.result_field_identities.length
-    terminates by program.result_field_identities.length - index {
+    terminates by program.result_field_identities.length - index
+{
     transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
         true -> false,
         false -> {
@@ -1077,7 +1094,8 @@ machine param_field_unmodified(
     source_position: u32
 ) -> bool8
     requires cursor <= end && end <= program.insts.length
-    terminates by end - cursor {
+    terminates by end - cursor
+{
     transition cursor == end {
         true -> true,
         false -> {
@@ -1100,7 +1118,7 @@ machine is_pure_param_preserving_op(
         || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_COLLECTION_WINDOW || op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
         || op == |ir|::OP_MACHINE_VALUE || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_STORAGE_ALIGNMENT
         || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_SCALAR_BIT
-        || op == |ir|::OP_FLOAT_OPERATION
+        || op == |ir|::OP_FLOAT_OPERATION || op == |ir|::OP_CPU_PAUSE
 }
 
 machine inst_preserves_param_field(
@@ -1148,7 +1166,8 @@ machine call_args_preserve_param(
     parameter: u32
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset == count {
         true -> true,
         false -> {
@@ -1192,7 +1211,8 @@ machine callee_record_field_identity(
         index: u64
     ) -> bool8
         requires callee < program.machines.length && index <= program.result_field_identities.length
-        terminates by program.result_field_identities.length - index {
+        terminates by program.result_field_identities.length - index
+    {
         transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
             true -> false,
             false -> {
@@ -1240,7 +1260,8 @@ machine block_param_record_field_identity(
         inst_id: u32,
         offset: u64
     ) -> u64
-        terminates by b_count -| offset {
+        terminates by b_count -| offset
+    {
         transition offset >= b_count || b_start +| offset >= program.blocks.length {
             true -> 0u64,
             false -> {
@@ -1287,7 +1308,8 @@ machine block_param_record_field_identity(
             found: u32
         ) -> u64
             requires idx <= end && end <= program.insts.length
-            terminates by end - idx {
+            terminates by end - idx
+        {
             transition idx == end {
                 true -> found as u64,
                 false -> {
@@ -1314,7 +1336,8 @@ machine block_param_record_field_identity(
             offset: u64,
             found: u32
         ) -> u32
-            terminates by b_count -| offset {
+            terminates by b_count -| offset
+        {
             transition offset >= b_count || b_start +| offset >= program.blocks.length {
                 true -> found,
                 false -> {
@@ -1361,7 +1384,8 @@ machine block_param_record_field_identity(
             index: u64
         ) -> ForwardedSource
             requires callee < program.machines.length && index <= program.result_field_identities.length
-            terminates by program.result_field_identities.length - index {
+            terminates by program.result_field_identities.length - index
+        {
             transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
                 true -> ForwardedSource { .. },
                 false -> {
@@ -1407,7 +1431,8 @@ machine block_param_record_field_identity(
         count: u64
     ) -> u64
         requires count <= 32u64
-        terminates by ((row.block_count as u64) -| offset) {
+        terminates by ((row.block_count as u64) -| offset)
+    {
         let slot: u64 = (row.block_start as u64) +| offset;
         transition {
             offset >= (row.block_count as u64) -> count,
@@ -1480,7 +1505,8 @@ machine block_param_record_field_identity(
         fuel: u64
     ) -> bool8
         requires count <= 32u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             count == 0u64 -> true,
             fuel == 0u64 -> false,

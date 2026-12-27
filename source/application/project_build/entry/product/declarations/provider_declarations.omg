@@ -113,7 +113,8 @@ machine locate(
     found: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index {
+    terminates by files.length - index
+{
     transition {
         index == files.length -> found,
         _ -> {
@@ -247,7 +248,8 @@ public data ChoicesOutcome {
 
 public machine choices_create(
 ) -> ChoicesOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |db|::allocate::<Choice>(0u64) {
         |db|::CreateOutcome::<Choice>::Failed -> ChoicesOutcome::Failed,
         |db|::CreateOutcome::<Choice>::Ok { buffer as rows } -> ChoicesOutcome::Ok { choices: Choices { rows: move rows } }
@@ -257,7 +259,8 @@ public machine choices_create(
 public machine choices_release(
     choices: Choices
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { rows } = move choices;
     |db|::release::<Choice>(move rows);
 }
@@ -268,21 +271,27 @@ public machine choices_slice<'view>(
     |db|::as_slice::<Choice>(@choices.rows)
 }
 
+public machine row_metadata_valid(
+    target: u8,
+    row: |providers|::Selection
+) -> bool8 {
+    target < |catalog|::TARGET_COUNT && (row.scope in |tickets|::ProviderScope::Product) && (row.target == |catalog|::TARGET_NONE || row.target < |catalog|::TARGET_COUNT)
+        && (row.mode == |catalog|::COMP_MODE_FUSED || row.mode == |catalog|::COMP_MODE_INDEPENDENT)
+}
+
 public machine include(
     choices: @mutable Choices,
     target: u8,
     row: |providers|::Selection,
     declaration: Resolution
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition declaration {
         Resolution::Selected { subject, provider } -> {
             transition {
-                target >= |catalog|::TARGET_COUNT -> false,
+                !row_metadata_valid(target, row) -> false,
                 subject <= |symbols|::ROOT_SYMBOL || provider <= |symbols|::ROOT_SYMBOL || subject == provider -> false,
-                !(row.scope in |tickets|::ProviderScope::Product) -> false,
-                row.target != |catalog|::TARGET_NONE && row.target >= |catalog|::TARGET_COUNT -> false,
-                row.mode != |catalog|::COMP_MODE_FUSED && row.mode != |catalog|::COMP_MODE_INDEPENDENT -> false,
                 !|providers|::applies(row, target) -> true,
                 // Independent composition needs its own installation evidence.
                 row.mode != |catalog|::COMP_MODE_FUSED -> false,
@@ -305,7 +314,8 @@ machine selected(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> 0,
         rows[index].subject == subject -> rows[index].provider,

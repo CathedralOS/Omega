@@ -197,6 +197,13 @@ public data CrashContract [copy] {
 
 // Only a closed count discharges an index obligation. An array with a
 // symbolic or unavailable bound still needs the check.
+public const VAL_RETIRED_MULTI: u32 = 4294967295u32;
+
+public data RetiredValueBlock [copy] {
+    inst_slot: u64;
+    block_local: u64;
+}
+
 public data PartialFieldMove [copy] {
     root_local: u32;
     variant: u64;
@@ -288,6 +295,7 @@ public data MachineCheckWorkspace [linear] {
     proof_read_edges: |dyn|::DynamicBuffer<|prd|::ProofReadEdge>;
     established_embeds: |dyn|::DynamicBuffer<EstablishedEmbed>;
     partial_moves: |dyn|::DynamicBuffer<PartialFieldMove>;
+    val_retired_extra: |dyn|::DynamicBuffer<RetiredValueBlock>;
 }
 
 public data WorkspaceCreateOutcome {
@@ -1341,6 +1349,7 @@ data WsBundleF [linear] {
     proof_read_edges: |dyn|::DynamicBuffer<|prd|::ProofReadEdge>;
     established_embeds: |dyn|::DynamicBuffer<EstablishedEmbed>;
     partial_moves: |dyn|::DynamicBuffer<PartialFieldMove>;
+    val_retired_extra: |dyn|::DynamicBuffer<RetiredValueBlock>;
 }
 data WsBundleFCreate {
     case Ok(part: WsBundleF);
@@ -1401,20 +1410,38 @@ machine WsBundleF_create_s4(
                             WsBundleFCreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as partial_moves } ->
-                            WsBundleFCreate::Ok {
-                                part: WsBundleF {
-                                    first_use: move first_use,
-                                    touched_values: move touched_values,
-                                    value_dirty: move value_dirty,
-                                    fact_dag_nodes: move fact_dag_nodes,
-                                    fact_dag_probe: move fact_dag_probe,
-                                    fact_dag_active: move fact_dag_active,
-                                    fact_dag_trail: move fact_dag_trail,
-                                    proof_read_seen: move proof_read_seen,
-                                    proof_read_edges: move proof_read_edges,
-                                    established_embeds: move established_embeds,
-                                    partial_moves: move partial_moves
-                                }
+                            match |dyn|::allocate::<RetiredValueBlock>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<PartialFieldMove>(move partial_moves);
+                                    |dyn|::release::<EstablishedEmbed>(move established_embeds);
+                                    |dyn|::release::<|prd|::ProofReadEdge>(move proof_read_edges);
+                                    |dyn|::release::<u32>(move proof_read_seen);
+                                    |dyn|::release::<u32>(move fact_dag_trail);
+                                    |dyn|::release::<u32>(move fact_dag_active);
+                                    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                                    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                                    |dyn|::release::<bool8>(move value_dirty);
+                                    |dyn|::release::<u32>(move touched_values);
+                                    |dyn|::release::<u32>(move first_use);
+                                    WsBundleFCreate::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as val_retired_extra } ->
+                                    WsBundleFCreate::Ok {
+                                        part: WsBundleF {
+                                            first_use: move first_use,
+                                            touched_values: move touched_values,
+                                            value_dirty: move value_dirty,
+                                            fact_dag_nodes: move fact_dag_nodes,
+                                            fact_dag_probe: move fact_dag_probe,
+                                            fact_dag_active: move fact_dag_active,
+                                            fact_dag_trail: move fact_dag_trail,
+                                            proof_read_seen: move proof_read_seen,
+                                            proof_read_edges: move proof_read_edges,
+                                            established_embeds: move established_embeds,
+                                            partial_moves: move partial_moves,
+                                            val_retired_extra: move val_retired_extra
+                                        }
+                                    }
                             }
                     }
             }
@@ -3548,6 +3575,96 @@ public machine append_established_embed(
     }
 }
 
+public machine val_retired_extra_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[RetiredValueBlock]
+    ensures result.length == workspace.val_retired_extra.length
+{
+    |dyn|::as_slice::<RetiredValueBlock>(@workspace.val_retired_extra)
+}
+
+public machine record_val_retirement(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    block_local: u64
+)
+    reaches |vm|::OsPageMemory
+{
+    transition block_local >= MAX_MACHINE_BLOCKS || block_local >= 4294967294u64 || !inst_slot_in_window(workspace, slot) {
+        true -> {
+            workspace.proof_storage_failed = true;
+        },
+        false -> {
+            let tag: u32 = (block_local + 1u64) as u32;
+            let existing: u32 = val_retired_in_at(workspace, slot);
+            mark_val_dirty(workspace, slot);
+            workspace.val_retired_dirty = true;
+            transition {
+                existing == 0u32 -> set_val_retired_in(workspace, slot, tag),
+                existing == tag -> {},
+                existing == VAL_RETIRED_MULTI -> {
+                    match has_retired_pair(|dyn|::as_slice::<RetiredValueBlock>(@workspace.val_retired_extra), slot, block_local, 0u64) {
+                        true -> {},
+                        false -> {
+                            match |dyn|::push_in_place::<RetiredValueBlock>(
+                                    @mutable workspace.val_retired_extra,
+                                    RetiredValueBlock { inst_slot: slot, block_local: block_local }
+                                ) {
+                                true -> {},
+                                false -> {
+                                    workspace.proof_storage_failed = true;
+                                }
+                            };
+                        }
+                    };
+                },
+                _ -> {
+                    let first_block: u64 = (existing - 1u32) as u64;
+                    let pushed_first: bool8 = |dyn|::push_in_place::<RetiredValueBlock>(
+                        @mutable workspace.val_retired_extra,
+                        RetiredValueBlock { inst_slot: slot, block_local: first_block }
+                    );
+                    let pushed_second: bool8 = match pushed_first {
+                        true ->
+                            |dyn|::push_in_place::<RetiredValueBlock>(
+                                @mutable workspace.val_retired_extra,
+                                RetiredValueBlock { inst_slot: slot, block_local: block_local }
+                            ),
+                        false -> false
+                    };
+                    match pushed_second {
+                        true -> set_val_retired_in(workspace, slot, VAL_RETIRED_MULTI),
+                        false -> {
+                            workspace.proof_storage_failed = true;
+                        }
+                    };
+                }
+            }
+        }
+    }
+
+    machine has_retired_pair(
+        rows: @[RetiredValueBlock],
+        slot: u64,
+        block_local: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index == rows.length {
+            true -> false,
+            false -> {
+                let row: RetiredValueBlock = rows[index];
+                match row.inst_slot == slot && row.block_local == block_local {
+                    true -> true,
+                    false -> has_retired_pair(rows, slot, block_local, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine clear_partial_moves(
     workspace: @mutable MachineCheckWorkspace
 )
@@ -3804,7 +3921,8 @@ machine workspace_create_s4(
                 proof_read_seen,
                 proof_read_edges,
                 established_embeds,
-                partial_moves
+                partial_moves,
+                val_retired_extra
             } = move part_f;
             WorkspaceCreateOutcome::Ok {
                 workspace: MachineCheckWorkspace {
@@ -3885,7 +4003,8 @@ machine workspace_create_s4(
                     proof_read_seen: move proof_read_seen,
                     proof_read_edges: move proof_read_edges,
                     established_embeds: move established_embeds,
-                    partial_moves: move partial_moves
+                    partial_moves: move partial_moves,
+                    val_retired_extra: move val_retired_extra
                 }
             }
         }
@@ -4087,8 +4206,10 @@ public machine workspace_release(
         proof_read_seen,
         proof_read_edges,
         established_embeds,
-        partial_moves
+        partial_moves,
+        val_retired_extra
     } = move workspace;
+    |dyn|::release::<RetiredValueBlock>(move val_retired_extra);
     |dyn|::release::<PartialFieldMove>(move partial_moves);
     |dyn|::release::<EstablishedEmbed>(move established_embeds);
     |dyn|::release::<|prd|::ProofReadEdge>(move proof_read_edges);
@@ -4340,6 +4461,7 @@ machine reset_machine_workspace(
     workspace.proof_storage_failed = false;
     |dyn|::clear::<EstablishedEmbed>(@mutable workspace.established_embeds);
     |dyn|::clear::<PartialFieldMove>(@mutable workspace.partial_moves);
+    |dyn|::clear::<RetiredValueBlock>(@mutable workspace.val_retired_extra);
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;

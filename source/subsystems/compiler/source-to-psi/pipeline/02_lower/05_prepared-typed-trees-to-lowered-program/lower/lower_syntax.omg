@@ -2692,6 +2692,90 @@ machine emit_scalar_bit(
     }
 }
 
+machine emit_native_borrow(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    operation: u8,
+    result: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let is_ref: bool8 = |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_REFERENCE;
+    let referent: u32 = match is_ref {
+        true -> |tside|::type_data_a(@typed.pool, result),
+        false -> |tside|::TYPE_NONE
+    };
+    let access: u32 = match is_ref {
+        true -> |tside|::type_data_b(@typed.pool, result),
+        false -> 0u32
+    };
+    let referent_is_slice: bool8 = is_ref && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE;
+    let arg0_handle: |rel|::PageHandle = argument_handle(tables, arguments, 0u32);
+    let arg1_handle: |rel|::PageHandle = argument_handle(tables, arguments, 1u32);
+    let arg0: u32 = get_expr_val(val_map, arg0_handle);
+    let arg1: u32 = get_expr_val(val_map, arg1_handle);
+    transition {
+        !is_ref -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+            |lpir|::VALUE_NONE
+        },
+        operation == |sealed|::NATIVE_BORROW_SHARED_AT || operation == |sealed|::NATIVE_BORROW_MUTABLE_AT -> {
+            let expected_access: u32 = match operation == |sealed|::NATIVE_BORROW_SHARED_AT {
+                true -> |tside|::REF_ACCESS_SHARED,
+                false -> |tside|::REF_ACCESS_MUTABLE
+            };
+            transition arguments.count == 1u32 && access == expected_access && !referent_is_slice && arg0 != |lpir|::VALUE_NONE {
+                true -> |lpir|::append_inst(program, block, |lpir|::OP_BORROW_AT, result, arg0, 0u32, 0u64),
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+                    |lpir|::VALUE_NONE
+                }
+            }
+        },
+        operation == |sealed|::NATIVE_BORROW_SHARED_SLICE_AT || operation == |sealed|::NATIVE_BORROW_MUTABLE_SLICE_AT -> {
+            let expected_access: u32 = match operation == |sealed|::NATIVE_BORROW_SHARED_SLICE_AT {
+                true -> |tside|::REF_ACCESS_SHARED,
+                false -> |tside|::REF_ACCESS_MUTABLE
+            };
+            transition arguments.count == 2u32 && access == expected_access && referent_is_slice && arg0 != |lpir|::VALUE_NONE && arg1 != |lpir|::VALUE_NONE {
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+                    |lpir|::VALUE_NONE
+                },
+                true -> {
+                    let base_ty: u32 = land_integer_destination(tables, typed, prepared, arg0_handle, arg0, |tside|::TYPE_U64, program);
+                    let count_ty: u32 = land_integer_destination(tables, typed, prepared, arg1_handle, arg1, |tside|::TYPE_U64, program);
+                    transition base_ty == |tside|::TYPE_U64 && count_ty == |tside|::TYPE_U64 {
+                        true -> |lpir|::append_inst(program, block, |lpir|::OP_BORROW_AT, result, arg0, arg1, 0u64),
+                        false -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+                            |lpir|::VALUE_NONE
+                        }
+                    }
+                }
+            }
+        },
+        operation == |sealed|::NATIVE_BORROW_UPGRADE -> {
+            transition arguments.count == 1u32 && access == |tside|::REF_ACCESS_MUTABLE && arg0 != |lpir|::VALUE_NONE {
+                true -> |lpir|::append_inst(program, block, |lpir|::OP_UPGRADE_MUTABILITY, result, arg0, 0u32, 0u64),
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+                    |lpir|::VALUE_NONE
+                }
+            }
+        },
+        _ -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+            |lpir|::VALUE_NONE
+        }
+    }
+}
+
 machine emit_observation(
     tables: @|trees|::SyntaxTreeTables,
     arguments: |rel|::PageHandleSpan,
@@ -4345,6 +4429,20 @@ machine finish_lower_expr(
                                                     |lpir|::VALUE_NONE
                                                 }
                                             },
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_NATIVE_BORROW ->
+                                            emit_native_borrow(
+                                                tables,
+                                                typed,
+                                                prepared,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                installed.intrinsic.aux,
+                                                expr_ty,
+                                                span_start,
+                                                span_end
+                                            ),
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS ->
                                             emit_cpu_supports(
                                                 tables,

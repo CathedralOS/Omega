@@ -85,7 +85,8 @@ machine requested(
         CoreQuery::File { expected } -> candidate == expected,
         CoreQuery::Intrinsic ->
             candidate == |core_files|::BF_CORE_CACHE_MEMORY || candidate == |core_files|::BF_CORE_AARCH64 || candidate == |core_files|::BF_CORE_X86_64
-                || candidate == |core_files|::BF_CORE_BYTE_OBSERVATION || candidate == |core_files|::BF_CORE_INTEGER || candidate == |core_files|::BF_CORE_FLOAT_OPERATIONS,
+                || candidate == |core_files|::BF_CORE_BYTE_OBSERVATION || candidate == |core_files|::BF_CORE_INTEGER || candidate == |core_files|::BF_CORE_FLOAT_OPERATIONS
+                || candidate == |core_files|::BF_CORE_UNSAFE,
         CoreQuery::Vocabulary ->
             candidate == |core_files|::BF_CORE_LAYOUT || candidate == |core_files|::BF_CORE_REFLECT || candidate == |core_files|::BF_CORE_EXTERNAL_BINDING
                 || candidate == |core_files|::BF_CORE_UNSAFE || candidate == |core_files|::BF_CORE_INTEGER || candidate == |core_files|::BF_CORE_PROCESS_EXIT
