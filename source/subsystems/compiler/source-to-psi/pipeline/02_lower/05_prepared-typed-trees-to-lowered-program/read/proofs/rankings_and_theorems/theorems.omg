@@ -235,16 +235,22 @@ public machine classify_theorem_source(
 public machine validate_theorem_contract_header(
     hdr: ContractHeaderCheck
 ) -> u64 {
-    match {
-        hdr.has_return_type || hdr.has_operational_flags || hdr.termination_is_no_guarantee || hdr.is_default -> THM_REJECT,
-        hdr.has_non_scalar_header -> THM_UNSERVED,
-        hdr.has_mutable_param -> THM_REJECT,
-        hdr.has_const_or_erased_param -> THM_UNSERVED,
-        hdr.has_forbidden_contract_clause -> THM_REJECT,
-        hdr.has_non_expr_proof_fact -> THM_UNSERVED,
-        hdr.has_exclusive_borrow -> THM_REJECT,
-        hdr.has_unserved_signature_items -> THM_UNSERVED,
-        _ -> THM_OK
+    let valid: bool8 = !hdr.has_return_type && !hdr.has_operational_flags && !hdr.termination_is_no_guarantee && !hdr.is_default && !hdr.has_non_scalar_header
+        && !hdr.has_mutable_param && !hdr.has_const_or_erased_param && !hdr.has_forbidden_contract_clause && !hdr.has_non_expr_proof_fact && !hdr.has_exclusive_borrow
+        && !hdr.has_unserved_signature_items;
+    match valid {
+        true -> THM_OK,
+        false ->
+            match {
+                hdr.has_return_type || hdr.has_operational_flags || hdr.termination_is_no_guarantee || hdr.is_default -> THM_REJECT,
+                hdr.has_non_scalar_header -> THM_UNSERVED,
+                hdr.has_mutable_param -> THM_REJECT,
+                hdr.has_const_or_erased_param -> THM_UNSERVED,
+                hdr.has_forbidden_contract_clause -> THM_REJECT,
+                hdr.has_non_expr_proof_fact -> THM_UNSERVED,
+                hdr.has_exclusive_borrow -> THM_REJECT,
+                _ -> THM_UNSERVED
+            }
     }
 }
 

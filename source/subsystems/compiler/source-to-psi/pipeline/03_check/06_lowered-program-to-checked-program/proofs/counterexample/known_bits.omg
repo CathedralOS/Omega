@@ -750,7 +750,8 @@ machine backward_step_watch_shift(
     shift_bits: KnownBits,
     node_targets: @mutable [KnownBits]
 ) -> bool8
-    requires index <= node_targets.length {
+    requires index <= node_targets.length
+    requires node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH {
     let shift_all: u64 = all_bits_u64(shift_bits.width);
     match node.width > 0u32 && node.width <= 64u32 && shift_bits.width > 0u32 && node.left_node < index && (shift_bits.mask & shift_all) == shift_all
             && shift_bits.value < (node.width as u64) && shift_bits.value < 64u64 {
@@ -759,8 +760,8 @@ machine backward_step_watch_shift(
             let all: u64 = all_bits_u64(node.width);
             let shift: u32 = shift_bits.value as u32;
             let shift_u64: u64 = shift_bits.value;
-            match {
-                node.kind == TERM_SHL -> {
+            match node.kind == TERM_SHL {
+                true -> {
                     let low_mask: u64 = all_bits_u64(shift);
                     match (kb_known_ones(target) & low_mask) != 0u64 {
                         true -> false,
@@ -774,46 +775,46 @@ machine backward_step_watch_shift(
                         }
                     }
                 },
-                node.kind == TERM_SHR_LOGICAL -> {
-                    let high_mask: u64 = all & bit_not_u64(all_bits_u64(node.width - shift));
-                    match (kb_known_ones(target) & high_mask) != 0u64 {
-                        true -> false,
+                false ->
+                    match node.kind == TERM_SHR_LOGICAL {
+                        true -> {
+                            let high_mask: u64 = all & bit_not_u64(all_bits_u64(node.width - shift));
+                            match (kb_known_ones(target) & high_mask) != 0u64 {
+                                true -> false,
+                                false -> {
+                                    let left_target: KnownBits = KnownBits {
+                                        mask: wrap_shl_u64(target.mask, shift) & all,
+                                        value: wrap_shl_u64(target.value, shift) & all,
+                                        width: node.width
+                                    };
+                                    merge_target_slot(node.left_node, left_target, node_targets)
+                                }
+                            }
+                        },
                         false -> {
-                            let left_target: KnownBits = KnownBits {
-                                mask: wrap_shl_u64(target.mask, shift) & all,
-                                value: wrap_shl_u64(target.value, shift) & all,
-                                width: node.width
-                            };
-                            merge_target_slot(node.left_node, left_target, node_targets)
+                            let sign_bit: u64 = 1u64 << ((node.width - 1u32) as u64);
+                            let sign_group: u64 = all & bit_not_u64(all_bits_u64(node.width - shift - 1u32));
+                            let t_ones_hi: u64 = kb_known_ones(target) & sign_group;
+                            let t_zeros_hi: u64 = kb_known_zeros(target) & sign_group;
+                            match t_ones_hi != 0u64 && t_zeros_hi != 0u64 {
+                                true -> false,
+                                false -> {
+                                    let base_mask: u64 = wrap_shl_u64(target.mask, shift) & all;
+                                    let base_value: u64 = wrap_shl_u64(target.value, shift) & all;
+                                    let sign_mask: u64 = match t_ones_hi != 0u64 || t_zeros_hi != 0u64 {
+                                        true -> base_mask | sign_bit,
+                                        false -> base_mask
+                                    };
+                                    let sign_value: u64 = match t_ones_hi != 0u64 {
+                                        true -> base_value | sign_bit,
+                                        false -> base_value & bit_not_u64(sign_bit)
+                                    };
+                                    let left_target: KnownBits = KnownBits { mask: sign_mask, value: sign_value, width: node.width };
+                                    merge_target_slot(node.left_node, left_target, node_targets)
+                                }
+                            }
                         }
                     }
-                },
-                node.kind == TERM_SHR_ARITH -> {
-                    let sign_bit: u64 = 1u64 << ((node.width - 1u32) as u64);
-                    let sign_group: u64 = all & bit_not_u64(all_bits_u64(node.width - shift - 1u32));
-                    let t_ones_hi: u64 = kb_known_ones(target) & sign_group;
-                    let t_zeros_hi: u64 = kb_known_zeros(target) & sign_group;
-                    match t_ones_hi != 0u64 && t_zeros_hi != 0u64 {
-                        true -> false,
-                        false -> {
-                            let base_mask: u64 = wrap_shl_u64(target.mask, shift) & all;
-                            let base_value: u64 = wrap_shl_u64(target.value, shift) & all;
-                            let sign_mask: u64 = match t_ones_hi != 0u64 || t_zeros_hi != 0u64 {
-                                true -> base_mask | sign_bit,
-                                false -> base_mask
-                            };
-                            let sign_value: u64 = match t_ones_hi != 0u64 {
-                                true -> base_value | sign_bit,
-                                false -> base_value & bit_not_u64(sign_bit)
-                            };
-                            let left_target: KnownBits = KnownBits { mask: sign_mask, value: sign_value, width: node.width };
-                            merge_target_slot(node.left_node, left_target, node_targets)
-                        }
-                    }
-                },
-                _ ->
-                    // Sound refuter default: never fabricate a conflict for an unmodeled kind.
-                    true
             }
         }
     }
@@ -836,43 +837,52 @@ machine backward_step_watch_binary(
         true -> node_bits[node.right_node],
         false -> kb_unknown(node.width)
     };
-    match {
-        node.kind == TERM_AND -> {
-            let t_ones: u64 = kb_known_ones(target);
-            let t_zeros: u64 = kb_known_zeros(target);
-            let left_target: KnownBits = KnownBits {
-                mask: t_ones | (t_zeros & kb_known_ones(right_bound)),
-                value: t_ones,
-                width: node.width
-            };
-            let right_target: KnownBits = KnownBits {
-                mask: t_ones | (t_zeros & kb_known_ones(left_bound)),
-                value: t_ones,
-                width: node.width
-            };
-            merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
-        },
-        node.kind == TERM_OR -> {
-            let t_ones: u64 = kb_known_ones(target);
-            let t_zeros: u64 = kb_known_zeros(target);
-            let l_ones: u64 = t_ones & kb_known_zeros(right_bound);
-            let r_ones: u64 = t_ones & kb_known_zeros(left_bound);
-            let left_target: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: node.width };
-            let right_target: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: node.width };
-            merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
-        },
-        node.kind == TERM_XOR -> {
-            let left_target: KnownBits = kb_bit_xor(target, right_bound);
-            let right_target: KnownBits = kb_bit_xor(target, left_bound);
-            merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
-        },
-        node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH ->
-            backward_step_watch_shift(node, index, target, right_bound, node_targets),
-        // Matches Rust `constrain_term_bits` (`Ok(false)` = no constraint, consistent)
-        // for `WrappingIntegerAdd` and unmodeled kinds; returning `false` in this refuter
-        // would unsoundly fabricate a contradiction.
-        node.kind == TERM_WRAP_ADD -> true,
-        _ -> true
+    // Matches Rust `constrain_term_bits` (`Ok(false)` = no constraint, consistent)
+    // for `WrappingIntegerAdd` and unmodeled kinds; returning `false` in this refuter
+    // would unsoundly fabricate a contradiction.
+    let is_modeled_binary: bool8 = node.kind == TERM_AND || node.kind == TERM_OR || node.kind == TERM_XOR || node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL
+        || node.kind == TERM_SHR_ARITH;
+    match is_modeled_binary {
+        false -> true,
+        true ->
+            match node.kind == TERM_AND {
+                true -> {
+                    let t_ones: u64 = kb_known_ones(target);
+                    let t_zeros: u64 = kb_known_zeros(target);
+                    let left_target: KnownBits = KnownBits {
+                        mask: t_ones | (t_zeros & kb_known_ones(right_bound)),
+                        value: t_ones,
+                        width: node.width
+                    };
+                    let right_target: KnownBits = KnownBits {
+                        mask: t_ones | (t_zeros & kb_known_ones(left_bound)),
+                        value: t_ones,
+                        width: node.width
+                    };
+                    merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
+                },
+                false ->
+                    match node.kind == TERM_OR {
+                        true -> {
+                            let t_ones: u64 = kb_known_ones(target);
+                            let t_zeros: u64 = kb_known_zeros(target);
+                            let l_ones: u64 = t_ones & kb_known_zeros(right_bound);
+                            let r_ones: u64 = t_ones & kb_known_zeros(left_bound);
+                            let left_target: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: node.width };
+                            let right_target: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: node.width };
+                            merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
+                        },
+                        false ->
+                            match node.kind == TERM_XOR {
+                                true -> {
+                                    let left_target: KnownBits = kb_bit_xor(target, right_bound);
+                                    let right_target: KnownBits = kb_bit_xor(target, left_bound);
+                                    merge_child_pair_targets(node.left_node, node.right_node, index, left_target, right_target, node_targets)
+                                },
+                                false -> backward_step_watch_shift(node, index, target, right_bound, node_targets)
+                            }
+                    }
+            }
     }
 }
 
