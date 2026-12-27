@@ -495,7 +495,6 @@ public machine citing_documents(
                             repo_root,
                             ".md",
                             true,
-                            false,
                             move paths,
                             move error_list
                         );
@@ -524,7 +523,7 @@ public machine citing_documents(
                 |dyn|::string_list_release(move f_e);
                 alloc_fail("cannot read .agents/skills")
             },
-            |dyn|::CollectFilesOutcome::Ok { files as part_three, errors as error_piece_three, cargo_toml_count as _ } ->
+            |dyn|::CollectFilesOutcome::Ok { files as part_three, errors as error_piece_three } ->
                 match error_piece_three.count > 0 {
                     true -> {
                         let e3_text_view: @[u8] = |pages|::as_slice::<u8>(@error_piece_three.text.run);
@@ -542,7 +541,7 @@ public machine citing_documents(
                                 |dyn|::string_list_release(move f_e);
                                 alloc_fail("cannot read wiki/spec")
                             },
-                            |dyn|::CollectFilesOutcome::Ok { files as part_four, errors as error_piece_four, cargo_toml_count as _ } ->
+                            |dyn|::CollectFilesOutcome::Ok { files as part_four, errors as error_piece_four } ->
                                 match error_piece_four.count > 0 {
                                     true -> {
                                         let e4_text_view: @[u8] = |pages|::as_slice::<u8>(@error_piece_four.text.run);

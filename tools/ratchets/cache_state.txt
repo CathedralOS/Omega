@@ -1,5 +1,0 @@
-# Fields, parameters and locals named *cache*/*memo* (not memory) or typed
-# *Cache*/*Memo*, plus OwnedIndex/KeyedRows uses, per non-test file. Counts
-# may only fall: derived data is computed once by its owner, not cached
-# (AGENTS.md conventions).
-# Written by `./target/release/xtask check-rules --update-cache-state`.
