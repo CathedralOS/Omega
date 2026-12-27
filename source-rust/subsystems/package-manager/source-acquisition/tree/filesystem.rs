@@ -284,9 +284,11 @@ pub(crate) fn read_capability_file_observed(
             remaining,
             limit,
             chunk,
-            reads.is_some(),
-            is_omega_source,
-            true,
+            ReadFileOptions {
+                share_payload: reads.is_some(),
+                is_omega_source,
+                verify_after_read: true,
+            },
         )?
     };
     // When called from `capture_members`, `verify_captured_tree` immediately
@@ -313,6 +315,13 @@ pub(crate) fn read_capability_file_observed(
     Ok((metadata, bytes, executable))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ReadFileOptions {
+    pub(crate) share_payload: bool,
+    pub(crate) is_omega_source: bool,
+    pub(crate) verify_after_read: bool,
+}
+
 #[cfg(test)]
 fn read_opened_file_bounded(
     file: &mut platform_custody::capability::fs::File,
@@ -329,14 +338,15 @@ fn read_opened_file_bounded(
         remaining,
         limit,
         chunk,
-        false,
-        false,
-        true,
+        ReadFileOptions {
+            share_payload: false,
+            is_omega_source: false,
+            verify_after_read: true,
+        },
     )?;
     Ok(bytes.to_vec())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_opened_file_bytes(
     file: &mut platform_custody::capability::fs::File,
     metadata: &platform_custody::capability::fs::Metadata,
@@ -344,9 +354,7 @@ pub(crate) fn read_opened_file_bytes(
     remaining: u64,
     limit: u64,
     chunk: &mut [u8],
-    share_payload: bool,
-    is_omega_source: bool,
-    verify_after_read: bool,
+    options: ReadFileOptions,
 ) -> Result<super::capture::FileBytes, SourceResolveError> {
     use super::capture::FileBytes;
     if !metadata.is_file() {
@@ -376,15 +384,17 @@ pub(crate) fn read_opened_file_bytes(
             return Err(local_source_changed(display_path));
         }
         if first_count == initial_capacity {
-            if verify_after_read {
+            if options.verify_after_read {
                 let completed = file.metadata().at(display_path)?;
                 require_unchanged_source_file(metadata, &completed, display_path)?;
             }
             let slice = &chunk[..first_count];
             record_source_file_read("tree_capture", display_path, first_count as u64);
-            return Ok(if share_payload {
+            return Ok(if options.share_payload {
                 let digest = std::sync::Arc::new(std::sync::OnceLock::new());
-                if is_omega_source && let Ok(text) = std::str::from_utf8(slice) {
+                if options.is_omega_source
+                    && let Ok(text) = std::str::from_utf8(slice)
+                {
                     FileBytes::Text {
                         text: text.into(),
                         digest,
@@ -409,8 +419,8 @@ pub(crate) fn read_opened_file_bytes(
         return Ok(package_read_bytes(
             display_path,
             bytes,
-            share_payload,
-            is_omega_source,
+            options.share_payload,
+            options.is_omega_source,
         ));
     }
 
@@ -422,8 +432,8 @@ pub(crate) fn read_opened_file_bytes(
     Ok(package_read_bytes(
         display_path,
         bytes,
-        share_payload,
-        is_omega_source,
+        options.share_payload,
+        options.is_omega_source,
     ))
 }
 

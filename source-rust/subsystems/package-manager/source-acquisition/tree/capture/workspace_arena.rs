@@ -28,7 +28,7 @@ use crate::source_acquisition::limits::{
 use crate::source_acquisition::selection::{SourceCaptureRequest, SourceSelectionError};
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::filesystem::{
-    FILE_READ_BUFFER_BYTES, IoResultAt, RETAINED_DIRECTORY_HANDLES,
+    FILE_READ_BUFFER_BYTES, IoResultAt, RETAINED_DIRECTORY_HANDLES, ReadFileOptions,
     capability_metadata_is_executable, io_error, open_canonical_source_root_with_metadata,
     open_captured_directory_with_metadata, read_opened_file_bytes, require_same_entry,
     require_unchanged_source_file,
@@ -733,9 +733,11 @@ impl WorkspaceTreeArena {
                 remaining,
                 limit,
                 &mut self.read_scratch,
-                true,
-                is_omega_source,
-                false,
+                ReadFileOptions {
+                    share_payload: true,
+                    is_omega_source,
+                    verify_after_read: false,
+                },
             )?
         };
         let bytes = match active_reads.as_ref() {
