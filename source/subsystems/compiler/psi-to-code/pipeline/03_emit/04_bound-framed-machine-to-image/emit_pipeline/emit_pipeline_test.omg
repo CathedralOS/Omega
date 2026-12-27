@@ -4983,7 +4983,8 @@ public machine test_jump_patch_crosses_text_page(
     bufs.bf_instructions[413] = bufs.bf_instructions[2];
     bufs.bf_terminators[0] = jump_to_block(3);
     fill_page(@mutable bufs.bound, @mutable bufs.bf_instructions[..], 0);
-    let image: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    // Disable peephole opts so Pass 1b3 does not collapse the 409 identical movabs page fillers.
+    let image: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, |selections|::opt_selections_empty());
     require_ok(image.admitted && image.text_byte_length > 4098);
     require_ok(bufs.workspace.state.patch_count == 1 && bufs.workspace.patch_text_offsets[0] == 4094);
     require_ok(bufs.image_output[69629] == 233 && bufs.image_output[69630] > 0);
@@ -5005,7 +5006,7 @@ public machine test_jump_patch_crosses_text_page(
         @bufs.bf_trapping[..],
         @bufs.bf_arg_rows[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
-        all_opt_selections(),
+        |selections|::opt_selections_empty(),
         @mutable bufs.workspace.state,
         @mutable bufs.workspace.functions[..],
         @mutable bufs.workspace.function_offsets[..],
@@ -9355,4 +9356,80 @@ public machine test_live_emit_x86_shl_pass1d_logic_op_and_a64_subs_twins(
     bufs.bf_instructions[2] = materialize_boolean(0u8, 0u8);
     let live_flag_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
     require_ok(live_flag_img.admitted && checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xd100_0421u32);
+}
+
+public machine test_live_emit_x86_shr_and_ror_row_admission_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    // 1a. Live x86 `mov rcx, 0; shr rax, 4; sete dl`: SHR writes flags (FLAG_EVENT_WRITE),
+    //     so Pass 1c rewrites `mov ecx, 0` (5B) -> `xor ecx, ecx` (2B), saving 3B.
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_terminators[0] = return_register(1u8);
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_U_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 4u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = materialize_boolean(2u8, 0u8);
+    let base_shr4: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_shr4: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_shr4.admitted && opt_shr4.admitted && base_shr4.text_byte_length >= 3u64 && opt_shr4.text_byte_length == base_shr4.text_byte_length - 3u64);
+
+    // 1b. Live x86 `shr rax, 1` (3B `48 d1 e8`) also admits with FLAG_EVENT_WRITE and saves 3B.
+    bufs.bf_instructions[1].shift_amount = 1u8;
+    let base_shr1: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_shr1: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_shr1.admitted && opt_shr1.admitted && base_shr1.text_byte_length >= 3u64 && opt_shr1.text_byte_length == base_shr1.text_byte_length - 3u64);
+
+    // 2a. Negative twin: 64-bit `OP_ROR_RI` (4B `48 c1 c8 04`) preserves ZF/SF/PF/AF,
+    //     so it is classified FLAG_EVENT_READ_OR_BARRIER and keeps `mov ecx, 0` (0B saved).
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 4u8,
+        writes_flags: true,
+        ..
+    };
+    let base_ror64: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_ror64: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_ror64.admitted && opt_ror64.admitted && opt_ror64.text_byte_length == base_ror64.text_byte_length);
+
+    // 2b. Negative twin: 32-bit `OP_ROR_RI` (`ROR_WIDTH_32`, 2B `d1 c8` for shift 1 on rax,
+    //     4B `41 c1 cd 05` for shift 5 on r13) also admits as barrier without corrupting `mov ecx, 0`.
+    bufs.bf_instructions[1].auxiliary_kind = |machine_forms|::ROR_WIDTH_32;
+    bufs.bf_instructions[1].shift_amount = 1u8;
+    let base_ror32_1: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_ror32_1: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_ror32_1.admitted && opt_ror32_1.admitted && opt_ror32_1.text_byte_length == base_ror32_1.text_byte_length);
+
+    bufs.bf_instructions[1].destination_preg = 13u8;
+    bufs.bf_instructions[1].source_left_preg = 13u8;
+    bufs.bf_instructions[1].shift_amount = 5u8;
+    let base_ror32_5: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_ror32_5: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_ror32_5.admitted && opt_ror32_5.admitted && opt_ror32_5.text_byte_length == base_ror32_5.text_byte_length);
 }

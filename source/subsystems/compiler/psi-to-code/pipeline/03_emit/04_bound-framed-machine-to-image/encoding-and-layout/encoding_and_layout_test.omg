@@ -5394,3 +5394,81 @@ public machine test_aarch64_dead_scan_window_32_twins()
     require_true(!|aa|::fold_register_operations(@mutable beyond32[..]));
     require_true(beyond32[0u64] == 0x9b04_7c62u32 && beyond32[1u64] == 0x8b02_0000u32);
 }
+
+public machine test_aarch64_repeated_test_redirect_fallthrough_twins()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let cmp_word: u32 = 0xf100_201fu32;
+    // Positive: same compare word, non-equal & non-inverted predicate falls through to prior-guard check.
+    let fall_ok: |actl|::RepeatedTestPlan = |actl|::plan_repeated_test_redirect(
+        cmp_word,
+        1u8,
+        10u64,
+        cmp_word,
+        3u8,
+        20u64,
+        30u64,
+        2u8,
+        true,
+        1u8,
+        true,
+        true,
+        true
+    );
+    require_true(fall_ok.redirect && fall_ok.new_taken_block == 30u64);
+
+    // Negative 1: equal predicate whose taken target already equals source_taken_block stays no_redirect (`continue`).
+    let eq_noop: |actl|::RepeatedTestPlan = |actl|::plan_repeated_test_redirect(
+        cmp_word,
+        1u8,
+        20u64,
+        cmp_word,
+        1u8,
+        20u64,
+        30u64,
+        2u8,
+        true,
+        1u8,
+        true,
+        true,
+        true
+    );
+    require_true(!eq_noop.redirect && eq_noop.new_taken_block == 20u64);
+
+    // Negative 2: inverted predicate whose fallthrough target already equals source_taken_block stays no_redirect.
+    let inv_noop: |actl|::RepeatedTestPlan = |actl|::plan_repeated_test_redirect(
+        cmp_word,
+        1u8,
+        30u64,
+        cmp_word,
+        2u8,
+        20u64,
+        30u64,
+        2u8,
+        true,
+        1u8,
+        true,
+        true,
+        true
+    );
+    require_true(!inv_noop.redirect && inv_noop.new_taken_block == 30u64);
+
+    // Negative 3: non-equal & non-inverted predicate with live flags at fallthrough stays no_redirect.
+    let flags_live: |actl|::RepeatedTestPlan = |actl|::plan_repeated_test_redirect(
+        cmp_word,
+        1u8,
+        10u64,
+        cmp_word,
+        3u8,
+        20u64,
+        30u64,
+        2u8,
+        true,
+        1u8,
+        true,
+        true,
+        false
+    );
+    require_true(!flags_live.redirect && flags_live.new_taken_block == 10u64);
+}
