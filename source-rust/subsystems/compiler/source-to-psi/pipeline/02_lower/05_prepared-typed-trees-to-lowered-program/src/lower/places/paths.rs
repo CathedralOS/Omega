@@ -112,6 +112,7 @@ impl<'a> Lowering<'a> {
                 },
             },
         )?;
+        self.owner_changes.push(OwnerChange::Consumed(root));
         Ok(Reached::Value(()))
     }
 

@@ -1,0 +1,78 @@
+data Ticket [linear] {
+    number: u64;
+}
+
+machine bump(
+    ticket: @mutable Ticket
+) -> bool8 {
+    ticket.number = 4u64;
+    true
+}
+
+machine choose(
+    condition: bool8
+) -> bool8 {
+    mutable ticket: Ticket = Ticket { number: 3u64 };
+    let changed: bool8 = match condition {
+        true -> bump(@mutable ticket),
+        false -> false
+    };
+    let { number } = move ticket;
+    let expected: u64 = match changed {
+        true -> 4u64,
+        false -> 3u64
+    };
+    number == expected
+}
+
+machine consume_in_arm(
+    condition: bool8
+) -> bool8 {
+    mutable ticket: Ticket = Ticket { number: 3u64 };
+    let changed: bool8 = match condition {
+        true -> {
+            _ = bump(@mutable ticket);
+            let { number } = move ticket;
+            number == 4u64
+        },
+        false -> {
+            let { number } = move ticket;
+            number == 3u64
+        }
+    };
+    changed
+}
+
+machine two_owners(
+    condition: bool8
+) -> bool8 {
+    mutable a: Ticket = Ticket { number: 3u64 };
+    mutable b: Ticket = Ticket { number: 5u64 };
+    let changed: bool8 = match condition {
+        true -> bump(@mutable a),
+        false -> bump(@mutable b)
+    };
+    let { number as x } = move a;
+    let { number as y } = move b;
+    let ok: bool8 = match condition {
+        true -> x == 4u64 && y == 5u64,
+        false -> x == 3u64 && y == 4u64
+    };
+    ok && changed
+}
+
+public machine main()
+    crashes? Trap
+{
+    let changed: bool8 = choose(true);
+    let unchanged: bool8 = choose(false);
+    let consumed: bool8 = consume_in_arm(true) && consume_in_arm(false);
+    let pair: bool8 = two_owners(true) && two_owners(false);
+    let valid: bool8 = changed && unchanged && consumed && pair;
+    transition valid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

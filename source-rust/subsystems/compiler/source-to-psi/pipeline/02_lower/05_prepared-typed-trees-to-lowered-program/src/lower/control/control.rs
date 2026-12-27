@@ -1832,6 +1832,106 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    fn join_parameter(
+        &mut self,
+        join: BlockId,
+        record: semantic_vocabulary::StructuralTypeId,
+        qualification: crate::body::Qualification,
+    ) -> Checked<PlaceId> {
+        let position = self
+            .blocks
+            .get(join)
+            .ok_or_else(|| self.internal("missing join"))?
+            .structural_parameters
+            .len() as u32;
+        let (place, _) = self.root(
+            semantic_vocabulary::StructuralPlaceKind::BlockParameter {
+                block: join,
+                position,
+            },
+            record,
+        )?;
+        let (qualifications, projected_qualifications) = self.memberships(record, qualification)?;
+        let parameter = StructuralParameterDeclaration {
+            place,
+            position,
+            structural_type: record,
+            multiplicity: self.records.multiplicity(record, self.id)?,
+            access: StructuralAccess::Owned,
+            qualifications,
+            projected_qualifications,
+            additional_input_qualifications: Vec::new(),
+        };
+        let id = self.id;
+        self.blocks
+            .get_mut(join)
+            .ok_or(Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(join)),
+                source_span: None,
+                detail: Box::from("a match join is past its function"),
+                obligation: None,
+            })?
+            .structural_parameters
+            .push(parameter);
+        // Name the joined value's leaves (such as view lengths) so
+        // `joins::infer` relates them to every incoming arm and later
+        // copies read those joined names.
+        let named = self.exact_root(place)?;
+        self.name_contents(named, ValueType::record(record))?;
+        Ok(place)
+    }
+
+    /// A whole linear owner returned by an exclusive call may carry a new
+    /// obligation. Bind every arrival to the same destination-local name,
+    /// then move the joined value back into its vacated home. The verifier
+    /// still checks the exact claims at every arrival.
+    fn joined_owners(
+        &mut self,
+        join: BlockId,
+        before: &BeforeArms,
+        arrivals: &Arrivals,
+    ) -> Checked<Vec<(PlaceId, PlaceId)>> {
+        use super::places::OwnerChange;
+        let mut owners = Vec::new();
+        if arrivals.values.len() < 2 {
+            return Ok(owners);
+        }
+        let changes = self.owner_changes[before.owner_changes..].iter().copied();
+        let mut candidates = Vec::new();
+        for change in changes {
+            let OwnerChange::Returned(home) = change else {
+                continue;
+            };
+            if home.get() > arrivals.outer_roots as u64
+                || candidates.iter().any(|&(id, _)| id == home)
+            {
+                continue;
+            }
+            let Some(&(_, record)) = self.roots.get(home) else {
+                return Err(self.internal("missing owner at match join"));
+            };
+            if self.record_type(record)?.multiplicity
+                == terminal_psi::StructuralMultiplicity::Linear
+            {
+                candidates.push((home, record));
+            }
+        }
+        // Each arm must still hold the whole owner. A move or a pattern
+        // decomposition already transfers its obligation at the source.
+        for (home, record) in candidates {
+            if self.owner_changes[before.owner_changes..]
+                .iter()
+                .any(|change| matches!(change, OwnerChange::Consumed(id) if *id == home))
+            {
+                continue;
+            }
+            let parameter = self.join_parameter(join, record, crate::body::Qualification::NONE)?;
+            owners.push((home, parameter));
+        }
+        Ok(owners)
+    }
+
     /// Creates the join block for returning match arms and jumps each arm into
     /// it. Returns `Reached::Ended` if no arm continues.
     fn join(
@@ -1869,50 +1969,11 @@ impl Lowering<'_> {
                 Value::Scalar(result)
             }
             Some(ValueType::Record(record, qualification, _)) => {
-                let (place, _) = self.root(
-                    semantic_vocabulary::StructuralPlaceKind::BlockParameter {
-                        block: join,
-                        position: 0,
-                    },
-                    record,
-                )?;
-                // Every arm must match this type and its domains; the checker
-                // verifies each arrival.
-                let (qualifications, projected_qualifications) =
-                    self.memberships(record, qualification)?;
-                let parameter = StructuralParameterDeclaration {
-                    place,
-                    position: 0,
-                    structural_type: record,
-                    multiplicity: self.records.multiplicity(record, self.id)?,
-                    access: StructuralAccess::Owned,
-                    qualifications,
-                    projected_qualifications,
-                    additional_input_qualifications: Vec::new(),
-                };
-                let id = self.id;
-                self.blocks
-                    .get_mut(join)
-                    .ok_or(Refusal {
-                        reason: RefusalReason::ForeignIdentity,
-                        site: terminal_check_tables::RefusalSite::Machine(
-                            id,
-                            Construct::Block(join),
-                        ),
-                        source_span: None,
-                        detail: Box::from("a match join is past its function"),
-                        obligation: None,
-                    })?
-                    .structural_parameters
-                    .push(parameter);
-                // Name the joined value's leaves (such as view lengths) so
-                // `joins::infer` relates them to every incoming arm and later
-                // copies read those joined names.
-                let named = self.exact_root(place)?;
-                self.name_contents(named, ValueType::record(record))?;
+                let place = self.join_parameter(join, record, qualification)?;
                 Value::Record(place)
             }
         };
+        let owners = self.joined_owners(join, &before, &arrivals)?;
         let join_reads = JoinReads::new(
             join,
             before,
@@ -1922,7 +1983,7 @@ impl Lowering<'_> {
         for (block, point, value) in arrivals.values {
             self.current = Some(block);
             self.point = Some(point);
-            let (scalars, structures) = match (&result, value) {
+            let (scalars, mut structures) = match (&result, value) {
                 (Value::Unit, Value::Unit) => (Vec::new(), Vec::new()),
                 (Value::Scalar(_), Value::Scalar(value)) => (vec![value], Vec::new()),
                 (Value::Record(_), Value::Record(place)) => {
@@ -1939,9 +2000,30 @@ impl Lowering<'_> {
                 }
                 _ => return Err(self.internal("a match arm does not supply its join's value lane")),
             };
+            structures.extend(
+                owners
+                    .iter()
+                    .map(|&(home, _)| StructuralArgument::whole(home, StructuralAccess::Owned)),
+            );
             self.jump_with_structural(join, scalars, structures, source)?;
         }
         self.enter(join);
+        for (home, parameter) in owners {
+            let operation = self.operation_identity(source);
+            self.emit(
+                operation,
+                None,
+                terminal_psi::OperationKind::StoreStructuralField {
+                    streaming: false,
+                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                    destination: home,
+                    path: Vec::new(),
+                    field: None,
+                    value: StructuralArgument::whole(parameter, StructuralAccess::Owned),
+                },
+            )?;
+            self.unknown_contents(self.exact_root(home)?, operation)?;
+        }
         self.join_reads = join_reads;
         Ok(Reached::Value(result))
     }

@@ -14,6 +14,7 @@ mod program;
 mod support;
 
 mod alias_multiplicity;
+mod conditional_loan;
 mod copied_borrowed_types;
 mod indexed_borrow_capture;
 mod moved_reference_reads;

@@ -77,6 +77,14 @@ pub(crate) struct WriteRow {
     pub content: Content,
 }
 
+/// Lowering records whole-owner changes separately from scalar refinements.
+/// Decomposition ends the wrapper while preserving its fields' contents.
+#[derive(Clone, Copy)]
+pub(super) enum OwnerChange {
+    Returned(PlaceId),
+    Consumed(PlaceId),
+}
+
 mod declaration;
 mod establishment;
 mod lending;
