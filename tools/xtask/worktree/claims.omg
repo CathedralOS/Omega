@@ -761,16 +761,12 @@ public machine paths_overlap(
         let outcome: bool8 = match !l_seg.found || !r_seg.found {
             true -> true,
             false ->
-                match l_seg.start <= l_seg.end && l_seg.end <= left.length && r_seg.start <= r_seg.end && r_seg.end <= right.length {
+                match |bytes|::slice_equal(@left[l_seg.start..l_seg.end], @right[r_seg.start..r_seg.end]) {
                     false -> false,
                     true ->
-                        match |bytes|::slice_equal(@left[l_seg.start..l_seg.end], @right[r_seg.start..r_seg.end]) {
-                            false -> false,
-                            true ->
-                                match l_seg.end > left_pos && r_seg.end > right_pos {
-                                    true -> segments_overlap(left, right, l_seg.end, r_seg.end),
-                                    false -> true
-                                }
+                        match l_seg.end > left_pos && r_seg.end > right_pos {
+                            true -> segments_overlap(left, right, l_seg.end, r_seg.end),
+                            false -> true
                         }
                 }
         };
