@@ -1496,3 +1496,306 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
     assert_eq!(run(plain.id, false, true), (None, false, false));
     assert_eq!(run(plain.id, true, false), (None, false, false));
 }
+
+#[test]
+fn callee_parameter_write_ceiling_resolves_view_and_byte_sequence_parameters() {
+    use semantic_vocabulary::{OperationId, StructuralDomainId};
+    use terminal_psi::{ByteSequenceCarrier, TerminalIdentityIndex};
+
+    let make_ty = |id: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        id: StructuralTypeId::new(u64::from(id)).unwrap(),
+        identity: TerminalIdentityIndex(id),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let plain = make_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let mut_bytes = make_ty(
+        2,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+    );
+    let shared_bytes = make_ty(
+        3,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        }),
+    );
+    let plain_elem_view = make_ty(
+        4,
+        StructuralTypeShape::ElementView {
+            element: plain.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    );
+    let nested_view_elem = make_ty(
+        5,
+        StructuralTypeShape::ElementView {
+            element: plain_elem_view.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    );
+    let buffer_array = make_ty(
+        6,
+        StructuralTypeShape::FixedArray {
+            element: plain.id,
+            length: terminal_psi::ArrayExtent::Literal(4),
+        },
+    );
+    let types = [
+        plain.clone(),
+        mut_bytes.clone(),
+        shared_bytes.clone(),
+        plain_elem_view.clone(),
+        nested_view_elem.clone(),
+        buffer_array.clone(),
+    ];
+    let grant = StructuralDomainId::new(1).unwrap();
+
+    let caller_id = MachineId::new(1).unwrap();
+    let callee_id = MachineId::new(2).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let init_pos = (block, 0);
+    let call_pos = (block, 1);
+    let after_pos = (block, 2);
+    let shared_local = PlaceId::new(1).unwrap();
+    let buffer_local = PlaceId::new(2).unwrap();
+    let view_local = PlaceId::new(3).unwrap();
+    let callee_p0 = PlaceId::new(1).unwrap();
+    let callee_p1 = PlaceId::new(2).unwrap();
+    let op = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+
+    let run =
+        |view_ty: StructuralTypeId, param_access: StructuralAccess, bind_view_origin: bool| {
+            let (mut caller, _) = forked_history(&[]);
+            caller.id = caller_id;
+            caller.entry = init_pos;
+            caller.normal_exits = vec![after_pos];
+            caller.payload_entry_predicates = None;
+            caller.payload_scalar_postconditions.clear();
+            caller.private_storage.typed_memory = true;
+            caller.private_storage.no_native_write_reach = true;
+            caller.places = vec![
+                DescriptorPlace {
+                    producer: None,
+                    place: shared_local,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 0,
+                        access: StructuralAccess::MutableBorrow,
+                        structural_type: plain.id,
+                    },
+                },
+                DescriptorPlace {
+                    producer: None,
+                    place: buffer_local,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 1,
+                        access: StructuralAccess::Owned,
+                        structural_type: buffer_array.id,
+                    },
+                },
+                DescriptorPlace {
+                    producer: None,
+                    place: view_local,
+                    definition: DescriptorDefinition::Local,
+                },
+            ];
+            caller.place_types = FlatIdMap::from([
+                (shared_local, plain.id),
+                (buffer_local, buffer_array.id),
+                (view_local, view_ty),
+            ]);
+            caller.calls.insert(
+                call_pos,
+                Some(vec![DescriptorInvocation {
+                    native_address_arguments: Vec::new(),
+                    scalar_arguments: Vec::new(),
+                    owner: op,
+                    target: DescriptorInvocationTarget::Machine(callee_id),
+                    arguments: vec![
+                        Some(DescriptorLocation::whole(shared_local)),
+                        Some(DescriptorLocation::whole(view_local)),
+                    ],
+                    argument_contents: vec![None, None],
+                    result: None,
+                }]),
+            );
+            let derivations = if bind_view_origin {
+                vec![(
+                    DescriptorLocation::whole(buffer_local),
+                    DescriptorLocation::whole(view_local),
+                )]
+            } else {
+                Vec::new()
+            };
+            caller.flow = FlatIdMap::from([
+                (
+                    init_pos,
+                    DescriptorFlowStep {
+                        definitions: vec![DescriptorLocation::whole(view_local)],
+                        derivations: derivations.clone(),
+                        authority_derivations: derivations,
+                        successors: vec![DescriptorFlowEdge {
+                            borrowed_header_ends: Arc::from([]),
+                            edge: None,
+                            effects: Vec::new(),
+                            definitions: Vec::new(),
+                            target: call_pos,
+                            parameters: Vec::new(),
+                            bindings: Vec::new(),
+                        }],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    call_pos,
+                    DescriptorFlowStep {
+                        successors: vec![DescriptorFlowEdge {
+                            borrowed_header_ends: Arc::from([]),
+                            edge: None,
+                            effects: Vec::new(),
+                            definitions: Vec::new(),
+                            target: after_pos,
+                            parameters: Vec::new(),
+                            bindings: Vec::new(),
+                        }],
+                        ..Default::default()
+                    },
+                ),
+                (after_pos, DescriptorFlowStep::default()),
+            ]);
+
+            let (mut callee, _) = forked_history(&[]);
+            callee.id = callee_id;
+            callee.entry = init_pos;
+            callee.normal_exits = vec![init_pos];
+            callee.payload_entry_predicates = None;
+            callee.payload_scalar_postconditions.clear();
+            callee.private_storage.typed_memory = true;
+            callee.private_storage.no_native_write_reach = true;
+            callee.places = vec![
+                DescriptorPlace {
+                    producer: None,
+                    place: callee_p0,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 0,
+                        access: StructuralAccess::SharedBorrow,
+                        structural_type: plain.id,
+                    },
+                },
+                DescriptorPlace {
+                    producer: None,
+                    place: callee_p1,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 1,
+                        access: param_access,
+                        structural_type: view_ty,
+                    },
+                },
+            ];
+            callee.place_types = FlatIdMap::from([(callee_p0, plain.id), (callee_p1, view_ty)]);
+            callee.calls.insert(
+                init_pos,
+                Some(vec![DescriptorInvocation {
+                    native_address_arguments: Vec::new(),
+                    scalar_arguments: Vec::new(),
+                    owner: op,
+                    target: DescriptorInvocationTarget::Provider {
+                        results: Vec::new(),
+                        effects: Vec::new(),
+                        invalidates_contents: true,
+                        write_effect: ProviderWriteEffect::Opaque,
+                    },
+                    arguments: Vec::new(),
+                    argument_contents: Vec::new(),
+                    result: None,
+                }]),
+            );
+            callee.flow = FlatIdMap::from([(init_pos, DescriptorFlowStep::default())]);
+
+            let graph = [caller, callee];
+            let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
+            let writes = analysis.storage_writes(caller_id, call_pos).unwrap();
+            let source = |place: PlaceId| {
+                let carrier = if place == view_local {
+                    view_ty
+                } else if place == buffer_local {
+                    buffer_array.id
+                } else {
+                    plain.id
+                };
+                Some(PayloadMembershipContract {
+                    carrier,
+                    scalar_requirements: Vec::new(),
+                    scalar_observations: Vec::new(),
+                    qualifications: vec![grant],
+                    projected_qualifications: Vec::new(),
+                })
+            };
+            let shared_after = current_payload_contract(
+                &types,
+                &[],
+                &graph,
+                caller_id,
+                after_pos,
+                shared_local,
+                &source,
+            )
+            .unwrap();
+            let buffer_after = current_payload_contract(
+                &types,
+                &[],
+                &graph,
+                caller_id,
+                after_pos,
+                buffer_local,
+                &source,
+            )
+            .unwrap();
+            let write_roots = writes.map(|rows| {
+                let mut roots = rows.into_iter().map(|loc| loc.root).collect::<Vec<_>>();
+                roots.sort_unstable();
+                roots.dedup();
+                roots
+            });
+            (
+                write_roots,
+                shared_after.qualifications == vec![grant],
+                buffer_after.qualifications == vec![grant],
+            )
+        };
+
+    // Mutable borrowed byte slice resolves to its backing buffer and view slot, sparing unrelated shared borrows.
+    assert_eq!(
+        run(mut_bytes.id, StructuralAccess::MutableBorrow, true),
+        (Some(vec![buffer_local, view_local]), true, false)
+    );
+    // Mutable ElementView with plain-owned element resolves to its backing buffer and view slot.
+    assert_eq!(
+        run(plain_elem_view.id, StructuralAccess::MutableBorrow, true),
+        (Some(vec![buffer_local, view_local]), true, false)
+    );
+    // Owned read-only byte slice adds no write targets, preserving both shared and buffer grants.
+    assert_eq!(
+        run(shared_bytes.id, StructuralAccess::Owned, true),
+        (Some(Vec::new()), true, true)
+    );
+    // Negative twin: ElementView over a non-plain-owned element (nested view) fails closed.
+    assert_eq!(
+        run(nested_view_elem.id, StructuralAccess::MutableBorrow, true),
+        (None, false, false)
+    );
+    // Negative twin: unresolved view origin fails closed, retiring exposed `shared_local`
+    // while leaving unexposed `buffer_local` intact.
+    assert_eq!(
+        run(mut_bytes.id, StructuralAccess::MutableBorrow, false),
+        (None, false, true)
+    );
+}
