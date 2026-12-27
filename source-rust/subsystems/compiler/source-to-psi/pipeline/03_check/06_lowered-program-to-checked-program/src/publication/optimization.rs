@@ -31,6 +31,34 @@ mod specialization;
 
 use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
+/// Allocates a dense `IdTable<ValueId, T>` covering only the runtime scalar
+/// values declared in `machine` (parameters, block parameters, and operation
+/// results) rather than the full `tables.values` observation tail.
+fn runtime_value_table_with<T>(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    mut initial: impl FnMut() -> T,
+) -> IdTable<ValueId, T> {
+    let mut max_id = 0usize;
+    for value in machine.scalar_values() {
+        max_id = max_id.max(value.id.get() as usize);
+    }
+    let len = max_id.min(tables.values.len());
+    let mut out = IdTable::default();
+    for _ in 0..len {
+        out.push(initial());
+    }
+    out
+}
+
+fn runtime_value_table<T: Clone>(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    initial: T,
+) -> IdTable<ValueId, T> {
+    runtime_value_table_with(machine, tables, || initial.clone())
+}
+
 use cfg_cleanup_and_copies::*;
 use constant_propagation::*;
 use diagnostics::Diagnostic;

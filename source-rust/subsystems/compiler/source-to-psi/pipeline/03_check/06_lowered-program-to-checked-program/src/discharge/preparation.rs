@@ -30,17 +30,15 @@ pub(crate) struct ModuleCheckContext<'r, 'm> {
     pub(super) borrowed_storage: terminal_semantics::descriptor_results::ModuleSummaries<'r>,
     /// The module's cleanup machines and types by identity, or why they
     /// have none; `minted` refuses each machine with that reason.
-    pub(super) cleanup_catalog: Result<owned_cleanup::Catalog<'r>, &'static str>,
-    /// What the affine check received for each machine's claim walk, sorted
-    /// by machine; empty when no affine check ran on this module.
-    pub(super) received_claims: &'r [(MachineId, minted::ReceivedClaims)],
+    pub(super) cleanup_catalog: &'r Result<owned_cleanup::Catalog<'m>, &'static str>,
+
     /// Shared per-module table of `carried_writable_referents_indexed` results.
-    pub(super) carried_referents: places::CarriedReferentsTable,
+    pub(super) carried_referents: &'r places::CarriedReferentsTable,
     /// Per-module field-overlap table derived once from `target_layout_applications`.
     pub(super) field_overlaps:
-        Result<std::sync::Arc<terminal_psi::OverlappingFields>, &'static str>,
+        &'r Result<std::sync::Arc<terminal_psi::OverlappingFields>, &'static str>,
     /// Per-module structural-type `requires` clause reachability bitsets.
-    pub(super) type_clauses: std::sync::Arc<places::ModuleTypeClauses>,
+    pub(super) type_clauses: &'r std::sync::Arc<places::ModuleTypeClauses>,
 }
 
 impl<'r, 'm> ModuleCheckContext<'r, 'm> {
@@ -60,25 +58,8 @@ impl<'r, 'm> ModuleCheckContext<'r, 'm> {
     pub(crate) fn cleanup_catalog(
         &self,
         module: &TerminalModule,
-    ) -> Option<&Result<owned_cleanup::Catalog<'r>, &'static str>> {
-        self.built_from(module).then_some(&self.cleanup_catalog)
-    }
-
-    /// What the affine check received for `machine`'s claim walk over
-    /// `module`, when it ran on that exact module.
-    pub(crate) fn received_claims(
-        &self,
-        module: &TerminalModule,
-        machine: MachineId,
-    ) -> Option<&minted::ReceivedClaims> {
-        if !self.built_from(module) {
-            return None;
-        }
-        let claims = self.received_claims;
-        claims
-            .binary_search_by_key(&machine, |(id, _)| *id)
-            .ok()
-            .map(|position| &claims[position].1)
+    ) -> Option<&'r Result<owned_cleanup::Catalog<'m>, &'static str>> {
+        self.built_from(module).then_some(self.cleanup_catalog)
     }
 }
 
@@ -444,16 +425,16 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 tables,
                 types,
                 type_index,
-                shared.map(|(_, summaries)| &summaries.carried_referents),
-                shared.map(|(_, summaries)| &summaries.field_overlaps),
-                shared.map(|(_, summaries)| &summaries.type_clauses),
+                shared.map(|(_, summaries)| summaries.carried_referents),
+                shared.map(|(_, summaries)| summaries.field_overlaps),
+                shared.map(|(_, summaries)| summaries.type_clauses),
                 &mut references,
                 storage_boundaries.clone()?,
             )?,
         };
         storage.formed = Some(formed);
         storage.layout_properties = Some(layout_properties);
-        storage.carried_referents = shared.map(|(_, summaries)| &summaries.carried_referents);
+        storage.carried_referents = shared.map(|(_, summaries)| summaries.carried_referents);
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.

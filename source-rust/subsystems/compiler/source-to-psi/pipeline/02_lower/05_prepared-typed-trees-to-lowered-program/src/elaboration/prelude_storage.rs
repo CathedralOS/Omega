@@ -98,6 +98,23 @@ impl FinishedPreludeStorageLedger {
         }
     }
 
+    pub fn clear(&self) {
+        for bucket in &self.buckets {
+            if let Ok(mut guard) = bucket.write() {
+                guard.clear();
+                guard.shrink_to_fit();
+            }
+        }
+        if let Ok(mut guard) = self.module_envs.write() {
+            guard.clear();
+            guard.shrink_to_fit();
+        }
+        if let Ok(mut guard) = self.published_boundaries.write() {
+            guard.clear();
+            guard.shrink_to_fit();
+        }
+    }
+
     fn intern_module_env(
         &self,
         env: NormalizedPreludeModuleEnv,

@@ -394,7 +394,7 @@ pub(super) fn lower_open_callback_template_forms(
             }
 
             let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                &check_bodies,
+                &mut check_bodies,
                 &mut signatures,
                 crate::elaboration::SideTableProgramOptions {
                     declarations: &mut planned_declarations,

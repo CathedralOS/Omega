@@ -291,8 +291,8 @@ fn finish_storage_inner(
     } else {
         IdTable::default()
     };
-    let mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>> =
-        (0..module.machines.len()).map(|_| None).collect();
+    let mut claims_installed: Vec<bool> = vec![false; module.machines.len()];
+    let mut claims_touching_walk: Vec<usize> = Vec::new();
     for (slot, machine) in module.machines.iter().enumerate() {
         if machine.id.get() != slot as u64 + 1 {
             return Err(Refusal::at(
@@ -310,9 +310,9 @@ fn finish_storage_inner(
     loop {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
-        let has_saved_claims: Vec<bool> = saved_claims.iter().map(Option::is_some).collect();
+        let already_installed_claims: Vec<bool> = claims_installed.clone();
         let wants_claims = |slot: usize| {
-            claim_needs_walk.get(slot).copied().unwrap_or(false) && !has_saved_claims[slot]
+            claim_needs_walk.get(slot).copied().unwrap_or(false) && !already_installed_claims[slot]
         };
         let (next_carried, next_dirty) = {
             let sources = &*sources;
@@ -396,9 +396,47 @@ fn finish_storage_inner(
                                 )?;
                             let slot = slot_of(machine.id);
                             if claim_roster_changed {
-                                saved_claims[slot] = None;
+                                claims_installed[slot] = false;
                             } else if let Some(claims) = planned_claims {
-                                saved_claims[slot] = Some(claims);
+                                // Install non-boundary claims directly into the machine and drop
+                                // `ClaimsPlan` immediately so Stage 05 never holds all claim plans
+                                // in RAM simultaneously. Machines with boundary calls defer to
+                                // bounded-wave `claims::publish` because completion receipts feed
+                                // borrowed-storage descriptor rows of speculative callers.
+                                let has_boundary_call = machine.operations().any(|operation| {
+                                    matches!(
+                                        operation.kind,
+                                        terminal_psi::OperationKind::BoundaryCall { .. }
+                                    )
+                                });
+                                if !has_boundary_call {
+                                    if claims.entry_claims != machine.contract.entry_claims {
+                                        return Err(crate::publication::identity(
+                                            machine.id,
+                                            "claim walk disagrees with the published entry claims",
+                                        ));
+                                    }
+                                    let origins =
+                                        publication::claims::ClaimOrigins { sources, names };
+                                    claims.install(machine).map_err(|error| {
+                                        publication::claims::preparation_error(
+                                            machine.id,
+                                            error,
+                                            Some(&origins),
+                                        )
+                                    })?;
+                                    claims_installed[slot] = true;
+                                    let touches_walk = !machine.block_entry_claims.is_empty()
+                                        || machine.operations().any(|operation| {
+                                            operation
+                                                .result
+                                                .as_structural()
+                                                .is_some_and(|result| !result.claims.is_empty())
+                                        });
+                                    if touches_walk {
+                                        claims_touching_walk.push(slot);
+                                    }
+                                }
                             }
                             let has_borrowed =
                                 machine_has_borrowed_storage.get(machine.id) != Some(&false);
@@ -482,6 +520,14 @@ fn finish_storage_inner(
                     obligation: None,
                 });
             }
+            if unsupported.len() > 1 {
+                unsupported.sort_by_key(|refused| {
+                    refused
+                        .site
+                        .in_machine()
+                        .map_or(u64::MAX, |(machine_id, _)| machine_id.get())
+                });
+            }
             let first = unsupported.remove(0);
             further.append(&mut unsupported);
             return Err(first);
@@ -514,8 +560,25 @@ fn finish_storage_inner(
         if follow_up_ends_dirty.is_empty() {
             break;
         }
+        // Before running follow-up `plain_affine` walks (`expand_unmatched_sums`
+        // and the next storage-planning round), clear any inline
+        // `block_entry_claims` / `result.claims` rows so follow-up walks see the
+        // exact pre-claim module state. (`ends::install` only inspects descriptor
+        // rows, never claim rows.)
+        for slot in claims_touching_walk.drain(..) {
+            let machine = &mut module.machines[slot];
+            machine.block_entry_claims.clear();
+            for block in &mut machine.blocks {
+                for operation in &mut block.operations {
+                    if let Some(result) = operation.result.structural_mut() {
+                        result.claims.clear();
+                    }
+                }
+            }
+            claims_installed[slot] = false;
+        }
         for &slot in &follow_up_ends_dirty {
-            saved_claims[slot] = None;
+            claims_installed[slot] = false;
         }
         // Expansion is restricted to the machines with new reference ends.
         // Treat all of them as changed, even if a walk consumes their dirty slots.
@@ -553,7 +616,7 @@ fn finish_storage_inner(
             &claim_needs_walk,
         )?;
         for &slot in &next_dirty {
-            saved_claims[slot] = None;
+            claims_installed[slot] = false;
         }
         summary_changed_machines.extend(next_dirty.iter().map(|&slot| module.machines[slot].id));
         carried = next_carried;
@@ -575,7 +638,7 @@ fn finish_storage_inner(
         carried,
         dirty,
         Some(claim_type_flags),
-        saved_claims,
+        &claims_installed,
     )?;
     // Reuse the module analyses for write-frame inference.
     let retained_analyses = lower::publish_write_frames(
@@ -1785,6 +1848,7 @@ fn expand_displaced_stores(
                     contract.point = relocated[position].1;
                 }
             }
+            machine_tables.places.compact();
             dirty.push(machine_index);
         }
     }

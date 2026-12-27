@@ -466,7 +466,8 @@ pub(super) fn loop_invariant_block_parameters(
     outside_invariant: &IdSet<ValueId>,
     value_types: &IdTable<ValueId, Option<QualifiedScalarType>>,
 ) -> (IdTable<ValueId, Option<ValueId>>, bool) {
-    let mut param_slot_by_id: IdTable<ValueId, Option<usize>> = tables.values.map(|_, _| None);
+    let mut param_slot_by_id: IdTable<ValueId, Option<usize>> =
+        runtime_value_table(machine, tables, None);
     let mut param_entries: Vec<(BlockId, usize, ValueId, QualifiedScalarType)> = Vec::new();
     for block in &machine.blocks {
         if !natural_loop.blocks.contains(block.id) || block.parameters.is_empty() {
@@ -480,7 +481,8 @@ pub(super) fn loop_invariant_block_parameters(
             }
         }
     }
-    let mut resolved: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
+    let mut resolved: IdTable<ValueId, Option<ValueId>> =
+        runtime_value_table(machine, tables, None);
     if param_entries.is_empty() {
         return (resolved, false);
     }
@@ -561,9 +563,10 @@ pub(super) fn hoist_loop_invariant_scalars(
     let protected_vals = protected_values(machine, tables, scalar_qualifications);
     let protections = hoist_protections(tables);
 
-    let mut value_defs: IdTable<ValueId, Option<ScalarDefSite>> = tables.values.map(|_, _| None);
+    let mut value_defs: IdTable<ValueId, Option<ScalarDefSite>> =
+        runtime_value_table(machine, tables, None);
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
-        tables.values.map(|_, _| None);
+        runtime_value_table(machine, tables, None);
     for parameter in &machine.parameters {
         if let Some(slot) = value_defs.get_mut(parameter.id) {
             *slot = Some(ScalarDefSite::MachineEntry);

@@ -825,8 +825,13 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         Vec<std::sync::Arc<str>>,
     )> = None;
     let record_declarations = collect_record_declaration_identities(&context);
+    let selected_call_bodies: Vec<(MachineId, crate::body::Body)> = bodies
+        .iter()
+        .filter(|(_, body)| body.has_selected_call)
+        .map(|(machine_id, body)| (machine_id, body.clone()))
+        .collect();
     let mut elaboration = crate::elaboration::lower_side_table_program(
-        &bodies,
+        &mut bodies,
         &mut signatures,
         crate::elaboration::SideTableProgramOptions {
             entry: (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_)))
@@ -860,6 +865,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         },
     )?;
 
+    drop(bodies);
     drop(record_declarations);
     drop(declarations);
     drop(binder_crash_relaxations);
@@ -889,14 +895,12 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     let identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let (machine_envelopes, callback_plans) = envelopes_and_reach::publish_envelopes_and_reach(
         &mut context,
-        &bodies,
+        &selected_call_bodies,
         &signatures,
         &activation_steps,
         &mut elaboration,
     )?;
-    // Service reach was the last consumer of the source bodies. Storage
-    // planning reads only the lowered operations and their check tables.
-    drop(bodies);
+    drop(selected_call_bodies);
     drop(activation_steps);
     services_and_primitives::publish_services_and_primitives(
         &mut context,

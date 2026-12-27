@@ -45,7 +45,7 @@
 //   inferred from search failure)
 
 mod accepted;
-mod affine;
+pub(crate) mod affine;
 mod compilation;
 mod diagnostics;
 mod examination;

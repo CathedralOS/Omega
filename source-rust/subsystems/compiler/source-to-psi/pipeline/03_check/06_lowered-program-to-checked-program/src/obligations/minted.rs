@@ -1128,10 +1128,29 @@ pub(crate) fn affine_refusal(
 }
 
 /// Selects how `follow_the_lowered_form` obtains a machine's claim rows.
+/// Per-machine claim-verification source supplied by `finish_discharge_with_reuse`.
+#[derive(Clone, Copy)]
+pub(crate) enum MachineClaims<'a> {
+    /// Standalone discharge: walk claims locally against module analyses.
+    Module,
+    /// Worker just ran `affine_plan` for this machine and passes its verified claims.
+    Streamed(&'a ReceivedClaims),
+    /// Pass 1 already verified both `affine_plan` and `minted` claim transfers on this
+    /// bit-identical non-structural/non-CFG body with unchanged transitive callees.
+    PassOneVerified,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum ClaimRows<'s, 'r, 'm> {
-    /// Reuse claims from the module's affine check, or walk shared module analyses.
+    /// Reuse shared module analyses without precomputed claims.
     Module(&'s crate::ModuleCheckContext<'r, 'm>),
+    /// Reuse claims streamed on this worker for the current machine alongside module analyses.
+    Streamed {
+        module_checks: &'s crate::ModuleCheckContext<'r, 'm>,
+        claims: &'s ReceivedClaims,
+    },
+    /// Pass 1 already verified every claim transfer on this unchanged structural/control body.
+    PassOneVerified(&'s crate::ModuleCheckContext<'r, 'm>),
     /// Walk claims for a single standalone machine (`crate::prepare` or crash-route narrowing).
     Alone,
 }
@@ -1139,7 +1158,9 @@ pub(crate) enum ClaimRows<'s, 'r, 'm> {
 impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
     pub(crate) fn module_checks(self) -> Option<&'s crate::ModuleCheckContext<'r, 'm>> {
         match self {
-            Self::Module(module_checks) => Some(module_checks),
+            Self::Module(module_checks)
+            | Self::Streamed { module_checks, .. }
+            | Self::PassOneVerified(module_checks) => Some(module_checks),
             Self::Alone => None,
         }
     }
@@ -1231,11 +1252,10 @@ pub(crate) fn follow_the_lowered_form(
             )
         })?;
     let own_claims;
-    let received =
-        module_checks.and_then(|module_checks| module_checks.received_claims(module, id));
-    let claims = match received {
-        Some(received) => Some(received.as_deref().map_err(Clone::clone)?),
-        None => {
+    let claims = match rows {
+        ClaimRows::Streamed { claims, .. } => Some(claims.as_deref().map_err(Clone::clone)?),
+        ClaimRows::PassOneVerified(_) => None,
+        ClaimRows::Module(_) | ClaimRows::Alone => {
             // Reuse shared module analyses when available; build locally otherwise.
             let walks = match module_checks.and_then(|module_checks| module_checks.analyses(module))
             {

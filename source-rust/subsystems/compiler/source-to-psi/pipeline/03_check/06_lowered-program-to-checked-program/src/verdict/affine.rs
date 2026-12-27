@@ -34,7 +34,52 @@ pub(super) fn no_shared_analyses(
 /// Classifies a reference-disposition error from `reference_ends::candidates_in`:
 /// bounded slot-inventory and cyclic-ancestry limits remain `Unsupported`, while
 /// missing declarations, non-dense machine tables, and broken paths are IR defects.
-fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
+pub(crate) enum AffineStreamFailure {
+    NoSharedAnalyses(terminal_semantics::descriptor_results::DescriptorGraphError),
+    ReferenceEndError(terminal_semantics::reference_ends::Error),
+    Refused(Refusal),
+    Decided(Checked<RouteVerdict>),
+    Unsupported(Vec<(MachineId, Refusal)>),
+}
+
+/// Locate a reference-end analysis error against the elaboration's source map.
+pub(super) fn locate_reference_end_error(
+    elaboration: &Elaboration,
+    error: terminal_semantics::reference_ends::Error,
+) -> Checked<RouteVerdict> {
+    let concerns = error
+        .edge
+        .map(Construct::Edge)
+        .or_else(|| error.operation.map(Construct::Operation))
+        .or_else(|| error.block.map(Construct::Block))
+        .unwrap_or(Construct::Machine);
+    let mut located = Roster::of(elaboration).locate(refusal(
+        reference_end_refusal_reason(error.kind),
+        error.machine,
+        concerns,
+        &error.detail,
+    ));
+    // When a terminator edge has no authored span, prefer the cyclic
+    // loan-formation operation span before falling back to the machine.
+    if error.edge.is_some()
+        && let Some(operation) = error.operation
+        && let Some(sources) = elaboration.sources.get(error.machine)
+        && sources
+            .edges
+            .get(error.edge.expect("checked above"))
+            .and_then(|origin| origin.authored_span())
+            .is_none()
+        && let Some(span) = sources
+            .operations
+            .get(operation)
+            .and_then(|origin| origin.authored_span())
+    {
+        located.source_span = Some(span);
+    }
+    fall_back_or_defect(located)
+}
+
+pub(crate) fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
     if kind.is_analysis_limit() {
         RefusalReason::Unsupported
     } else {
@@ -60,75 +105,8 @@ pub(super) fn check_affine(
     let mut unsupported = Unsupported::default();
     // Only accepted plans whose body and transitive storage dependencies
     // survived optimization can occupy an affine reuse slot.
-    let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
-    let unverified_machines: Option<Vec<MachineId>> =
-        if has_prelude_hits || pass_one_reuse.is_some() {
-            Some(
-                elaboration
-                    .module
-                    .machines
-                    .iter()
-                    .enumerate()
-                    .filter(|(slot, _)| {
-                        if prelude_plan
-                            .and_then(|plan| plan.hit_for_slot(*slot))
-                            .is_some()
-                        {
-                            return false;
-                        }
-                        if let Some(reuse) = pass_one_reuse
-                            && reuse.changed_cfg_or_non_scalar.get(*slot) == Some(&false)
-                            && reuse.has_affine_entry(*slot)
-                        {
-                            return false;
-                        }
-                        true
-                    })
-                    .map(|(_, machine)| machine.id)
-                    .collect(),
-            )
-        } else {
-            None
-        };
-    let reference_ends = {
-        let _sub = monitor.phase("check_affine/reference_ends");
-        terminal_semantics::reference_ends::candidates_for_machines_in(
-            analyses,
-            unverified_machines.as_deref(),
-        )
-        .map_err(|error| {
-            let concerns = error
-                .edge
-                .map(Construct::Edge)
-                .or_else(|| error.operation.map(Construct::Operation))
-                .or_else(|| error.block.map(Construct::Block))
-                .unwrap_or(Construct::Machine);
-            let mut located = Roster::of(elaboration).locate(refusal(
-                reference_end_refusal_reason(error.kind),
-                error.machine,
-                concerns,
-                &error.detail,
-            ));
-            // When a terminator edge has no authored span, prefer the cyclic
-            // loan-formation operation span before falling back to the machine.
-            if error.edge.is_some()
-                && let Some(operation) = error.operation
-                && let Some(sources) = elaboration.sources.get(error.machine)
-                && sources
-                    .edges
-                    .get(error.edge.expect("checked above"))
-                    .and_then(|origin| origin.authored_span())
-                    .is_none()
-                && let Some(span) = sources
-                    .operations
-                    .get(operation)
-                    .and_then(|origin| origin.authored_span())
-            {
-                located.source_span = Some(span);
-            }
-            fall_back_or_defect(located)
-        })?
-    };
+    let reference_ends =
+        compute_reference_ends(elaboration, analyses, pass_one_reuse, prelude_plan, monitor)?;
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
     let plans = plan_affine_machines(
@@ -224,8 +202,108 @@ pub(super) fn check_affine(
     ))
 }
 
+/// Compute reference-end candidates once for the subset of machines that are
+/// not satisfied by prelude reuse or Pass 1 machine reuse.
+pub(crate) fn compute_reference_ends(
+    elaboration: &Elaboration,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
+) -> Result<
+    arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    Checked<RouteVerdict>,
+> {
+    let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
+    let unverified_machines: Option<Vec<MachineId>> =
+        if has_prelude_hits || pass_one_reuse.is_some() {
+            Some(
+                elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .filter(|(slot, _)| {
+                        if prelude_plan
+                            .and_then(|plan| plan.hit_for_slot(*slot))
+                            .is_some()
+                        {
+                            return false;
+                        }
+                        if let Some(reuse) = pass_one_reuse
+                            && reuse.can_reuse_machine(*slot)
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .map(|(_, machine)| machine.id)
+                    .collect(),
+            )
+        } else {
+            None
+        };
+    let _sub = monitor.phase("check_affine/reference_ends");
+    terminal_semantics::reference_ends::candidates_for_machines_in(
+        analyses,
+        unverified_machines.as_deref(),
+    )
+    .map_err(|error| locate_reference_end_error(elaboration, error))
+}
+
+/// Convert a machine's affine unavailable-use findings into located diagnostics.
+pub(crate) fn locate_unavailable(
+    sources: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    names: &terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::names::MachineNames,
+    >,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: MachineId,
+    unavailable: Vec<terminal_semantics::plain_affine::Unavailable>,
+) -> Checked<Vec<UnestablishedUse>> {
+    let machine_sources = sources.get(machine).ok_or_else(|| {
+        refusal(
+            RefusalReason::ForeignIdentity,
+            machine,
+            Construct::Machine,
+            "affine machine has no source correspondence",
+        )
+    })?;
+    let mut located = Vec::with_capacity(unavailable.len());
+    for missing in unavailable {
+        let at = match missing.site {
+            terminal_semantics::plain_affine::Site::Operation(operation) => {
+                Construct::Operation(operation)
+            }
+            terminal_semantics::plain_affine::Site::Edge(edge) => Construct::Edge(edge),
+        };
+        let detail = if missing.reason == terminal_semantics::plain_affine::UnavailableReason::Use
+            && let Some(body) = analyses.machine(machine)
+            && let Some(machine_names) = names.get(machine)
+            && let Some(name) = super::diagnostics::owned_local_name(
+                body,
+                machine_sources,
+                machine_names,
+                missing.place,
+            ) {
+            format!("cannot use `{name}`: {}", missing.message())
+        } else {
+            missing.message().to_owned()
+        };
+        located.push(UnestablishedUse {
+            machine,
+            at,
+            site: Some(source_of(machine_sources, machine, at)?),
+            detail: std::sync::Arc::from(detail),
+            declared: None,
+        });
+    }
+    Ok(located)
+}
+
 /// Why one machine has no affine plan.
-enum AffineRefusal {
+pub(crate) enum AffineRefusal {
     /// The check cannot judge this machine yet. Later machines are still
     /// checked, and the first such machine becomes the verdict.
     Unsupported(Refusal),
@@ -246,20 +324,18 @@ impl AffineRefusal {
 
     /// Whether this refusal decides the verdict, so that no later machine's
     /// plan can be read.
-    fn decides(&self) -> bool {
+    pub(crate) fn decides(&self) -> bool {
         !matches!(self, Self::Unsupported(_))
     }
 }
 
-/// Compact per-machine output retained across `plan_affine_machines`.
-/// Drops the rest of `plain_affine::Plan` (`cleanup`, `stores`, `reference_ends`,
-/// root sets, `graphed_machines`, and `claims` wrapper) on the worker thread
-/// before collecting across the module.
-struct VerifiedMachineAffine {
-    unavailable: Vec<terminal_semantics::plain_affine::Unavailable>,
-    borrowed_header_ends:
+/// Compact per-machine affine verification output streamed directly into
+/// per-machine proof discharge and dropped immediately once that machine finishes.
+pub(crate) struct VerifiedMachineAffine {
+    pub(crate) unavailable: Vec<terminal_semantics::plain_affine::Unavailable>,
+    pub(crate) borrowed_header_ends:
         std::sync::Arc<[(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)]>,
-    claims: crate::minted::ReceivedClaims,
+    pub(crate) claims: crate::minted::ReceivedClaims,
 }
 
 /// The affine plan of every machine of the bundle's module, in machine
@@ -290,18 +366,8 @@ fn plan_affine_machines(
                 claims: entry.claims.clone(),
             });
         }
+        let _ = pass_one_reuse;
         let candidates = reference_ends.get(machine);
-        if let Some(reuse) = pass_one_reuse
-            && let Ok(slot) = usize::try_from(machine.get() - 1)
-            && reuse.changed_cfg_or_non_scalar.get(slot) == Some(&false)
-            && let Some(entry) = reuse.take_affine_entry(slot)
-        {
-            return Ok(VerifiedMachineAffine {
-                unavailable: Vec::new(),
-                borrowed_header_ends: entry.borrowed_header_ends,
-                claims: entry.claims,
-            });
-        }
         affine_plan(analyses, machine, candidates)
     };
     let machines = &analyses.module().machines;
@@ -345,7 +411,7 @@ fn plan_affine_machines(
 /// Beside it, what the claim receiver (`minted::follow_the_lowered_form`)
 /// reads from the same verification walk. Only a candidate can produce a
 /// missing last-use disposition, so an empty candidate set needs no plan.
-fn affine_plan(
+pub(crate) fn affine_plan(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: MachineId,
     candidates: Option<&terminal_semantics::reference_ends::Candidates>,

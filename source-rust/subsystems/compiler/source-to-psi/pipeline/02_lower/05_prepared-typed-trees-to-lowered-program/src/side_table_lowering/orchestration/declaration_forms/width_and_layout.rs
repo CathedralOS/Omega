@@ -596,7 +596,7 @@ pub(super) fn lower_width_and_layout_forms(
                 has_selected_call: false,
             });
             let mut elaboration = crate::elaboration::lower_side_table_program(
-                &bodies,
+                &mut bodies,
                 &mut signatures,
                 crate::elaboration::SideTableProgramOptions {
                     entry: Some(entry_id),
@@ -1028,7 +1028,7 @@ pub(super) fn lower_width_and_layout_forms(
             let mut check_bodies = IdTable::default();
             check_bodies.push(body);
             let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                &check_bodies,
+                &mut check_bodies,
                 &mut signatures,
                 crate::elaboration::SideTableProgramOptions {
                     entry: Some(entry_id),
@@ -1261,7 +1261,7 @@ pub(super) fn lower_width_and_layout_forms(
                             has_selected_call: false,
                         });
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                            &bodies,
+                            &mut bodies,
                             &mut signatures,
                             crate::elaboration::SideTableProgramOptions {
                                 entry: Some(entry_id),
@@ -1412,7 +1412,7 @@ pub(super) fn lower_width_and_layout_forms(
                         has_selected_call: false,
                     });
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                            &bodies,
+                            &mut bodies,
                             &mut signatures,
                             crate::elaboration::SideTableProgramOptions {
                                 entry: Some(entry_id),

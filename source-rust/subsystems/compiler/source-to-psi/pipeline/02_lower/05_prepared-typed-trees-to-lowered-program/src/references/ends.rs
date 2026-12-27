@@ -345,6 +345,7 @@ pub(crate) fn install(
             block.operations = operations.into();
         }
         relocate_machine_points(machine_tables, &mut relocated);
+        machine_tables.places.compact();
         if ends.next().is_some() {
             return Err(identity(
                 owner,

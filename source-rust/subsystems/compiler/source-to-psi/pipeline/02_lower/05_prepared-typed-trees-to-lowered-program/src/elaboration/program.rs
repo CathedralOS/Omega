@@ -62,7 +62,7 @@ pub(crate) struct SideTableProgramOptions<'a, 'source> {
 /// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
 pub(crate) fn lower_side_table_program(
-    bodies: &IdTable<MachineId, Body>,
+    bodies: &mut IdTable<MachineId, Body>,
     signatures: &mut IdTable<MachineId, Signature>,
     options: SideTableProgramOptions<'_, '_>,
 ) -> Checked<Elaboration> {
@@ -187,7 +187,7 @@ pub(crate) fn prepare_call_components(
 /// scoped to that exact invocation site.
 pub(super) fn lower_program(
     entry: Option<MachineId>,
-    bodies: &IdTable<MachineId, Body>,
+    bodies: &mut IdTable<MachineId, Body>,
     components: &components::Components,
     signatures: body::Signatures<'_>,
     records: &IdTable<StructuralTypeId, RecordType>,
@@ -598,107 +598,6 @@ pub(super) fn lower_program(
         Some(&structural_type_index),
         &qualifications.structural,
     );
-    let lower_one = |scratch: &mut lower::places::contents::MachineScratch,
-                     position: usize|
-     -> Checked<lower::Lowered> {
-        let id = MachineId::new(position as u64)
-            .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
-        let component = components.invocation_members(id)?;
-        let non_tail_component = components.non_tail_members(id)?;
-        let contract = u64::try_from(decl_contracts_len)
-            .ok()
-            .and_then(|count| count.checked_add(id.get()))
-            .and_then(semantic_vocabulary::ContractId::new)
-            .ok_or_else(|| foreign(id, "contract identity overflow"))?;
-        let realized_guarantees = Vec::new();
-
-        let is_requirement = if requirements_strictly_ascending && requirements.len() > 8 {
-            requirements.binary_search(&id).is_ok()
-        } else {
-            requirements.contains(&id)
-        };
-        let mut lower_members = |component: &[MachineId]| {
-            lower::machine_with_read_only_qualifications(
-                scratch,
-                id,
-                contract,
-                bodies,
-                component,
-                non_tail_component,
-                components.has_separate_entry(id),
-                &components.forwarded_consts,
-                &components.frame_types,
-                signatures,
-                &outcomes,
-                &declared.records,
-                &module.types.structural_types,
-                Some(&structural_type_index),
-                &type_tree_has_requires,
-                &default_observations,
-                callables,
-                boundaries,
-                is_requirement,
-                &realized_guarantees,
-                &qualifications,
-            )
-        };
-        let mut lowered = if components.needs_rank_identity(id)
-            && let Ok(entry) = lower_members(&[])
-            && components::preserves_entry_rank(&entry, component, signatures.machines)
-        {
-            entry
-        } else {
-            lower_members(component)?
-        };
-        lowered.tables.has_body_law_contract = false;
-
-        Ok(lowered)
-    };
-    let frozen_range = frozen_tail.map(|tail| {
-        (
-            tail.first_machine_id.get() as usize,
-            tail.last_machine_id.get() as usize,
-        )
-    });
-    let lower_slot = |scratch: &mut lower::places::contents::MachineScratch, slot: usize| {
-        let position = slot + 1;
-        if frozen_range.is_some_and(|(first, last)| (first..=last).contains(&position)) {
-            Ok(None)
-        } else {
-            lower_one(scratch, position).map(Some)
-        }
-    };
-    // Workers lower bodies independently. The ordered merge below still
-    // assigns identities, publishes tables and selects the first refusal.
-    // Keep the qualification catalogue frozen across workers. Free each chunk of
-    // result slots during the merge instead of holding a second module-sized
-    // allocation until the last machine has been published.
-    let workers = worker_budget::current_workers();
-    let slots_per_chunk =
-        (64 * 1024 / std::mem::size_of::<Checked<Option<lower::Lowered>>>()).max(1);
-    let chunk_size = slots_per_chunk.min(bodies.len().div_ceil(workers).max(1));
-    let chunks = 0..bodies.len().div_ceil(chunk_size);
-    let lower_chunk = |scratch: &mut lower::places::contents::MachineScratch, chunk: usize| {
-        let start = chunk * chunk_size;
-        (start..(start + chunk_size).min(bodies.len()))
-            .map(|slot| lower_slot(scratch, slot))
-            .collect::<Vec<_>>()
-    };
-    let lowered_machines: Vec<_> = if bodies.len() >= 16 && workers > 1 {
-        use worker_budget::prelude::*;
-        chunks
-            .into_par_iter()
-            .map_init(Default::default, lower_chunk)
-            .collect()
-    } else {
-        let mut scratch = Default::default();
-        chunks
-            .map(|chunk| lower_chunk(&mut scratch, chunk))
-            .collect()
-    };
-    drop(structural_type_index);
-    drop(default_observations);
-    drop(type_tree_has_requires);
     if let Some((_, schemas)) = packages {
         module.execution.packages.schemas.extend_from_slice(schemas);
         if module.execution.packages.schemas.len() > 1
@@ -715,114 +614,281 @@ pub(super) fn lower_program(
                 .sort_unstable_by_key(|schema| schema.record);
         }
     }
-    let mut build_selection_calls = Vec::new();
-    let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
-    let mut capture_valid = capture_tail.is_some();
-    module.machines.reserve(bodies.len());
-    let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
-    for (zero_idx, lowered) in lowered_machines.into_iter().flatten().enumerate() {
-        let position = zero_idx + 1;
-        let Some(mut lowered) = lowered? else {
-            let tail = frozen_tail.expect("frozen_tail present when slot skipped");
-            let offset = position - (tail.first_machine_id.get() as usize);
-            let frozen_entry = &tail.entries[offset];
-            if offset == 0 {
-                if !tail.prefix_identities_compatible(qualifications.identities.as_table()) {
-                    return Err(foreign(
-                        frozen_entry.machine.id,
-                        "frozen prelude tail identity table prefix mismatch",
-                    ));
-                }
-                for text in tail.added_identities.iter() {
-                    let _ = qualifications.identities.intern(text);
-                }
-            }
-            module.machines.push(frozen_entry.machine.clone());
-            tables.machines.push(frozen_entry.tables.clone());
-            sources.push(frozen_entry.sources.clone());
-            continue;
-        };
-        // Intern equal rows in machine order, after workers release their bodies.
-        // Each member still owns its entry, edges, roots and proof obligations.
-        if components.invocation_members(lowered.machine.id)?.len() > 1 {
-            loop_rows.retain(&mut lowered.tables);
-        }
-        let in_capture_tail = capture_tail.as_ref().is_some_and(|(first, last, _)| {
-            position >= first.get() as usize && position <= last.get() as usize
-        });
-        if in_capture_tail && capture_pre_identities.is_none() {
-            capture_pre_identities = Some(qualifications.identities.snapshot());
-        }
-        if in_capture_tail
-            && (!lowered.packages.openings.is_empty()
-                || !lowered.packages.sites.is_empty()
-                || !lowered.outputs.invariants.is_empty()
-                || !lowered.outputs.theorem_applications.is_empty()
-                || !lowered.outputs.theorem_citations.is_empty()
-                || !lowered.outputs.static_reach_applications.is_empty()
-                || !lowered.outputs.installed_interrupts.is_empty()
-                || !lowered.outputs.designated.is_empty())
-        {
-            capture_valid = false;
-        }
-        let catalog = &mut module.execution.packages;
-        let base = u32::try_from(catalog.openings.len())
-            .map_err(|_| read::unavailable(lowered.machine.id, "too many package openings"))?;
-        catalog.openings.append(&mut lowered.packages.openings);
-        for mut site in lowered.packages.sites.drain(..) {
-            use terminal_psi::TerminalPackageEvent;
-            match &mut site.event {
-                TerminalPackageEvent::Project { opening, .. }
-                | TerminalPackageEvent::Store { opening, .. }
-                | TerminalPackageEvent::Invoke { opening } => {
-                    *opening = opening.checked_add(base).ok_or_else(|| {
-                        read::unavailable(
-                            lowered.machine.id,
-                            "package opening index exceeds its table",
-                        )
-                    })?;
-                }
-                TerminalPackageEvent::Construct { .. } => {}
-            }
-            catalog.sites.push(site);
-        }
-        lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
-        let lowered_id = lowered.machine.id;
-        module.machines.push(lowered.machine);
-        // Machines are lowered in identity order and each machine's heads in
-        // block order, which is the order the module's roster requires.
-        module
-            .proofs
-            .scalar_block_invariants
-            .extend(lowered.outputs.invariants);
-        module
-            .proofs
-            .theorem_applications
-            .extend(lowered.outputs.theorem_applications);
-        tables.machines.push(lowered.tables);
-        sources.push(lowered.sources);
-        module
-            .proofs
-            .theorem_citations
-            .extend(lowered.outputs.theorem_citations);
-        static_reach_applications.extend(lowered.outputs.static_reach_applications);
-        for (operation, site) in lowered.outputs.installed_interrupts {
-            installed_interrupt_sites.push((lowered_id, operation, site));
-        }
-        for (operation, designated) in lowered.outputs.designated {
-            if let Some(index) = designated.selection_index
-                && let Some(selection) = build_selections.get(index as usize)
-            {
-                build_selection_calls.push(
-                    terminal_check_tables::program::LoweredBuildSelectionCall {
-                        machine: lowered_id,
-                        operation,
-                        selection: selection.clone(),
-                    },
-                );
+    let body_count = bodies.len();
+    let mut last_body_reader_slot: Vec<usize> = (0..body_count).collect();
+    for slot in 0..body_count {
+        let machine_id = MachineId::new(slot as u64 + 1)
+            .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
+        for &member in components.invocation_members(machine_id)? {
+            let member_slot = (member.get() - 1) as usize;
+            if member_slot < body_count && slot > last_body_reader_slot[member_slot] {
+                last_body_reader_slot[member_slot] = slot;
             }
         }
     }
+    let mut deferred_body_releases: Vec<(usize, usize)> = Vec::new();
+    for (member_slot, &last_reader_slot) in last_body_reader_slot.iter().enumerate() {
+        if last_reader_slot > member_slot {
+            deferred_body_releases.push((last_reader_slot, member_slot));
+        }
+    }
+    if deferred_body_releases.len() > 1 {
+        deferred_body_releases.sort_unstable_by_key(|&(last_reader_slot, _)| last_reader_slot);
+    }
+    let mut next_deferred_release = 0usize;
+    let release_body_slot = |bodies: &mut IdTable<MachineId, Body>, slot: usize| {
+        if let Some(machine_id) = MachineId::new(slot as u64 + 1)
+            && let Some(body) = bodies.get_mut(machine_id)
+        {
+            body.slots = std::sync::Arc::from([]);
+            body.statements = std::sync::Arc::from([]);
+        }
+    };
+    let frozen_range = frozen_tail.map(|tail| {
+        (
+            tail.first_machine_id.get() as usize,
+            tail.last_machine_id.get() as usize,
+        )
+    });
+    // Stream lowering in bounded waves so workers reuse one persistent
+    // `MachineScratch` per thread, never materialize a whole-program `Lowered`
+    // buffer, and release each source `Body` as soon as its last reader finishes.
+    let workers = worker_budget::current_workers();
+    let wave_size = (workers * 64).max(256);
+    let mut lane_scratches: Vec<lower::places::contents::MachineScratch> = Vec::new();
+    let mut sequential_scratch = lower::places::contents::MachineScratch::default();
+    let mut build_selection_calls = Vec::new();
+    let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
+    let mut capture_valid = capture_tail.is_some();
+    module.machines.reserve(body_count);
+    let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
+    let mut wave_start = 0usize;
+    while wave_start < body_count {
+        let wave_end = (wave_start + wave_size).min(body_count);
+        let wave_len = wave_end - wave_start;
+        let lowered_wave: Vec<Checked<Option<lower::Lowered>>> = {
+            let bodies_ref: &IdTable<MachineId, Body> = &*bodies;
+            let structural_types_ref = &module.types.structural_types;
+            let lower_one = |scratch: &mut lower::places::contents::MachineScratch,
+                             position: usize|
+             -> Checked<lower::Lowered> {
+                let id = MachineId::new(position as u64)
+                    .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
+                let component = components.invocation_members(id)?;
+                let non_tail_component = components.non_tail_members(id)?;
+                let contract = u64::try_from(decl_contracts_len)
+                    .ok()
+                    .and_then(|count| count.checked_add(id.get()))
+                    .and_then(semantic_vocabulary::ContractId::new)
+                    .ok_or_else(|| foreign(id, "contract identity overflow"))?;
+                let realized_guarantees = Vec::new();
+                let is_requirement = if requirements_strictly_ascending && requirements.len() > 8 {
+                    requirements.binary_search(&id).is_ok()
+                } else {
+                    requirements.contains(&id)
+                };
+                let mut lower_members = |component: &[MachineId]| {
+                    lower::machine_with_read_only_qualifications(
+                        scratch,
+                        id,
+                        contract,
+                        bodies_ref,
+                        component,
+                        non_tail_component,
+                        components.has_separate_entry(id),
+                        &components.forwarded_consts,
+                        &components.frame_types,
+                        signatures,
+                        &outcomes,
+                        &declared.records,
+                        structural_types_ref,
+                        Some(&structural_type_index),
+                        &type_tree_has_requires,
+                        &default_observations,
+                        callables,
+                        boundaries,
+                        is_requirement,
+                        &realized_guarantees,
+                        &qualifications,
+                    )
+                };
+                let mut lowered = if components.needs_rank_identity(id)
+                    && let Ok(entry) = lower_members(&[])
+                    && components::preserves_entry_rank(&entry, component, signatures.machines)
+                {
+                    entry
+                } else {
+                    lower_members(component)?
+                };
+                lowered.tables.has_body_law_contract = false;
+                Ok(lowered)
+            };
+            let lower_slot = |scratch: &mut lower::places::contents::MachineScratch,
+                              slot: usize| {
+                let position = slot + 1;
+                if frozen_range.is_some_and(|(first, last)| (first..=last).contains(&position)) {
+                    Ok(None)
+                } else {
+                    lower_one(scratch, position).map(Some)
+                }
+            };
+            if wave_len >= 16 && workers > 1 {
+                use worker_budget::prelude::*;
+                let chunk_size = wave_len.div_ceil(workers).max(1);
+                let chunk_count = wave_len.div_ceil(chunk_size);
+                if lane_scratches.len() < chunk_count {
+                    lane_scratches.resize_with(chunk_count, Default::default);
+                }
+                lane_scratches[..chunk_count]
+                    .par_iter_mut()
+                    .enumerate()
+                    .map(|(chunk_index, scratch)| {
+                        let start = wave_start + chunk_index * chunk_size;
+                        let end = (start + chunk_size).min(wave_end);
+                        let mut chunk_results = Vec::with_capacity(end - start);
+                        for slot in start..end {
+                            chunk_results.push(lower_slot(scratch, slot));
+                        }
+                        chunk_results
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            } else {
+                (wave_start..wave_end)
+                    .map(|slot| lower_slot(&mut sequential_scratch, slot))
+                    .collect()
+            }
+        };
+        for (wave_offset, lowered) in lowered_wave.into_iter().enumerate() {
+            let zero_idx = wave_start + wave_offset;
+            let position = zero_idx + 1;
+            let Some(mut lowered) = lowered? else {
+                let tail = frozen_tail.expect("frozen_tail present when slot skipped");
+                let offset = position - (tail.first_machine_id.get() as usize);
+                let frozen_entry = &tail.entries[offset];
+                if offset == 0 {
+                    if !tail.prefix_identities_compatible(qualifications.identities.as_table()) {
+                        return Err(foreign(
+                            frozen_entry.machine.id,
+                            "frozen prelude tail identity table prefix mismatch",
+                        ));
+                    }
+                    for text in tail.added_identities.iter() {
+                        let _ = qualifications.identities.intern(text);
+                    }
+                }
+                module.machines.push(frozen_entry.machine.clone());
+                tables.machines.push(frozen_entry.tables.clone());
+                sources.push(frozen_entry.sources.clone());
+                continue;
+            };
+            // Intern equal rows in machine order, after workers release their bodies.
+            // Each member still owns its entry, edges, roots and proof obligations.
+            if components.invocation_members(lowered.machine.id)?.len() > 1 {
+                loop_rows.retain(&mut lowered.tables);
+            }
+            let in_capture_tail = capture_tail.as_ref().is_some_and(|(first, last, _)| {
+                position >= first.get() as usize && position <= last.get() as usize
+            });
+            if in_capture_tail && capture_pre_identities.is_none() {
+                capture_pre_identities = Some(qualifications.identities.snapshot());
+            }
+            if in_capture_tail
+                && (!lowered.packages.openings.is_empty()
+                    || !lowered.packages.sites.is_empty()
+                    || !lowered.outputs.invariants.is_empty()
+                    || !lowered.outputs.theorem_applications.is_empty()
+                    || !lowered.outputs.theorem_citations.is_empty()
+                    || !lowered.outputs.static_reach_applications.is_empty()
+                    || !lowered.outputs.installed_interrupts.is_empty()
+                    || !lowered.outputs.designated.is_empty())
+            {
+                capture_valid = false;
+            }
+            let catalog = &mut module.execution.packages;
+            let base = u32::try_from(catalog.openings.len())
+                .map_err(|_| read::unavailable(lowered.machine.id, "too many package openings"))?;
+            catalog.openings.append(&mut lowered.packages.openings);
+            for mut site in lowered.packages.sites.drain(..) {
+                use terminal_psi::TerminalPackageEvent;
+                match &mut site.event {
+                    TerminalPackageEvent::Project { opening, .. }
+                    | TerminalPackageEvent::Store { opening, .. }
+                    | TerminalPackageEvent::Invoke { opening } => {
+                        *opening = opening.checked_add(base).ok_or_else(|| {
+                            read::unavailable(
+                                lowered.machine.id,
+                                "package opening index exceeds its table",
+                            )
+                        })?;
+                    }
+                    TerminalPackageEvent::Construct { .. } => {}
+                }
+                catalog.sites.push(site);
+            }
+            lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
+            let lowered_id = lowered.machine.id;
+            module.machines.push(lowered.machine);
+            // Machines are lowered in identity order and each machine's heads in
+            // block order, which is the order the module's roster requires.
+            module
+                .proofs
+                .scalar_block_invariants
+                .extend(lowered.outputs.invariants);
+            module
+                .proofs
+                .theorem_applications
+                .extend(lowered.outputs.theorem_applications);
+            tables.machines.push(lowered.tables);
+            sources.push(lowered.sources);
+            module
+                .proofs
+                .theorem_citations
+                .extend(lowered.outputs.theorem_citations);
+            static_reach_applications.extend(lowered.outputs.static_reach_applications);
+            for (operation, site) in lowered.outputs.installed_interrupts {
+                installed_interrupt_sites.push((lowered_id, operation, site));
+            }
+            for (operation, designated) in lowered.outputs.designated {
+                if let Some(index) = designated.selection_index
+                    && let Some(selection) = build_selections.get(index as usize)
+                {
+                    build_selection_calls.push(
+                        terminal_check_tables::program::LoweredBuildSelectionCall {
+                            machine: lowered_id,
+                            operation,
+                            selection: selection.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        for (slot, &last_reader) in last_body_reader_slot
+            .iter()
+            .enumerate()
+            .take(wave_end)
+            .skip(wave_start)
+        {
+            if last_reader == slot {
+                release_body_slot(bodies, slot);
+            }
+        }
+        while next_deferred_release < deferred_body_releases.len()
+            && deferred_body_releases[next_deferred_release].0 < wave_end
+        {
+            let (_, member_slot) = deferred_body_releases[next_deferred_release];
+            release_body_slot(bodies, member_slot);
+            next_deferred_release += 1;
+        }
+        wave_start = wave_end;
+    }
+    drop(lane_scratches);
+    drop(sequential_scratch);
+    drop(structural_type_index);
+    drop(default_observations);
+    drop(type_tree_has_requires);
     if let Some((_, _, out_slot)) = capture_tail.as_mut()
         && capture_valid
         && let Some(pre_identities) = capture_pre_identities

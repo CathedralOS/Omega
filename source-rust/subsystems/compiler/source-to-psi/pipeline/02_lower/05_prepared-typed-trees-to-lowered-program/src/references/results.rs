@@ -651,6 +651,7 @@ fn publish_retained_call_loans(
                 ));
             }
         }
+        machine_tables.places.compact();
     }
     Ok((upgraded_views, precomputed_calls))
 }
@@ -840,6 +841,7 @@ fn publish_successor_loans(
                 parameter: item.parameter,
             });
         }
+        tables.places.compact();
     }
     Ok(published)
 }
