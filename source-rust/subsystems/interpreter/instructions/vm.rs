@@ -23,15 +23,14 @@
 // Justification: machines compile lazily via `OnceLock` so short invocations
 // (such as calling policies or layout policies) never pay to lower unvisited
 // machines. For hot record/array loops, `FastFieldTable` and `FastArrayTable`
-// cache one version-tagged object at a time so repeated reads hit a flat `Vec`
-// instead of hashing runtime place keys; `FastArrayTable` resets `active_count`
-// on version turnover instead of dropping inner `Vec`s so backing capacity is
-// reused across objects.
+// cache one version-tagged object at a time. Sparse field identities and
+// element offsets index only the slots touched in the current version.
 
 mod compile;
 mod control;
 #[path = "vm/dispatch/dispatch.rs"]
 mod dispatch;
+pub(crate) use dispatch::DispatchScratch;
 
 #[cfg(test)]
 mod tests;
@@ -399,138 +398,49 @@ pub(crate) enum CompiledOp {
     Generic,
 }
 
+// A field ID or an array index can span the wire domain. Index only the
+// observed cells and reuse their dense slots when the owner/version changes.
 #[derive(Debug, Default)]
-pub(crate) struct FastFieldTable {
-    version: u64, // Must match `structural_scalar_fields.version()` for cached entries to be valid.
-    opaque_identity: u64, // Single cached root record identity (only empty-path roots are cached).
-    valid: bool,  // False until the first `set`; distinguishes empty cache from version 0.
-    fields: Vec<Option<TerminalScalarValue>>, // Indexed by `StructuralFieldId::get()` up to `MAX_FIELD_INDEX`.
+pub(crate) struct ScalarCache<Key: arena::FnvKey + Default> {
+    owner: Option<(u64, u64)>,
+    indices: arena::DirectProbeTable<Key, usize>,
+    cells: arena::IdTable<ValueId, TerminalScalarValue>,
 }
 
-impl FastFieldTable {
-    const MAX_FIELD_INDEX: usize = 512;
-
+impl<Key: arena::FnvKey + Default> ScalarCache<Key> {
     #[inline]
-    fn get(
-        &self,
-        version: u64,
-        opaque_identity: u64,
-        field: StructuralFieldId,
-    ) -> Option<&TerminalScalarValue> {
-        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
+    fn get(&self, version: u64, identity: u64, key: Key) -> Option<&TerminalScalarValue> {
+        if self.owner != Some((version, identity)) {
             return None;
         }
-        let index = usize::try_from(field.get()).ok()?;
-        self.fields.get(index).and_then(Option::as_ref)
+        let index = self.indices.get(key)?;
+        self.cells.values().as_slice().get(index)
     }
 
     #[inline]
-    fn set(
-        &mut self,
-        version: u64,
-        opaque_identity: u64,
-        field: StructuralFieldId,
-        value: TerminalScalarValue,
-    ) {
-        let Ok(index) = usize::try_from(field.get()) else {
-            return;
+    fn set(&mut self, version: u64, identity: u64, key: Key, value: TerminalScalarValue) {
+        if self.owner != Some((version, identity)) {
+            self.indices.clear();
+            self.owner = Some((version, identity));
+        }
+        let index = match self.indices.get(key) {
+            Some(index) => index,
+            None => {
+                let index = self.indices.len();
+                self.indices.insert(key, index);
+                index
+            }
         };
-        if index >= Self::MAX_FIELD_INDEX {
-            return;
-        }
-        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
-            self.fields.clear();
-            self.version = version;
-            self.opaque_identity = opaque_identity;
-            self.valid = true;
-        }
-        if self.fields.len() <= index {
-            self.fields.resize(index + 1, None);
-        }
-        self.fields[index] = Some(value);
-    }
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct FastArrayTable {
-    version: u64, // Must match `structural_primitive_storage.version()` for cached entries to be valid.
-    opaque_identity: u64, // Single cached root record identity.
-    valid: bool,  // False until the first `set`.
-    active_count: usize, // Prefix of `arrays` currently populated for `(version, opaque_identity)`; reset to 0 on turnover to reuse Vec capacity.
-    arrays: Vec<(
-        terminal_psi::TerminalIdentityIndex,
-        Vec<Option<TerminalScalarValue>>,
-    )>, // Up to `MAX_TRACKED_ARRAYS` fixed-array fields, each up to `MAX_ARRAY_LEN` elements.
-}
-
-impl FastArrayTable {
-    const MAX_ARRAY_LEN: usize = 2048;
-    const MAX_TRACKED_ARRAYS: usize = 64;
-
-    #[inline]
-    fn get(
-        &self,
-        version: u64,
-        opaque_identity: u64,
-        field_identity: terminal_psi::TerminalIdentityIndex,
-        element_index: usize,
-    ) -> Option<&TerminalScalarValue> {
-        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
-            return None;
-        }
-        for (identity, elements) in &self.arrays[..self.active_count] {
-            if *identity == field_identity {
-                return elements.get(element_index).and_then(Option::as_ref);
-            }
-        }
-        None
-    }
-
-    #[inline]
-    fn set(
-        &mut self,
-        version: u64,
-        opaque_identity: u64,
-        field_identity: terminal_psi::TerminalIdentityIndex,
-        element_index: usize,
-        array_len: usize,
-        value: TerminalScalarValue,
-    ) {
-        if array_len > Self::MAX_ARRAY_LEN || element_index >= array_len {
-            return;
-        }
-        if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
-            // Retain previously allocated inner vectors so version/object
-            // turnover reuses capacity instead of reallocating per array.
-            self.active_count = 0;
-            self.version = version;
-            self.opaque_identity = opaque_identity;
-            self.valid = true;
-        }
-        for (identity, elements) in &mut self.arrays[..self.active_count] {
-            if *identity == field_identity {
-                if elements.len() <= element_index {
-                    elements.resize(array_len, None);
-                }
-                elements[element_index] = Some(value);
-                return;
-            }
-        }
-        if self.active_count < self.arrays.len() {
-            let slot = &mut self.arrays[self.active_count];
-            slot.0 = field_identity;
-            slot.1.clear();
-            slot.1.resize(array_len, None);
-            slot.1[element_index] = Some(value);
-            self.active_count += 1;
-        } else if self.arrays.len() < Self::MAX_TRACKED_ARRAYS {
-            let mut elements = vec![None; array_len];
-            elements[element_index] = Some(value);
-            self.arrays.push((field_identity, elements));
-            self.active_count += 1;
+        if let Some(slot) = self.cells.identity_at(index) {
+            *self.cells.get_mut(slot).expect("existing cache row") = value;
+        } else {
+            self.cells.push(value);
         }
     }
 }
+
+pub(crate) type FastFieldTable = ScalarCache<u64>;
+pub(crate) type FastArrayTable = ScalarCache<(u32, u64)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BorrowedParamKind {

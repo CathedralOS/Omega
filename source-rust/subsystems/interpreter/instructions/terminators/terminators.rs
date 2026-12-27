@@ -152,8 +152,9 @@ impl TerminalExecution<'_> {
         terminator: &Terminator,
         meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
-        let scalars = self.scalar_values_at(successor.arguments)?;
-        self.settle_successor_with_scalars(successor, &scalars, terminator, meter)
+        self.with_scalar_arguments(successor.arguments, |execution, scalars| {
+            execution.settle_successor_with_scalars(successor, scalars?, terminator, meter)
+        })
     }
 
     fn settle_successor_with_scalars(

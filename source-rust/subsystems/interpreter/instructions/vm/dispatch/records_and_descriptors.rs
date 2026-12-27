@@ -70,56 +70,25 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-        let mut overflow_vals = Vec::new();
-        if fields.len() <= 8 {
-            for (slot_out, &(_, value_slot, expected_ty)) in
-                inline_vals[..fields.len()].iter_mut().zip(fields.iter())
-            {
-                let Some(val) = self.values.get_dense(value_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty || !terminal_scalar_belongs_to_type(val) {
-                    return Ok(None);
-                }
-                *slot_out = Some(val.clone());
-            }
-        } else {
-            overflow_vals.reserve(fields.len());
-            for &(_, value_slot, expected_ty) in fields.iter() {
-                let Some(val) = self.values.get_dense(value_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty || !terminal_scalar_belongs_to_type(val) {
-                    return Ok(None);
-                };
-                overflow_vals.push(val.clone());
-            }
+        for &(_, value_slot, expected_ty) in fields {
+            let Some(val) = self.values.get_dense(value_slot) else {
+                return Ok(None);
+            };
+            if val.scalar_type() != expected_ty || !terminal_scalar_belongs_to_type(val) {
+                return Ok(None);
+            };
         }
         let mut budget = self.reserve_cell_budget(1 + fields.len())?;
         let identity = self.local_structural_identities.allocate()?;
         let value = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
         let root = StructuralRuntimePlace::from(&value);
-        if fields.len() <= 8 {
-            for (&(field_id, _, _), slot_in) in
-                fields.iter().zip(inline_vals[..fields.len()].iter_mut())
-            {
-                if let Some(val) = slot_in.take() {
-                    self.structural_scalar_fields.insert_funded(
-                        StructuralScalarRuntimeField::member(root.clone(), field_id),
-                        val,
-                        &mut budget,
-                    )?;
-                }
-            }
-        } else {
-            for (&(field_id, _, _), val) in fields.iter().zip(overflow_vals) {
-                self.structural_scalar_fields.insert_funded(
-                    StructuralScalarRuntimeField::member(root.clone(), field_id),
-                    val,
-                    &mut budget,
-                )?;
-            }
+        for &(field_id, source, _) in fields {
+            let value = self.values.get_dense(source).ok_or_else(malformed)?.clone();
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField::member(root.clone(), field_id),
+                value,
+                &mut budget,
+            )?;
         }
         self.structural_values
             .insert_funded(*place, value, &mut budget)?;
@@ -333,60 +302,30 @@ impl TerminalExecution<'_> {
                 &parent_segment
             }
         };
-        let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-        let mut overflow_vals = Vec::new();
-        if fields.len() <= 8 {
-            for (slot_out, &field_id) in inline_vals[..fields.len()].iter_mut().zip(fields.iter()) {
-                let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
-                    self.structural_scalar_fields.get_by_scalar_field(
-                        source_val.opaque_identity,
-                        source_path,
-                        crate::boundary::values::StructuralFieldNamespace::Member,
-                        field_id,
-                    )
-                else {
-                    return Ok(None);
-                };
-                *slot_out = Some(val.clone());
-            }
-        } else {
-            overflow_vals.reserve(fields.len());
-            for &field_id in fields.iter() {
-                let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
-                    self.structural_scalar_fields.get_by_scalar_field(
-                        source_val.opaque_identity,
-                        source_path,
-                        crate::boundary::values::StructuralFieldNamespace::Member,
-                        field_id,
-                    )
-                else {
-                    return Ok(None);
-                };
-                overflow_vals.push(val.clone());
-            }
+        for &field_id in fields.iter().rev() {
+            let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
+                self.structural_scalar_fields.get_by_scalar_field(
+                    source_val.opaque_identity,
+                    source_path,
+                    crate::boundary::values::StructuralFieldNamespace::Member,
+                    field_id,
+                )
+            else {
+                return Ok(None);
+            };
+            self.scratch.scalars.push(val.clone());
         }
         let mut budget = self.reserve_cell_budget(1 + fields.len())?;
         let identity = self.local_structural_identities.allocate()?;
         let copied = TerminalStructuralValue::minted(identity, *result_type, Vec::new());
         let dest_root = StructuralRuntimePlace::from(&copied);
-        if fields.len() <= 8 {
-            for (&field_id, slot_in) in fields.iter().zip(inline_vals[..fields.len()].iter_mut()) {
-                if let Some(val) = slot_in.take() {
-                    self.structural_scalar_fields.insert_funded(
-                        StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
-                        val,
-                        &mut budget,
-                    )?;
-                }
-            }
-        } else {
-            for (&field_id, val) in fields.iter().zip(overflow_vals) {
-                self.structural_scalar_fields.insert_funded(
-                    StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
-                    val,
-                    &mut budget,
-                )?;
-            }
+        for &field_id in fields {
+            let value = self.scratch.scalars.pop().ok_or_else(malformed)?;
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                value,
+                &mut budget,
+            )?;
         }
         self.structural_values
             .insert_funded(*result_place, copied, &mut budget)?;
@@ -504,36 +443,18 @@ impl TerminalExecution<'_> {
             }
             (None, false, _) | (None, true, Some(_)) => return Ok(None),
         };
-        let source_root = StructuralRuntimePlace::from(source_val);
-        let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-        let mut overflow_vals = Vec::new();
-        if fields.len() <= 8 {
-            for (slot_out, &field_id) in inline_vals[..fields.len()].iter_mut().zip(fields.iter()) {
-                let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
-                    .structural_scalar_fields
-                    .get(&StructuralScalarRuntimeField::member(
-                        source_root.clone(),
-                        field_id,
-                    ))
-                else {
-                    return Ok(None);
-                };
-                *slot_out = Some(val.clone());
-            }
-        } else {
-            overflow_vals.reserve(fields.len());
-            for &field_id in fields.iter() {
-                let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
-                    .structural_scalar_fields
-                    .get(&StructuralScalarRuntimeField::member(
-                        source_root.clone(),
-                        field_id,
-                    ))
-                else {
-                    return Ok(None);
-                };
-                overflow_vals.push(val.clone());
-            }
+        for &field_id in fields.iter().rev() {
+            let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
+                self.structural_scalar_fields.get_by_scalar_field(
+                    source_val.opaque_identity,
+                    &source_val.path,
+                    crate::boundary::values::StructuralFieldNamespace::Member,
+                    field_id,
+                )
+            else {
+                return Ok(None);
+            };
+            self.scratch.scalars.push(val.clone());
         }
         let needed_cells = if self.account.is_some() {
             match existing_dest_identity {
@@ -593,24 +514,13 @@ impl TerminalExecution<'_> {
                 path: vec![StructuralPathSegment::Field(*field_id)],
             },
         };
-        if fields.len() <= 8 {
-            for (&field_id, slot_in) in fields.iter().zip(inline_vals[..fields.len()].iter_mut()) {
-                if let Some(val) = slot_in.take() {
-                    self.structural_scalar_fields.insert_funded(
-                        StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
-                        val,
-                        &mut budget,
-                    )?;
-                }
-            }
-        } else {
-            for (&field_id, val) in fields.iter().zip(overflow_vals) {
-                self.structural_scalar_fields.insert_funded(
-                    StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
-                    val,
-                    &mut budget,
-                )?;
-            }
+        for &field_id in fields {
+            let value = self.scratch.scalars.pop().ok_or_else(malformed)?;
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
+                value,
+                &mut budget,
+            )?;
         }
         if let Some(index) = source_frontier_idx {
             self.live_affine_frontier.remove_range(index..index + 1);

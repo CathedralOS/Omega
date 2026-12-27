@@ -44,6 +44,7 @@ impl ParkedFrames {
 
 struct Slot<T> {
     caller: u32, // Parent slot index while live, `NO_SLOT` at chain roots, or next free slot when vacant.
+    next_changed: u32, // Independent of the free list so pending homes survive reuse.
     saved: Option<T>, // `None` for the currently executing frame (held in `TerminalExecution`) and for vacant slots.
 }
 
@@ -53,7 +54,8 @@ struct Slot<T> {
 pub(crate) struct Frames<T> {
     slots: Vec<Slot<T>>, // Arena of active, parked, and vacant slots; never shrunk so slot indices stay stable.
     current: u32,        // Slot reserved for the active frame (`0` before the first `push`).
-    changed: std::collections::VecDeque<usize>,
+    changed_head: u32,
+    changed_tail: u32,
     vacant: u32, // Head of the intrusive free list threaded through `Slot::caller`, or `NO_SLOT`.
 }
 
@@ -62,19 +64,43 @@ impl<T> Frames<T> {
         Self {
             slots: Vec::new(),
             current: 0,
-            changed: Default::default(),
+            changed_head: NO_SLOT,
+            changed_tail: NO_SLOT,
             vacant: NO_SLOT,
         }
     }
 
     pub(crate) fn has_changed_slots(&self) -> bool {
-        !self.changed.is_empty()
+        self.changed_head != NO_SLOT
     }
 
     // Loan sets stay attached to suspended and parked frames. Only a
     // changed slot needs to publish new bindings at the next transfer.
     pub(crate) fn take_changed_slot(&mut self) -> Option<usize> {
-        self.changed.pop_front()
+        let home = self.changed_head;
+        if home == NO_SLOT {
+            return None;
+        }
+        self.changed_head = std::mem::replace(&mut self.slots[home as usize].next_changed, NO_SLOT);
+        if self.changed_head == NO_SLOT {
+            self.changed_tail = NO_SLOT;
+        }
+        Some(home as usize)
+    }
+
+    // Storage transfer observes the final bindings at each home. Keep only
+    // its first pending notification, including across pop/push and parking.
+    #[inline]
+    fn mark_changed(&mut self, home: u32) {
+        if self.changed_tail == home || self.slots[home as usize].next_changed != NO_SLOT {
+            return;
+        }
+        if self.changed_tail == NO_SLOT {
+            self.changed_head = home;
+        } else {
+            self.slots[self.changed_tail as usize].next_changed = home;
+        }
+        self.changed_tail = home;
     }
 
     pub(crate) fn current(&self) -> usize {
@@ -107,11 +133,9 @@ impl<T> Frames<T> {
     }
 
     pub(crate) fn get_mut(&mut self, home: usize) -> Option<&mut T> {
-        let saved = self.slots.get_mut(home)?.saved.as_mut()?;
-        if self.changed.back() != Some(&home) {
-            self.changed.push_back(home);
-        }
-        Some(saved)
+        self.get(home)?;
+        self.mark_changed(slot_index(home));
+        self.slots[home].saved.as_mut()
     }
 
     pub(crate) fn stored(&self) -> impl Iterator<Item = (usize, &T)> {
@@ -143,30 +167,31 @@ impl<T> Frames<T> {
         if self.slots.is_empty() {
             self.slots.push(Slot {
                 caller: NO_SLOT,
+                next_changed: NO_SLOT,
                 saved: None,
             });
         }
-        self.changed.push_back(self.current());
+        self.mark_changed(self.current);
         self.slots[self.current as usize].saved = Some(caller);
-        let next = Slot {
-            caller: self.current,
-            saved: None,
-        };
         self.current = if self.vacant != NO_SLOT {
             let free = self.vacant;
             self.vacant = self.slots[free as usize].caller;
-            self.slots[free as usize] = next;
+            self.slots[free as usize].caller = self.current;
             free
         } else {
             let index = slot_index(self.slots.len());
-            self.slots.push(next);
+            self.slots.push(Slot {
+                caller: self.current,
+                next_changed: NO_SLOT,
+                saved: None,
+            });
             index
         };
     }
 
     pub(crate) fn pop(&mut self) -> Option<T> {
         let caller = self.caller_slot()?;
-        self.changed.push_back(self.current());
+        self.mark_changed(self.current);
         let finished = self.current;
         self.current = caller;
         self.slots[finished as usize].caller = std::mem::replace(&mut self.vacant, finished);
@@ -192,7 +217,7 @@ impl<T> Frames<T> {
             root: root_slot,
             leaf: self.current,
         };
-        self.changed.push_back(self.current());
+        self.mark_changed(self.current);
         self.slots[self.current as usize].saved = Some(leaf);
         self.slots[root].caller = NO_SLOT;
         self.current = caller;
@@ -212,7 +237,7 @@ impl<T> Frames<T> {
             return None;
         }
         let worker = self.slots.get_mut(parked.leaf as usize)?.saved.take()?;
-        self.changed.push_back(self.current());
+        self.mark_changed(self.current);
         self.slots[self.current as usize].saved = Some(caller);
         self.slots[parked.root as usize].caller = self.current;
         self.current = parked.leaf;
@@ -227,7 +252,28 @@ mod tests {
     #[test]
     fn frame_store_links_stay_compact_u32() {
         assert_eq!(std::mem::size_of::<ParkedFrames>(), 8);
-        assert_eq!(std::mem::size_of::<Slot<u32>>(), 12);
+        assert_eq!(std::mem::size_of::<Slot<u32>>(), 16);
+    }
+
+    #[test]
+    fn changed_homes_are_queued_once_until_consumed() {
+        let mut frames = Frames::new();
+        for value in 0..100 {
+            frames.push(value);
+            frames.push(value + 1);
+            *frames.get_mut(0).unwrap() += 1;
+            assert_eq!(frames.pop(), Some(value + 1));
+            assert_eq!(frames.pop(), Some(value + 1));
+        }
+        assert_eq!(frames.take_changed_slot(), Some(0));
+        frames.push(42);
+        assert_eq!(frames.take_changed_slot(), Some(1));
+        assert_eq!(frames.take_changed_slot(), Some(2));
+        assert_eq!(frames.take_changed_slot(), Some(0));
+        assert_eq!(frames.take_changed_slot(), None);
+        frames.pop();
+        assert_eq!(frames.take_changed_slot(), Some(1));
+        assert!(!frames.has_changed_slots());
     }
 
     #[test]

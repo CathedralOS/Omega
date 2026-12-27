@@ -71,7 +71,9 @@ pub struct TerminalExecution<'artifact> {
 
     // Active frame registers and per-frame value bindings (swapped with `SuspendedCall` across calls).
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
-    pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>, // Recycled scalar register slabs reused across calls to avoid per-call Vec allocation.
+    pub(crate) free_scalar_slabs: crate::storage::scalar_slots::ScalarPool,
+    pub(crate) scratch: crate::instructions::vm::DispatchScratch,
+    pub(super) free_bindings: arena::IdTable<PlaceId, BorrowedBindings>,
     pub(crate) structural_values: DensePlaceRows<TerminalStructuralValue>,
     pub(crate) linear_homes: DensePlaceRows<TerminalStructuralValue>,
     /// Strictly increasing entry argument indices. Owned arguments have no row.
@@ -187,7 +189,37 @@ impl TerminalExecution<'_> {
     }
 }
 
+// These three tables are populated directly by compiled borrowed calls.
+// Keep cleared rows per outstanding call so nested calls never alias them.
+pub(super) struct BorrowedBindings {
+    values: DensePlaceRows<TerminalStructuralValue>,
+    bytes: DensePlaceRows<ByteSequenceBinding>,
+    views: DensePlaceRows<crate::storage::element_views::ElementView>,
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn acquire_borrowed_bindings(&mut self) {
+        if let Some(bindings) = self.free_bindings.pop() {
+            self.structural_values = bindings.values;
+            self.byte_sequence_values = bindings.bytes;
+            self.element_view_values = bindings.views;
+        }
+    }
+
+    pub(crate) fn recycle_borrowed_bindings(&mut self) {
+        self.structural_values.clear();
+        self.byte_sequence_values.clear();
+        self.element_view_values.clear();
+        self.free_bindings.push(BorrowedBindings {
+            values: self.structural_values.take(),
+            bytes: self.byte_sequence_values.take(),
+            views: self.element_view_values.take(),
+        });
+    }
+}
+
 pub(crate) struct SuspendedCall {
+    pub(crate) recycle_bindings: bool,
     // A retired producer only witnesses a return made by this call.
     pub(crate) retired_structural_homes: Vec<(
         PlaceId,

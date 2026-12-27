@@ -314,6 +314,7 @@ impl BlockBindings {
             execution.live_claims.extend(self.claims);
         }
         execution.values.append_sparse(&mut self.scalars)?;
+        self.scalars.recycle_into(&mut execution.scratch.arrivals);
         execution.structural_values.append(&mut self.structural)?;
         execution
             .aggregate_argument_backings
@@ -715,7 +716,7 @@ impl TerminalExecution<'_> {
     }
 
     pub(crate) fn prepare_block_bindings(
-        &self,
+        &mut self,
         edge: EdgeId,
         target: BlockId,
         scalar_arguments: &[TerminalScalarValue],
@@ -725,8 +726,12 @@ impl TerminalExecution<'_> {
         let block = machine
             .block(&target)
             .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
-        let scalars =
-            bind_sparse_arguments(&block.parameters, scalar_arguments, self.account.as_ref())?;
+        let scalars = bind_sparse_arguments(
+            &block.parameters,
+            scalar_arguments,
+            self.local_account.as_ref(),
+            std::mem::take(&mut self.scratch.arrivals),
+        )?;
         if block.structural_parameters.len() != structural_arguments.len() {
             return Err(TerminalInterpretError::StructuralArgumentCount {
                 expected: block.structural_parameters.len(),
