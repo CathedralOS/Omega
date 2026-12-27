@@ -1105,117 +1105,70 @@ machine parse_rust_inventory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let RustInventory {
-            arena,
-            variant_spans,
-            variant_case_spans,
-            variant_phases,
-            variant_tags,
-            default_flags,
-            psi_list_spans,
-            parse_failed
-        } = move inventory;
-        transition |runtime|::arena_push_bytes(move arena, name) {
-            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
-                RustInventory {
-                    arena: move arena_on_error,
-                    variant_spans: move variant_spans,
-                    variant_case_spans: move variant_case_spans,
-                    variant_phases: move variant_phases,
-                    variant_tags: move variant_tags,
-                    default_flags: move default_flags,
-                    psi_list_spans: move psi_list_spans,
-                    parse_failed: true
-                },
-            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
-                match |runtime|::span_list_push(move variant_spans, span) {
-                    |runtime|::RecordListPushOutcome::Failed { list as failed_variant_spans } ->
-                        RustInventory {
-                            arena: move next_arena,
-                            variant_spans: move failed_variant_spans,
-                            variant_case_spans: move variant_case_spans,
-                            variant_phases: move variant_phases,
-                            variant_tags: move variant_tags,
-                            default_flags: move default_flags,
-                            psi_list_spans: move psi_list_spans,
-                            parse_failed: true
-                        },
+        mutable updated: RustInventory = move inventory;
+        transition |runtime|::arena_push_bytes(move updated.arena, name) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                updated.arena = move arena_on_error;
+                updated.parse_failed = true;
+                move updated
+            },
+            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } -> {
+                updated.arena = move next_arena;
+                match |runtime|::span_list_push(move updated.variant_spans, span) {
+                    |runtime|::RecordListPushOutcome::Failed { list as failed_variant_spans } -> {
+                        updated.variant_spans = move failed_variant_spans;
+                        updated.parse_failed = true;
+                        move updated
+                    },
                     |runtime|::RecordListPushOutcome::Ok { list as pushed_variant_spans, index as _ } -> {
+                        updated.variant_spans = move pushed_variant_spans;
                         let empty_span: |runtime|::TextSpan = |runtime|::TextSpan { offset: 0u64, length: 0u64 };
-                        match |runtime|::span_list_push(move variant_case_spans, empty_span) {
-                            |runtime|::RecordListPushOutcome::Failed { list as failed_case_spans } ->
-                                RustInventory {
-                                    arena: move next_arena,
-                                    variant_spans: move pushed_variant_spans,
-                                    variant_case_spans: move failed_case_spans,
-                                    variant_phases: move variant_phases,
-                                    variant_tags: move variant_tags,
-                                    default_flags: move default_flags,
-                                    psi_list_spans: move psi_list_spans,
-                                    parse_failed: true
-                                },
-                            |runtime|::RecordListPushOutcome::Ok { list as pushed_case_spans, index as _ } ->
-                                match |runtime|::record_list_push_zeroed(move variant_phases) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_phases } ->
-                                        RustInventory {
-                                            arena: move next_arena,
-                                            variant_spans: move pushed_variant_spans,
-                                            variant_case_spans: move pushed_case_spans,
-                                            variant_phases: move failed_phases,
-                                            variant_tags: move variant_tags,
-                                            default_flags: move default_flags,
-                                            psi_list_spans: move psi_list_spans,
-                                            parse_failed: true
-                                        },
+                        match |runtime|::span_list_push(move updated.variant_case_spans, empty_span) {
+                            |runtime|::RecordListPushOutcome::Failed { list as failed_case_spans } -> {
+                                updated.variant_case_spans = move failed_case_spans;
+                                updated.parse_failed = true;
+                                move updated
+                            },
+                            |runtime|::RecordListPushOutcome::Ok { list as pushed_case_spans, index as _ } -> {
+                                updated.variant_case_spans = move pushed_case_spans;
+                                match |runtime|::record_list_push_zeroed(move updated.variant_phases) {
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_phases } -> {
+                                        updated.variant_phases = move failed_phases;
+                                        updated.parse_failed = true;
+                                        move updated
+                                    },
                                     |runtime|::RecordListPushOutcome::Ok { list as pushed_phases, index as phase_slot } -> {
-                                        mutable phase_list_work: |runtime|::RecordList = move pushed_phases;
-                                        |runtime|::record_list_set_u64(@mutable phase_list_work, phase_slot, 0u64, PHASE_INVALID);
-                                        match |runtime|::record_list_push_zeroed(move variant_tags) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as failed_tags } ->
-                                                RustInventory {
-                                                    arena: move next_arena,
-                                                    variant_spans: move pushed_variant_spans,
-                                                    variant_case_spans: move pushed_case_spans,
-                                                    variant_phases: move phase_list_work,
-                                                    variant_tags: move failed_tags,
-                                                    default_flags: move default_flags,
-                                                    psi_list_spans: move psi_list_spans,
-                                                    parse_failed: true
-                                                },
+                                        updated.variant_phases = move pushed_phases;
+                                        |runtime|::record_list_set_u64(@mutable updated.variant_phases, phase_slot, 0u64, PHASE_INVALID);
+                                        match |runtime|::record_list_push_zeroed(move updated.variant_tags) {
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_tags } -> {
+                                                updated.variant_tags = move failed_tags;
+                                                updated.parse_failed = true;
+                                                move updated
+                                            },
                                             |runtime|::RecordListPushOutcome::Ok { list as pushed_tags, index as tag_slot } -> {
-                                                mutable tag_list_work: |runtime|::RecordList = move pushed_tags;
-                                                |runtime|::record_list_set_u64(@mutable tag_list_work, tag_slot, 0u64, variant_tag);
-                                                match |runtime|::record_list_push_zeroed(move default_flags) {
-                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_default_flags } ->
-                                                        RustInventory {
-                                                            arena: move next_arena,
-                                                            variant_spans: move pushed_variant_spans,
-                                                            variant_case_spans: move pushed_case_spans,
-                                                            variant_phases: move phase_list_work,
-                                                            variant_tags: move tag_list_work,
-                                                            default_flags: move failed_default_flags,
-                                                            psi_list_spans: move psi_list_spans,
-                                                            parse_failed: true
-                                                        },
-                                                    |runtime|::RecordListPushOutcome::Ok { list as pushed_default_flags, index as _ } ->
-                                                        RustInventory {
-                                                            arena: move next_arena,
-                                                            variant_spans: move pushed_variant_spans,
-                                                            variant_case_spans: move pushed_case_spans,
-                                                            variant_phases: move phase_list_work,
-                                                            variant_tags: move tag_list_work,
-                                                            default_flags: move pushed_default_flags,
-                                                            psi_list_spans: move psi_list_spans,
-                                                            parse_failed: parse_failed
-                                                        }
+                                                updated.variant_tags = move pushed_tags;
+                                                |runtime|::record_list_set_u64(@mutable updated.variant_tags, tag_slot, 0u64, variant_tag);
+                                                match |runtime|::record_list_push_zeroed(move updated.default_flags) {
+                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_default_flags } -> {
+                                                        updated.default_flags = move failed_default_flags;
+                                                        updated.parse_failed = true;
+                                                        move updated
+                                                    },
+                                                    |runtime|::RecordListPushOutcome::Ok { list as pushed_default_flags, index as _ } -> {
+                                                        updated.default_flags = move pushed_default_flags;
+                                                        move updated
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                            }
                         }
                     }
                 }
+            }
         }
     }
 
@@ -1467,42 +1420,17 @@ machine parse_rust_inventory(
             true ->
                 match text[right_offset] == 34u8 {
                     true -> {
-                        let RustInventory {
-                            arena,
-                            variant_spans,
-                            variant_case_spans,
-                            variant_phases,
-                            variant_tags,
-                            default_flags,
-                            psi_list_spans,
-                            parse_failed
-                        } = move inventory;
-                        match decode_string_literal_into_arena(text, right_offset +| 1u64, move arena) {
-                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
-                                RustInventory {
-                                    arena: move arena_on_error,
-                                    variant_spans: move variant_spans,
-                                    variant_case_spans: move variant_case_spans,
-                                    variant_phases: move variant_phases,
-                                    variant_tags: move variant_tags,
-                                    default_flags: move default_flags,
-                                    psi_list_spans: move psi_list_spans,
-                                    parse_failed: true
-                                },
+                        mutable updated: RustInventory = move inventory;
+                        match decode_string_literal_into_arena(text, right_offset +| 1u64, move updated.arena) {
+                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                updated.arena = move arena_on_error;
+                                updated.parse_failed = true;
+                                move updated
+                            },
                             |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } -> {
-                                mutable case_spans_work: |runtime|::RecordList = move variant_case_spans;
-                                |runtime|::span_list_set(@mutable case_spans_work, slot, span);
-                                let next_inventory: RustInventory = RustInventory {
-                                    arena: move next_arena,
-                                    variant_spans: move variant_spans,
-                                    variant_case_spans: move case_spans_work,
-                                    variant_phases: move variant_phases,
-                                    variant_tags: move variant_tags,
-                                    default_flags: move default_flags,
-                                    psi_list_spans: move psi_list_spans,
-                                    parse_failed: parse_failed
-                                };
-                                parse_match_arms(text, skip_string_literal(text, right_offset +| 1u64), brace_depth, move next_inventory)
+                                updated.arena = move next_arena;
+                                |runtime|::span_list_set(@mutable updated.variant_case_spans, slot, span);
+                                parse_match_arms(text, skip_string_literal(text, right_offset +| 1u64), brace_depth, move updated)
                             }
                         }
                     },
@@ -1665,66 +1593,38 @@ machine parse_rust_inventory(
                                                                                                         ),
                                                                                                     true -> {
                                                                                                         let variant_name: @[u8] = @text[variant_start..variant_end];
-                                                                                                        let RustInventory {
-                                                                                                            arena,
-                                                                                                            variant_spans,
-                                                                                                            variant_case_spans,
-                                                                                                            variant_phases,
-                                                                                                            variant_tags,
-                                                                                                            default_flags,
-                                                                                                            psi_list_spans,
-                                                                                                            parse_failed
-                                                                                                        } = move inventory;
+                                                                                                        mutable updated: RustInventory = move inventory;
                                                                                                         match |runtime|::arena_push_bytes(
-                                                                                                                move arena,
+                                                                                                                move updated.arena,
                                                                                                                 variant_name
                                                                                                             ) {
-                                                                                                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
-                                                                                                                RustInventory {
-                                                                                                                    arena: move arena_on_error,
-                                                                                                                    variant_spans: move variant_spans,
-                                                                                                                    variant_case_spans: move variant_case_spans,
-                                                                                                                    variant_phases: move variant_phases,
-                                                                                                                    variant_tags: move variant_tags,
-                                                                                                                    default_flags: move default_flags,
-                                                                                                                    psi_list_spans: move psi_list_spans,
-                                                                                                                    parse_failed: true
-                                                                                                                },
-                                                                                                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
+                                                                                                            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                                                                                                updated.arena = move arena_on_error;
+                                                                                                                updated.parse_failed = true;
+                                                                                                                move updated
+                                                                                                            },
+                                                                                                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } -> {
+                                                                                                                updated.arena = move next_arena;
                                                                                                                 match |runtime|::span_list_push(
-                                                                                                                        move psi_list_spans,
+                                                                                                                        move updated.psi_list_spans,
                                                                                                                         span
                                                                                                                     ) {
-                                                                                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_psi_spans } ->
-                                                                                                                        RustInventory {
-                                                                                                                            arena: move next_arena,
-                                                                                                                            variant_spans: move variant_spans,
-                                                                                                                            variant_case_spans: move variant_case_spans,
-                                                                                                                            variant_phases: move variant_phases,
-                                                                                                                            variant_tags: move variant_tags,
-                                                                                                                            default_flags: move default_flags,
-                                                                                                                            psi_list_spans: move failed_psi_spans,
-                                                                                                                            parse_failed: true
-                                                                                                                        },
+                                                                                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_psi_spans } -> {
+                                                                                                                        updated.psi_list_spans = move failed_psi_spans;
+                                                                                                                        updated.parse_failed = true;
+                                                                                                                        move updated
+                                                                                                                    },
                                                                                                                     |runtime|::RecordListPushOutcome::Ok { list as pushed_psi_spans, index as _ } -> {
-                                                                                                                        let next_inventory: RustInventory = RustInventory {
-                                                                                                                            arena: move next_arena,
-                                                                                                                            variant_spans: move variant_spans,
-                                                                                                                            variant_case_spans: move variant_case_spans,
-                                                                                                                            variant_phases: move variant_phases,
-                                                                                                                            variant_tags: move variant_tags,
-                                                                                                                            default_flags: move default_flags,
-                                                                                                                            psi_list_spans: move pushed_psi_spans,
-                                                                                                                            parse_failed: parse_failed
-                                                                                                                        };
+                                                                                                                        updated.psi_list_spans = move pushed_psi_spans;
                                                                                                                         parse_psi_from_arms(
                                                                                                                             text,
                                                                                                                             variant_end,
                                                                                                                             next_brace_depth,
-                                                                                                                            move next_inventory
+                                                                                                                            move updated
                                                                                                                         )
                                                                                                                     }
                                                                                                                 }
+                                                                                                            }
                                                                                                         }
                                                                                                     }
                                                                                                 }
@@ -1759,48 +1659,22 @@ machine parse_rust_inventory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let pushed: RustInventory = push_enum_slot(variant_name, variant_tag, move inventory);
-        match pushed.parse_failed || pushed.variant_spans.count == 0u64 {
-            true -> pushed,
+        mutable updated: RustInventory = push_enum_slot(variant_name, variant_tag, move inventory);
+        match updated.parse_failed || updated.variant_spans.count == 0u64 {
+            true -> move updated,
             false -> {
-                let slot: u64 = pushed.variant_spans.count - 1u64;
-                let RustInventory {
-                    arena,
-                    variant_spans,
-                    variant_case_spans,
-                    variant_phases,
-                    variant_tags,
-                    default_flags,
-                    psi_list_spans,
-                    parse_failed
-                } = move pushed;
-                match |runtime|::arena_push_bytes(move arena, variant_name) {
-                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
-                        RustInventory {
-                            arena: move arena_on_error,
-                            variant_spans: move variant_spans,
-                            variant_case_spans: move variant_case_spans,
-                            variant_phases: move variant_phases,
-                            variant_tags: move variant_tags,
-                            default_flags: move default_flags,
-                            psi_list_spans: move psi_list_spans,
-                            parse_failed: true
-                        },
+                let slot: u64 = updated.variant_spans.count - 1u64;
+                match |runtime|::arena_push_bytes(move updated.arena, variant_name) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        updated.arena = move arena_on_error;
+                        updated.parse_failed = true;
+                        move updated
+                    },
                     |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as case_span } -> {
-                        mutable case_spans_work: |runtime|::RecordList = move variant_case_spans;
-                        mutable phase_list_work: |runtime|::RecordList = move variant_phases;
-                        |runtime|::span_list_set(@mutable case_spans_work, slot, case_span);
-                        |runtime|::record_list_set_u64(@mutable phase_list_work, slot, 0u64, phase_code);
-                        RustInventory {
-                            arena: move next_arena,
-                            variant_spans: move variant_spans,
-                            variant_case_spans: move case_spans_work,
-                            variant_phases: move phase_list_work,
-                            variant_tags: move variant_tags,
-                            default_flags: move default_flags,
-                            psi_list_spans: move psi_list_spans,
-                            parse_failed: parse_failed
-                        }
+                        updated.arena = move next_arena;
+                        |runtime|::span_list_set(@mutable updated.variant_case_spans, slot, case_span);
+                        |runtime|::record_list_set_u64(@mutable updated.variant_phases, slot, 0u64, phase_code);
+                        move updated
                     }
                 }
             }

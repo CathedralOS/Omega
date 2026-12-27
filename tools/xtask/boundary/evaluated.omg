@@ -228,67 +228,29 @@ public machine options_parse(
                                 check_entries_and_parse_flags(arguments, cursor, move options)
                             },
                             false -> {
-                                let EvaluatedOptions {
-                                    entries_arena,
-                                    entries_spans,
-                                    has_target,
-                                    has_all_hosted,
-                                    target_name,
-                                    has_profile,
-                                    profile_name,
-                                    build_arguments_arena,
-                                    build_arguments_spans
-                                } = move options;
-                                let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(move entries_arena, slice);
+                                mutable updated: EvaluatedOptions = move options;
+                                let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(move updated.entries_arena, slice);
                                 |byte_buffers|::buffer_release(move argument_bytes);
                                 match pushed {
                                     |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                                        options_release(EvaluatedOptions {
-                                            entries_arena: move arena_on_error,
-                                            entries_spans: move entries_spans,
-                                            has_target: has_target,
-                                            has_all_hosted: has_all_hosted,
-                                            target_name: move target_name,
-                                            has_profile: has_profile,
-                                            profile_name: move profile_name,
-                                            build_arguments_arena: move build_arguments_arena,
-                                            build_arguments_spans: move build_arguments_spans
-                                        });
+                                        updated.entries_arena = move arena_on_error;
+                                        options_release(move updated);
                                         release_error_buffer("failed to store entry option")
                                     },
-                                    |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
-                                        match |runtime|::span_list_push(move entries_spans, span) {
+                                    |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } -> {
+                                        updated.entries_arena = move next_arena;
+                                        match |runtime|::span_list_push(move updated.entries_spans, span) {
                                             |runtime|::RecordListPushOutcome::Failed { list as failed_spans } -> {
-                                                options_release(EvaluatedOptions {
-                                                    entries_arena: move next_arena,
-                                                    entries_spans: move failed_spans,
-                                                    has_target: has_target,
-                                                    has_all_hosted: has_all_hosted,
-                                                    target_name: move target_name,
-                                                    has_profile: has_profile,
-                                                    profile_name: move profile_name,
-                                                    build_arguments_arena: move build_arguments_arena,
-                                                    build_arguments_spans: move build_arguments_spans
-                                                });
+                                                updated.entries_spans = move failed_spans;
+                                                options_release(move updated);
                                                 release_error_buffer("failed to record entry span")
                                             },
-                                            |runtime|::RecordListPushOutcome::Ok { list as next_spans, index as _ } ->
-                                                parse_entries_loop(
-                                                    arguments,
-                                                    cursor +| 1u64,
-                                                    EvaluatedOptions {
-                                                        entries_arena: move next_arena,
-                                                        entries_spans: move next_spans,
-                                                        has_target: has_target,
-                                                        has_all_hosted: has_all_hosted,
-                                                        target_name: move target_name,
-                                                        has_profile: has_profile,
-                                                        profile_name: move profile_name,
-                                                        build_arguments_arena: move build_arguments_arena,
-                                                        build_arguments_spans: move build_arguments_spans
-                                                    }
-                                                )
+                                            |runtime|::RecordListPushOutcome::Ok { list as next_spans, index as _ } -> {
+                                                updated.entries_spans = move next_spans;
+                                                parse_entries_loop(arguments, cursor +| 1u64, move updated)
+                                            }
                                         }
+                                    }
                                 }
                             }
                         }
@@ -350,32 +312,9 @@ public machine options_parse(
                                         match |byte_buffers|::slice_equal(flag, "--all-hosted") && !options.has_target && !options.has_all_hosted {
                                             true -> {
                                                 |byte_buffers|::buffer_release(move flag_bytes);
-                                                let EvaluatedOptions {
-                                                    entries_arena,
-                                                    entries_spans,
-                                                    has_target,
-                                                    has_all_hosted as _,
-                                                    target_name,
-                                                    has_profile,
-                                                    profile_name,
-                                                    build_arguments_arena,
-                                                    build_arguments_spans
-                                                } = move options;
-                                                parse_flags_loop(
-                                                    arguments,
-                                                    cursor +| 1u64,
-                                                    EvaluatedOptions {
-                                                        entries_arena: move entries_arena,
-                                                        entries_spans: move entries_spans,
-                                                        has_target: has_target,
-                                                        has_all_hosted: true,
-                                                        target_name: move target_name,
-                                                        has_profile: has_profile,
-                                                        profile_name: move profile_name,
-                                                        build_arguments_arena: move build_arguments_arena,
-                                                        build_arguments_spans: move build_arguments_spans
-                                                    }
-                                                )
+                                                mutable updated: EvaluatedOptions = move options;
+                                                updated.has_all_hosted = true;
+                                                parse_flags_loop(arguments, cursor +| 1u64, move updated)
                                             },
                                             false ->
                                                 match |byte_buffers|::slice_equal(flag, "--profile") && !options.has_profile && cursor +| 1u64 < arguments.spans.count {
@@ -462,33 +401,11 @@ public machine options_parse(
                         outcome
                     },
                     true -> {
-                        let EvaluatedOptions {
-                            entries_arena,
-                            entries_spans,
-                            has_target as _,
-                            has_all_hosted,
-                            target_name,
-                            has_profile,
-                            profile_name,
-                            build_arguments_arena,
-                            build_arguments_spans
-                        } = move options;
-                        |byte_buffers|::buffer_release(move target_name);
-                        parse_flags_loop(
-                            arguments,
-                            cursor +| 2u64,
-                            EvaluatedOptions {
-                                entries_arena: move entries_arena,
-                                entries_spans: move entries_spans,
-                                has_target: true,
-                                has_all_hosted: has_all_hosted,
-                                target_name: move target_buffer,
-                                has_profile: has_profile,
-                                profile_name: move profile_name,
-                                build_arguments_arena: move build_arguments_arena,
-                                build_arguments_spans: move build_arguments_spans
-                            }
-                        )
+                        mutable updated: EvaluatedOptions = move options;
+                        |byte_buffers|::buffer_release(move updated.target_name);
+                        updated.has_target = true;
+                        updated.target_name = move target_buffer;
+                        parse_flags_loop(arguments, cursor +| 2u64, move updated)
                     }
                 }
             }
@@ -510,33 +427,11 @@ public machine options_parse(
                 release_error_buffer("failed to copy profile option")
             },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as profile_buffer } -> {
-                let EvaluatedOptions {
-                    entries_arena,
-                    entries_spans,
-                    has_target,
-                    has_all_hosted,
-                    target_name,
-                    has_profile as _,
-                    profile_name,
-                    build_arguments_arena,
-                    build_arguments_spans
-                } = move options;
-                |byte_buffers|::buffer_release(move profile_name);
-                parse_flags_loop(
-                    arguments,
-                    cursor +| 2u64,
-                    EvaluatedOptions {
-                        entries_arena: move entries_arena,
-                        entries_spans: move entries_spans,
-                        has_target: has_target,
-                        has_all_hosted: has_all_hosted,
-                        target_name: move target_name,
-                        has_profile: true,
-                        profile_name: move profile_buffer,
-                        build_arguments_arena: move build_arguments_arena,
-                        build_arguments_spans: move build_arguments_spans
-                    }
-                )
+                mutable updated: EvaluatedOptions = move options;
+                |byte_buffers|::buffer_release(move updated.profile_name);
+                updated.has_profile = true;
+                updated.profile_name = move profile_buffer;
+                parse_flags_loop(arguments, cursor +| 2u64, move updated)
             }
         }
     }
@@ -561,67 +456,29 @@ public machine options_parse(
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as argument_bytes } -> {
                         let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@argument_bytes.run);
                         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(argument_bytes.length, backing_bytes.length)];
-                        let EvaluatedOptions {
-                            entries_arena,
-                            entries_spans,
-                            has_target,
-                            has_all_hosted,
-                            target_name,
-                            has_profile,
-                            profile_name,
-                            build_arguments_arena,
-                            build_arguments_spans
-                        } = move options;
-                        let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(move build_arguments_arena, slice);
+                        mutable updated: EvaluatedOptions = move options;
+                        let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(move updated.build_arguments_arena, slice);
                         |byte_buffers|::buffer_release(move argument_bytes);
                         match pushed {
                             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                                options_release(EvaluatedOptions {
-                                    entries_arena: move entries_arena,
-                                    entries_spans: move entries_spans,
-                                    has_target: has_target,
-                                    has_all_hosted: has_all_hosted,
-                                    target_name: move target_name,
-                                    has_profile: has_profile,
-                                    profile_name: move profile_name,
-                                    build_arguments_arena: move arena_on_error,
-                                    build_arguments_spans: move build_arguments_spans
-                                });
+                                updated.build_arguments_arena = move arena_on_error;
+                                options_release(move updated);
                                 release_error_buffer("failed to push build argument")
                             },
-                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
-                                match |runtime|::span_list_push(move build_arguments_spans, span) {
+                            |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } -> {
+                                updated.build_arguments_arena = move next_arena;
+                                match |runtime|::span_list_push(move updated.build_arguments_spans, span) {
                                     |runtime|::RecordListPushOutcome::Failed { list as failed_spans } -> {
-                                        options_release(EvaluatedOptions {
-                                            entries_arena: move entries_arena,
-                                            entries_spans: move entries_spans,
-                                            has_target: has_target,
-                                            has_all_hosted: has_all_hosted,
-                                            target_name: move target_name,
-                                            has_profile: has_profile,
-                                            profile_name: move profile_name,
-                                            build_arguments_arena: move next_arena,
-                                            build_arguments_spans: move failed_spans
-                                        });
+                                        updated.build_arguments_spans = move failed_spans;
+                                        options_release(move updated);
                                         release_error_buffer("failed to push build argument span")
                                     },
-                                    |runtime|::RecordListPushOutcome::Ok { list as next_spans, index as _ } ->
-                                        copy_remaining_build_arguments(
-                                            arguments,
-                                            cursor +| 1u64,
-                                            EvaluatedOptions {
-                                                entries_arena: move entries_arena,
-                                                entries_spans: move entries_spans,
-                                                has_target: has_target,
-                                                has_all_hosted: has_all_hosted,
-                                                target_name: move target_name,
-                                                has_profile: has_profile,
-                                                profile_name: move profile_name,
-                                                build_arguments_arena: move next_arena,
-                                                build_arguments_spans: move next_spans
-                                            }
-                                        )
+                                    |runtime|::RecordListPushOutcome::Ok { list as next_spans, index as _ } -> {
+                                        updated.build_arguments_spans = move next_spans;
+                                        copy_remaining_build_arguments(arguments, cursor +| 1u64, move updated)
+                                    }
                                 }
+                            }
                         }
                     }
                 }
@@ -1351,51 +1208,37 @@ public machine audit_closure(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let ClosureState {
-        arena,
-        nodes,
-        edges,
-        has_validation,
-        owner_dir,
-        owner_name,
-        validation_purpose_code,
-        validation_target_node
-    } = move state;
-    transition |runtime|::arena_ensure_flat(move arena) {
+    mutable prepared_state: ClosureState = move state;
+    transition |runtime|::arena_ensure_flat(move prepared_state.arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
-            |runtime|::record_list_release(move nodes);
-            |runtime|::record_list_release(move edges);
+            |runtime|::record_list_release(move prepared_state.nodes);
+            |runtime|::record_list_release(move prepared_state.edges);
             make_closure_error("failed to flatten closure arena", move violations)
         },
-        |runtime|::TextArenaCreateOutcome::Ok { arena as flat_arena } ->
-            match |runtime|::record_list_ensure_flat(move nodes) {
+        |runtime|::TextArenaCreateOutcome::Ok { arena as flat_arena } -> {
+            prepared_state.arena = move flat_arena;
+            match |runtime|::record_list_ensure_flat(move prepared_state.nodes) {
                 |runtime|::RecordListCreateOutcome::Failed -> {
-                    |runtime|::arena_release(move flat_arena);
-                    |runtime|::record_list_release(move edges);
+                    |runtime|::arena_release(move prepared_state.arena);
+                    |runtime|::record_list_release(move prepared_state.edges);
                     make_closure_error("failed to flatten closure nodes", move violations)
                 },
-                |runtime|::RecordListCreateOutcome::Ok { list as flat_nodes } ->
-                    match |runtime|::record_list_ensure_flat(move edges) {
+                |runtime|::RecordListCreateOutcome::Ok { list as flat_nodes } -> {
+                    prepared_state.nodes = move flat_nodes;
+                    match |runtime|::record_list_ensure_flat(move prepared_state.edges) {
                         |runtime|::RecordListCreateOutcome::Failed -> {
-                            |runtime|::arena_release(move flat_arena);
-                            |runtime|::record_list_release(move flat_nodes);
+                            |runtime|::arena_release(move prepared_state.arena);
+                            |runtime|::record_list_release(move prepared_state.nodes);
                             make_closure_error("failed to flatten closure edges", move violations)
                         },
                         |runtime|::RecordListCreateOutcome::Ok { list as flat_edges } -> {
-                            let prepared_state: ClosureState = ClosureState {
-                                arena: move flat_arena,
-                                nodes: move flat_nodes,
-                                edges: move flat_edges,
-                                has_validation: has_validation,
-                                owner_dir: owner_dir,
-                                owner_name: owner_name,
-                                validation_purpose_code: validation_purpose_code,
-                                validation_target_node: validation_target_node
-                            };
+                            prepared_state.edges = move flat_edges;
                             validate_nodes_and_audit(move prepared_state, move violations)
                         }
                     }
+                }
             }
+        }
     }
 
     machine validate_nodes_and_audit(
@@ -4035,49 +3878,32 @@ public machine process_tsv_output(
             false -> line.length
         };
         let field_four_span: |runtime|::TextSpan = find_tab_field(line, after_field_three);
-        let ClosureState {
-            arena,
-            nodes,
-            edges,
-            has_validation as _,
-            owner_dir as _,
-            owner_name as _,
-            validation_purpose_code as _,
-            validation_target_node as _
-        } = move state;
-        transition unescape_tsv_into_arena(move arena, safe_span(line, field_one_span)) {
+        mutable updated: ClosureState = move state;
+        transition unescape_tsv_into_arena(move updated.arena, safe_span(line, field_one_span)) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                |runtime|::arena_release(move arena_on_error);
-                |runtime|::record_list_release(move nodes);
-                |runtime|::record_list_release(move edges);
+                updated.arena = move arena_on_error;
+                closure_state_release(move updated);
                 ClosureStateCreateOutcome::Failed
             },
-            |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as dir_span } ->
-                match unescape_tsv_into_arena(move first_arena, safe_span(line, field_two_span)) {
+            |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as dir_span } -> {
+                updated.arena = move first_arena;
+                match unescape_tsv_into_arena(move updated.arena, safe_span(line, field_two_span)) {
                     |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                        |runtime|::arena_release(move arena_on_error);
-                        |runtime|::record_list_release(move nodes);
-                        |runtime|::record_list_release(move edges);
+                        updated.arena = move arena_on_error;
+                        closure_state_release(move updated);
                         ClosureStateCreateOutcome::Failed
                     },
                     |runtime|::TextArenaPushOutcome::Ok { arena as second_arena, span as name_span } -> {
-                        let purpose_slice: @[u8] = safe_span(line, field_three_span);
-                        let purpose_code: u64 = purpose_slice_to_code(purpose_slice, false);
-                        let target_index: u64 = parse_decimal_u64(safe_span(line, field_four_span));
-                        ClosureStateCreateOutcome::Ok {
-                            state: ClosureState {
-                                arena: move second_arena,
-                                nodes: move nodes,
-                                edges: move edges,
-                                has_validation: true,
-                                owner_dir: dir_span,
-                                owner_name: name_span,
-                                validation_purpose_code: purpose_code,
-                                validation_target_node: target_index
-                            }
-                        }
+                        updated.arena = move second_arena;
+                        updated.has_validation = true;
+                        updated.owner_dir = dir_span;
+                        updated.owner_name = name_span;
+                        updated.validation_purpose_code = purpose_slice_to_code(safe_span(line, field_three_span), false);
+                        updated.validation_target_node = parse_decimal_u64(safe_span(line, field_four_span));
+                        ClosureStateCreateOutcome::Ok { state: move updated }
                     }
                 }
+            }
         }
     }
 
@@ -4113,62 +3939,43 @@ public machine process_tsv_output(
         let field_five_span: |runtime|::TextSpan = find_tab_field(line, after_field_four);
         let is_outside: u64 = parse_decimal_u64(safe_span(line, field_two_span));
         let has_matching_name: u64 = parse_decimal_u64(safe_span(line, field_four_span));
-        let ClosureState {
-            arena,
-            nodes,
-            edges,
-            has_validation,
-            owner_dir,
-            owner_name,
-            validation_purpose_code,
-            validation_target_node
-        } = move state;
-        transition unescape_tsv_into_arena(move arena, safe_span(line, field_three_span)) {
+        mutable updated: ClosureState = move state;
+        transition unescape_tsv_into_arena(move updated.arena, safe_span(line, field_three_span)) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                |runtime|::arena_release(move arena_on_error);
-                |runtime|::record_list_release(move nodes);
-                |runtime|::record_list_release(move edges);
+                updated.arena = move arena_on_error;
+                closure_state_release(move updated);
                 ClosureStateCreateOutcome::Failed
             },
-            |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as dir_span } ->
-                match unescape_tsv_into_arena(move first_arena, safe_span(line, field_five_span)) {
+            |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as dir_span } -> {
+                updated.arena = move first_arena;
+                match unescape_tsv_into_arena(move updated.arena, safe_span(line, field_five_span)) {
                     |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
-                        |runtime|::arena_release(move arena_on_error);
-                        |runtime|::record_list_release(move nodes);
-                        |runtime|::record_list_release(move edges);
+                        updated.arena = move arena_on_error;
+                        closure_state_release(move updated);
                         ClosureStateCreateOutcome::Failed
                     },
-                    |runtime|::TextArenaPushOutcome::Ok { arena as second_arena, span as name_span } ->
-                        match |runtime|::record_list_push_zeroed(move nodes) {
+                    |runtime|::TextArenaPushOutcome::Ok { arena as second_arena, span as name_span } -> {
+                        updated.arena = move second_arena;
+                        match |runtime|::record_list_push_zeroed(move updated.nodes) {
                             |runtime|::RecordListPushOutcome::Failed { list as failed_nodes_list } -> {
-                                |runtime|::arena_release(move second_arena);
-                                |runtime|::record_list_release(move failed_nodes_list);
-                                |runtime|::record_list_release(move edges);
+                                updated.nodes = move failed_nodes_list;
+                                closure_state_release(move updated);
                                 ClosureStateCreateOutcome::Failed
                             },
                             |runtime|::RecordListPushOutcome::Ok { list as pushed_nodes, index } -> {
-                                mutable next_nodes: |runtime|::RecordList = move pushed_nodes;
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_OUTSIDE, is_outside);
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_DIR_OFFSET, dir_span.offset);
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_DIR_LENGTH, dir_span.length);
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_HAS_NAME, has_matching_name);
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_NAME_OFFSET, name_span.offset);
-                                |runtime|::record_list_set_u64(@mutable next_nodes, index, NODE_NAME_LENGTH, name_span.length);
-                                ClosureStateCreateOutcome::Ok {
-                                    state: ClosureState {
-                                        arena: move second_arena,
-                                        nodes: move next_nodes,
-                                        edges: move edges,
-                                        has_validation: has_validation,
-                                        owner_dir: owner_dir,
-                                        owner_name: owner_name,
-                                        validation_purpose_code: validation_purpose_code,
-                                        validation_target_node: validation_target_node
-                                    }
-                                }
+                                updated.nodes = move pushed_nodes;
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_OUTSIDE, is_outside);
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_DIR_OFFSET, dir_span.offset);
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_DIR_LENGTH, dir_span.length);
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_HAS_NAME, has_matching_name);
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_NAME_OFFSET, name_span.offset);
+                                |runtime|::record_list_set_u64(@mutable updated.nodes, index, NODE_NAME_LENGTH, name_span.length);
+                                ClosureStateCreateOutcome::Ok { state: move updated }
                             }
                         }
+                    }
                 }
+            }
         }
     }
 
@@ -4201,41 +4008,20 @@ public machine process_tsv_output(
         let target_index: u64 = parse_decimal_u64(safe_span(line, field_two_span));
         let is_product_flag: u64 = parse_decimal_u64(safe_span(line, field_three_span));
         let purpose_code: u64 = purpose_slice_to_code(safe_span(line, field_four_span), is_product_flag != 0u64);
-        let ClosureState {
-            arena,
-            nodes,
-            edges,
-            has_validation,
-            owner_dir,
-            owner_name,
-            validation_purpose_code,
-            validation_target_node
-        } = move state;
-        transition |runtime|::record_list_push_zeroed(move edges) {
+        mutable updated: ClosureState = move state;
+        transition |runtime|::record_list_push_zeroed(move updated.edges) {
             |runtime|::RecordListPushOutcome::Failed { list as failed_edges } -> {
-                |runtime|::arena_release(move arena);
-                |runtime|::record_list_release(move nodes);
-                |runtime|::record_list_release(move failed_edges);
+                updated.edges = move failed_edges;
+                closure_state_release(move updated);
                 ClosureStateCreateOutcome::Failed
             },
             |runtime|::RecordListPushOutcome::Ok { list as pushed_edges, index } -> {
-                mutable next_edges: |runtime|::RecordList = move pushed_edges;
-                |runtime|::record_list_set_u64(@mutable next_edges, index, EDGE_CALLER, caller_index);
-                |runtime|::record_list_set_u64(@mutable next_edges, index, EDGE_TARGET, target_index);
-                |runtime|::record_list_set_u64(@mutable next_edges, index, EDGE_IS_PRODUCT, is_product_flag);
-                |runtime|::record_list_set_u64(@mutable next_edges, index, EDGE_PURPOSE_CODE, purpose_code);
-                ClosureStateCreateOutcome::Ok {
-                    state: ClosureState {
-                        arena: move arena,
-                        nodes: move nodes,
-                        edges: move next_edges,
-                        has_validation: has_validation,
-                        owner_dir: owner_dir,
-                        owner_name: owner_name,
-                        validation_purpose_code: validation_purpose_code,
-                        validation_target_node: validation_target_node
-                    }
-                }
+                updated.edges = move pushed_edges;
+                |runtime|::record_list_set_u64(@mutable updated.edges, index, EDGE_CALLER, caller_index);
+                |runtime|::record_list_set_u64(@mutable updated.edges, index, EDGE_TARGET, target_index);
+                |runtime|::record_list_set_u64(@mutable updated.edges, index, EDGE_IS_PRODUCT, is_product_flag);
+                |runtime|::record_list_set_u64(@mutable updated.edges, index, EDGE_PURPOSE_CODE, purpose_code);
+                ClosureStateCreateOutcome::Ok { state: move updated }
             }
         }
     }
