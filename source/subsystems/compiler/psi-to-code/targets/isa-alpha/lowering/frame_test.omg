@@ -11089,6 +11089,75 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     };
 }
 
+public machine test_memory_operands_in_scratch_registers()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |tape|::Tape;
+    mutable code: [u8; 4096];
+    program.writing = true;
+    program.const_tracking = true;
+    let cell: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let descriptor: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    |tape|::immediate(@mutable program, @mutable code[..], 16u8, cell);
+
+    // Swap the pointer and value registers required by the store.
+    |tape|::immediate(@mutable program, @mutable code[..], 6u8, cell);
+    |tape|::immediate(@mutable program, @mutable code[..], 5u8, 4660u64);
+    require_true(|memory|::store_le_from_reg(@mutable program, @mutable code[..], 6u8, 5u8, 2u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 4660u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, cell);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 66051u64);
+    require_true(|memory|::emit_store_packed_bytes(@mutable program, @mutable code[..], 12u8, 11u8, 3u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 66051u64);
+
+    // Descriptor in R9, the register used to shift out the stored bytes.
+    |tape|::immediate(@mutable program, @mutable code[..], 9u8, descriptor);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::STORE, 9u8, 16u8);
+    |tape|::immediate(@mutable program, @mutable code[..], 18u8, descriptor +% 8u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 19u8, 4u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::STORE, 18u8, 19u8);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 37u64);
+    require_true(|memory|::emit_store_encoded_scalar(@mutable program, @mutable code[..], 9u8, 11u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 37u64);
+
+    // Rotate all three inputs. A successful compare returns the old
+    // value and writes the replacement. A mismatch leaves memory intact.
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, cell);
+    |tape|::immediate(@mutable program, @mutable code[..], 14u8, 37u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, 42u64);
+    require_true(|memory|::emit_atomic_access(@mutable program, @mutable code[..], |memory|::ALPHA_ATOMIC_CAS, 8u8, false, 13u8, 14u8, 12u8, 13u8, false));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 13u8, 37u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 42u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, cell);
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, 37u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 14u8, 99u64);
+    require_true(|memory|::emit_atomic_access(@mutable program, @mutable code[..], |memory|::ALPHA_ATOMIC_CAS, 8u8, false, 13u8, 12u8, 14u8, 14u8, false));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 14u8, 42u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 42u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, cell);
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, 5u64);
+    require_true(|memory|::emit_atomic_access(@mutable program, @mutable code[..], |memory|::ALPHA_ATOMIC_FETCH_ADD, 4u8, false, 13u8, 12u8, 14u8, 12u8, false));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 12u8, 42u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 17u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 17u8, 47u64);
+    |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable program, @mutable code[..], 17u8);
+    let empty: [u8; 0] = [];
+    transition program.length <= code.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
+            require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 47u64);
+        }
+    }
+}
+
 public machine test_element_view_register_overlap()
     satisfies AlphaFrameTests::run
     crashes? Trap
