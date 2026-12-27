@@ -1637,7 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn lazy_and_rebound_publication_sections_match_eager_bytes_and_fail_closed() {
+    fn received_and_rebound_publications_match_fresh_encoding_and_fail_closed() {
         let bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
@@ -1651,19 +1651,17 @@ mod tests {
             None,
         )
         .unwrap();
-        let eager = base_a
-            .clone()
-            .with_publication_eager(metadata.clone(), evidence.clone())
-            .unwrap();
         let lazy = base_a
             .with_publication(metadata.clone(), evidence.clone())
             .unwrap();
         // Before any manifest() call, the publication manifest hash stays deferred.
         assert!(lazy.published_manifest.get().is_none());
-        assert_eq!(lazy.manifest(), eager.manifest());
-        assert_eq!(lazy.to_bytes(), eager.to_bytes());
+        let encoded = lazy.to_bytes();
+        let decoded = CanonicalTerminalArtifact::from_bytes(&encoded).unwrap();
+        assert_eq!(lazy.manifest(), decoded.manifest());
+        assert_eq!(encoded, decoded.to_bytes());
 
-        // Rebinding onto a different module identity must match fresh eager encoding
+        // Rebinding onto a different module identity must match fresh encoding
         // whether or not `prior`'s wire bytes were already materialized.
         let mut changed = received.semantic_module().clone();
         changed.scalars.folded_constants.target = Some("linux_x86_64".into());
@@ -1678,27 +1676,20 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_publication_eager(metadata.clone(), changed_evidence.clone())
+        .with_publication(metadata.clone(), changed_evidence.clone())
         .unwrap();
-        let rebound_from_eager = CanonicalTerminalArtifact::from_closed_parts(
+        let rebound_from_encoded = CanonicalTerminalArtifact::from_closed_parts(
             changed_closed.clone(),
             changed_record.clone(),
             None,
         )
         .unwrap()
-        .with_publication_from_prior(&eager, changed_evidence.clone())
+        .with_publication_from_prior(&lazy, changed_evidence.clone())
         .unwrap();
-        assert_eq!(rebound_from_eager.manifest(), fresh.manifest());
-        assert_eq!(rebound_from_eager.to_bytes(), fresh.to_bytes());
+        assert_eq!(rebound_from_encoded.manifest(), fresh.manifest());
+        assert_eq!(rebound_from_encoded.to_bytes(), fresh.to_bytes());
 
-        let unmaterialized_prior = CanonicalTerminalArtifact::from_closed_parts(
-            received.closed_module().clone(),
-            received.optimization().clone(),
-            None,
-        )
-        .unwrap()
-        .with_publication(metadata, evidence.clone())
-        .unwrap();
+        let unmaterialized_prior = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
         let rebound_from_lazy =
             CanonicalTerminalArtifact::from_closed_parts(changed_closed, changed_record, None)
                 .unwrap()

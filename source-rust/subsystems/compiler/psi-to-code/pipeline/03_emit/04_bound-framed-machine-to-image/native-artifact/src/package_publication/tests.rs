@@ -27,7 +27,11 @@ impl Drop for PublicationDirectory {
     }
 }
 
-fn signed_executable_for(target: target::NativeTarget, text: Vec<u8>, identifier: &str) -> Vec<u8> {
+fn signed_executable_for(
+    target: target::NativeTarget,
+    text: Vec<u8>,
+    identifier: &str,
+) -> image::ImageBytes {
     let size = text.len();
     let mut image = image::FinalImage::with_capacity(
         target,
@@ -50,10 +54,9 @@ fn signed_executable_for(target: target::NativeTarget, text: Vec<u8>, identifier
     image_macho::emit_macho_executable_signed(image, identifier)
         .expect("emit signed fixture")
         .bytes
-        .to_vec()
 }
 
-fn signed_executable(identifier: &str) -> Vec<u8> {
+fn signed_executable(identifier: &str) -> image::ImageBytes {
     signed_executable_for(
         target::NativeTarget::macos_arm64(),
         0xd65f_03c0u32.to_le_bytes().to_vec(),
@@ -72,14 +75,15 @@ fn package_publication_is_deterministic_and_binds_the_signed_identifier() {
     ] {
         let directory = PublicationDirectory::new();
         let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
-        let executable = signed_executable_for(target, ret_instruction, identifier.as_str());
+        let executable =
+            signed_executable_for(target, ret_instruction.clone(), identifier.as_str());
         let digest = executable_container_digest(&executable);
         let publish = || {
             publish_macos_application_package(
                 &directory.0,
                 "window_test",
                 &identifier,
-                &executable,
+                signed_executable_for(target, ret_instruction.clone(), identifier.as_str()),
                 digest,
             )
             .unwrap()
@@ -93,7 +97,7 @@ fn package_publication_is_deterministic_and_binds_the_signed_identifier() {
         );
         assert_eq!(
             read(first.inner_executable_path().unwrap()).unwrap(),
-            executable
+            executable.as_slice()
         );
         let plist_path = first.package_root().join("Contents/Info.plist");
         let first_plist = read(&plist_path).unwrap();
@@ -160,7 +164,7 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
             &directory.0,
             "window_test",
             &identifier,
-            &executable,
+            signed_executable(identifier.as_str()),
             executable_container_digest(b"different bytes"),
         )
         .is_err()
@@ -170,7 +174,7 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
             &directory.0,
             "window_test",
             &wrong_identifier,
-            &executable,
+            signed_executable(identifier.as_str()),
             digest,
         )
         .is_err()
@@ -187,7 +191,7 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
                 &directory.0,
                 name,
                 &identifier,
-                &executable,
+                signed_executable(identifier.as_str()),
                 digest,
             )
             .is_err(),
@@ -213,7 +217,7 @@ fn publication_rejects_disturbed_tree(stage: bool, disturb: &impl Fn(&Path)) {
             &directory.0,
             "window_test",
             &identifier,
-            &executable,
+            executable,
             digest,
             PublicationObservers {
                 after_staging: disturb,
@@ -226,7 +230,7 @@ fn publication_rejects_disturbed_tree(stage: bool, disturb: &impl Fn(&Path)) {
             &directory.0,
             "window_test",
             &identifier,
-            &executable,
+            executable,
             digest,
             PublicationObservers {
                 after_staging: |_: &Path| {},
@@ -343,7 +347,7 @@ fn ios_and_simulator_package_publication_emits_flat_bundle_with_supported_platfo
             &directory.0,
             "ios_smoke",
             &identifier,
-            &executable,
+            executable,
             digest,
         )
         .expect("iOS package publication should succeed");

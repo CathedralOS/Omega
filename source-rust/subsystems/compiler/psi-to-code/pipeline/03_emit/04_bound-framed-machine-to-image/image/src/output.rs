@@ -23,7 +23,49 @@ enum ImageBytesBacking {
     Static(&'static [u8]),
 }
 
+/// A fixed-size commitment allows post-installation verification after
+/// every view of the private staging file has been retired.
+pub struct ImageCommitment {
+    length: usize,
+    digest: wire::crypto::blake3::Hash,
+}
+
+impl ImageCommitment {
+    pub fn verify(&self, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Read;
+        let verify = || -> std::io::Result<bool> {
+            let metadata = path.symlink_metadata()?;
+            if !metadata.is_file() || metadata.len() != self.length as u64 {
+                return Ok(false);
+            }
+            let mut file = std::fs::File::open(path)?;
+            let mut digest = wire::crypto::blake3::Hasher::new();
+            let mut buffer = [0; 16384];
+            let mut remaining = self.length;
+            while remaining > 0 {
+                let count = remaining.min(buffer.len());
+                file.read_exact(&mut buffer[..count])?;
+                digest.update(&buffer[..count]);
+                remaining -= count;
+            }
+            Ok(file.read(&mut buffer[..1])? == 0 && digest.finalize() == self.digest)
+        };
+        match verify() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!("installed image differs from {}", path.display())),
+            Err(error) => Err(format!("failed to verify {}: {error}", path.display())),
+        }
+    }
+}
+
 impl ImageBytes {
+    pub fn commitment(&self) -> ImageCommitment {
+        ImageCommitment {
+            length: self.len(),
+            digest: wire::crypto::blake3::hash(self),
+        }
+    }
+
     pub(crate) fn mapped(image: crate::mapped::MappedImage) -> Self {
         Self {
             start: 0,
@@ -35,6 +77,7 @@ impl ImageBytes {
     /// Install only a complete, uniquely held image. In particular, a caller
     /// cannot expose the file while any validator holds a slice of its bytes.
     pub fn install(self, destination: &std::path::Path, executable: bool) -> Result<(), String> {
+        let commitment = self.commitment();
         let ImageBytesBacking::Mapped(image) = self.backing else {
             return Err("publication requires a mapped image".into());
         };
@@ -44,7 +87,12 @@ impl ImageBytes {
         let image = Arc::try_unwrap(image).map_err(|_| "image still has live readers")?;
         image
             .install(destination, executable)
-            .map_err(|error| format!("failed to install {}: {error}", destination.display()))
+            .map_err(|error| format!("failed to install {}: {error}", destination.display()))?;
+        if let Err(error) = commitment.verify(destination) {
+            let _ = std::fs::remove_file(destination);
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub const fn new() -> Self {

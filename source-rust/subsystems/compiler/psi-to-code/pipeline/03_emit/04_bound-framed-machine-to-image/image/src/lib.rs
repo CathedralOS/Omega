@@ -145,7 +145,7 @@ pub use obj_verify::{
     verify_elf64_image, verify_macho64_image, verify_pe64_image,
 };
 pub use output::{
-    EmittedImageOutput, ExecutableImageOutput, ImageBytes, SharedLibraryOutput,
+    EmittedImageOutput, ExecutableImageOutput, ImageBytes, ImageCommitment, SharedLibraryOutput,
     emitted_direct_executable_output,
 };
 pub use relocation_envelope::validate_final_text_relocation_envelope;

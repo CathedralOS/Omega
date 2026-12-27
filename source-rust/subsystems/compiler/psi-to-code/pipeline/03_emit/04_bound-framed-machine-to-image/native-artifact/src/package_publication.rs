@@ -25,7 +25,7 @@ use crate::ExecutableContainerDigest;
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::publication;
 use crate::{NativePackageEvidenceDigest, PackageComponentDigest};
-use platform_custody::file_publication::make_executable;
+
 use std::process::id;
 
 fn package_component_digest(bytes: &[u8]) -> PackageComponentDigest {
@@ -325,9 +325,12 @@ fn package_tree_entries(root: &Path) -> Result<Vec<(PathBuf, PackageEntryKind)>,
     Ok(entries_found)
 }
 
-fn expected_package_tree(members: &[(PathBuf, Vec<u8>)]) -> Vec<(PathBuf, PackageEntryKind)> {
+fn expected_package_tree(
+    members: &[PackagePublicationComponent],
+) -> Vec<(PathBuf, PackageEntryKind)> {
     let mut entries = Vec::new();
-    for (relative, _) in members {
+    for member in members {
+        let relative = member.relative_path().to_owned();
         entries.push((relative.clone(), PackageEntryKind::RegularFile));
         for ancestor in relative.ancestors().skip(1) {
             if ancestor.as_os_str().is_empty() {
@@ -341,11 +344,19 @@ fn expected_package_tree(members: &[(PathBuf, Vec<u8>)]) -> Vec<(PathBuf, Packag
     entries
 }
 
+pub fn apple_executable_leaf(platform: target::MachoPlatform, name: &str) -> PathBuf {
+    if platform.is_ios() {
+        PathBuf::from(name)
+    } else {
+        Path::new("Contents").join("MacOS").join(name)
+    }
+}
+
 pub fn publish_macos_application_package(
     build_dir: &Path,
     application_name: &str,
     application_identifier: &target::ApplicationIdentifier,
-    executable_bytes: &[u8],
+    executable_bytes: image::ImageBytes,
     executable_container_digest: ExecutableContainerDigest,
 ) -> Result<NativePackagePublicationReceipt, String> {
     publish_apple_application_package(
@@ -363,7 +374,7 @@ pub fn publish_apple_application_package(
     build_dir: &Path,
     application_name: &str,
     application_identifier: &target::ApplicationIdentifier,
-    executable_bytes: &[u8],
+    executable_bytes: image::ImageBytes,
     executable_container_digest: ExecutableContainerDigest,
 ) -> Result<NativePackagePublicationReceipt, String> {
     publish_package_with_observers(
@@ -403,11 +414,11 @@ fn publish_package_with_observers(
     build_dir: &Path,
     application_name: &str,
     application_identifier: &target::ApplicationIdentifier,
-    executable_bytes: &[u8],
+    executable_bytes: image::ImageBytes,
     executable_container_digest: ExecutableContainerDigest,
     observers: PublicationObservers<impl Fn(&Path), impl Fn(&Path)>,
 ) -> Result<NativePackagePublicationReceipt, String> {
-    if publication::executable_container_digest(executable_bytes) != executable_container_digest {
+    if publication::executable_container_digest(&executable_bytes) != executable_container_digest {
         return Err(
             "macOS package executable bytes do not match the container commitment".to_owned(),
         );
@@ -416,7 +427,7 @@ fn publish_package_with_observers(
         return Err("macOS package publication requires a local ASCII application name".to_owned());
     }
     let encoded_identifier =
-        image_macho::code_signature_identifier(executable_bytes).ok_or_else(|| {
+        image_macho::code_signature_identifier(&executable_bytes).ok_or_else(|| {
             "macOS package publication requires a signed executable CodeDirectory".to_owned()
         })?;
     if encoded_identifier != application_identifier.as_str() {
@@ -426,38 +437,44 @@ fn publish_package_with_observers(
         );
     }
     let plist = info_plist_bytes(platform, application_name, application_identifier.as_str());
-    let (plist_leaf, executable_leaf) = if platform.is_ios() {
-        (PathBuf::from("Info.plist"), PathBuf::from(application_name))
+    let plist_leaf = if platform.is_ios() {
+        PathBuf::from("Info.plist")
     } else {
-        (
-            Path::new("Contents").join("Info.plist"),
-            Path::new("Contents").join("MacOS").join(application_name),
-        )
+        Path::new("Contents").join("Info.plist")
     };
-    let members: Vec<(PathBuf, Vec<u8>)> = vec![
-        (plist_leaf, plist),
-        (executable_leaf.clone(), executable_bytes.to_vec()),
+    let executable_leaf = apple_executable_leaf(platform, application_name);
+    let byte_count = executable_bytes.len();
+    let components = vec![
+        PackagePublicationComponent {
+            relative_path: Arc::from(plist_leaf.as_path()),
+            byte_count: plist.len(),
+            digest: package_component_digest(&plist),
+        },
+        PackagePublicationComponent {
+            relative_path: Arc::from(executable_leaf.as_path()),
+            byte_count,
+            digest: package_component_digest(&executable_bytes),
+        },
     ];
-    let expected_shape = expected_package_tree(&members);
+    let expected_shape = expected_package_tree(&components);
+    let commitment = executable_bytes.commitment();
     let app_root = build_dir.join(format!("{application_name}.app"));
     let staged = build_dir.join(format!(".{application_name}.app.{}.tmp", id()));
     let _ = std::fs::remove_dir_all(&staged);
     let stage_result = (|| -> Result<(), String> {
-        for (relative, bytes) in &members {
-            let destination = staged.join(relative);
-            let parent = destination
-                .parent()
-                .ok_or_else(|| "package member has no parent directory".to_owned())?;
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("failed to stage {}: {error}", parent.display()))?;
-            std::fs::write(&destination, bytes)
-                .map_err(|error| format!("failed to stage {}: {error}", destination.display()))?;
-            let replayed = std::fs::read(&destination)
-                .map_err(|error| format!("failed to replay {}: {error}", destination.display()))?;
-            if replayed != *bytes {
-                return Err("staged package member failed exact replay".to_owned());
-            }
+        let destination = staged.join(&executable_leaf);
+        let parent = destination
+            .parent()
+            .ok_or("package member has no parent directory")?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to stage {}: {error}", parent.display()))?;
+        let plist_path = staged.join(&plist_leaf);
+        std::fs::write(&plist_path, &plist)
+            .map_err(|error| format!("failed to stage {}: {error}", plist_path.display()))?;
+        if std::fs::read(&plist_path).map_err(|error| error.to_string())? != plist {
+            return Err("staged package member failed exact replay".into());
         }
+        executable_bytes.install(&destination, true)?;
         (observers.after_staging)(&staged);
         if package_tree_entries(&staged)? != expected_shape {
             return Err("staged macOS package shape is not the exact contract tree".to_owned());
@@ -476,43 +493,25 @@ fn publish_package_with_observers(
         let _ = std::fs::remove_dir_all(&staged);
         return Err(format!("failed to publish {}: {error}", app_root.display()));
     }
-    if let Err(error) = make_executable(&app_root.join(&executable_leaf)) {
-        let _ = std::fs::remove_dir_all(&app_root);
-        return Err(error);
-    }
     (observers.after_installation)(&app_root);
     let installed_result = (|| -> Result<(), String> {
         if package_tree_entries(&app_root)? != expected_shape {
             return Err("installed macOS package shape is not the exact contract tree".to_owned());
         }
-        let installed_plist = std::fs::read(app_root.join(&members[0].0)).map_err(|error| {
+        let installed_plist = std::fs::read(app_root.join(&plist_leaf)).map_err(|error| {
             format!(
                 "failed to replay {}: {error}",
-                app_root.join(&members[0].0).display()
+                app_root.join(&plist_leaf).display()
             )
         })?;
-        if installed_plist != members[0].1 {
+        if installed_plist != plist {
             return Err("installed package member failed exact replay".to_owned());
         }
-        let installed_executable =
-            std::fs::read(app_root.join(&members[1].0)).map_err(|error| {
-                format!(
-                    "failed to replay {}: {error}",
-                    app_root.join(&members[1].0).display()
-                )
-            })?;
-        if installed_executable != members[1].1 {
-            return Err("installed package member failed exact replay".to_owned());
-        }
+        // The signed identifier was checked on these exact bytes before staging.
+        commitment.verify(&app_root.join(&executable_leaf))?;
         let plist_identifier = plist_identifier(&installed_plist)
             .ok_or_else(|| "installed Info.plist carries no CFBundleIdentifier".to_owned())?;
-        let installed_identifier = image_macho::code_signature_identifier(&installed_executable)
-            .ok_or_else(|| {
-                "installed executable carries no readable CodeDirectory identifier".to_owned()
-            })?;
-        if plist_identifier != application_identifier.as_str()
-            || installed_identifier != application_identifier.as_str()
-        {
+        if plist_identifier != application_identifier.as_str() {
             return Err(
                 "installed package identifier disagrees across plist, retained identity, and executable signature"
                     .to_owned(),
@@ -524,20 +523,12 @@ fn publish_package_with_observers(
         let _ = std::fs::remove_dir_all(&app_root);
         return Err(error);
     }
-    let components = members
-        .iter()
-        .map(|(relative, bytes)| PackagePublicationComponent {
-            relative_path: Arc::from(relative.as_path()),
-            byte_count: bytes.len(),
-            digest: package_component_digest(bytes),
-        })
-        .collect();
     Ok(NativePackagePublicationReceipt::new(
         app_root,
         application_name,
         application_identifier.clone(),
         executable_container_digest,
-        executable_bytes.len(),
+        byte_count,
         components,
     ))
 }

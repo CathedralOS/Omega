@@ -44,7 +44,7 @@ pub use native_artifact::{
 use native_artifact::{
     DynamicElfPublicationReceipt, NativeComponentProduct, NativeComponentPublicationReceipt,
     PreparedDynamicElfPublication, PreparedExecutablePublication, WasmPublicationReceipt,
-    publish_apple_application_package,
+    apple_executable_leaf,
 };
 pub use output::{
     CompileOutputKind, CompletedProduct, LoadedPsiProgram, RetainedNativeProgram,
@@ -86,12 +86,11 @@ struct ExecutableProduct<'a> {
     components: &'a [Arc<NativeComponentProduct>], // Linked native components to publish beside a flat executable.
     intent: Option<target::HostedApplicationIntent>, // Selects `.app` bundle layout on macOS when `Gui`.
     name: Option<&'a str>, // Authored application name; required for macOS GUI `.app` packages.
-    identifier: Option<&'a target::ApplicationIdentifier>, // Authored bundle identifier; required for macOS GUI `.app` packages.
 }
 
 struct PublishedExecutable {
     receipt: ExecutablePublicationReceipt, // Receipt bound to the installed primary executable bytes.
-    package: Option<NativePackagePublicationReceipt>, // Present only for macOS `.app` package publications.
+    package: Option<target::MachoPlatform>, // Present only for macOS `.app` package publications.
     components: Vec<NativeComponentPublicationReceipt>, // Per-receiver receipts for linked components installed alongside flat outputs.
 }
 
@@ -104,7 +103,6 @@ fn publish_executable(
         components,
         intent,
         name,
-        identifier,
     } = product;
     let publication = PreparedExecutablePublication::new(artifact)?;
     let output = artifact.image().output();
@@ -133,33 +131,19 @@ fn publish_executable(
         }
         _ => None,
     };
-    let container_digest = publication.container_digest();
     if package_platform.is_some() && !components.is_empty() {
         return Err("Apple app v1 output only allows its executable and plist; companion components require a separate package".into());
     }
     let mut component_receipts = Vec::new();
-    let mut package_publication = None;
     let symbol_map = artifact.machine_symbol_map_tsv();
     let output_path = if let Some(package_platform) = package_platform {
         let application_name = name.ok_or_else(|| {
             "Apple application package publication requires the retained authored application name"
                 .to_owned()
         })?;
-        let application_identifier = identifier.ok_or_else(|| {
-            "Apple application package publication requires the retained authored application identifier"
-                .to_owned()
-        })?;
-        let receipt = publish_apple_application_package(
-            package_platform,
-            build_dir,
-            application_name,
-            application_identifier,
-            &output.bytes,
-            container_digest,
-        )?;
-        let output_path = receipt.inner_executable_path().ok_or_else(|| {
-            "Apple package publication produced no inner executable component".to_owned()
-        })?;
+        let output_path = build_dir
+            .join(format!("{application_name}.app"))
+            .join(apple_executable_leaf(package_platform, application_name));
         // Keep the `.app` bundle strictly limited to its executable and plist;
         // write the profiling symbol map beside the bundle in `build_dir`.
         let staged_symbol_map = stage_exact_bytes(
@@ -168,7 +152,6 @@ fn publish_executable(
             false,
         )?;
         install_staged_files(&[staged_symbol_map])?;
-        package_publication = Some(receipt);
         output_path
     } else {
         let output_path = build_dir.join(output.file_name.as_ref());
@@ -192,7 +175,7 @@ fn publish_executable(
     let receipt = publication.into_receipt(output_path)?;
     Ok(PublishedExecutable {
         receipt,
-        package: package_publication,
+        package: package_platform,
         components: component_receipts,
     })
 }

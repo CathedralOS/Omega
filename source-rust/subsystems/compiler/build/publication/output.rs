@@ -871,7 +871,8 @@ impl CompletedProduct {
     fn record_native_publication(
         mut self,
         receipt: ExecutablePublicationReceipt,
-        package: Option<NativePackagePublicationReceipt>,
+        platform: Option<target::MachoPlatform>,
+        build_dir: &Path,
     ) -> Result<Self, String> {
         const REFUSAL: &str = "native publication requires exactly one retained native artifact";
         let CompileProduct::RetainedNativeArtifact(product) = self.product else {
@@ -880,20 +881,37 @@ impl CompletedProduct {
         if self.wrote_output {
             return Err(REFUSAL.into());
         }
-        if let Some(ref package) = package
-            && !Self::package_is_consistent(&product.application, &receipt, package)
-        {
-            return Err(
-                "internal compiler error: macOS package build manifest disagrees with the application identity or built executable"
-                    .into(),
-            );
-        }
         let NativeProduct {
             artifact,
             runtime_provisions,
             application,
         } = product;
+        // Drop the final section views before unmapping and installing the file.
+        let bytes = artifact.image().output().bytes.clone();
         artifact.parallel_drop();
+        let package = if let Some(platform) = platform {
+            let package = native_artifact::publish_apple_application_package(
+                platform,
+                build_dir,
+                application
+                    .name
+                    .as_deref()
+                    .ok_or("Apple package requires an application name")?,
+                application
+                    .identifier
+                    .as_ref()
+                    .ok_or("Apple package requires an application identifier")?,
+                bytes,
+                receipt.container_digest(),
+            )?;
+            if !Self::package_is_consistent(&application, &receipt, &package) {
+                return Err("internal compiler error: Apple package manifest disagrees with the application identity or built executable".into());
+            }
+            Some(package)
+        } else {
+            bytes.install(receipt.output_path(), true)?;
+            None
+        };
         self.product = CompileProduct::NativeExecutable(PublishedNativeProduct {
             runtime_provisions,
             executable: receipt,
@@ -1139,28 +1157,19 @@ impl CompletedProduct {
         let artifact = self.retained_native_artifact().ok_or_else(|| {
             "native publication requires exactly one retained native artifact".to_owned()
         })?;
-        let bytes = artifact.image().output().bytes.clone();
         let published = crate::publish_executable(
             crate::ExecutableProduct {
                 artifact,
                 components,
                 intent: self.application_intent(),
                 name: self.application_name(),
-                identifier: self.application_identifier(),
             },
             build_dir,
         )?;
         if !published.components.is_empty() {
             self.record_component_publications(published.components)?;
         }
-        // Retire every section view before exposing the image to another process.
-        let path = published.receipt.output_path().to_owned();
-        let flat = published.package.is_none();
-        let completed = self.record_native_publication(published.receipt, published.package)?;
-        if flat {
-            bytes.install(&path, true)?;
-        }
-        Ok(completed)
+        self.record_native_publication(published.receipt, published.package, build_dir)
     }
 }
 

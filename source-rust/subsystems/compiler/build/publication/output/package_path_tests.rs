@@ -18,7 +18,11 @@ impl Drop for PublicationDirectory {
     }
 }
 
-fn signed_executable(target: target::NativeTarget, text: Vec<u8>, identifier: &str) -> Vec<u8> {
+fn signed_executable(
+    target: target::NativeTarget,
+    text: Vec<u8>,
+    identifier: &str,
+) -> image::ImageBytes {
     let size = text.len();
     let mut image = image::FinalImage::with_capacity(
         target,
@@ -41,7 +45,6 @@ fn signed_executable(target: target::NativeTarget, text: Vec<u8>, identifier: &s
     image_macho::emit_macho_executable_signed(image, identifier)
         .expect("emit signed fixture")
         .bytes
-        .to_vec()
 }
 
 fn executable_receipt(
@@ -115,12 +118,13 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         std::fs::create_dir_all(&directory.0).unwrap();
         let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
         let executable = signed_executable(target, ret_instruction, identifier.as_str());
+        let byte_count = executable.len();
         let container = executable_container_digest(&executable);
         let package = publish_macos_application_package(
             &directory.0,
             "window_test",
             &identifier,
-            &executable,
+            executable,
             container,
         )
         .unwrap();
@@ -132,7 +136,7 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         let flat = || {
             executable_receipt(
                 package.inner_executable_path().unwrap(),
-                executable.len(),
+                byte_count,
                 container,
             )
         };
@@ -225,7 +229,7 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
             ),
             (
                 "executable byte count",
-                rebuilt(&package, None, None, None, Some(executable.len() + 1), None),
+                rebuilt(&package, None, None, None, Some(byte_count + 1), None),
             ),
             (
                 "container digest",
@@ -243,11 +247,8 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
             );
         }
 
-        let elsewhere = executable_receipt(
-            Path::new("elsewhere").to_path_buf(),
-            executable.len(),
-            container,
-        );
+        let elsewhere =
+            executable_receipt(Path::new("elsewhere").to_path_buf(), byte_count, container);
         assert!(!CompletedProduct::package_is_consistent(
             &application,
             &elsewhere,
@@ -259,7 +260,7 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         );
         let other_executable = executable_receipt(
             package.inner_executable_path().unwrap(),
-            executable.len(),
+            byte_count,
             other_container,
         );
         assert!(!CompletedProduct::package_is_consistent(
@@ -273,7 +274,7 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         );
         let other_size = executable_receipt(
             package.inner_executable_path().unwrap(),
-            executable.len() + 1,
+            byte_count + 1,
             container,
         );
         assert!(!CompletedProduct::package_is_consistent(
