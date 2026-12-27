@@ -367,10 +367,7 @@ public machine filter_active_projected_qualifications(
             true -> {
                 let row: ProjectedQualificationRow = rows[index];
                 match row.discriminator_start <= discriminators.length && row.discriminator_count <= discriminators.length - row.discriminator_start {
-                    false -> ActiveQualificationFilterResult {
-                            status: CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
-                            kept_count: 0u64
-                        },
+                    false -> ActiveQualificationFilterResult { status: CASE_PROJ_ERR_MISSING_DISCRIMINATOR, .. },
                     true -> {
                         let disc_slice: @[CaseDiscriminatorCheck] = @discriminators[row.discriminator_start..row.discriminator_start + row.discriminator_count];
                         let verdict: u8 = evaluate_case_projection_discriminators(disc_slice);
@@ -440,22 +437,10 @@ public machine select_live_reference_storage_owner(
                         let invalid_backing: bool8 = cand.has_placed || cand.has_byte_region || cand.has_aggregate_view || cand.has_encoded_primitive_loan
                             || !cand.projection_matches_candidate;
                         match invalid_backing {
-                            true ->
-                                ReferenceOwnerSelection {
-                                    status: CASE_OWNER_ERR_WHOLE_BACKING_REQUIRED,
-                                    found: false,
-                                    selected_index: 0u64,
-                                    actual_storage_type_id: 0u64
-                                },
+                            true -> ReferenceOwnerSelection { status: CASE_OWNER_ERR_WHOLE_BACKING_REQUIRED, .. },
                             false ->
                                 match has_selected && consensus_type_id != cand.actual_storage_type_id {
-                                    true ->
-                                        ReferenceOwnerSelection {
-                                            status: CASE_OWNER_ERR_TYPE_CONFLICT,
-                                            found: false,
-                                            selected_index: 0u64,
-                                            actual_storage_type_id: 0u64
-                                        },
+                                    true -> ReferenceOwnerSelection { status: CASE_OWNER_ERR_TYPE_CONFLICT, .. },
                                     false ->
                                         match !has_selected || cand.candidate_path_length < selected_path_length {
                                             true ->

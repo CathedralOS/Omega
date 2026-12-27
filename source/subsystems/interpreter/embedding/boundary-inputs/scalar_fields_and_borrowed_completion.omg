@@ -1556,12 +1556,7 @@ machine push_record_fields_to_val_reverse(
                     match stack_len < stack.length {
                         false -> ValPushResult { ok: false, stack_len: stack_len },
                         true -> {
-                            stack[stack_len] = ValVisitFrame {
-                                kind: VAL_FRAME_FIELD,
-                                primary: field_index,
-                                secondary: 0u64,
-                                length: 0u64
-                            };
+                            stack[stack_len] = ValVisitFrame { kind: VAL_FRAME_FIELD, primary: field_index, .. };
                             push_record_fields_to_val_reverse(fields, field_start, field_index, stack, stack_len + 1u64)
                         }
                     }
@@ -1601,17 +1596,13 @@ machine validate_required_type_loop(
     requires path_len <= path_stack.length
     terminates by remaining_steps {
     match stack_len == 0u64 {
-        true -> ScalarFieldValidateResult {
-                status: SCALAR_FIELD_OK,
-                failed_argument_index: 0u32,
-                failed_field_id: 0u64
-            },
+        true -> ScalarFieldValidateResult { status: SCALAR_FIELD_OK, .. },
         false ->
             match remaining_steps == 0u64 {
                 true -> ScalarFieldValidateResult {
                         status: SCALAR_FIELD_ERR_MALFORMED,
                         failed_argument_index: argument_index,
-                        failed_field_id: 0u64
+                        ..
                     },
                 false -> {
                     let popped_stack: u64 = stack_len - 1u64;
@@ -1620,31 +1611,24 @@ machine validate_required_type_loop(
                         true -> {
                             let current_type_id: u64 = frame.primary;
                             match u64_active_contains(@active[..], active_len, current_type_id, 0u64) || active_len >= active.length || popped_stack >= stack.length {
-                                true ->
-                                    ScalarFieldValidateResult {
+                                true -> ScalarFieldValidateResult {
                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                         failed_argument_index: argument_index,
-                                        failed_field_id: 0u64
+                                        ..
                                     },
                                 false -> {
                                     let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
                                     match found.found {
-                                        false ->
-                                            ScalarFieldValidateResult {
+                                        false -> ScalarFieldValidateResult {
                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                 failed_argument_index: argument_index,
-                                                failed_field_id: 0u64
+                                                ..
                                             },
                                         true -> {
                                             let decl: ScalarReqTypeDecl = decls[found.decl_index];
                                             active[active_len] = current_type_id;
                                             let next_active: u64 = active_len + 1u64;
-                                            stack[popped_stack] = ValVisitFrame {
-                                                kind: VAL_FRAME_POP_TYPE,
-                                                primary: 0u64,
-                                                secondary: 0u64,
-                                                length: 0u64
-                                            };
+                                            stack[popped_stack] = ValVisitFrame { kind: VAL_FRAME_POP_TYPE, .. };
                                             let after_pop_push: u64 = popped_stack + 1u64;
                                             match decl.shape_kind == SCALAR_REQ_SHAPE_RECORD {
                                                 true ->
@@ -1653,7 +1637,7 @@ machine validate_required_type_loop(
                                                             ScalarFieldValidateResult {
                                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                                 failed_argument_index: argument_index,
-                                                                failed_field_id: 0u64
+                                                                ..
                                                             },
                                                         true -> {
                                                             let pushed: ValPushResult = push_record_fields_to_val_reverse(
@@ -1668,7 +1652,7 @@ machine validate_required_type_loop(
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                         failed_argument_index: argument_index,
-                                                                        failed_field_id: 0u64
+                                                                        ..
                                                                     },
                                                                 true ->
                                                                     validate_required_type_loop(
@@ -1704,7 +1688,7 @@ machine validate_required_type_loop(
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                         failed_argument_index: argument_index,
-                                                                        failed_field_id: 0u64
+                                                                        ..
                                                                     },
                                                                 true ->
                                                                     match decl.array_length > 0u64 && type_contents_requires_contents_with_scratch(
@@ -1747,14 +1731,14 @@ machine validate_required_type_loop(
                                                                                     ScalarFieldValidateResult {
                                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                                         failed_argument_index: argument_index,
-                                                                                        failed_field_id: 0u64
+                                                                                        ..
                                                                                     },
                                                                                 true -> {
                                                                                     stack[after_pop_push] = ValVisitFrame {
                                                                                         kind: VAL_FRAME_ARRAY,
                                                                                         primary: decl.element_type_id,
-                                                                                        secondary: 0u64,
-                                                                                        length: decl.array_length
+                                                                                        length: decl.array_length,
+                                                                                        ..
                                                                                     };
                                                                                     validate_required_type_loop(
                                                                                         known_words,
@@ -1788,7 +1772,7 @@ machine validate_required_type_loop(
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                         failed_argument_index: argument_index,
-                                                                        failed_field_id: 0u64
+                                                                        ..
                                                                     },
                                                                 true ->
                                                                     validate_required_type_loop(
@@ -1825,11 +1809,10 @@ machine validate_required_type_loop(
                             match frame.kind == VAL_FRAME_FIELD {
                                 true ->
                                     match frame.primary < fields.length {
-                                        false ->
-                                            ScalarFieldValidateResult {
+                                        false -> ScalarFieldValidateResult {
                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                 failed_argument_index: argument_index,
-                                                failed_field_id: 0u64
+                                                ..
                                             },
                                         true -> {
                                             let field: ScalarReqFieldDecl = fields[frame.primary];
@@ -1951,7 +1934,7 @@ machine validate_required_type_loop(
                                                                             ScalarFieldValidateResult {
                                                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                                                 failed_argument_index: argument_index,
-                                                                                failed_field_id: 0u64
+                                                                                ..
                                                                             },
                                                                         true -> {
                                                                             let next2: u64 = next1 + 1u64;
@@ -1959,17 +1942,11 @@ machine validate_required_type_loop(
                                                                                 kind: SCALAR_PATH_SEG_FIELD,
                                                                                 value: field.field_identity
                                                                             };
-                                                                            stack[popped_stack] = ValVisitFrame {
-                                                                                kind: VAL_FRAME_POP_PATH,
-                                                                                primary: 0u64,
-                                                                                secondary: 0u64,
-                                                                                length: 0u64
-                                                                            };
+                                                                            stack[popped_stack] = ValVisitFrame { kind: VAL_FRAME_POP_PATH, .. };
                                                                             stack[next1] = ValVisitFrame {
                                                                                 kind: VAL_FRAME_TYPE,
                                                                                 primary: field.child_type_id,
-                                                                                secondary: 0u64,
-                                                                                length: 0u64
+                                                                                ..
                                                                             };
                                                                             validate_required_type_loop(
                                                                                 known_words,
@@ -2035,7 +2012,7 @@ machine validate_required_type_loop(
                                                             ScalarFieldValidateResult {
                                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                                 failed_argument_index: argument_index,
-                                                                failed_field_id: 0u64
+                                                                ..
                                                             },
                                                         true -> {
                                                             let next2: u64 = next1 + 1u64;
@@ -2044,7 +2021,7 @@ machine validate_required_type_loop(
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                         failed_argument_index: argument_index,
-                                                                        failed_field_id: 0u64
+                                                                        ..
                                                                     },
                                                                 true -> {
                                                                     let next3: u64 = next2 + 1u64;
@@ -2058,18 +2035,8 @@ machine validate_required_type_loop(
                                                                         kind: SCALAR_PATH_SEG_FIXED_INDEX,
                                                                         value: frame.secondary
                                                                     };
-                                                                    stack[next1] = ValVisitFrame {
-                                                                        kind: VAL_FRAME_POP_PATH,
-                                                                        primary: 0u64,
-                                                                        secondary: 0u64,
-                                                                        length: 0u64
-                                                                    };
-                                                                    stack[next2] = ValVisitFrame {
-                                                                        kind: VAL_FRAME_TYPE,
-                                                                        primary: frame.primary,
-                                                                        secondary: 0u64,
-                                                                        length: 0u64
-                                                                    };
+                                                                    stack[next1] = ValVisitFrame { kind: VAL_FRAME_POP_PATH, .. };
+                                                                    stack[next2] = ValVisitFrame { kind: VAL_FRAME_TYPE, primary: frame.primary, .. };
                                                                     validate_required_type_loop(
                                                                         known_words,
                                                                         requiring_words,
@@ -2129,7 +2096,7 @@ machine validate_required_type_loop(
                                                             ScalarFieldValidateResult {
                                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                                 failed_argument_index: argument_index,
-                                                                failed_field_id: 0u64
+                                                                ..
                                                             },
                                                         true ->
                                                             validate_required_type_loop(
@@ -2217,11 +2184,7 @@ machine validate_entry_scalar_fields_loop(
     requires evidence_count <= evidence.length
     terminates by param_count - param_index {
     match param_index < param_count {
-        false -> ScalarFieldValidateResult {
-                status: SCALAR_FIELD_OK,
-                failed_argument_index: 0u32,
-                failed_field_id: 0u64
-            },
+        false -> ScalarFieldValidateResult { status: SCALAR_FIELD_OK, .. },
         true -> {
             let param: ScalarEntryParameterRoot = params[param_index];
             match u32_slice_contains(zero_initialized_args, zero_init_count, param.argument_index, 0u64) {
@@ -2251,11 +2214,10 @@ machine validate_entry_scalar_fields_loop(
                     ),
                 false ->
                     match param.root_exists {
-                        false ->
-                            ScalarFieldValidateResult {
+                        false -> ScalarFieldValidateResult {
                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                 failed_argument_index: param.argument_index,
-                                failed_field_id: 0u64
+                                ..
                             },
                         true ->
                             match type_contents_requires_contents_with_scratch(
@@ -2300,16 +2262,11 @@ machine validate_entry_scalar_fields_loop(
                                             ScalarFieldValidateResult {
                                                 status: SCALAR_FIELD_ERR_MALFORMED,
                                                 failed_argument_index: param.argument_index,
-                                                failed_field_id: 0u64
+                                                ..
                                             },
                                         true -> {
                                             copy_root_path_segs(root_segs, param.root_path_start, path_stack, param.root_path_len, 0u64);
-                                            stack[0u64] = ValVisitFrame {
-                                                kind: VAL_FRAME_TYPE,
-                                                primary: param.structural_type_id,
-                                                secondary: 0u64,
-                                                length: 0u64
-                                            };
+                                            stack[0u64] = ValVisitFrame { kind: VAL_FRAME_TYPE, primary: param.structural_type_id, .. };
                                             let outcome: ScalarFieldValidateResult = validate_required_type_loop(
                                                 known_words,
                                                 requiring_words,

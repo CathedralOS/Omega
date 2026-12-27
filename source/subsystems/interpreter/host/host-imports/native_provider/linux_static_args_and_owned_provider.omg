@@ -150,10 +150,7 @@ machine parse_argv_slots_loop(
                                                 out_ranges
                                             )
                                         },
-                                        false -> StaticStackParseResult {
-                                                status: STATIC_STACK_UNTERMINATED_STRING,
-                                                argument_count: 0u64
-                                            }
+                                        false -> StaticStackParseResult { status: STATIC_STACK_UNTERMINATED_STRING, .. }
                                     }
                                 },
                                 false -> StaticStackParseResult { status: STATIC_STACK_BAD_POINTER, argument_count: 0u64 }
@@ -238,24 +235,12 @@ machine write_header_pointers_loop(
                                         header_bytes,
                                         out_header_bytes
                                     ),
-                                false -> StaticStackHeaderResult {
-                                        status: STATIC_STACK_BAD_POINTER,
-                                        header_byte_length: 0u64,
-                                        total_byte_length: 0u64
-                                    }
+                                false -> StaticStackHeaderResult { status: STATIC_STACK_BAD_POINTER, .. }
                             }
                         },
-                        false -> StaticStackHeaderResult {
-                                status: STATIC_STACK_BAD_POINTER,
-                                header_byte_length: 0u64,
-                                total_byte_length: 0u64
-                            }
+                        false -> StaticStackHeaderResult { status: STATIC_STACK_BAD_POINTER, .. }
                     },
-                false -> StaticStackHeaderResult {
-                        status: STATIC_STACK_CAPACITY_EXCEEDED,
-                        header_byte_length: 0u64,
-                        total_byte_length: 0u64
-                    }
+                false -> StaticStackHeaderResult { status: STATIC_STACK_CAPACITY_EXCEEDED, .. }
             },
         false ->
             match out_header_bytes.length >= 8u64 && slot_offset <= out_header_bytes.length - 8u64 {
@@ -267,11 +252,7 @@ machine write_header_pointers_loop(
                         total_byte_length: string_offset
                     }
                 },
-                false -> StaticStackHeaderResult {
-                        status: STATIC_STACK_CAPACITY_EXCEEDED,
-                        header_byte_length: 0u64,
-                        total_byte_length: 0u64
-                    }
+                false -> StaticStackHeaderResult { status: STATIC_STACK_CAPACITY_EXCEEDED, .. }
             }
     }
 }
@@ -282,32 +263,20 @@ public machine encode_static_elf_stack_header(
     out_header_bytes: @mutable [u8]
 ) -> StaticStackHeaderResult {
     match (initial_rsp & 15u64) != 0u64 {
-        true -> StaticStackHeaderResult {
-                status: STATIC_STACK_UNALIGNED_RSP,
-                header_byte_length: 0u64,
-                total_byte_length: 0u64
-            },
+        true -> StaticStackHeaderResult { status: STATIC_STACK_UNALIGNED_RSP, .. },
         false ->
             match argument_lengths.length <= 2305843009213693949u64 {
                 true -> {
                     let header_bytes: u64 = (argument_lengths.length + 2u64) * 8u64;
                     match out_header_bytes.length < header_bytes {
-                        true -> StaticStackHeaderResult {
-                                status: STATIC_STACK_CAPACITY_EXCEEDED,
-                                header_byte_length: 0u64,
-                                total_byte_length: 0u64
-                            },
+                        true -> StaticStackHeaderResult { status: STATIC_STACK_CAPACITY_EXCEEDED, .. },
                         false -> {
                             write_u64_le_at(out_header_bytes, 0u64, argument_lengths.length);
                             write_header_pointers_loop(initial_rsp, argument_lengths, 0u64, 8u64, header_bytes, header_bytes, out_header_bytes)
                         }
                     }
                 },
-                false -> StaticStackHeaderResult {
-                        status: STATIC_STACK_CAPACITY_EXCEEDED,
-                        header_byte_length: 0u64,
-                        total_byte_length: 0u64
-                    }
+                false -> StaticStackHeaderResult { status: STATIC_STACK_CAPACITY_EXCEEDED, .. }
             }
     }
 }

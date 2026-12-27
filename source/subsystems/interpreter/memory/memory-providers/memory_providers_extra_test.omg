@@ -34,8 +34,8 @@ machine profile_capture_request(
         has_existing_backing: true,
         existing_backing: binding,
         is_live_owner: true,
-        has_resolved_backing: false,
-        resolved_backing: binding
+        resolved_backing: binding,
+        ..
     }
 }
 
@@ -93,29 +93,21 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
     mutable bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let er: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
     mutable residents: [|storage|::ResidentSlotMeta; 1] = [er];
-    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 2u64,
-        length: 4u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { offset: 2u64, length: 4u64, .. };
     let input: |life|::InitializationPlanInput = |life|::InitializationPlanInput {
         granted_domain: 10u64,
         vacant_domain: 20u64,
         resident_domain: 30u64,
         owner_kind: |life|::OWNER_EXTENT,
-        has_singleton_domain: false,
-        singleton_domain: 0u64,
         extent_multiplicity: |life|::MULTIPLICITY_AFFINE,
         value_multiplicity: |life|::MULTIPLICITY_UNRESTRICTED,
         extent_transfers: true,
-        value_transfers: false,
         extent_claim_count: 1u64,
         extent_claim_is_root_only: true,
         custody_claim_count: 1u64,
         completion_receipt_count: 2u64,
-        binding: binding
+        binding: binding,
+        ..
     };
     mutable bad_receipt_input: |life|::InitializationPlanInput = input;
     bad_receipt_input.completion_receipt_count = 1u64;
@@ -194,7 +186,7 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         expected_type_id: 7u64,
         parameter_multiplicity: |life|::MULTIPLICITY_AFFINE,
         transfers: true,
-        has_live_loan: false
+        ..
     };
     let transported: [|storage|::ProjectedClaimRow; 2] = [
         |storage|::ProjectedClaimRow { path_tag: 200u64, claim_id: 2u64 },
@@ -531,8 +523,7 @@ public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
             allocation_slot: bind1.allocation_slot,
             offset: |supply|::U64_MAX_SUPPLY,
             length: 16u64,
-            has_resident: false,
-            resident_slot: 0u64
+            ..
         }
     };
     let bind_corrupt_desc: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
@@ -550,9 +541,9 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     crashes? Trap {
     let raw_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
         field_count: 2u64,
-        has_erased_field: false,
         width_bits: 32u64,
-        alignment_bytes: 4u64
+        alignment_bytes: 4u64,
+        ..
     };
     let decoded_rule: |prof|::DecodeTransferOutcome = |prof|::decode_transfer_rule(raw_rule);
     assert_true(decoded_rule.status == |prof|::PROFILE_OK && decoded_rule.rule.width_bits == 32u16 && decoded_rule.rule.alignment_bytes == 4u64);
@@ -560,9 +551,9 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     // Width exceeding u16 max is refused.
     let bad_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
         field_count: 2u64,
-        has_erased_field: false,
         width_bits: 70000u64,
-        alignment_bytes: 4u64
+        alignment_bytes: 4u64,
+        ..
     };
     let bad_rule_out: |prof|::DecodeTransferOutcome = |prof|::decode_transfer_rule(bad_rule);
     assert_true(bad_rule_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
@@ -579,13 +570,13 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
 
     // Window validation accepts sorted non-overlapping regions within window and rejects overlap.
     let reg_a: |prof|::ResourceRegion = |prof|::ResourceRegion {
-        offset: 0u64,
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
         external: |prof|::empty_external_capability_header(),
         atomic: |prof|::empty_atomic_capability_header(),
-        reach_service_count: reach_ok.service_count
+        reach_service_count: reach_ok.service_count,
+        ..
     };
     let reg_b: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 8u64,
@@ -613,13 +604,7 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
 
     // Capture -> Complete -> Lifecycle validation.
     let storage_domains: [u64; 2] = [10u64, 20u64];
-    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 16u64, .. };
     let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(profile_capture_request(binding, 10u64), @storage_domains[..]);
     assert_true(captured.status == |prof|::PROFILE_OK && captured.matched);
 
@@ -632,7 +617,6 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     let lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
         operation_kind: |prof|::LIFECYCLE_OP_INITIALIZE,
         owner_kind: |life|::OWNER_EXTENT,
-        operand_occupied: false,
         expected_profile_type_id: 99u64,
         actual_profile_type_id: 99u64,
         required_boundary_id: 55u64,
@@ -647,7 +631,8 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
-        geometry_matches: true
+        geometry_matches: true,
+        ..
     };
     let lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @valid_regions[..]);
     assert_true(lc_out.status == |prof|::PROFILE_OK && |prof|::bindings_equal(lc_out.binding, binding));
@@ -656,7 +641,6 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     let bad_lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
         operation_kind: |prof|::LIFECYCLE_OP_INITIALIZE,
         owner_kind: |life|::OWNER_EXTENT,
-        operand_occupied: false,
         expected_profile_type_id: 99u64,
         actual_profile_type_id: 99u64,
         required_boundary_id: 888u64,
@@ -671,7 +655,8 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
-        geometry_matches: true
+        geometry_matches: true,
+        ..
     };
     let bad_lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(bad_lc_req, @storage_domains[..], @completed[..], @valid_regions[..]);
     assert_true(bad_lc_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
@@ -761,20 +746,11 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         field_id: 5u64,
         has_member_identity: true,
         member_identity: 1u64,
-        is_bitfield: false,
         offset_bytes: 12u64,
-        bit_offset: 0u16,
-        bit_width: 32u16
+        bit_width: 32u16,
+        ..
     };
-    let e1: |resident|::FieldWindowEntry = |resident|::FieldWindowEntry {
-        field_id: 9u64,
-        has_member_identity: false,
-        member_identity: 0u64,
-        is_bitfield: false,
-        offset_bytes: 20u64,
-        bit_offset: 0u16,
-        bit_width: 32u16
-    };
+    let e1: |resident|::FieldWindowEntry = |resident|::FieldWindowEntry { field_id: 9u64, offset_bytes: 20u64, bit_width: 32u16, .. };
     let layout_entries: [|resident|::FieldWindowEntry; 2] = [e0, e1];
     mutable out_entries: [|resident|::FieldWindowEntry; 2] = [e1, e1];
     let rebased: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(@layout_entries[..], 5u64, 8u64, 8u64, @mutable out_entries[..]);
@@ -799,18 +775,11 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
     );
     let residents: [|storage|::ResidentSlotMeta; 8] = make_resident_table_one(|storage|::ResidentSlotMeta {
         live: true,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 8u64,
-        cell_count: 1u64
+        cell_count: 1u64,
+        ..
     });
-    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 8u64,
-        has_resident: true,
-        resident_slot: 0u64
-    };
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 8u64, has_resident: true, .. };
     let win_ok: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
         @allocs[..],
         @residents[..],
@@ -825,19 +794,18 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
             region_observation: |resident|::OBSERVATION_STABLE,
             region_supplied: true,
             image_field_matches: true,
-            region_byte_offset: 0u64,
             region_byte_length: 8u64,
             region_transfer_width_bits: 32u16,
             field_type_byte_length: 8u64,
             selected_byte_offset: 4u64,
             selected_byte_length: 4u64,
-            selected_is_scalar: false,
             value_layout_size: 4u64,
             supplied_byte_length: 8u64,
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true
+            stable_supply_authorized: true,
+            ..
         }
     );
     assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
@@ -856,19 +824,18 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
             region_observation: |resident|::OBSERVATION_STABLE,
             region_supplied: true,
             image_field_matches: true,
-            region_byte_offset: 0u64,
             region_byte_length: 8u64,
             region_transfer_width_bits: 32u16,
             field_type_byte_length: 8u64,
             selected_byte_offset: 2u64,
             selected_byte_length: 4u64,
-            selected_is_scalar: false,
             value_layout_size: 4u64,
             supplied_byte_length: 8u64,
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true
+            stable_supply_authorized: true,
+            ..
         }
     );
     assert_true(win_misaligned.status == |resident|::RESIDENT_ERR_MALFORMED);
@@ -1239,20 +1206,19 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         |fw|::LayoutEntry {
             field_key: 1u64,
             placement_kind: |fw|::PLACEMENT_BITS,
-            offset_or_container: 0u64,
             container_width_bits: 16u64,
             destination_lsb: 12u64,
-            source_lsb: 0u64,
-            width: 4u64
+            width: 4u64,
+            ..
         },
         |fw|::LayoutEntry {
             field_key: 1u64,
             placement_kind: |fw|::PLACEMENT_BITS,
             offset_or_container: 12u64,
             container_width_bits: 16u64,
-            destination_lsb: 0u64,
             source_lsb: 4u64,
-            width: 4u64
+            width: 4u64,
+            ..
         }
     ];
     mutable split_window: [u8; 14];
@@ -1282,13 +1248,12 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
     mutable active: [|storage|::ResidentSlotMeta; 8] = residents;
     mutable output: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let reg_part1: |prof|::ResourceRegion = |prof|::ResourceRegion {
-        offset: 0u64,
         length: 4u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
         external: |prof|::empty_external_capability_header(),
         atomic: |prof|::empty_atomic_capability_header(),
-        reach_service_count: 0u64
+        ..
     };
     let reg_part2: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 4u64,
@@ -1297,7 +1262,7 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         stable: |prof|::STABLE_READ,
         external: |prof|::empty_external_capability_header(),
         atomic: |prof|::empty_atomic_capability_header(),
-        reach_service_count: 0u64
+        ..
     };
     let ext_regions: [|prof|::ResourceRegion; 2] = [reg_part1, reg_part2];
     let extract_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
@@ -1361,13 +1326,13 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     let empty_desc: |run_ops|::RunDescriptor = |run_ops|::empty_run_descriptor();
     let rel_ok: u8 = |run_ops|::release_empty_run_plan(
         |run_ops|::EmptyRunReleaseRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: empty_desc,
             claim_count: 1u64,
             claims_match_storage_field: true,
             receipt_count: 1u64,
-            result_has_single_root_claim: true
+            result_has_single_root_claim: true,
+            ..
         },
         @granted_domains[..],
         @live_domains[..]
@@ -1378,18 +1343,18 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         base: 4096u64,
         length: 8u64,
         count: 2u64,
-        has_binding: false,
-        binding: |run_ops|::empty_binding()
+        binding: |run_ops|::empty_binding(),
+        ..
     };
     let rel_nonzero: u8 = |run_ops|::release_empty_run_plan(
         |run_ops|::EmptyRunReleaseRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: nonzero_desc,
             claim_count: 1u64,
             claims_match_storage_field: true,
             receipt_count: 1u64,
-            result_has_single_root_claim: true
+            result_has_single_root_claim: true,
+            ..
         },
         @granted_domains[..],
         @live_domains[..]
@@ -1403,15 +1368,11 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     );
     let slot0: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 16u64,
         element_count: 4u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 1u64
+        compatibility_tag: 1u64,
+        ..
     };
     let er: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
     mutable run_residents: [|run_ops|::ResidentRunSlot; 2] = [slot0, er];
@@ -1420,22 +1381,16 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         length: 16u64,
         count: 4u64,
         has_binding: true,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 16u64,
-            has_resident: true,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { length: 16u64, has_resident: true, .. }
     };
     let split_request: |run_ops|::SplitRunRequest = |run_ops|::SplitRunRequest {
-        has_live_loan: false,
         requirements_satisfied: true,
         descriptor: run_desc,
         cut: 1u64,
         claim_count: 1u64,
         claims_match_storage_field: true,
-        receipt_count: 1u64
+        receipt_count: 1u64,
+        ..
     };
     let full: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(@allocs[..], @mutable run_residents[0u64..1u64], split_request);
     assert_true(full.status == |run_ops|::RUN_ERR_CAPACITY);
@@ -1451,8 +1406,6 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         @allocs[..],
         @mutable run_residents[..],
         |run_ops|::MergeRunRequest {
-            left_has_live_loan: false,
-            right_has_live_loan: false,
             requirements_satisfied: true,
             left: split_res.right,
             right: split_res.left,
@@ -1460,7 +1413,8 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             left_claims_match_storage_field: true,
             right_claim_count: 1u64,
             right_claims_match_storage_field: true,
-            receipt_count: 2u64
+            receipt_count: 2u64,
+            ..
         }
     );
     assert_true(bad_merge.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
@@ -1469,8 +1423,6 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         @allocs[..],
         @mutable run_residents[..],
         |run_ops|::MergeRunRequest {
-            left_has_live_loan: false,
-            right_has_live_loan: false,
             requirements_satisfied: true,
             left: split_res.left,
             right: split_res.right,
@@ -1478,7 +1430,8 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             left_claims_match_storage_field: true,
             right_claim_count: 1u64,
             right_claims_match_storage_field: true,
-            receipt_count: 2u64
+            receipt_count: 2u64,
+            ..
         }
     );
     assert_true(merge_res.status == |run_ops|::RUN_OK);
@@ -1496,7 +1449,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             element_size: 4u64,
             descriptor: merge_res.merged,
             all_regions_stable: true,
-            loan_completion_count: 0u64
+            ..
         }
     );
     assert_true(slice_ok.status == |run_ops|::RUN_OK && !slice_ok.is_empty_view && slice_ok.byte_length == 16u64);
@@ -1510,8 +1463,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             element_layout_representable: true,
             element_size: 4u64,
             descriptor: merge_res.merged,
-            all_regions_stable: false,
-            loan_completion_count: 0u64
+            ..
         }
     );
     assert_true(slice_non_stable.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
@@ -1523,25 +1475,18 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     mutable plain: [|run_ops|::ResidentRunSlot; 1] = [er];
     let vacant: [|run_ops|::ResidentRunSlot; 0] = [];
-    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 8u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 8u64, .. };
     let zero_request: |run_ops|::ZeroedRunInitRequest = |run_ops|::ZeroedRunInitRequest {
-        has_live_loan: false,
         requirements_satisfied: true,
         base: 4096u64,
         length: 8u64,
         element_size: 4u64,
         element_alignment: 4u64,
-        is_u8_element: false,
         has_binding: true,
         binding: vacant_binding,
         claim_count: 1u64,
-        receipt_count: 1u64
+        receipt_count: 1u64,
+        ..
     };
     let no_space: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
         @allocs[..],
@@ -1568,14 +1513,14 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         header,
         @dirty_bytes[..],
         |run_ops|::ByteRunInitRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             base: 4096u64,
             length: 8u64,
             has_binding: true,
             binding: vacant_binding,
             claim_count: 1u64,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     );
     assert_true(byte_dirty.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
@@ -1587,14 +1532,14 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         |backing|::new_backing_header(1u64, 8u64),
         @clean_bytes[..],
         |run_ops|::ByteRunInitRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             base: 4096u64,
             length: 8u64,
             has_binding: true,
             binding: vacant_binding,
             claim_count: 1u64,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     );
     assert_true(byte_ok.status == |run_ops|::RUN_OK && byte_ok.descriptor.count == 8u64);
@@ -1607,12 +1552,12 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         @live_domains[..],
         |run_ops|::RetireByteRunRequest {
             retire_op: |run_ops|::RETIRE_PLAIN_RUN,
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: zero_init.descriptor,
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     );
     assert_true(retire_plain.status == |run_ops|::RUN_OK && retire_plain.has_binding && !retire_plain.cleaned_binding.has_resident);
@@ -1625,21 +1570,9 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     destination_bytes[0u64] = 0u8;
     destination_bytes[15u64] = 0u8;
     let destination: |backing|::BackingHeader = |backing|::new_backing_header(2u64, 16u64);
-    let dst_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 1u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let dst_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { allocation_slot: 1u64, length: 16u64, .. };
     // Same-allocation overlapping relocation is rejected with IncompatibleSupply.
-    let overlap_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let overlap_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 16u64, .. };
     let reloc_overlap: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
         @allocs[..],
         @mutable run_residents[..],
@@ -1739,13 +1672,7 @@ public machine test_memory_providers_fail_closed_invariants()
 
     // 2. Excess space is allowed. Reject missing providers, full tables and unknown operations.
     let storage_domains: [u64; 2] = [10u64, 20u64];
-    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 8u64,
-        has_resident: true,
-        resident_slot: 0u64
-    };
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 8u64, has_resident: true, .. };
     mutable request: |prof|::ProfileCaptureRequest = profile_capture_request(binding, 10u64);
     assert_true(|prof|::capture_resource_profile_call(request, @storage_domains[1u64..2u64]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
     request.has_existing_backing = false;
@@ -1763,19 +1690,17 @@ public machine test_memory_providers_fail_closed_invariants()
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[..]) == |prof|::PROFILE_OK);
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 501u64, 99u64, @mutable completed[0u64..1u64]) == |prof|::PROFILE_ERR_CAPACITY);
     let register: |prof|::ResourceRegion = |prof|::ResourceRegion {
-        offset: 0u64,
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
         external: |prof|::empty_external_capability_header(),
         atomic: |prof|::empty_atomic_capability_header(),
-        reach_service_count: 0u64
+        ..
     };
     let registers: [|prof|::ResourceRegion; 1] = [register];
     let lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
         operation_kind: |prof|::LIFECYCLE_OP_VIEW,
         owner_kind: |life|::OWNER_EXTENT,
-        operand_occupied: false,
         expected_profile_type_id: 99u64,
         actual_profile_type_id: 99u64,
         required_boundary_id: 55u64,
@@ -1790,7 +1715,8 @@ public machine test_memory_providers_fail_closed_invariants()
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
-        geometry_matches: true
+        geometry_matches: true,
+        ..
     };
     assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[1u64..17u64], @registers[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
     assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @registers[..]).status == |prof|::PROFILE_OK);
@@ -1816,10 +1742,9 @@ public machine test_memory_providers_fail_closed_invariants()
     );
     let residents: [|storage|::ResidentSlotMeta; 8] = make_resident_table_one(|storage|::ResidentSlotMeta {
         live: true,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 8u64,
-        cell_count: 1u64
+        cell_count: 1u64,
+        ..
     });
     let base_win: |resident|::ResidentFieldWindowRequest = |resident|::ResidentFieldWindowRequest {
         binding: binding,
@@ -1828,19 +1753,17 @@ public machine test_memory_providers_fail_closed_invariants()
         region_observation: |resident|::OBSERVATION_STABLE,
         region_supplied: true,
         image_field_matches: true,
-        region_byte_offset: 0u64,
         region_byte_length: 8u64,
         region_transfer_width_bits: 32u16,
         field_type_byte_length: 8u64,
-        selected_byte_offset: 0u64,
         selected_byte_length: 4u64,
-        selected_is_scalar: false,
         value_layout_size: 4u64,
         supplied_byte_length: 8u64,
         accessor_kind: |resident|::ACCESSOR_WRITE,
         source_access: |life|::ACCESS_SHARED_BORROW,
         region_projection_authorized: true,
-        stable_supply_authorized: true
+        stable_supply_authorized: true,
+        ..
     };
     assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @second_param[..], base_win).status == |resident|::RESIDENT_ERR_ACCESS_REF);
     mutable bad_bits_win: |resident|::ResidentFieldWindowRequest = base_win;
@@ -1955,13 +1878,7 @@ public machine test_memory_providers_fail_closed_invariants()
     ).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     // 4. Runs: non-power-of-two alignment, unknown retire_op, and occupied destination binding fail closed.
-    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 8u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 8u64, .. };
     mutable vacant: [|run_ops|::ResidentRunSlot; 0] = [];
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     let source_bytes: [u8; 16] = [
@@ -1974,17 +1891,16 @@ public machine test_memory_providers_fail_closed_invariants()
         header,
         @mutable destination_bytes[..],
         |run_ops|::ZeroedRunInitRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             base: 4096u64,
             length: 8u64,
             element_size: 4u64,
             element_alignment: 3u64,
-            is_u8_element: false,
             has_binding: true,
             binding: vacant_binding,
             claim_count: 1u64,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
 
@@ -1998,53 +1914,40 @@ public machine test_memory_providers_fail_closed_invariants()
         @live_domains[..],
         |run_ops|::RetireByteRunRequest {
             retire_op: 99u8,
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: |run_ops|::empty_run_descriptor(),
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
 
     let slot0: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 16u64,
         element_count: 4u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 1u64
+        compatibility_tag: 1u64,
+        ..
     };
     let slot1: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
         window_alloc_slot: 1u64,
-        window_offset: 0u64,
         window_length: 16u64,
         element_count: 4u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 78u64,
-        compatibility_tag: 1u64
+        compatibility_tag: 1u64,
+        ..
     };
     mutable both_residents: [|run_ops|::ResidentRunSlot; 2] = [slot0, slot1];
-    let occ_src: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: true,
-        resident_slot: 0u64
-    };
+    let occ_src: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { length: 16u64, has_resident: true, .. };
     let occ_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 1u64,
-        offset: 0u64,
         length: 16u64,
         has_resident: true,
-        resident_slot: 1u64
+        resident_slot: 1u64,
+        ..
     };
     assert_true(|run_ops|::relocate_access_run_plan(
         @allocs[..],
@@ -2164,7 +2067,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         expected_type_id: 7u64,
         parameter_multiplicity: |life|::MULTIPLICITY_AFFINE,
         transfers: true,
-        has_live_loan: false
+        ..
     };
     mutable transported_scratch: [|storage|::ProjectedClaimRow; 24];
     mutable received_scratch: [u64; 24];
@@ -2411,7 +2314,7 @@ machine fill_contiguous_regions(
                 stable: |prof|::STABLE_READ_WRITE,
                 external: |prof|::empty_external_capability_header(),
                 atomic: |prof|::empty_atomic_capability_header(),
-                reach_service_count: 0u64
+                ..
             };
             fill_contiguous_regions(regions, region_index + 1u64, total_count)
         }
@@ -2650,10 +2553,9 @@ machine fill_layout_window_entries(
                 field_id: 7u64,
                 has_member_identity: true,
                 member_identity: 10u64 + entry_index,
-                is_bitfield: false,
                 offset_bytes: 16u64 + entry_index * 4u64,
-                bit_offset: 0u16,
-                bit_width: 32u16
+                bit_width: 32u16,
+                ..
             };
             fill_layout_window_entries(entries, entry_index + 1u64, total_count)
         }
@@ -2678,7 +2580,7 @@ machine fill_unit_readable_regions(
                 stable: |prof|::STABLE_READ,
                 external: |prof|::empty_external_capability_header(),
                 atomic: |prof|::empty_atomic_capability_header(),
-                reach_service_count: 0u64
+                ..
             };
             fill_unit_readable_regions(regions, region_index + 1u64, total_count)
         }
@@ -2772,16 +2674,16 @@ public machine test_resident_fields_across_deep_paths_and_large_tables()
     residents_16[14u64] = |storage|::ResidentSlotMeta {
         live: true,
         window_alloc_slot: 11u64,
-        window_offset: 0u64,
         window_length: 12u64,
-        cell_count: 1u64
+        cell_count: 1u64,
+        ..
     };
     let high_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 11u64,
-        offset: 0u64,
         length: 12u64,
         has_resident: true,
-        resident_slot: 14u64
+        resident_slot: 14u64,
+        ..
     };
     let win_ok: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
         @allocs_16[..],
@@ -2797,19 +2699,18 @@ public machine test_resident_fields_across_deep_paths_and_large_tables()
             region_observation: |resident|::OBSERVATION_STABLE,
             region_supplied: true,
             image_field_matches: true,
-            region_byte_offset: 0u64,
             region_byte_length: 12u64,
             region_transfer_width_bits: 32u16,
             field_type_byte_length: 12u64,
             selected_byte_offset: 4u64,
             selected_byte_length: 4u64,
-            selected_is_scalar: false,
             value_layout_size: 4u64,
             supplied_byte_length: 12u64,
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true
+            stable_supply_authorized: true,
+            ..
         }
     );
     assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
@@ -2923,15 +2824,9 @@ machine fill_occupied_resident_run_slots(
         false -> {
             residents[slot_index] = |run_ops|::ResidentRunSlot {
                 kind: |run_ops|::RUN_RESIDENT_PLAIN_ELEMENTS,
-                window_alloc_slot: 0u64,
-                window_offset: 0u64,
                 window_length: 4u64,
                 element_count: 1u64,
-                has_vacancies: false,
-                has_claims: false,
-                has_affine: false,
-                initialized_by: 0u64,
-                compatibility_tag: 0u64
+                ..
             };
             fill_occupied_resident_run_slots(residents, slot_index + 1u64, total_count)
         }
@@ -2967,13 +2862,13 @@ public machine test_runs_use_caller_storage()
     assert_true(back_fill.status == |life|::LIFECYCLE_OK && res_fill.status == |life|::LIFECYCLE_OK);
 
     let release_request: |run_ops|::EmptyRunReleaseRequest = |run_ops|::EmptyRunReleaseRequest {
-        has_live_loan: false,
         requirements_satisfied: true,
         descriptor: |run_ops|::empty_run_descriptor(),
         claim_count: 1u64,
         claims_match_storage_field: true,
         receipt_count: 1u64,
-        result_has_single_root_claim: true
+        result_has_single_root_claim: true,
+        ..
     };
     assert_true(|run_ops|::release_empty_run_plan(release_request, @backing_domains[..], @result_domains[..]) == |run_ops|::RUN_OK);
     assert_true(|run_ops|::release_empty_run_plan(release_request, @result_domains[..], @backing_domains[..]) == |run_ops|::RUN_ERR_CLAIM_TRANSFER);
@@ -2996,25 +2891,18 @@ public machine test_runs_use_caller_storage()
     let destination_header: |backing|::BackingHeader = |backing|::new_backing_header(12u64, 32u64);
 
     // 3. Zeroed run init of 24-byte plain element (> 16 bytes) allocates resident slot 10 (> 8).
-    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 11u64,
-        offset: 4u64,
-        length: 24u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { allocation_slot: 11u64, offset: 4u64, length: 24u64, .. };
     let zero_request: |run_ops|::ZeroedRunInitRequest = |run_ops|::ZeroedRunInitRequest {
-        has_live_loan: false,
         requirements_satisfied: true,
         base: 8196u64,
         length: 24u64,
         element_size: 24u64,
         element_alignment: 4u64,
-        is_u8_element: false,
         has_binding: true,
         binding: vacant_binding,
         claim_count: 1u64,
-        receipt_count: 1u64
+        receipt_count: 1u64,
+        ..
     };
     let zero_outcome: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
         @allocations[..],
@@ -3028,14 +2916,14 @@ public machine test_runs_use_caller_storage()
 
     // 4. Byte run init over 24 zero bytes (> 16 bytes) succeeds, and fails when byte 23 is nonzero.
     let byte_init_request: |run_ops|::ByteRunInitRequest = |run_ops|::ByteRunInitRequest {
-        has_live_loan: false,
         requirements_satisfied: true,
         base: 8196u64,
         length: 24u64,
         has_binding: true,
         binding: vacant_binding,
         claim_count: 1u64,
-        receipt_count: 1u64
+        receipt_count: 1u64,
+        ..
     };
     let byte_ok: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
         @allocations[..],
@@ -3069,13 +2957,13 @@ public machine test_runs_use_caller_storage()
         @allocations[..],
         @mutable residents[..],
         |run_ops|::SplitRunRequest {
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: four_elem_desc,
             cut: 1u64,
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     );
     assert_true(split_outcome.status == |run_ops|::RUN_OK && split_outcome.left.binding.resident_slot == 10u64 && split_outcome.right.binding.resident_slot == 11u64
@@ -3085,8 +2973,6 @@ public machine test_runs_use_caller_storage()
         @allocations[..],
         @mutable residents[..],
         |run_ops|::MergeRunRequest {
-            left_has_live_loan: false,
-            right_has_live_loan: false,
             requirements_satisfied: true,
             left: split_outcome.left,
             right: split_outcome.right,
@@ -3094,7 +2980,8 @@ public machine test_runs_use_caller_storage()
             left_claims_match_storage_field: true,
             right_claim_count: 1u64,
             right_claims_match_storage_field: true,
-            receipt_count: 2u64
+            receipt_count: 2u64,
+            ..
         }
     );
     assert_true(merge_outcome.status == |run_ops|::RUN_OK && merge_outcome.merged.binding.resident_slot == 10u64 && merge_outcome.merged.count == 4u64
@@ -3110,20 +2997,14 @@ public machine test_runs_use_caller_storage()
             element_size: 6u64,
             descriptor: merge_outcome.merged,
             all_regions_stable: true,
-            loan_completion_count: 0u64
+            ..
         }
     );
     assert_true(slice_outcome.status == |run_ops|::RUN_OK && slice_outcome.byte_offset == 4u64 && slice_outcome.byte_length == 24u64);
 
     // 6. Relocate 24 bytes (> 16 bytes) from alloc 11 to alloc 12 with 20 owner domains (> 16).
     source_backing_bytes[4u64] = 42u8;
-    let destination_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 12u64,
-        offset: 6u64,
-        length: 24u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let destination_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { allocation_slot: 12u64, offset: 6u64, length: 24u64, .. };
     let relocate_outcome: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
         @allocations[..],
         @mutable residents[..],
@@ -3166,12 +3047,12 @@ public machine test_runs_use_caller_storage()
         @result_domains[..],
         |run_ops|::RetireByteRunRequest {
             retire_op: |run_ops|::RETIRE_PLAIN_RUN,
-            has_live_loan: false,
             requirements_satisfied: true,
             descriptor: relocated_desc,
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64
+            receipt_count: 1u64,
+            ..
         }
     );
     assert_true(retire_outcome.status == |run_ops|::RUN_OK && !retire_outcome.cleaned_binding.has_resident && residents[10u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
@@ -3264,13 +3145,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
     dup_descriptors[0u64] = |supply|::DynamicDescriptorRow {
         live: true,
         owner_place_id: 10u64,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 16u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { length: 16u64, .. }
     };
     let dup_request: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
         base: 4096u64,
@@ -3301,63 +3176,47 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
     let allocs_array: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(live_alloc, dead_alloc);
     let complete_resident: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 8u64,
         element_count: 2u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 5u64
+        compatibility_tag: 5u64,
+        ..
     };
     let vacant_resident: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
         window_length: 8u64,
         element_count: 2u64,
         has_vacancies: true,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 5u64
+        compatibility_tag: 5u64,
+        ..
     };
     let right_resident_bad_compat: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
         window_offset: 8u64,
         window_length: 8u64,
         element_count: 2u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 6u64
+        compatibility_tag: 6u64,
+        ..
     };
     let right_resident_bad_count: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
         window_offset: 8u64,
         window_length: 8u64,
         element_count: 3u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 5u64
+        compatibility_tag: 5u64,
+        ..
     };
     let right_resident_ok: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
         kind: |run_ops|::RUN_RESIDENT_LIVE,
-        window_alloc_slot: 0u64,
         window_offset: 8u64,
         window_length: 8u64,
         element_count: 2u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
         initialized_by: 77u64,
-        compatibility_tag: 5u64
+        compatibility_tag: 5u64,
+        ..
     };
     mutable merge_residents: [|run_ops|::ResidentRunSlot; 5] = [
         complete_resident,
@@ -3371,58 +3230,32 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         length: 0u64,
         count: 0u64,
         has_binding: false,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 0u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { .. }
     };
     let bound_dead_alloc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4096u64,
         length: 8u64,
         count: 2u64,
         has_binding: true,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 1u64,
-            offset: 0u64,
-            length: 8u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { allocation_slot: 1u64, length: 8u64, .. }
     };
     let bound_vacant_resident: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4096u64,
         length: 8u64,
         count: 2u64,
         has_binding: true,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 8u64,
-            has_resident: true,
-            resident_slot: 1u64
-        }
+        binding: |storage|::ProviderStorageBinding { length: 8u64, has_resident: true, resident_slot: 1u64, .. }
     };
     let bound_good_left: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4096u64,
         length: 8u64,
         count: 2u64,
         has_binding: true,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 8u64,
-            has_resident: true,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { length: 8u64, has_resident: true, .. }
     };
 
     // Dead binding merged with unbound empty run must fail.
     let dead_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_dead_alloc,
         right: unbound_empty,
@@ -3430,14 +3263,13 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // Incomplete resident (vacant field) merged with unbound empty run on either side must fail.
     let vacant_right_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: unbound_empty,
         right: bound_vacant_resident,
@@ -3445,14 +3277,13 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // Valid complete resident merged with unbound empty run succeeds.
     let valid_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_good_left,
         right: unbound_empty,
@@ -3460,7 +3291,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], valid_asym_req).status == |run_ops|::RUN_OK);
 
@@ -3471,17 +3303,9 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         length: 4u64,
         count: 0u64,
         has_binding: true,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 8u64,
-            length: 4u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { offset: 8u64, length: 4u64, .. }
     };
     let bad_empty_side_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_good_left,
         right: zero_count_nonzero_len,
@@ -3489,7 +3313,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
@@ -3499,16 +3324,14 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         count: 2u64,
         has_binding: true,
         binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
             offset: 8u64,
             length: 8u64,
             has_resident: true,
-            resident_slot: 2u64
+            resident_slot: 2u64,
+            ..
         }
     };
     let bad_compat_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_good_left,
         right: bound_right_bad_compat,
@@ -3516,7 +3339,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
@@ -3526,16 +3350,14 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         count: 2u64,
         has_binding: true,
         binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
             offset: 8u64,
             length: 8u64,
             has_resident: true,
-            resident_slot: 3u64
+            resident_slot: 3u64,
+            ..
         }
     };
     let bad_count_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_good_left,
         right: bound_right_bad_count,
@@ -3543,7 +3365,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
@@ -3554,16 +3377,14 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         count: 2u64,
         has_binding: true,
         binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
             offset: 8u64,
             length: 8u64,
             has_resident: true,
-            resident_slot: 4u64
+            resident_slot: 4u64,
+            ..
         }
     };
     let good_both_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
-        left_has_live_loan: false,
-        right_has_live_loan: false,
         requirements_satisfied: true,
         left: bound_good_left,
         right: bound_right_ok,
@@ -3571,7 +3392,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         left_claims_match_storage_field: true,
         right_claim_count: 1u64,
         right_claims_match_storage_field: true,
-        receipt_count: 2u64
+        receipt_count: 2u64,
+        ..
     };
     let merged: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], good_both_req);
     assert_true(merged.status == |run_ops|::RUN_OK && merged.merged.count == 4u64 && merged.merged.length == 16u64);
@@ -3582,13 +3404,7 @@ public machine test_access_image_roundtrip_with_full_domain_table()
     crashes? Trap {
     let allocation: |storage|::AllocationSlotMeta = |storage|::AllocationSlotMeta { live: true, extent_base: 100u64, extent_length: 26u64 };
     let allocations: [|storage|::AllocationSlotMeta; 1] = [allocation];
-    let busy: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta {
-        live: true,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
-        window_length: 1u64,
-        cell_count: 1u64
-    };
+    let busy: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta { live: true, window_length: 1u64, cell_count: 1u64, .. };
     mutable residents: [|storage|::ResidentSlotMeta; 10] = [
         busy,
         busy,
@@ -3601,13 +3417,7 @@ public machine test_access_image_roundtrip_with_full_domain_table()
         busy,
         |storage|::empty_resident_slot()
     ];
-    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 1u64,
-        length: 24u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding { offset: 1u64, length: 24u64, .. };
     mutable domains: [u64; 20];
     assert_true(insert_descending_domains(@mutable domains[..], 0u64, 20u64, 0u64).count == 20u64);
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 26u64);
@@ -3626,8 +3436,6 @@ public machine test_access_image_roundtrip_with_full_domain_table()
             vacant_domain: 20u64,
             resident_domain: 210u64,
             owner_kind: |life|::OWNER_EXTENT,
-            has_singleton_domain: false,
-            singleton_domain: 0u64,
             extent_multiplicity: |life|::MULTIPLICITY_LINEAR,
             value_multiplicity: |life|::MULTIPLICITY_AFFINE,
             extent_transfers: true,
@@ -3636,7 +3444,8 @@ public machine test_access_image_roundtrip_with_full_domain_table()
             extent_claim_is_root_only: true,
             custody_claim_count: 1u64,
             completion_receipt_count: 2u64,
-            binding: binding
+            binding: binding,
+            ..
         },
         @mutable domains[..],
         20u64,

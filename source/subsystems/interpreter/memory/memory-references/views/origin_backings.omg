@@ -99,29 +99,17 @@ public machine check_region_return_window(
     actual_view_length: u64
 ) -> RegionReturnCheck {
     transition (allowed_offset > U64_MAX_OB - allowed_length) {
-        true -> RegionReturnCheck {
-                matched: false,
-                effective_offset: 0u64,
-                effective_length: 0u64
-            },
+        true -> RegionReturnCheck { .. },
         false -> {
             let allowed_end: u64 = allowed_offset + allowed_length;
             transition (has_actual_view) {
                 true -> {
                     transition (!actual_view_fits || selected_offset > U64_MAX_OB - actual_view_offset) {
-                        true -> RegionReturnCheck {
-                                matched: false,
-                                effective_offset: 0u64,
-                                effective_length: 0u64
-                            },
+                        true -> RegionReturnCheck { .. },
                         false -> {
                             let eff_off: u64 = selected_offset + actual_view_offset;
                             transition (eff_off < allowed_offset || eff_off > U64_MAX_OB - actual_view_length || eff_off + actual_view_length > allowed_end) {
-                                true -> RegionReturnCheck {
-                                        matched: false,
-                                        effective_offset: 0u64,
-                                        effective_length: 0u64
-                                    },
+                                true -> RegionReturnCheck { .. },
                                 false -> RegionReturnCheck {
                                         matched: true,
                                         effective_offset: eff_off,
@@ -133,11 +121,7 @@ public machine check_region_return_window(
                 },
                 false -> {
                     transition (selected_offset < allowed_offset || selected_offset > U64_MAX_OB - selected_length || selected_offset + selected_length > allowed_end) {
-                        true -> RegionReturnCheck {
-                                matched: false,
-                                effective_offset: 0u64,
-                                effective_length: 0u64
-                            },
+                        true -> RegionReturnCheck { .. },
                         false -> RegionReturnCheck {
                                 matched: true,
                                 effective_offset: selected_offset,

@@ -39,18 +39,8 @@ public machine test_memory_ordering_and_native_code_layouts()
     let other_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_OTHER);
     require_true(!other_option.has_environment);
 
-    let nonzero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords {
-        word_zero: 0u64,
-        word_one: 1u64,
-        word_two: 0u64,
-        word_three: 0u64
-    };
-    let zero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords {
-        word_zero: 0u64,
-        word_one: 0u64,
-        word_two: 0u64,
-        word_three: 0u64
-    };
+    let nonzero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords { word_one: 1u64, .. };
+    let zero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords { .. };
     let valid_regions: [|mol|::NativeCodeRegion; 3] = [
         |mol|::NativeCodeRegion { base_address: 4096u64, byte_length: 128u64 },
         |mol|::NativeCodeRegion { base_address: 4225u64, byte_length: 64u64 },
@@ -60,8 +50,8 @@ public machine test_memory_ordering_and_native_code_layouts()
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 2u32,
             entry_address: 4240u64,
-            region_start_index: 0u64,
-            region_count: 2u64
+            region_count: 2u64,
+            ..
         },
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 7u32,
@@ -90,8 +80,8 @@ public machine test_memory_ordering_and_native_code_layouts()
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 1u32,
             entry_address: 4100u64,
-            region_start_index: 0u64,
-            region_count: 1u64
+            region_count: 1u64,
+            ..
         },
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 2u32,
@@ -122,8 +112,8 @@ public machine test_memory_ordering_and_native_code_layouts()
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 4u32,
             entry_address: 4100u64,
-            region_start_index: 0u64,
-            region_count: 1u64
+            region_count: 1u64,
+            ..
         },
         |mol|::NativeCodeLayoutDescriptor {
             machine_id: 4u32,
@@ -168,11 +158,7 @@ public machine test_result_custody_accounting_and_deduplication()
             retained_payload_bytes: 64u64,
             has_retained_backing: true
         },
-        |rcer|::ByteBindingRow {
-            backing_identity: 900u64,
-            retained_payload_bytes: 128u64,
-            has_retained_backing: false
-        }
+        |rcer|::ByteBindingRow { backing_identity: 900u64, retained_payload_bytes: 128u64, .. }
     ];
 
     let start: |rcer|::CustodyTotals = |rcer|::new_custody_totals();
@@ -234,12 +220,7 @@ public machine test_entry_result_request_merge_and_lifecycle()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot {
-        value_id: 0u32,
-        expected_carrier_tag: 0u32,
-        is_observed: false,
-        observed_value_word: 0u64
-    };
+    let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot { .. };
     mutable slots: [|rcer|::EntryResultSlot; 8] = [
         empty_slot,
         empty_slot,
@@ -338,10 +319,9 @@ public machine test_adapters_suspension_and_call_observations()
     crashes? Trap {
     let scalar_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
-        structural_parameter_count: 0u64,
         result_kind: |aao|::IMPORT_RESULT_SCALAR,
         result_scalar_carrier: 2u32,
-        serves_contained: false
+        ..
     };
     require_true(|aao|::validate_scalar_import_contract(scalar_import) == |aao|::ADAPTER_CONTRACT_OK);
     require_true(|aao|::validate_unit_import_contract(scalar_import) == |aao|::ADAPTER_CONTRACT_RESULT_KIND_UNSUPPORTED);
@@ -351,10 +331,8 @@ public machine test_adapters_suspension_and_call_observations()
 
     let external_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_EXTERNAL,
-        structural_parameter_count: 0u64,
         result_kind: |aao|::IMPORT_RESULT_UNIT,
-        result_scalar_carrier: 0u32,
-        serves_contained: false
+        ..
     };
     require_true(|aao|::validate_unit_import_contract(external_import) == |aao|::ADAPTER_CONTRACT_EXTERNAL_UNSUPPORTED);
 
@@ -385,9 +363,8 @@ public machine test_adapters_suspension_and_call_observations()
             caller_machine_id: 1u64,
             operation_id: 5u64,
             callee_machine_id: 2u64,
-            argument_position: 0u32,
             parameter_kind: |aao|::PARAM_KIND_SCALAR,
-            carrier_index: 0u64
+            ..
         },
         |aao|::CallObservationSelector {
             caller_machine_id: 1u64,
@@ -401,9 +378,8 @@ public machine test_adapters_suspension_and_call_observations()
             caller_machine_id: 1u64,
             operation_id: 9u64,
             callee_machine_id: 3u64,
-            argument_position: 0u32,
             parameter_kind: |aao|::PARAM_KIND_STRUCTURAL,
-            carrier_index: 0u64
+            ..
         }
     ];
     require_true(|aao|::verify_call_observation_selectors_unique_sorted(@selectors[..], 3u64));
@@ -422,33 +398,23 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
             structural_type_id: 10u64,
             has_count: true,
             leaf_count: 3u64,
-            requires_erased_establishment: false,
-            is_scalar_only: true
+            is_scalar_only: true,
+            ..
         },
         |ap|::IndexedNodeSummary {
             structural_type_id: 25u64,
-            has_count: false,
-            leaf_count: 0u64,
             requires_erased_establishment: true,
-            is_scalar_only: false
+            ..
         }
     ];
     let fields: [|ap|::RecordFieldDescriptor; 3] = [
-        |ap|::RecordFieldDescriptor {
-            field_kind: |ap|::AGGREGATE_FIELD_SCALAR,
-            child_structural_type_id: 0u64,
-            is_erased: false
-        },
+        |ap|::RecordFieldDescriptor { field_kind: |ap|::AGGREGATE_FIELD_SCALAR, .. },
         |ap|::RecordFieldDescriptor {
             field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
             child_structural_type_id: 10u64,
-            is_erased: false
+            ..
         },
-        |ap|::RecordFieldDescriptor {
-            field_kind: |ap|::AGGREGATE_FIELD_SCALAR,
-            child_structural_type_id: 0u64,
-            is_erased: true
-        }
+        |ap|::RecordFieldDescriptor { field_kind: |ap|::AGGREGATE_FIELD_SCALAR, is_erased: true, .. }
     ];
 
     let record_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@fields[..], 3u64, @nodes[..], 2u64);
@@ -477,34 +443,34 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
             structural_type_id: 10u64,
             has_count: true,
             leaf_count: 2u64,
-            requires_erased_establishment: false,
-            is_scalar_only: true
+            is_scalar_only: true,
+            ..
         },
         |ap|::IndexedNodeSummary {
             structural_type_id: 11u64,
             has_count: true,
             leaf_count: 5u64,
-            requires_erased_establishment: false,
-            is_scalar_only: true
+            is_scalar_only: true,
+            ..
         },
         |ap|::IndexedNodeSummary {
             structural_type_id: 12u64,
             has_count: true,
             leaf_count: 7u64,
-            requires_erased_establishment: false,
-            is_scalar_only: true
+            is_scalar_only: true,
+            ..
         }
     ];
     let dense_fields: [|ap|::RecordFieldDescriptor; 2] = [
         |ap|::RecordFieldDescriptor {
             field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
             child_structural_type_id: 11u64,
-            is_erased: false
+            ..
         },
         |ap|::RecordFieldDescriptor {
             field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
             child_structural_type_id: 12u64,
-            is_erased: false
+            ..
         }
     ];
     let dense_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@dense_fields[..], 2u64, @dense_nodes[..], 3u64);
@@ -646,26 +612,9 @@ machine make_decl(
 ) -> |ap|::AggregateTypeDecl {
     |ap|::AggregateTypeDecl {
         structural_type_id: type_id,
-        has_quotient_carrier: false,
         shape_kind: shape_kind,
-        scalar_type_tag: 0u32,
-        has_scalar_restriction: false,
-        restriction_scalar_type_tag: 0u32,
         restriction_kind: |ap|::SCALAR_RESTRICTION_NONE,
-        restriction_min_unsigned: 0u64,
-        restriction_max_unsigned: 0u64,
-        restriction_min_signed: 0i64,
-        restriction_max_signed: 0i64,
-        is_shared_readable_bytes: false,
-        element_type_id: 0u64,
-        element_view_access_allowed: false,
-        record_storage_is_view_or_accessor: false,
-        array_extent_is_literal: false,
-        array_length: 0u64,
-        field_start: 0u64,
-        field_count: 0u64,
-        case_start: 0u64,
-        case_count: 0u64
+        ..
     }
 }
 
@@ -675,18 +624,10 @@ machine make_scalar_field(
 ) -> |ap|::AggregateFieldDecl {
     |ap|::AggregateFieldDecl {
         field_id: field_id,
-        is_erased: false,
         field_kind: |ap|::AGGREGATE_FIELD_SCALAR,
-        is_shared_readable_bytes: false,
-        child_structural_type_id: 0u64,
         scalar_type_tag: scalar_tag,
-        has_stored_scalar: false,
-        stored_scalar_type_tag: 0u32,
         restriction_kind: |ap|::SCALAR_RESTRICTION_NONE,
-        restriction_min_unsigned: 0u64,
-        restriction_max_unsigned: 0u64,
-        restriction_min_signed: 0i64,
-        restriction_max_signed: 0i64
+        ..
     }
 }
 
@@ -696,18 +637,10 @@ machine make_structural_field(
 ) -> |ap|::AggregateFieldDecl {
     |ap|::AggregateFieldDecl {
         field_id: field_id,
-        is_erased: false,
         field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
-        is_shared_readable_bytes: false,
         child_structural_type_id: child_type_id,
-        scalar_type_tag: 0u32,
-        has_stored_scalar: false,
-        stored_scalar_type_tag: 0u32,
         restriction_kind: |ap|::SCALAR_RESTRICTION_NONE,
-        restriction_min_unsigned: 0u64,
-        restriction_max_unsigned: 0u64,
-        restriction_min_signed: 0i64,
-        restriction_max_signed: 0i64
+        ..
     }
 }
 
@@ -1143,8 +1076,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
         is_signed: true,
-        unsigned_value: 0u64,
-        signed_value: -23333333333i64
+        signed_value: -23333333333i64,
+        ..
     };
     supplied[1u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[1u64].path_start,
@@ -1152,9 +1085,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
-        unsigned_value: 0u64,
-        signed_value: 0i64
+        ..
     };
     supplied[2u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[2u64].path_start,
@@ -1162,9 +1093,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 1u64,
-        signed_value: 0i64
+        ..
     };
     supplied[3u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[3u64].path_start,
@@ -1172,9 +1102,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 2u64,
-        signed_value: 0i64
+        ..
     };
     supplied[4u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[4u64].path_start,
@@ -1182,9 +1111,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 3u64,
-        signed_value: 0i64
+        ..
     };
     supplied[5u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[5u64].path_start,
@@ -1193,8 +1121,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
         is_signed: true,
-        unsigned_value: 0u64,
-        signed_value: -1i64
+        signed_value: -1i64,
+        ..
     };
     supplied[6u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[6u64].path_start,
@@ -1202,9 +1130,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 4u64,
-        signed_value: 0i64
+        ..
     };
     supplied[7u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[7u64].path_start,
@@ -1212,9 +1139,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 5u64,
-        signed_value: 0i64
+        ..
     };
     supplied[8u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[8u64].path_start,
@@ -1222,9 +1148,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 6u64,
-        signed_value: 0i64
+        ..
     };
     supplied[9u64] = |ap|::SuppliedScalarField {
         path_start: expected_leaves[9u64].path_start,
@@ -1232,9 +1157,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         is_scalar_contents: true,
         logical_scalar_type_tag: |ap|::SCALAR_TAG_U8,
         stored_scalar_type_tag: |ap|::SCALAR_TAG_U8,
-        is_signed: false,
         unsigned_value: 7u64,
-        signed_value: 0i64
+        ..
     };
 
     require_true(test_validate_aggregate_scalar_fields(
@@ -1335,14 +1259,13 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
     ];
     mutable two_supplied: [|ap|::SuppliedScalarField; 2] = [
         |ap|::SuppliedScalarField {
-            path_start: 0u64,
             path_len: 1u64,
             is_scalar_contents: true,
             logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             is_signed: true,
-            unsigned_value: 0u64,
-            signed_value: -1i64
+            signed_value: -1i64,
+            ..
         },
         |ap|::SuppliedScalarField {
             path_start: 1u64,
@@ -1351,8 +1274,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
             logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             is_signed: true,
-            unsigned_value: 0u64,
-            signed_value: -2i64
+            signed_value: -2i64,
+            ..
         }
     ];
 
@@ -1489,10 +1412,10 @@ public machine test_wired_all_boundary_values_entrypoints()
     crashes? Trap {
     let adapter: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
-        structural_parameter_count: 0u64,
         result_kind: |aao|::IMPORT_RESULT_SCALAR,
         result_scalar_carrier: 7u32,
-        serves_contained: true
+        serves_contained: true,
+        ..
     };
     require_true(|bvep|::bv_validate_scalar_import_contract(adapter) == |aao|::ADAPTER_CONTRACT_OK);
 
@@ -1500,8 +1423,8 @@ public machine test_wired_all_boundary_values_entrypoints()
         structural_type_id: 1u64,
         has_count: true,
         leaf_count: 2u64,
-        requires_erased_establishment: false,
-        is_scalar_only: true
+        is_scalar_only: true,
+        ..
     };
     let arr_sum: |ap|::AggregateSummaryResult = |bvep|::bv_summarize_fixed_array_aggregate(elem, 4u64);
     require_true(arr_sum.has_count && arr_sum.leaf_count == 8u64 && arr_sum.is_scalar_only);
@@ -1566,9 +1489,8 @@ machine build_wide_record_fixture(
                 is_scalar_contents: true,
                 logical_scalar_type_tag: |ap|::SCALAR_TAG_U32,
                 stored_scalar_type_tag: |ap|::SCALAR_TAG_U32,
-                is_signed: false,
                 unsigned_value: field_id,
-                signed_value: 0i64
+                ..
             };
             build_wide_record_fixture(fields, supplied_fields, supplied_segments, field_cursor + 1u64, field_count)
         }
@@ -1745,9 +1667,8 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
             caller_machine_id: 1u64,
             operation_id: 2u64,
             callee_machine_id: 3u64,
-            argument_position: 0u32,
             parameter_kind: |aao|::PARAM_KIND_SCALAR,
-            carrier_index: 0u64
+            ..
         },
         |aao|::CallObservationSelector {
             caller_machine_id: 1u64,
@@ -1755,7 +1676,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
             callee_machine_id: 3u64,
             argument_position: 1u32,
             parameter_kind: 99u8,
-            carrier_index: 0u64
+            ..
         }
     ];
     require_true(!|aao|::verify_call_observation_selectors_unique_sorted(@bad_pair_sel[..], 2u64));
@@ -1880,14 +1801,13 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     ];
     mutable supplied_fail_second: [|ap|::SuppliedScalarField; 2] = [
         |ap|::SuppliedScalarField {
-            path_start: 0u64,
             path_len: 1u64,
             is_scalar_contents: true,
             logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             is_signed: true,
-            unsigned_value: 0u64,
-            signed_value: 10i64
+            signed_value: 10i64,
+            ..
         },
         |ap|::SuppliedScalarField {
             path_start: 1u64,
@@ -1896,8 +1816,8 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
             logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
             is_signed: true,
-            unsigned_value: 0u64,
-            signed_value: 500i64
+            signed_value: 500i64,
+            ..
         }
     ];
     // Record path: field 1 overflows i8 -> field 0 must keep its original SCALAR_TAG_I64.

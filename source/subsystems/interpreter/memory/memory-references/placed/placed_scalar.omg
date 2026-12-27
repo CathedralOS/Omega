@@ -64,17 +64,10 @@ machine scalar_plan_error(
     error_code: u8
 ) -> PlacedScalarExecutionPlan {
     PlacedScalarExecutionPlan {
-        ok: false,
         error_code: error_code,
         storage_route: SCALAR_ROUTE_NONE,
         result_kind: EFFECT_RESULT_UNIT,
-        performs_read: false,
-        performs_write: false,
-        selected_byte_offset: 0u64,
-        transfer_byte_width: 0u64,
-        logical_scalar: 0u64,
-        stored_scalar: 0u64,
-        source_field: 0u64
+        ..
     }
 }
 
@@ -96,11 +89,7 @@ machine scalar_plan(
         result_kind: result_kind,
         performs_read: returns_value,
         performs_write: accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP,
-        selected_byte_offset: 0u64,
-        transfer_byte_width: 0u64,
-        logical_scalar: 0u64,
-        stored_scalar: 0u64,
-        source_field: 0u64
+        ..
     }
 }
 

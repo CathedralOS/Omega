@@ -288,21 +288,11 @@ public machine compute_windows_copy_slice(
 ) -> WindowsCopySliceResult {
     let valid_unit: bool8 = (unit_bytes == 1u64) || (unit_bytes == 2u64);
     match !valid_unit || max_units <= 0i64 || source_address < base_address {
-        true -> WindowsCopySliceResult {
-                is_valid: false,
-                source_byte_offset: 0u64,
-                copy_byte_length: 0u64,
-                write_byte_length: 0u64
-            },
+        true -> WindowsCopySliceResult { .. },
         false -> {
             let source_offset: u64 = source_address - base_address;
             match source_offset > line_byte_length || (source_offset % unit_bytes) != 0u64 {
-                true -> WindowsCopySliceResult {
-                        is_valid: false,
-                        source_byte_offset: 0u64,
-                        copy_byte_length: 0u64,
-                        write_byte_length: 0u64
-                    },
+                true -> WindowsCopySliceResult { .. },
                 false -> {
                     let tail_bytes: u64 = line_byte_length - source_offset;
                     let tail_units: u64 = tail_bytes / unit_bytes;
@@ -316,12 +306,7 @@ public machine compute_windows_copy_slice(
                         false -> copy_units + copy_units
                     };
                     match copy_bytes >(18446744073709551615u64 - unit_bytes) {
-                        true -> WindowsCopySliceResult {
-                                is_valid: false,
-                                source_byte_offset: 0u64,
-                                copy_byte_length: 0u64,
-                                write_byte_length: 0u64
-                            },
+                        true -> WindowsCopySliceResult { .. },
                         false ->
                             WindowsCopySliceResult {
                                 is_valid: true,
@@ -395,11 +380,7 @@ public machine linux_cmdline_read_slice(
                         false -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
                         true ->
                             match current.byte_offset >= payload_length {
-                                true -> CmdlineReadResult {
-                                        is_valid: true,
-                                        start_offset: payload_length,
-                                        bytes_read: 0u64
-                                    },
+                                true -> CmdlineReadResult { is_valid: true, start_offset: payload_length, .. },
                                 false -> {
                                     let remaining: u64 = payload_length - current.byte_offset;
                                     let read_count: u64 = match requested_bytes < remaining {
@@ -662,7 +643,7 @@ public machine admit_linux_process_identity_import(
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_PID_OP_NONE,
-                serves_contained_execution: false
+                ..
             },
         false -> {
             let result_ok: bool8 = result_kind == HOST_PROC_RESULT_UNIT || result_kind == HOST_PROC_RESULT_I32;
@@ -676,20 +657,12 @@ public machine admit_linux_process_identity_import(
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
                         operation: op_entry,
-                        serves_contained_execution: false
+                        ..
                     },
                 false ->
                     match !host_supplies_target {
-                        true -> ProcessAdmitResult {
-                                status: PROC_ADMIT_ERR_HOST_MISMATCH,
-                                operation: op_entry,
-                                serves_contained_execution: false
-                            },
-                        false -> ProcessAdmitResult {
-                                status: PROC_ADMIT_OK,
-                                operation: op_entry,
-                                serves_contained_execution: false
-                            }
+                        true -> ProcessAdmitResult { status: PROC_ADMIT_ERR_HOST_MISMATCH, operation: op_entry, .. },
+                        false -> ProcessAdmitResult { status: PROC_ADMIT_OK, operation: op_entry, .. }
                     }
             }
         }
@@ -764,7 +737,7 @@ public machine admit_windows_cmdline_import(
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: WIN_CMDLINE_OP_NONE,
-                serves_contained_execution: false
+                ..
             },
         false -> {
             let is_get: bool8 = op_entry == WIN_CMDLINE_OP_GET_NARROW || op_entry == WIN_CMDLINE_OP_GET_WIDE;
@@ -779,7 +752,7 @@ public machine admit_windows_cmdline_import(
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
                         operation: op_entry,
-                        serves_contained_execution: false
+                        ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
@@ -825,8 +798,8 @@ machine encode_utf8_to_utf16le_loop(
                     match units >= WINDOWS_CMDLINE_MAX_UTF16_UNITS - 1u64 {
                         true -> CmdlineEncodeResult {
                                 status: CMDLINE_ENCODE_ERR_UTF16_LIMIT,
-                                bytes_written: 0u64,
-                                utf16_units: units
+                                utf16_units: units,
+                                ..
                             },
                         false ->
                             match emit_bytes {
@@ -851,8 +824,8 @@ machine encode_utf8_to_utf16le_loop(
                             match utf8.length < 2u64 || index > utf8.length - 2u64 {
                                 true -> CmdlineEncodeResult {
                                         status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                        bytes_written: 0u64,
-                                        utf16_units: units
+                                        utf16_units: units,
+                                        ..
                                     },
                                 false -> {
                                     let b1: u8 = utf8[index + 1u64];
@@ -860,15 +833,15 @@ machine encode_utf8_to_utf16le_loop(
                                     match (b1 & 192u8) != 128u8 || cp < 128u32 {
                                         true -> CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                bytes_written: 0u64,
-                                                utf16_units: units
+                                                utf16_units: units,
+                                                ..
                                             },
                                         false ->
                                             match units >= WINDOWS_CMDLINE_MAX_UTF16_UNITS - 1u64 {
                                                 true -> CmdlineEncodeResult {
                                                         status: CMDLINE_ENCODE_ERR_UTF16_LIMIT,
-                                                        bytes_written: 0u64,
-                                                        utf16_units: units
+                                                        utf16_units: units,
+                                                        ..
                                                     },
                                                 false ->
                                                     match emit_bytes {
@@ -897,8 +870,8 @@ machine encode_utf8_to_utf16le_loop(
                                     match utf8.length < 3u64 || index > utf8.length - 3u64 {
                                         true -> CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                bytes_written: 0u64,
-                                                utf16_units: units
+                                                utf16_units: units,
+                                                ..
                                             },
                                         false -> {
                                             let b1: u8 = utf8[index + 1u64];
@@ -909,16 +882,15 @@ machine encode_utf8_to_utf16le_loop(
                                             match bad_seq {
                                                 true -> CmdlineEncodeResult {
                                                         status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                        bytes_written: 0u64,
-                                                        utf16_units: units
+                                                        utf16_units: units,
+                                                        ..
                                                     },
                                                 false ->
                                                     match units >= WINDOWS_CMDLINE_MAX_UTF16_UNITS - 1u64 {
-                                                        true ->
-                                                            CmdlineEncodeResult {
+                                                        true -> CmdlineEncodeResult {
                                                                 status: CMDLINE_ENCODE_ERR_UTF16_LIMIT,
-                                                                bytes_written: 0u64,
-                                                                utf16_units: units
+                                                                utf16_units: units,
+                                                                ..
                                                             },
                                                         false ->
                                                             match emit_bytes {
@@ -952,15 +924,15 @@ machine encode_utf8_to_utf16le_loop(
                                     match (b0 & 248u8) == 240u8 {
                                         false -> CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                bytes_written: 0u64,
-                                                utf16_units: units
+                                                utf16_units: units,
+                                                ..
                                             },
                                         true ->
                                             match utf8.length < 4u64 || index > utf8.length - 4u64 {
                                                 true -> CmdlineEncodeResult {
                                                         status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                        bytes_written: 0u64,
-                                                        utf16_units: units
+                                                        utf16_units: units,
+                                                        ..
                                                     },
                                                 false -> {
                                                     let b1: u8 = utf8[index + 1u64];
@@ -970,19 +942,17 @@ machine encode_utf8_to_utf16le_loop(
                                                     let bad_seq: bool8 = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || (b3 & 192u8) != 128u8
                                                         || cp < 65536u32 || cp > 1114111u32;
                                                     match bad_seq {
-                                                        true ->
-                                                            CmdlineEncodeResult {
+                                                        true -> CmdlineEncodeResult {
                                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
-                                                                bytes_written: 0u64,
-                                                                utf16_units: units
+                                                                utf16_units: units,
+                                                                ..
                                                             },
                                                         false ->
                                                             match units >= WINDOWS_CMDLINE_MAX_UTF16_UNITS - 2u64 {
-                                                                true ->
-                                                                    CmdlineEncodeResult {
+                                                                true -> CmdlineEncodeResult {
                                                                         status: CMDLINE_ENCODE_ERR_UTF16_LIMIT,
-                                                                        bytes_written: 0u64,
-                                                                        utf16_units: units
+                                                                        utf16_units: units,
+                                                                        ..
                                                                     },
                                                                 false ->
                                                                     match emit_bytes {
@@ -1099,7 +1069,7 @@ public machine admit_linux_cmdline_import(
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_CMDLINE_OP_NONE,
-                serves_contained_execution: false
+                ..
             },
         false -> {
             let sig_ok: bool8 = match op_entry == LINUX_CMDLINE_OP_OPENAT {
@@ -1123,7 +1093,7 @@ public machine admit_linux_cmdline_import(
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
                         operation: op_entry,
-                        serves_contained_execution: false
+                        ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
@@ -1239,7 +1209,7 @@ public machine admit_macos_cmdline_import(
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: MACOS_CMDLINE_OP_NONE,
-                serves_contained_execution: false
+                ..
             },
         false -> {
             let sig_ok: bool8 = match op_entry == MACOS_CMDLINE_OP_GETPID {
@@ -1255,7 +1225,7 @@ public machine admit_macos_cmdline_import(
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
                         operation: op_entry,
-                        serves_contained_execution: false
+                        ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
@@ -1291,19 +1261,11 @@ public machine format_linux_proc_cmdline_header(
 ) -> CmdlineEncodeResult {
     let argv0: @[u8] = "omega-program";
     match out_buf.length < 14u64 {
-        true -> CmdlineEncodeResult {
-                status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                bytes_written: 0u64,
-                utf16_units: 0u64
-            },
+        true -> CmdlineEncodeResult { status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL, .. },
         false -> {
             copy_bytes_into_loop(argv0, out_buf, 0u64, 0u64);
             out_buf[13u64] = 0u8;
-            CmdlineEncodeResult {
-                status: CMDLINE_ENCODE_OK,
-                bytes_written: 14u64,
-                utf16_units: 0u64
-            }
+            CmdlineEncodeResult { status: CMDLINE_ENCODE_OK, bytes_written: 14u64, .. }
         }
     }
 }
@@ -1315,11 +1277,7 @@ public machine format_macos_procargs2_header(
 ) -> CmdlineEncodeResult {
     let argv0: @[u8] = "omega-program";
     match out_buf.length < 32u64 {
-        true -> CmdlineEncodeResult {
-                status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                bytes_written: 0u64,
-                utf16_units: 0u64
-            },
+        true -> CmdlineEncodeResult { status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL, .. },
         false -> {
             let argc_u32: u32 = match guest_arg_count >= 4294967294u64 {
                 true -> 4294967295u32,
@@ -1333,11 +1291,7 @@ public machine format_macos_procargs2_header(
             out_buf[17u64] = 0u8;
             copy_bytes_into_loop(argv0, out_buf, 18u64, 0u64);
             out_buf[31u64] = 0u8;
-            CmdlineEncodeResult {
-                status: CMDLINE_ENCODE_OK,
-                bytes_written: 32u64,
-                utf16_units: 0u64
-            }
+            CmdlineEncodeResult { status: CMDLINE_ENCODE_OK, bytes_written: 32u64, .. }
         }
     }
 }
@@ -1460,12 +1414,7 @@ public machine admit_descriptor_io_contract(
     let valid_abi: bool8 = input.abi == DESCRIPTOR_ABI_WINDOWS_CRT || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM || input.abi == DESCRIPTOR_ABI_LINUX_KERNEL
         || input.abi == DESCRIPTOR_ABI_LINUX_LIBC;
     match !valid_abi || (input.operation != DESCRIPTOR_OP_READ && input.operation != DESCRIPTOR_OP_WRITE) {
-        true -> DescriptorIoAdmitResult {
-                status: DESCRIPTOR_ADMIT_UNMATCHED,
-                word_bits: 0u16,
-                needs_storage_arg0: false,
-                supports_linux_fs_delegation: false
-            },
+        true -> DescriptorIoAdmitResult { status: DESCRIPTOR_ADMIT_UNMATCHED, .. },
         false -> {
             let word_bits: u16 = match input.abi == DESCRIPTOR_ABI_WINDOWS_CRT {
                 true -> 32u16,
@@ -1499,21 +1448,13 @@ public machine admit_descriptor_io_contract(
             let contract_ok: bool8 = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && params_ok
                 && result_ok && input.exact_foreign_call_valid;
             match !contract_ok {
-                true ->
-                    DescriptorIoAdmitResult {
-                        status: DESCRIPTOR_ADMIT_ERR_CONTRACT,
-                        word_bits: 0u16,
-                        needs_storage_arg0: false,
-                        supports_linux_fs_delegation: false
-                    },
+                true -> DescriptorIoAdmitResult { status: DESCRIPTOR_ADMIT_ERR_CONTRACT, .. },
                 false ->
                     match input.operation == DESCRIPTOR_OP_READ && !input.has_input_stream {
-                        true ->
-                            DescriptorIoAdmitResult {
+                        true -> DescriptorIoAdmitResult {
                                 status: DESCRIPTOR_ADMIT_ERR_MISSING_STDIN,
                                 word_bits: word_bits,
-                                needs_storage_arg0: false,
-                                supports_linux_fs_delegation: false
+                                ..
                             },
                         false ->
                             DescriptorIoAdmitResult {

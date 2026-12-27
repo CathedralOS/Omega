@@ -48,15 +48,14 @@ public machine test_native_word_envelope_and_scalar_extents()
             value_class: |nio|::VALUE_CLASS_RECORD,
             byte_size: 4u16,
             alignment: 4u16,
-            first_field_index: 0u64,
-            field_count: 1u64
+            field_count: 1u64,
+            ..
         },
         |nio|::BoundaryShapeNode {
             value_class: |nio|::VALUE_CLASS_INTEGER,
             byte_size: 4u16,
             alignment: 4u16,
-            first_field_index: 0u64,
-            field_count: 0u64
+            ..
         },
         |nio|::BoundaryShapeNode {
             value_class: |nio|::VALUE_CLASS_RECORD,
@@ -88,19 +87,11 @@ public machine test_native_word_envelope_and_scalar_extents()
     let addr64_boundary: |nio|::ScalarExtentResult = |nio|::boundary_scalar_byte_extent(addr64);
     require_true(addr64_boundary.is_valid && addr64_boundary.byte_extent == 8u64);
 
-    let int16: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
-        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
-        is_address: false,
-        bit_width: 16u16
-    };
+    let int16: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 16u16, .. };
     let int16_extent: |nio|::ScalarExtentResult = |nio|::closed_scalar_storage_extent(int16);
     require_true(int16_extent.is_valid && int16_extent.byte_extent == 2u64);
 
-    let odd_int: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
-        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
-        is_address: false,
-        bit_width: 12u16
-    };
+    let odd_int: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 12u16, .. };
     require_true(!|nio|::closed_scalar_storage_extent(odd_int).is_valid);
 }
 
@@ -119,11 +110,7 @@ public machine test_c_string_length_descriptor_mode_and_buffered_streams()
             byte_value: 105u8
         },
         |nio|::SortedByteCell { element_index: 4u64, is_unsigned_byte: true, byte_value: 0u8 },
-        |nio|::SortedByteCell {
-            element_index: 5u64,
-            is_unsigned_byte: false,
-            byte_value: 99u8
-        }
+        |nio|::SortedByteCell { element_index: 5u64, byte_value: 99u8, .. }
     ];
     let measured: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 4u64, 2u64);
     require_true(measured.status == |nio|::CSTR_STATUS_OK && measured.length == 2u64);
@@ -167,11 +154,7 @@ public machine test_native_provider_interval_sweep_placements_and_service_reach(
     require_true(|npc|::verify_sorted_storage_intervals_disjoint(@overlapping_intervals[..], 2u64, 16u64) == |npc|::INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING);
 
     let placements: [|npc|::FieldPlacementEntry; 2] = [
-        |npc|::FieldPlacementEntry {
-            canonical_path_key: 10u64,
-            logical_carrier_tag: 1u32,
-            byte_offset: 0u64
-        },
+        |npc|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
         |npc|::FieldPlacementEntry {
             canonical_path_key: 25u64,
             logical_carrier_tag: 2u32,
@@ -252,11 +235,7 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
 
     // Retaining a prefix must hide later nodes even for the same type.
     let completed_entries: [|shape_table|::CompletedShapeEntry; 3] = [
-        |shape_table|::CompletedShapeEntry {
-            structural_type_id: 1u64,
-            public_shape_id: 0u16,
-            node_index: 2u64
-        },
+        |shape_table|::CompletedShapeEntry { structural_type_id: 1u64, node_index: 2u64, .. },
         |shape_table|::CompletedShapeEntry {
             structural_type_id: 1u64,
             public_shape_id: 3u16,
@@ -302,19 +281,13 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
         }
     ];
     let fields_by_offset: [|nps|::OffsetFieldEntry; 3] = [
-        |nps|::OffsetFieldEntry {
-            byte_offset: 0u64,
-            field_id: 1u64,
-            has_element_index: false,
-            element_index: 0u64,
-            bit_width: 64u16
-        },
+        |nps|::OffsetFieldEntry { field_id: 1u64, bit_width: 64u16, .. },
         |nps|::OffsetFieldEntry {
             byte_offset: 8u64,
             field_id: 2u64,
             has_element_index: true,
-            element_index: 0u64,
-            bit_width: 32u16
+            bit_width: 32u16,
+            ..
         },
         |nps|::OffsetFieldEntry {
             byte_offset: 12u64,
@@ -330,12 +303,7 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 2u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT);
 
     // Provider lease lifecycle & retirement gate.
-    mutable ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {
-        active_lease_count: 0u64,
-        released_queue_count: 0u64,
-        has_sponsor_failure: false,
-        has_live_process: true
-    };
+    mutable ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger { has_live_process: true, .. };
     require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
     require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
     require_true(|nps|::drop_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
@@ -483,18 +451,7 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
 
     // 2. Logical absolute & relative resource path validation.
     let valid_prog: [u8; 12] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        112u8,
-        114u8,
-        111u8,
-        98u8,
-        101u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 112u8, 114u8, 111u8, 98u8, 101u8
     ];
     let bad_dotdot: [u8; 8] = [47u8, 97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 99u8];
     let valid_rel: [u8; 7] = [105u8, 110u8, 47u8, 100u8, 97u8, 116u8, 97u8];
@@ -626,12 +583,7 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
     require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_BINARY64_FLOAT, true, 64u16, false) == |srna|::WORD_CLASS_FLOAT);
     require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_OTHER_FLOAT, true, 32u16, false) == |srna|::WORD_CLASS_INVALID);
 
-    let storage_none: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
-        storage_form: |srna|::STORAGE_FORM_NONE,
-        byte_offset: 0u64,
-        has_stored_scalar: false,
-        stored_scalar_tag: 0u32
-    };
+    let storage_none: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec { storage_form: |srna|::STORAGE_FORM_NONE, .. };
     let storage_scalar_ok: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
         storage_form: |srna|::STORAGE_FORM_SCALAR,
         byte_offset: 8u64,
@@ -647,14 +599,12 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
     let storage_direct: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
         storage_form: |srna|::STORAGE_FORM_DIRECT,
         byte_offset: 8u64,
-        has_stored_scalar: false,
-        stored_scalar_tag: 0u32
+        ..
     };
     let storage_repeated: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
         storage_form: |srna|::STORAGE_FORM_REPEATED,
         byte_offset: 8u64,
-        has_stored_scalar: false,
-        stored_scalar_tag: 0u32
+        ..
     };
     require_true(|srna|::has_c_scalar_storage(storage_none, 8u64, 64u32));
     require_true(|srna|::has_c_scalar_storage(storage_scalar_ok, 8u64, 64u32));
@@ -665,11 +615,11 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
 
     let valid_fields: [|srna|::NativeWordFieldGeometry; 2] = [
         |srna|::NativeWordFieldGeometry {
-            byte_offset: 0u64,
             leaf_class: |srna|::WORD_CLASS_INTEGER,
             leaf_byte_size: 8u16,
             leaf_alignment: 8u16,
-            expected_class: |srna|::WORD_CLASS_INTEGER
+            expected_class: |srna|::WORD_CLASS_INTEGER,
+            ..
         },
         |srna|::NativeWordFieldGeometry {
             byte_offset: 8u64,
@@ -742,24 +692,9 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
 
     // 3. Non-recycling opaque network address occurrence store (Affine consume vs Unrestricted copy).
     mutable address_slots: [|srna|::AddressOccurrenceSlot; 3] = [
-        |srna|::AddressOccurrenceSlot {
-            is_occupied: false,
-            application_commitment: 0u64,
-            multiplicity: 0u8,
-            host_number: 0u32
-        },
-        |srna|::AddressOccurrenceSlot {
-            is_occupied: false,
-            application_commitment: 0u64,
-            multiplicity: 0u8,
-            host_number: 0u32
-        },
-        |srna|::AddressOccurrenceSlot {
-            is_occupied: false,
-            application_commitment: 0u64,
-            multiplicity: 0u8,
-            host_number: 0u32
-        }
+        |srna|::AddressOccurrenceSlot { .. },
+        |srna|::AddressOccurrenceSlot { .. },
+        |srna|::AddressOccurrenceSlot { .. }
     ];
     let m0: |srna|::MintOccurrenceResult = |srna|::mint_opaque_address_occurrence(
         @mutable address_slots[..],
@@ -813,30 +748,10 @@ public machine test_windows_network_and_gui_contracts()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
     let ws2: [u8; 10] = [
-        119u8,
-        115u8,
-        50u8,
-        95u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        119u8, 115u8, 50u8, 95u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
     let other_dll: [u8; 12] = [
-        107u8,
-        101u8,
-        114u8,
-        110u8,
-        101u8,
-        108u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
     let recvfrom: [u8; 8] = [114u8, 101u8, 99u8, 118u8, 102u8, 114u8, 111u8, 109u8];
     let socket: [u8; 6] = [115u8, 111u8, 99u8, 107u8, 101u8, 116u8];
@@ -893,12 +808,12 @@ public machine test_windows_network_and_gui_contracts()
         |wng|::StructuralLayoutRequirement {
             access: |wng|::BORROW_ACCESS_SHARED,
             minimum_byte_size: 4u64,
-            requires_exact_size: false
+            ..
         },
         |wng|::StructuralLayoutRequirement {
             access: |wng|::BORROW_ACCESS_SHARED,
             minimum_byte_size: 40u64,
-            requires_exact_size: false
+            ..
         }
     ];
     let stretch_ok: [|wng|::StructuralArgumentObservation; 2] = [
@@ -1124,10 +1039,10 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
             carrier_type_id: 33u32
         },
         |hee|::PrivateEntryRamRecipeSummary {
-            runtime_position: 0u32,
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
-            carrier_type_id: 11u32
+            carrier_type_id: 11u32,
+            ..
         },
         |hee|::PrivateEntryRamRecipeSummary {
             runtime_position: 1u32,
@@ -1190,54 +1105,45 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
     // 4. Containment request admission.
     let valid_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        has_native_provider: false,
-        has_native_services: false,
         filesystem_kind: |hee|::FILESYSTEM_MAPPED,
-        has_output_limits: true
+        has_output_limits: true,
+        ..
     };
     require_true(|hee|::validate_containment_request(valid_contained) == |hee|::CONTAINMENT_OK);
     let host_fs_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        has_native_provider: false,
-        has_native_services: false,
         filesystem_kind: |hee|::FILESYSTEM_HOST_NAMESPACE,
-        has_output_limits: true
+        has_output_limits: true,
+        ..
     };
     require_true(|hee|::validate_containment_request(host_fs_contained) == |hee|::CONTAINMENT_ERR_FILESYSTEM_UNCONTAINABLE);
     let no_limits_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        has_native_provider: false,
-        has_native_services: false,
         filesystem_kind: |hee|::FILESYSTEM_STANDARD_STREAMS_ONLY,
-        has_output_limits: false
+        ..
     };
     require_true(|hee|::validate_containment_request(no_limits_contained) == |hee|::CONTAINMENT_ERR_MISSING_OUTPUT_LIMITS);
 
     // 5. Cohort session request compatibility & work quantum schedule.
     let cohort_ok: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
-        has_containment: false,
-        has_explicit_entry: false,
         artifact_matches: true,
         target_matches: true,
         x86_flags_match: true,
         memory_ordering_matches: true,
         provisions_match: true,
-        has_provider_proposal: false,
         cohort_terminal_matches: true,
-        has_private_entry_ram: false
+        ..
     };
     require_true(|hee|::validate_cohort_session_request(cohort_ok) == |hee|::COHORT_OK);
     let cohort_with_ram: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
-        has_containment: false,
-        has_explicit_entry: false,
         artifact_matches: true,
         target_matches: true,
         x86_flags_match: true,
         memory_ordering_matches: true,
         provisions_match: true,
-        has_provider_proposal: false,
         cohort_terminal_matches: true,
-        has_private_entry_ram: true
+        has_private_entry_ram: true,
+        ..
     };
     require_true(|hee|::validate_cohort_session_request(cohort_with_ram) == |hee|::COHORT_ERR_ENTRY_OR_RAM_MISMATCH);
 
@@ -1398,10 +1304,10 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
     // 2. Unique captured input reference correlation and access/ambiguity rejection.
     let captures: [|npro|::CapturedReferenceEntry; 3] = [
         |npro|::CapturedReferenceEntry {
-            argument_index: 0u64,
             path_key: 11u64,
             view_type_id: 50u64,
-            access: |npro|::ACCESS_MUTABLE_BORROW
+            access: |npro|::ACCESS_MUTABLE_BORROW,
+            ..
         },
         |npro|::CapturedReferenceEntry {
             argument_index: 1u64,
@@ -1429,9 +1335,8 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
     let deps: [|npro|::LifetimeDependencyRow; 2] = [
         |npro|::LifetimeDependencyRow {
             kind: |npro|::DEP_REFERENT,
-            argument_index: 0u64,
-            anchor_prefix_key: 0u64,
-            access: |npro|::ACCESS_MUTABLE_BORROW
+            access: |npro|::ACCESS_MUTABLE_BORROW,
+            ..
         },
         |npro|::LifetimeDependencyRow {
             kind: |npro|::DEP_STORED,
@@ -1562,11 +1467,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
 
     // Zero-length dimension stops expansion cleanly -> NO_MATCH even if a later dim would be bad.
     let zero_dims: [|npoh|::PointerRepetitionDimension; 2] = [
-        |npoh|::PointerRepetitionDimension {
-            path_position: 1u64,
-            element_length: 0u64,
-            byte_stride: 256u64
-        },
+        |npoh|::PointerRepetitionDimension { path_position: 1u64, byte_stride: 256u64, .. },
         |npoh|::PointerRepetitionDimension {
             path_position: 99u64,
             element_length: 4u64,
@@ -1749,11 +1650,7 @@ public machine test_host_imports_fail_closed_invariants()
         }
     ];
     let sorted_placements: [|npc|::FieldPlacementEntry; 2] = [
-        |npc|::FieldPlacementEntry {
-            canonical_path_key: 10u64,
-            logical_carrier_tag: 1u32,
-            byte_offset: 0u64
-        },
+        |npc|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
         |npc|::FieldPlacementEntry {
             canonical_path_key: 20u64,
             logical_carrier_tag: 1u32,
@@ -1770,8 +1667,8 @@ public machine test_host_imports_fail_closed_invariants()
     mutable lease_ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {
         active_lease_count: 1u64,
         released_queue_count: 18446744073709551615u64,
-        has_sponsor_failure: false,
-        has_live_process: true
+        has_live_process: true,
+        ..
     };
     require_true(|nps|::drop_provider_lease(@mutable lease_ledger) == |nps|::LEASE_STATUS_OVERFLOW);
     require_true(lease_ledger.active_lease_count == 1u64);
@@ -1811,11 +1708,7 @@ public machine test_wired_all_host_imports_entrypoints()
     require_true(|hie|::hi_macos_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_macos_bytes_equal(@ab[..], @ac[..]));
     require_true(|hie|::hi_windows_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_windows_bytes_equal(@ab[..], @ac[..]));
 
-    let sc: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
-        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
-        is_address: false,
-        bit_width: 64u16
-    };
+    let sc: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 64u16, .. };
     let ext: |nio|::ScalarExtentResult = |hie|::hi_closed_scalar_storage_extent(sc);
     require_true(ext.is_valid && ext.byte_extent == 8u64);
 

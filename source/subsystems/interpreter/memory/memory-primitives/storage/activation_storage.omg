@@ -62,25 +62,13 @@ public data ByteLoan [copy] {
 machine failure(
     status: u8
 ) -> ClaimResult {
-    ClaimResult {
-        status: status,
-        published_case: 0,
-        home: 0,
-        first: 0,
-        second: 0
-    }
+    ClaimResult { status: status, .. }
 }
 
 machine rejected(
     cases: ClaimCases
 ) -> ClaimResult {
-    ClaimResult {
-        status: ACTIVATION_OK,
-        published_case: cases.rejected,
-        home: 0,
-        first: 0,
-        second: 0
-    }
+    ClaimResult { status: ACTIVATION_OK, published_case: cases.rejected, .. }
 }
 
 machine same_frame(
@@ -141,7 +129,7 @@ public machine establish_activation_storage(
                         published_case: cases.covered,
                         home: home,
                         first: id,
-                        second: 0
+                        ..
                     }
                 }
             }
@@ -262,7 +250,7 @@ public machine merge_activation_claims(
                         published_case: cases.covered,
                         home: home,
                         first: id,
-                        second: 0
+                        ..
                     }
                 }
             }

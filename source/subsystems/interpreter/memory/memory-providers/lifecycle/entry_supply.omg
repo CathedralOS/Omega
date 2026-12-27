@@ -70,13 +70,7 @@ public machine empty_dynamic_allocation_row(
         live: false,
         is_host_backing: false,
         backing_allocation_id: 0u64,
-        extent: ProviderExtentMeta {
-            has_provider_issuance: false,
-            address_space: 0u64,
-            era: 0u64,
-            base: 0u64,
-            length: 0u64
-        },
+        extent: ProviderExtentMeta { .. },
         admission: ProviderAdmissionMeta { receipt_id: 0u64, profile_identity: 0u64 }
     }
 }
@@ -86,13 +80,7 @@ public machine empty_dynamic_descriptor_row(
     DynamicDescriptorRow {
         live: false,
         owner_place_id: 0u64,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 0u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { .. }
     }
 }
 
@@ -104,13 +92,7 @@ machine fail_supply(
         reused_allocation: false,
         allocation_slot: 0u64,
         descriptor_slot: 0u64,
-        binding: |storage|::ProviderStorageBinding {
-            allocation_slot: 0u64,
-            offset: 0u64,
-            length: 0u64,
-            has_resident: false,
-            resident_slot: 0u64
-        }
+        binding: |storage|::ProviderStorageBinding { .. }
     }
 }
 
@@ -187,27 +169,13 @@ machine scan_dynamic_allocations(
                     transition row.is_host_backing && row.backing_allocation_id == supply.backing_allocation_id {
                         true -> {
                             transition found_existing {
-                                true ->
-                                    ScanAllocationsOutcome {
-                                        status: SUPPLY_ERR_ALLOCATION_OVERLAP,
-                                        found_existing: false,
-                                        existing_slot: 0u64,
-                                        has_vacant: false,
-                                        vacant_slot: 0u64
-                                    },
+                                true -> ScanAllocationsOutcome { status: SUPPLY_ERR_ALLOCATION_OVERLAP, .. },
                                 false -> {
                                     let same_ext: bool8 = extent_equals(row.extent, supply.extent);
                                     let same_receipt: bool8 = row.admission.receipt_id == supply.admission.receipt_id;
                                     let same_profile: bool8 = row.admission.profile_identity == supply.admission.profile_identity;
                                     transition !same_ext || !same_receipt || !same_profile {
-                                        true ->
-                                            ScanAllocationsOutcome {
-                                                status: SUPPLY_ERR_ADMISSION_CHANGED,
-                                                found_existing: false,
-                                                existing_slot: 0u64,
-                                                has_vacant: false,
-                                                vacant_slot: 0u64
-                                            },
+                                        true -> ScanAllocationsOutcome { status: SUPPLY_ERR_ADMISSION_CHANGED, .. },
                                         false ->
                                             scan_dynamic_allocations(
                                                 allocations,
@@ -233,14 +201,7 @@ machine scan_dynamic_allocations(
                             let overlaps: bool8 = row.extent.address_space == supply.extent.address_space && row.extent.era == supply.extent.era
                                 && (!row_end_valid || ranges_overlap(row.extent.base, row_end, supply.extent.base, supply_end));
                             transition overlaps {
-                                true ->
-                                    ScanAllocationsOutcome {
-                                        status: SUPPLY_ERR_ALLOCATION_OVERLAP,
-                                        found_existing: false,
-                                        existing_slot: 0u64,
-                                        has_vacant: false,
-                                        vacant_slot: 0u64
-                                    },
+                                true -> ScanAllocationsOutcome { status: SUPPLY_ERR_ALLOCATION_OVERLAP, .. },
                                 false ->
                                     scan_dynamic_allocations(
                                         allocations,
@@ -312,11 +273,7 @@ machine scan_dynamic_descriptors(
                 },
                 false -> {
                     transition row.owner_place_id == home_owner_place_id {
-                        true -> ScanDescriptorsOutcome {
-                                status: SUPPLY_ERR_OWNER_OVERLAP,
-                                has_vacant: false,
-                                vacant_slot: 0u64
-                            },
+                        true -> ScanDescriptorsOutcome { status: SUPPLY_ERR_OWNER_OVERLAP, .. },
                         false -> {
                             let same_alloc: bool8 = check_existing_allocation && row.binding.allocation_slot == existing_allocation_slot;
                             let binding_overflows: bool8 = row.binding.offset > U64_MAX_SUPPLY - row.binding.length;
@@ -328,11 +285,7 @@ machine scan_dynamic_descriptors(
                                 request_offset_end
                             ));
                             transition overlaps {
-                                true -> ScanDescriptorsOutcome {
-                                        status: SUPPLY_ERR_OWNER_OVERLAP,
-                                        has_vacant: false,
-                                        vacant_slot: 0u64
-                                    },
+                                true -> ScanDescriptorsOutcome { status: SUPPLY_ERR_OWNER_OVERLAP, .. },
                                 false ->
                                     scan_dynamic_descriptors(
                                         descriptors,
@@ -460,8 +413,7 @@ machine publish_supply(
                         allocation_slot: slot,
                         offset: offset,
                         length: length,
-                        has_resident: false,
-                        resident_slot: 0u64
+                        ..
                     };
                     let outcome: BindSupplyOutcome = BindSupplyOutcome {
                         status: SUPPLY_OK,

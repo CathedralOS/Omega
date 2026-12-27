@@ -252,48 +252,28 @@ public machine lookup_sorted_structural_type(
     target_id: u64
 ) -> StructuralTypeLookupResult {
     match sorted_ids.length == 0u64 {
-        true -> StructuralTypeLookupResult {
-                found: false,
-                row_index: NOT_FOUND_INDEX,
-                used_direct_slot: false
-            },
+        true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
         false -> {
             let first_id: u64 = sorted_ids[0u64];
             match target_id < first_id {
-                true -> StructuralTypeLookupResult {
-                        found: false,
-                        row_index: NOT_FOUND_INDEX,
-                        used_direct_slot: false
-                    },
+                true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                 false ->
                     match target_id == first_id {
                         true -> StructuralTypeLookupResult { found: true, row_index: 0u64, used_direct_slot: false },
                         false -> {
                             let last_index: u64 = sorted_ids.length - 1u64;
                             match last_index == 0u64 {
-                                true -> StructuralTypeLookupResult {
-                                        found: false,
-                                        row_index: NOT_FOUND_INDEX,
-                                        used_direct_slot: false
-                                    },
+                                true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                                 false -> {
                                     let last_id: u64 = sorted_ids[last_index];
                                     match target_id > last_id {
-                                        true -> StructuralTypeLookupResult {
-                                                found: false,
-                                                row_index: NOT_FOUND_INDEX,
-                                                used_direct_slot: false
-                                            },
+                                        true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                                         false ->
                                             match target_id == last_id {
                                                 true -> StructuralTypeLookupResult { found: true, row_index: last_index, used_direct_slot: false },
                                                 false ->
                                                     match last_index <= 1u64 {
-                                                        true -> StructuralTypeLookupResult {
-                                                                found: false,
-                                                                row_index: NOT_FOUND_INDEX,
-                                                                used_direct_slot: false
-                                                            },
+                                                        true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                                                         false -> {
                                                             let direct_hit: bool8 = target_id >= 1u64 && (target_id - 1u64) < sorted_ids.length
                                                                 && sorted_ids[target_id - 1u64] == target_id;
@@ -330,20 +310,12 @@ public machine lookup_sorted_structural_type(
         requires span <= limit_index - low_index
         terminates by span {
         match span == 0u64 {
-            true -> StructuralTypeLookupResult {
-                    found: false,
-                    row_index: NOT_FOUND_INDEX,
-                    used_direct_slot: false
-                },
+            true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
             false -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
                 match half <= span_minus_one && half < limit_index - low_index {
-                    false -> StructuralTypeLookupResult {
-                            found: false,
-                            row_index: NOT_FOUND_INDEX,
-                            used_direct_slot: false
-                        },
+                    false -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
                     true -> {
                         let midpoint: u64 = low_index + half;
                         let candidate_id: u64 = ids[midpoint];
@@ -569,22 +541,10 @@ public machine validate_host_context_init(
     has_native_services: bool8
 ) -> HostContextInitResult {
     match filesystem_kind > CONTEXT_FS_PRIVATE {
-        true ->
-            HostContextInitResult {
-                status: HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND,
-                sets_sponsor_current_dir: false,
-                has_host_directory: false,
-                has_mapped_directories: false
-            },
+        true -> HostContextInitResult { status: HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND, .. },
         false ->
             match filesystem_kind == CONTEXT_FS_MAPPED && (has_native_provider || has_native_services) {
-                true ->
-                    HostContextInitResult {
-                        status: HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR,
-                        sets_sponsor_current_dir: false,
-                        has_host_directory: false,
-                        has_mapped_directories: false
-                    },
+                true -> HostContextInitResult { status: HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR, .. },
                 false ->
                     HostContextInitResult {
                         status: HOST_CONTEXT_OK,

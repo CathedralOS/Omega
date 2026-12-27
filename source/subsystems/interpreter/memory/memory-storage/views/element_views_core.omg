@@ -371,11 +371,7 @@ public machine admit_structural_element_access(
     has_literal_fixed_array: bool8,
     fixed_array_length: u64
 ) -> StructuralAccessOutcome {
-    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
-        status: EVC_ERR_MALFORMED,
-        route_kind: EVC_ROUTE_NONE,
-        selected_position: 0u64
-    };
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome { status: EVC_ERR_MALFORMED, route_kind: EVC_ROUTE_NONE, .. };
     let bk: u32 = view.backing_kind;
     let requested: u32 = match writing {
         true -> |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
@@ -420,11 +416,7 @@ public machine admit_structural_element_access(
                     match segment_empty {
                         true ->
                             match whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length) {
-                                true -> StructuralAccessOutcome {
-                                        status: EVC_OK,
-                                        route_kind: EVC_ROUTE_WHOLE_STRUCTURAL,
-                                        selected_position: 0u64
-                                    },
+                                true -> StructuralAccessOutcome { status: EVC_OK, route_kind: EVC_ROUTE_WHOLE_STRUCTURAL, .. },
                                 false -> fail
                             },
                         false -> {
@@ -454,19 +446,11 @@ public machine admit_captured_storage_home(
     has_literal_fixed_array: bool8,
     fixed_array_length: u64
 ) -> CapturedHomeOutcome {
-    let fail: CapturedHomeOutcome = CapturedHomeOutcome {
-        status: EVC_ERR_MALFORMED,
-        has_home: false,
-        selected_position: 0u64
-    };
+    let fail: CapturedHomeOutcome = CapturedHomeOutcome { status: EVC_ERR_MALFORMED, .. };
     transition {
         segment_empty -> {
             let whole: bool8 = whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length);
-            CapturedHomeOutcome {
-                status: EVC_OK,
-                has_home: whole && view.has_home,
-                selected_position: 0u64
-            }
+            CapturedHomeOutcome { status: EVC_OK, has_home: whole && view.has_home, .. }
         },
         view.backing_kind == EVC_BACKING_REPRESENTATION -> {
             let length: u64 = element_view_len(view);
@@ -632,12 +616,12 @@ public machine view_subslice(
                             has_home: view.has_home,
                             home_storage_id: view.home_storage_id,
                             home_segment_hash: view.home_segment_hash,
-                            has_descriptor_home: false,
                             descriptor_home: view.descriptor_home,
                             access: access,
                             collection_identity: view.collection_identity,
                             collection_type_id: view.collection_type_id,
-                            collection_segment_hash: view.collection_segment_hash
+                            collection_segment_hash: view.collection_segment_hash,
+                            ..
                         }
                     }
             }
@@ -653,11 +637,7 @@ public machine admit_scalar_storage_access(
     index: u64,
     suffix_empty: bool8
 ) -> StructuralAccessOutcome {
-    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
-        status: EVC_ERR_MALFORMED,
-        route_kind: EVC_ROUTE_NONE,
-        selected_position: 0u64
-    };
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome { status: EVC_ERR_MALFORMED, route_kind: EVC_ROUTE_NONE, .. };
     let requested: u32 = match writing {
         true -> |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
         false -> |bsb|::BSB_ACCESS_SHARED_BORROW
@@ -750,11 +730,7 @@ public machine admit_establish_element_view(
 public machine plan_element_view_write(
     spec: ElementViewWriteSpec
 ) -> StructuralAccessOutcome {
-    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
-        status: EVC_ERR_MALFORMED,
-        route_kind: EVC_ROUTE_NONE,
-        selected_position: 0u64
-    };
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome { status: EVC_ERR_MALFORMED, route_kind: EVC_ROUTE_NONE, .. };
     let length: u64 = element_view_len(spec.view);
     match spec.result_is_unit && spec.scalar_belongs_to_type && spec.view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && length == spec.claimed_length
             && spec.index < spec.claimed_length {
@@ -794,11 +770,7 @@ public machine plan_element_view_write(
 public machine plan_element_view_read(
     spec: ElementViewReadSpec
 ) -> StructuralAccessOutcome {
-    let fail: StructuralAccessOutcome = StructuralAccessOutcome {
-        status: EVC_ERR_MALFORMED,
-        route_kind: EVC_ROUTE_NONE,
-        selected_position: 0u64
-    };
+    let fail: StructuralAccessOutcome = StructuralAccessOutcome { status: EVC_ERR_MALFORMED, route_kind: EVC_ROUTE_NONE, .. };
     let length: u64 = element_view_len(spec.view);
     match spec.has_scalar_result && |bso|::bso_access_covers(spec.view.access, |bsb|::BSB_ACCESS_SHARED_BORROW) && length == spec.claimed_length
             && spec.index < spec.claimed_length && spec.result_scalar_matches_and_belongs {

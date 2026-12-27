@@ -357,19 +357,11 @@ machine remove_transported_claim(
         false -> SliceRemoveOutcome { status: LIFECYCLE_ERR_MALFORMED, claim_id: 0u64, count: 0u64 },
         true -> {
             transition count == 0u64 {
-                true -> SliceRemoveOutcome {
-                        status: LIFECYCLE_ERR_CLAIM_TRANSFER,
-                        claim_id: 0u64,
-                        count: 0u64
-                    },
+                true -> SliceRemoveOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, .. },
                 false -> {
                     let position: u64 = lower_bound_transported(@entries[..], 0u64, count, path_tag);
                     transition position < count && entries[position].path_tag == path_tag {
-                        false -> SliceRemoveOutcome {
-                                status: LIFECYCLE_ERR_CLAIM_TRANSFER,
-                                claim_id: 0u64,
-                                count: count
-                            },
+                        false -> SliceRemoveOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, count: count, .. },
                         true -> {
                             let found_claim: u64 = entries[position].claim_id;
                             let last_index: u64 = count - 1u64;
@@ -396,10 +388,8 @@ machine fail_initialization(
     InitializationPlanOutcome {
         status: status,
         extent_domain_count: count,
-        staged_run_count: 0u64,
-        run_resident_domain: 0u64,
-        run_singleton_domain: 0u64,
-        updated_binding: binding
+        updated_binding: binding,
+        ..
     }
 }
 
@@ -593,14 +583,10 @@ machine bind_active_claims(
             transition transported_count != 0u64 {
                 true -> RejectionCheckOutcome {
                         status: LIFECYCLE_ERR_RECEIPT_MISMATCH,
-                        failure_tag: 0u8,
-                        received_count: received_count
+                        received_count: received_count,
+                        ..
                     },
-                false -> RejectionCheckOutcome {
-                        status: LIFECYCLE_OK,
-                        failure_tag: 0u8,
-                        received_count: received_count
-                    }
+                false -> RejectionCheckOutcome { status: LIFECYCLE_OK, received_count: received_count, .. }
             }
         },
         false -> {
@@ -609,11 +595,7 @@ machine bind_active_claims(
                 false -> {
                     let removed: SliceRemoveOutcome = remove_transported_claim(transported_scratch, transported_count, result_claims[cursor].path_tag);
                     transition removed.status != LIFECYCLE_OK {
-                        true -> RejectionCheckOutcome {
-                                status: removed.status,
-                                failure_tag: 0u8,
-                                received_count: received_count
-                            },
+                        true -> RejectionCheckOutcome { status: removed.status, received_count: received_count, .. },
                         false -> {
                             let recorded: SliceCountOutcome = insert_sorted_identity(
                                 received_scratch,
@@ -622,11 +604,7 @@ machine bind_active_claims(
                                 LIFECYCLE_ERR_CLAIM_TRANSFER
                             );
                             transition recorded.status != LIFECYCLE_OK {
-                                true -> RejectionCheckOutcome {
-                                        status: recorded.status,
-                                        failure_tag: 0u8,
-                                        received_count: received_count
-                                    },
+                                true -> RejectionCheckOutcome { status: recorded.status, received_count: received_count, .. },
                                 false -> bind_active_claims(transported_scratch, removed.count, received_scratch, recorded.count, result_claims, cursor + 1u64)
                             }
                         }
@@ -675,22 +653,17 @@ public machine reject_access_transfer_plan(
         false -> {
             let staged: SliceCountOutcome = stage_claims(transported_scratch, 0u64, transported_inputs, 0u64);
             transition staged.status != LIFECYCLE_OK {
-                true -> RejectionCheckOutcome {
-                        status: staged.status,
-                        failure_tag: 0u8,
-                        received_count: 0u64
-                    },
+                true -> RejectionCheckOutcome { status: staged.status, .. },
                 false -> {
                     let bound: RejectionCheckOutcome = bind_active_claims(transported_scratch, staged.count, received_scratch, 0u64, result_claims, 0u64);
                     transition bound.status != LIFECYCLE_OK {
                         true -> bound,
                         false ->
                             match bound.received_count == completion_receipt_count {
-                                false ->
-                                    RejectionCheckOutcome {
+                                false -> RejectionCheckOutcome {
                                         status: LIFECYCLE_ERR_RECEIPT_MISMATCH,
-                                        failure_tag: 0u8,
-                                        received_count: bound.received_count
+                                        received_count: bound.received_count,
+                                        ..
                                     },
                                 true -> RejectionCheckOutcome {
                                         status: LIFECYCLE_OK,

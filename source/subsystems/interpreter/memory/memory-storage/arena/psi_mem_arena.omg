@@ -154,36 +154,20 @@ public machine psi_mem_alloc(
     align: u64
 ) -> MemAllocResult {
     transition align == 0u64 {
-        true -> MemAllocResult {
-                status: MEM_ERR_ALIGNMENT,
-                address: 0u64,
-                required_spill_bytes: 0u64
-            },
+        true -> MemAllocResult { status: MEM_ERR_ALIGNMENT, .. },
         false -> {
             let mask: u64 = align - 1u64;
             transition (align & mask) != 0u64 {
-                true -> MemAllocResult {
-                        status: MEM_ERR_ALIGNMENT,
-                        address: 0u64,
-                        required_spill_bytes: 0u64
-                    },
+                true -> MemAllocResult { status: MEM_ERR_ALIGNMENT, .. },
                 false -> {
                     let used: u64 = arena.used_bytes;
                     match mask <= U64_MAXIMUM - used {
-                        false -> MemAllocResult {
-                                status: MEM_ERR_OVERFLOW,
-                                address: 0u64,
-                                required_spill_bytes: 0u64
-                            },
+                        false -> MemAllocResult { status: MEM_ERR_OVERFLOW, .. },
                         true -> {
                             let aligned: u64 = (used + mask) & ~mask;
                             let end_sum: CheckedArenaU64 = arena_checked_add(aligned, size);
                             match end_sum.ok {
-                                false -> MemAllocResult {
-                                        status: MEM_ERR_OVERFLOW,
-                                        address: 0u64,
-                                        required_spill_bytes: 0u64
-                                    },
+                                false -> MemAllocResult { status: MEM_ERR_OVERFLOW, .. },
                                 true -> {
                                     let end: u64 = end_sum.value;
                                     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_capacity;
@@ -195,8 +179,8 @@ public machine psi_mem_alloc(
                                             };
                                             MemAllocResult {
                                                 status: MEM_ERR_NEEDS_GROWTH,
-                                                address: 0u64,
-                                                required_spill_bytes: needed_spill
+                                                required_spill_bytes: needed_spill,
+                                                ..
                                             }
                                         },
                                         false -> {
@@ -751,10 +735,9 @@ public machine psi_extent_issue_root(
         base: base,
         len: length,
         perms: perms & (EXTENT_PERM_READ | EXTENT_PERM_WRITE | EXTENT_PERM_EXEC),
-        lineage_bits: 0u64,
-        lineage_depth: 0u8,
         generation: generation,
-        alive: true
+        alive: true,
+        ..
     }
 }
 
@@ -1186,26 +1169,14 @@ public machine psi_mem_create_ref(
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: ref_count },
         false ->
             match byte_length > U64_MAXIMUM - offset {
-                true -> ArenaHandleResult {
-                        status: MEM_ERR_OUT_OF_BOUNDS,
-                        handle: 0u32,
-                        next_count: ref_count
-                    },
+                true -> ArenaHandleResult { status: MEM_ERR_OUT_OF_BOUNDS, next_count: ref_count, .. },
                 false -> {
                     let new_end: u64 = offset + byte_length;
                     match has_aliasing_conflict(refs, ref_count, 0u64, extent_handle, offset, new_end, is_mutable) {
-                        true -> ArenaHandleResult {
-                                status: MEM_ERR_ALIASING_CONFLICT,
-                                handle: 0u32,
-                                next_count: ref_count
-                            },
+                        true -> ArenaHandleResult { status: MEM_ERR_ALIASING_CONFLICT, next_count: ref_count, .. },
                         false ->
                             match ref_count >= refs.length || ref_count >= 4294967294u64 {
-                                true -> ArenaHandleResult {
-                                        status: MEM_ERR_CAPACITY_OVERFLOW,
-                                        handle: 0u32,
-                                        next_count: ref_count
-                                    },
+                                true -> ArenaHandleResult { status: MEM_ERR_CAPACITY_OVERFLOW, next_count: ref_count, .. },
                                 false -> {
                                     refs[ref_count] = ArenaRefSlot {
                                         extent_handle: extent_handle,
@@ -1319,7 +1290,7 @@ public machine psi_mem_release_frame_refs(
                             len: slot.len,
                             frame_depth: slot.frame_depth,
                             is_mutable: slot.is_mutable,
-                            active: false
+                            ..
                         };
                     },
                     false -> {}
@@ -1354,16 +1325,12 @@ public machine psi_mem_begin_loan(
             match is_scalar && min_value > max_value {
                 true -> ArenaHandleResult {
                         status: MEM_ERR_LOAN_RANGE_VIOLATION,
-                        handle: 0u32,
-                        next_count: loan_count
+                        next_count: loan_count,
+                        ..
                     },
                 false ->
                     match loan_count >= loans.length || loan_count >= 4294967294u64 {
-                        true -> ArenaHandleResult {
-                                status: MEM_ERR_CAPACITY_OVERFLOW,
-                                handle: 0u32,
-                                next_count: loan_count
-                            },
+                        true -> ArenaHandleResult { status: MEM_ERR_CAPACITY_OVERFLOW, next_count: loan_count, .. },
                         false -> {
                             let eff_min: u64 = match is_scalar {
                                 true -> min_value,
@@ -1408,42 +1375,22 @@ public machine psi_mem_validate_scalar_loan_write(
     requires loan_count <= loans.length
     reaches none {
     match loan_handle == 0u32 {
-        true -> LoanWritePlan {
-                status: MEM_ERR_INVALID_HANDLE,
-                abs_address: 0u64,
-                byte_width: 0u64
-            },
+        true -> LoanWritePlan { status: MEM_ERR_INVALID_HANDLE, .. },
         false -> {
             let slot_index: u64 = (loan_handle - 1u32) as u64;
             match slot_index >= loan_count {
-                true -> LoanWritePlan {
-                        status: MEM_ERR_INVALID_HANDLE,
-                        abs_address: 0u64,
-                        byte_width: 0u64
-                    },
+                true -> LoanWritePlan { status: MEM_ERR_INVALID_HANDLE, .. },
                 false -> {
                     let loan: ArenaLoanScope = loans[slot_index];
                     match !loan.active {
-                        true -> LoanWritePlan {
-                                status: MEM_ERR_LOAN_ENDED,
-                                abs_address: 0u64,
-                                byte_width: 0u64
-                            },
+                        true -> LoanWritePlan { status: MEM_ERR_LOAN_ENDED, .. },
                         false ->
                             match !loan.is_scalar || value < loan.min_value || value > loan.max_value {
-                                true -> LoanWritePlan {
-                                        status: MEM_ERR_LOAN_RANGE_VIOLATION,
-                                        abs_address: 0u64,
-                                        byte_width: 0u64
-                                    },
+                                true -> LoanWritePlan { status: MEM_ERR_LOAN_RANGE_VIOLATION, .. },
                                 false -> {
                                     let valid_width: bool8 = loan.len == 1u64 || loan.len == 2u64 || loan.len == 4u64 || loan.len == 8u64;
                                     match !valid_width {
-                                        true -> LoanWritePlan {
-                                                status: MEM_ERR_ALIGNMENT,
-                                                abs_address: 0u64,
-                                                byte_width: 0u64
-                                            },
+                                        true -> LoanWritePlan { status: MEM_ERR_ALIGNMENT, .. },
                                         false -> {
                                             let fits_width: bool8 = match loan.len == 1u64 {
                                                 true -> value <= 255u64,
@@ -1458,11 +1405,7 @@ public machine psi_mem_validate_scalar_loan_write(
                                                     }
                                             };
                                             match !fits_width {
-                                                true -> LoanWritePlan {
-                                                        status: MEM_ERR_LOAN_RANGE_VIOLATION,
-                                                        abs_address: 0u64,
-                                                        byte_width: 0u64
-                                                    },
+                                                true -> LoanWritePlan { status: MEM_ERR_LOAN_RANGE_VIOLATION, .. },
                                                 false -> {
                                                     let access: ArenaAccessCheck = psi_mem_check_extent_access(
                                                         extents,
@@ -1520,7 +1463,7 @@ public machine psi_mem_end_loan(
                                 is_scalar: loan.is_scalar,
                                 min_value: loan.min_value,
                                 max_value: loan.max_value,
-                                active: false
+                                ..
                             };
                             MEM_OK
                         }

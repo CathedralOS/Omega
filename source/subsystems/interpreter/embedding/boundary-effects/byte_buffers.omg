@@ -328,22 +328,13 @@ public machine classify_writeback_capture(
     match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
         true ->
             match spec.scope != BYTE_WRITE_SCOPE_VIEW {
-                true -> WritebackCaptureResult {
-                        status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
-                        captured_capacity: 0u64
-                    },
+                true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH, .. },
                 false ->
                     match !spec.presented_referent_valid {
-                        true -> WritebackCaptureResult {
-                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
-                                captured_capacity: 0u64
-                            },
+                        true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID, .. },
                         false ->
                             match spec.array_length > U64_MAX_VALUE - spec.array_offset {
-                                true -> WritebackCaptureResult {
-                                        status: WRITEBACK_CAPTURE_ERR_RANGE_OVERFLOW,
-                                        captured_capacity: 0u64
-                                    },
+                                true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_RANGE_OVERFLOW, .. },
                                 false -> WritebackCaptureResult {
                                         status: WRITEBACK_CAPTURE_OK,
                                         captured_capacity: spec.array_length
@@ -355,16 +346,10 @@ public machine classify_writeback_capture(
             match spec.binding_kind == BYTE_BINDING_MUTABLE_FIELD || spec.binding_kind == BYTE_BINDING_MUTABLE_OWNER {
                 true ->
                     match spec.scope != BYTE_WRITE_SCOPE_VIEW && spec.scope != BYTE_WRITE_SCOPE_OWNER {
-                        true -> WritebackCaptureResult {
-                                status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
-                                captured_capacity: 0u64
-                            },
+                        true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH, .. },
                         false ->
                             match !spec.presented_referent_valid {
-                                true -> WritebackCaptureResult {
-                                        status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
-                                        captured_capacity: 0u64
-                                    },
+                                true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID, .. },
                                 false -> {
                                     let capacity: u64 = match spec.scope == BYTE_WRITE_SCOPE_VIEW {
                                         true -> spec.owner_byte_length,
@@ -378,26 +363,17 @@ public machine classify_writeback_capture(
                     match spec.binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
                         true ->
                             match spec.scope != BYTE_WRITE_SCOPE_VIEW {
-                                true -> WritebackCaptureResult {
-                                        status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
-                                        captured_capacity: 0u64
-                                    },
+                                true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH, .. },
                                 false ->
                                     match !spec.presented_referent_valid {
-                                        true -> WritebackCaptureResult {
-                                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
-                                                captured_capacity: 0u64
-                                            },
+                                        true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID, .. },
                                         false -> WritebackCaptureResult {
                                                 status: WRITEBACK_CAPTURE_OK,
                                                 captured_capacity: spec.representation_view_length
                                             }
                                     }
                             },
-                        false -> WritebackCaptureResult {
-                                status: WRITEBACK_CAPTURE_ERR_INVALID_BINDING,
-                                captured_capacity: 0u64
-                            }
+                        false -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_INVALID_BINDING, .. }
                     }
             }
     }
@@ -896,12 +872,7 @@ machine scan_original_byte_owner_frames(
     terminates by count - index
     reaches none {
     match index < count {
-        false -> OriginalByteOwnerHomeResult {
-                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
-                depth: 0u64,
-                machine_id: 0u64,
-                place_id: 0u64
-            },
+        false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
         true -> {
             let cand: ByteOwnerFrameCandidate = candidates[index];
             match !cand.coordinate_matches || !cand.type_matches || !cand.has_binding {
@@ -910,12 +881,7 @@ machine scan_original_byte_owner_frames(
                     match cand.binding_kind == BYTE_BINDING_MUTABLE_OWNER || cand.binding_kind == BYTE_BINDING_MUTABLE_FIELD {
                         true ->
                             match cand.mutable_referent_valid {
-                                false -> OriginalByteOwnerHomeResult {
-                                        outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
-                                        depth: 0u64,
-                                        machine_id: 0u64,
-                                        place_id: 0u64
-                                    },
+                                false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
                                 true ->
                                     OriginalByteOwnerHomeResult {
                                         outcome: BYTE_OWNER_HOME_REUSE_MUTABLE,
@@ -929,13 +895,7 @@ machine scan_original_byte_owner_frames(
                                 false -> scan_original_byte_owner_frames(candidates, count, index + 1u64, storage_referent_valid),
                                 true ->
                                     match storage_referent_valid {
-                                        false ->
-                                            OriginalByteOwnerHomeResult {
-                                                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
-                                                depth: 0u64,
-                                                machine_id: 0u64,
-                                                place_id: 0u64
-                                            },
+                                        false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
                                         true ->
                                             OriginalByteOwnerHomeResult {
                                                 outcome: BYTE_OWNER_HOME_FRAME,
@@ -961,28 +921,13 @@ public machine select_original_byte_owner_home(
     requires candidate_count <= frame_candidates.length
     reaches none {
     match owner_is_bounded_owned {
-        false -> OriginalByteOwnerHomeResult {
-                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
-                depth: 0u64,
-                machine_id: 0u64,
-                place_id: 0u64
-            },
+        false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
         true ->
             match in_structural_byte_storage {
                 true ->
                     match storage_referent_valid {
-                        false -> OriginalByteOwnerHomeResult {
-                                outcome: BYTE_OWNER_HOME_ERR_MALFORMED,
-                                depth: 0u64,
-                                machine_id: 0u64,
-                                place_id: 0u64
-                            },
-                        true -> OriginalByteOwnerHomeResult {
-                                outcome: BYTE_OWNER_HOME_STORAGE,
-                                depth: 0u64,
-                                machine_id: 0u64,
-                                place_id: 0u64
-                            }
+                        false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
+                        true -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_STORAGE, .. }
                     },
                 false -> scan_original_byte_owner_frames(frame_candidates, candidate_count, 0u64, storage_referent_valid)
             }
@@ -1040,33 +985,15 @@ public machine parse_structural_field_binding_frame(
     ensures !result.ok || result.prefix_len < path_len
     reaches none {
     match path_len == 0u64 {
-        true -> StructuralFieldFrameParse {
-                ok: false,
-                prefix_len: 0u64,
-                field_identity: 0u64,
-                has_case: false,
-                case_id: 0u64
-            },
+        true -> StructuralFieldFrameParse { .. },
         false -> {
             let last: BytePathSegment = path[path_len - 1u64];
             match last.kind == BYTE_PATH_SEG_FIELD {
-                false -> StructuralFieldFrameParse {
-                        ok: false,
-                        prefix_len: 0u64,
-                        field_identity: 0u64,
-                        has_case: false,
-                        case_id: 0u64
-                    },
+                false -> StructuralFieldFrameParse { .. },
                 true -> {
                     let before_field: u64 = path_len - 1u64;
                     match before_field > 0u64 {
-                        false -> StructuralFieldFrameParse {
-                                ok: true,
-                                prefix_len: 0u64,
-                                field_identity: last.identity,
-                                has_case: false,
-                                case_id: 0u64
-                            },
+                        false -> StructuralFieldFrameParse { ok: true, field_identity: last.identity, .. },
                         true -> {
                             let prev: BytePathSegment = path[before_field - 1u64];
                             match prev.kind == BYTE_PATH_SEG_CASE {
@@ -1078,13 +1005,11 @@ public machine parse_structural_field_binding_frame(
                                         has_case: true,
                                         case_id: prev.identity
                                     },
-                                false ->
-                                    StructuralFieldFrameParse {
+                                false -> StructuralFieldFrameParse {
                                         ok: true,
                                         prefix_len: before_field,
                                         field_identity: last.identity,
-                                        has_case: false,
-                                        case_id: 0u64
+                                        ..
                                     }
                             }
                         }

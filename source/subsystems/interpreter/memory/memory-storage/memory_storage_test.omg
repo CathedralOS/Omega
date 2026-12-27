@@ -101,17 +101,10 @@ public machine test_scalar_storage_and_loans()
         has_atomic: true,
         atomic_carrier: 64u64,
         has_bounds: true,
-        min_val: 0u64,
-        max_val: 10u64
+        max_val: 10u64,
+        ..
     };
-    let shared_plain: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
-        borrow: |ss|::ACCESS_SHARED,
-        has_atomic: false,
-        atomic_carrier: 0u64,
-        has_bounds: false,
-        min_val: 0u64,
-        max_val: 0u64
-    };
+    let shared_plain: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess { borrow: |ss|::ACCESS_SHARED, .. };
     assert_true(|ss|::scalar_loan_may_alias(shared_atomic, shared_atomic));
     assert_true(|ss|::scalar_loan_writable(shared_atomic));
     assert_true(!|ss|::scalar_loan_writable(shared_plain));
@@ -152,12 +145,7 @@ public machine test_resident_hint_tracks_promotion_and_transfer()
     crashes? Trap {
     let zero_row: |ss|::CellRow = |ss|::CellRow {
         key: 0u64,
-        cell: |ss|::ScalarCellMeta {
-            kind: |ss|::CELL_LOCAL,
-            scalar_type: 0u64,
-            backing_id: 0u64,
-            value: 0u64
-        }
+        cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, .. }
     };
     mutable rows: [|ss|::CellRow; 4] = [zero_row, zero_row, zero_row, zero_row];
     mutable st: |ss|::ScalarRowsState = |ss|::scalar_rows_empty();
@@ -285,18 +273,14 @@ public machine test_resident_custody_transfer_and_receipts()
         second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
         projection_is_active: true,
         selected_type_matches_value_type: true,
-        declaration_is_copyable: false,
-        expected_claim_count: 0u64,
         field_is_vacant: true,
-        store_value_discardable: false,
         operation_result_kind: |rc|::RESIDENT_RESULT_UNIT,
-        has_decoded_value: false,
-        result_place_in_use: false,
         result_type_matches: true,
         decoded_type_matches: true,
         result_multiplicity_matches: true,
         result_establishments_empty: true,
-        result_qualifications_covered: true
+        result_qualifications_covered: true,
+        ..
     };
     let write_occupied_nondiscardable: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
         accessor_kind: |rc|::ACCESSOR_KIND_WRITE,
@@ -304,18 +288,14 @@ public machine test_resident_custody_transfer_and_receipts()
         second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
         projection_is_active: true,
         selected_type_matches_value_type: true,
-        declaration_is_copyable: false,
         expected_claim_count: 1u64,
-        field_is_vacant: false,
-        store_value_discardable: false,
         operation_result_kind: |rc|::RESIDENT_RESULT_UNIT,
-        has_decoded_value: false,
-        result_place_in_use: false,
         result_type_matches: true,
         decoded_type_matches: true,
         result_multiplicity_matches: true,
         result_establishments_empty: true,
-        result_qualifications_covered: true
+        result_qualifications_covered: true,
+        ..
     };
     let swap_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
         accessor_kind: |rc|::ACCESSOR_KIND_SWAP,
@@ -323,18 +303,15 @@ public machine test_resident_custody_transfer_and_receipts()
         second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
         projection_is_active: true,
         selected_type_matches_value_type: true,
-        declaration_is_copyable: false,
         expected_claim_count: 1u64,
-        field_is_vacant: false,
-        store_value_discardable: false,
         operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
         has_decoded_value: true,
-        result_place_in_use: false,
         result_type_matches: true,
         decoded_type_matches: true,
         result_multiplicity_matches: true,
         result_establishments_empty: true,
-        result_qualifications_covered: true
+        result_qualifications_covered: true,
+        ..
     };
     assert_true(|rc|::validate_resident_custody_transfer(write_vacant_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_OK);
     assert_true(|rc|::validate_resident_custody_transfer(write_occupied_nondiscardable, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH);
@@ -378,17 +355,14 @@ public machine test_resident_custody_transfer_and_receipts()
         projection_is_active: true,
         selected_type_matches_value_type: true,
         declaration_is_copyable: true,
-        expected_claim_count: 0u64,
-        field_is_vacant: false,
-        store_value_discardable: false,
         operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
         has_decoded_value: true,
-        result_place_in_use: false,
         result_type_matches: true,
         decoded_type_matches: true,
         result_multiplicity_matches: true,
         result_establishments_empty: true,
-        result_qualifications_covered: true
+        result_qualifications_covered: true,
+        ..
     };
     let take_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
         accessor_kind: |rc|::ACCESSOR_KIND_TAKE,
@@ -396,18 +370,15 @@ public machine test_resident_custody_transfer_and_receipts()
         second_argument_access: |rc|::CUSTODY_ACCESS_SHARED_BORROW,
         projection_is_active: true,
         selected_type_matches_value_type: true,
-        declaration_is_copyable: false,
         expected_claim_count: 1u64,
-        field_is_vacant: false,
-        store_value_discardable: false,
         operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
         has_decoded_value: true,
-        result_place_in_use: false,
         result_type_matches: true,
         decoded_type_matches: true,
         result_multiplicity_matches: true,
         result_establishments_empty: true,
-        result_qualifications_covered: true
+        result_qualifications_covered: true,
+        ..
     };
     assert_true(|rc|::validate_resident_custody_transfer(read_ok, @empty_projected[..], @empty_receipts[..]) == |rc|::RESIDENT_CUSTODY_OK);
     assert_true(|rc|::validate_resident_custody_transfer(take_ok, @empty_projected[..], @empty_receipts[..]) == |rc|::RESIDENT_CUSTODY_OK);
@@ -614,12 +585,7 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     crashes? Trap {
     // 1. Structural domain dense-probe + binary-search lookup & sorted domain membership.
     let dense_domains: [|bsb|::StructuralDomainEntry; 3] = [
-        |bsb|::StructuralDomainEntry {
-            domain_id: 1u64,
-            carrier_type_id: 10u64,
-            has_byte_predicate: false,
-            byte_predicate_holds: false
-        },
+        |bsb|::StructuralDomainEntry { domain_id: 1u64, carrier_type_id: 10u64, .. },
         |bsb|::StructuralDomainEntry {
             domain_id: 2u64,
             carrier_type_id: 10u64,
@@ -630,7 +596,7 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
             domain_id: 3u64,
             carrier_type_id: 20u64,
             has_byte_predicate: true,
-            byte_predicate_holds: false
+            ..
         }
     ];
     let hit_mid: |bsb|::DomainLookupResult = |bsb|::lookup_structural_domain(@dense_domains[..], 2u64);
@@ -638,12 +604,7 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     assert_true(!|bsb|::lookup_structural_domain(@dense_domains[..], 4u64).found);
 
     let sparse_domains: [|bsb|::StructuralDomainEntry; 4] = [
-        |bsb|::StructuralDomainEntry {
-            domain_id: 2u64,
-            carrier_type_id: 10u64,
-            has_byte_predicate: false,
-            byte_predicate_holds: false
-        },
+        |bsb|::StructuralDomainEntry { domain_id: 2u64, carrier_type_id: 10u64, .. },
         |bsb|::StructuralDomainEntry {
             domain_id: 8u64,
             carrier_type_id: 10u64,
@@ -654,14 +615,9 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
             domain_id: 20u64,
             carrier_type_id: 10u64,
             has_byte_predicate: true,
-            byte_predicate_holds: false
+            ..
         },
-        |bsb|::StructuralDomainEntry {
-            domain_id: 50u64,
-            carrier_type_id: 99u64,
-            has_byte_predicate: false,
-            byte_predicate_holds: false
-        }
+        |bsb|::StructuralDomainEntry { domain_id: 50u64, carrier_type_id: 99u64, .. }
     ];
     let sparse_hit: |bsb|::DomainLookupResult = |bsb|::lookup_structural_domain(@sparse_domains[..], 20u64);
     assert_true(sparse_hit.found && sparse_hit.entry_index == 2u64);
@@ -711,18 +667,14 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     let borrowed_shared_ok: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
         binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
-        has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
         parameter_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
         argument_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
         parameter_projected_empty: true,
-        place_is_claimed: false,
-        is_live_activation_descriptor: false,
         source_borrow_valid: true,
         reborrow_geometry_matches: true,
-        parameter_qualifications_empty: false,
-        value_qualifications_empty: false,
-        qualifications_hold: true
+        qualifications_hold: true,
+        ..
     };
     assert_true(|bsb|::validate_prepare_byte_descriptor_argument(borrowed_shared_ok) == |bsb|::BSB_OK);
     mutable invalid: |bsb|::BorrowedByteDescriptorArgSpec = borrowed_shared_ok;
@@ -747,35 +699,29 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     let borrowed_geom_fail: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
         binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
-        has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
         parameter_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
         argument_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
         parameter_projected_empty: true,
-        place_is_claimed: false,
-        is_live_activation_descriptor: false,
         source_borrow_valid: true,
-        reborrow_geometry_matches: false,
         parameter_qualifications_empty: true,
         value_qualifications_empty: true,
-        qualifications_hold: true
+        qualifications_hold: true,
+        ..
     };
     assert_true(|bsb|::validate_prepare_byte_descriptor_argument(borrowed_geom_fail) == |bsb|::BSB_ERR_REFERENCE_FORMATION);
     let borrowed_mut_quals_fail: |bsb|::BorrowedByteDescriptorArgSpec = |bsb|::BorrowedByteDescriptorArgSpec {
         binding: frame_binding(4u64),
         is_view_descriptor_parameter: true,
-        has_storage_ceiling: false,
         storage_ceiling_access: |bsb|::BSB_ACCESS_NONE,
         parameter_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         argument_access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         parameter_projected_empty: true,
-        place_is_claimed: false,
-        is_live_activation_descriptor: false,
         source_borrow_valid: true,
         reborrow_geometry_matches: true,
-        parameter_qualifications_empty: false,
         value_qualifications_empty: true,
-        qualifications_hold: true
+        qualifications_hold: true,
+        ..
     };
     assert_true(|bsb|::validate_prepare_byte_descriptor_argument(borrowed_mut_quals_fail) == |bsb|::BSB_ERR_MALFORMED);
 }
@@ -824,9 +770,9 @@ public machine test_element_view_provider_windows_and_sibling_codecs()
         allocation_id: 9u64,
         storage_offset: max_u64 - 4u64,
         storage_length: 8u64,
-        start_byte: 0u64,
         element_length: 2u64,
-        layout_size: 4u64
+        layout_size: 4u64,
+        ..
     };
     let w_edge: |evr|::ProviderWindowOutcome = |evr|::provider_byte_window(edge_view, 0u64, 1u64);
     assert_true(w_edge.status == |evr|::EVR_OK && w_edge.abs_byte_offset == max_u64 - 4u64 && w_edge.byte_length == 4u64);
@@ -882,12 +828,12 @@ public machine test_element_view_endpoints_le_codec_and_typed_selection()
     let u8_leaf: [|evr|::RepScalarLeafRow; 1] = [|evr|::RepScalarLeafRow { scalar_type_id: 8u32, steps_tag: 0u64, steps_empty: true, byte_offset: 0u64, descriptor_retained: true, closed: |evr|::ClosedScalarDesc { kind: |evr|::SCALAR_INT, is_address: false, bits: 8u16 } }];
     let arr_view: |evr|::RepViewDesc = |evr|::RepViewDesc {
         storage_kind: |evr|::STORAGE_ARRAY,
-        allocation_id: 0u64,
         storage_offset: 10u64,
         storage_length: 32u64,
         start_byte: 3u64,
         element_length: 8u64,
-        layout_size: 1u64
+        layout_size: 1u64,
+        ..
     };
     let ep: |evr|::ByteEndpointOutcome = |evr|::resolve_byte_endpoint(arr_view, @u8_leaf[..], 4u64);
     assert_true(ep.status == |evr|::EVR_OK && ep.endpoint_kind == |evr|::ENDPOINT_ARRAY_ELEMENT && ep.resolved_index == 17u64);
@@ -907,16 +853,10 @@ public machine test_element_view_endpoints_le_codec_and_typed_selection()
             scalar_type_id: 1u32,
             steps_tag: 10u64,
             has_bounds: true,
-            min_bound: 0i64,
-            max_bound: 100i64
+            max_bound: 100i64,
+            ..
         },
-        |evr|::TypedLeafSpec {
-            scalar_type_id: 2u32,
-            steps_tag: 20u64,
-            has_bounds: false,
-            min_bound: 0i64,
-            max_bound: 0i64
-        }
+        |evr|::TypedLeafSpec { scalar_type_id: 2u32, steps_tag: 20u64, .. }
     ];
     let sel: |evr|::TypedSelectOutcome = |evr|::select_typed_element_leaf(4u64, 6u64, 2u64, 2u64, @targets[..], 1u32, 10u64);
     assert_true(sel.status == |evr|::EVR_OK && sel.element_position == 6u64 && sel.leaf_index == 0u64);
@@ -1000,9 +940,9 @@ public machine test_write_checks_the_entire_operand_and_window_before_mutation()
         claimed_length: 10u64,
         byte_index: 6u64,
         is_unsigned: true,
-        is_address: false,
         bits: 32u16,
-        value: 305419896u64
+        value: 305419896u64,
+        ..
     };
     assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_OK);
     assert_true(bytes[7u64] == 120u8 && bytes[8u64] == 86u8 && bytes[9u64] == 52u8 && bytes[10u64] == 18u8);
@@ -1065,11 +1005,8 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
         result_projected_empty: true,
         result_establishments_empty: true,
         result_claims_empty: true,
-        source_is_claimed: false,
-        result_is_claimed: false,
-        result_has_live_affine_discard: false,
         prev_slot_kind: |bso|::BSO_PREV_SLOT_EMPTY,
-        prev_slot_home_matches: false
+        ..
     };
     assert_true(|bso|::admit_byte_sequence_subslice(sub_spec) == |bso|::BSO_OK);
 
@@ -1163,17 +1100,13 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
         purpose: |bso|::BSO_FIELD_ACCESS_RELEASE,
         root_is_claimed: true,
         segment_empty: true,
-        segment_contains_referent: false,
-        is_parameter_root: false,
         root_access: |bsb|::BSB_ACCESS_OWNED,
         op_result_type_matches: true,
-        is_element_view_root: false,
-        element_view_element_matches_backing: false,
         parent_is_packed_record: true,
         releasing_field_identity: 1u32,
         carrier_kind: |bso|::BSO_CARRIER_BORROWED_VIEW,
         carrier_access: |bsb|::BSB_ACCESS_SHARED_BORROW,
-        carrier_capacity: 0u64
+        ..
     };
     assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @good_claims[..]).status == |bso|::BSO_OK);
     assert_true(|bso|::resolve_byte_field_carrier_admit(rel_spec, @fids[..], @bad_claims[..]).status == |bso|::BSO_ERR_MALFORMED);
@@ -1195,9 +1128,9 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         projected_qualifications_empty: true
     };
     let dirty_elem: |evc|::ImmutableElemSpec = |evc|::ImmutableElemSpec {
-        segment_empty: false,
         qualifications_empty: true,
-        projected_qualifications_empty: true
+        projected_qualifications_empty: true,
+        ..
     };
     let one_el: [|evc|::ImmutableElemSpec; 1] = [clean_elem];
     let two_el: [|evc|::ImmutableElemSpec; 2] = [clean_elem, clean_elem];
@@ -1211,21 +1144,15 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         opaque_identity: 19u64,
         structural_type: 2u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     let imm_view: |evc|::ElementViewDesc = |evc|::ElementViewDesc {
         backing_kind: |evc|::EVC_BACKING_IMMUTABLE_SEQUENCE,
-        window_start: 0u64,
         window_end: 2u64,
-        has_home: false,
-        home_storage_id: 0u64,
-        home_segment_hash: 0u64,
         has_descriptor_home: true,
         descriptor_home: orig_home,
         access: |bsb|::BSB_ACCESS_SHARED_BORROW,
-        collection_identity: 0u64,
-        collection_type_id: 0u64,
-        collection_segment_hash: 0u64
+        ..
     };
     let reloc: |evc|::RelocateViewOutcome = |evc|::relocate_element_view_descriptor(imm_view, 19u64, true, 0u64, 20u64, true, 0u64);
     assert_true(reloc.status == |evc|::EVC_OK && |evc|::element_view_len(reloc.view) == 2u64);
@@ -1233,7 +1160,7 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         opaque_identity: 20u64,
         structural_type: 2u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     assert_true(|evc|::matches_descriptor_home(reloc.view, expected_home));
     assert_true(!|evc|::matches_descriptor_home(reloc.view, orig_home));
@@ -1244,7 +1171,7 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         opaque_identity: 20u64,
         structural_type: 3u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     assert_true(!|evc|::matches_descriptor_home(reloc.view, recast_home));
 
@@ -1253,7 +1180,7 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         opaque_identity: 17u64,
         structural_type: 3u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     let struct_view: |evc|::ElementViewDesc = |evc|::ElementViewDesc {
         backing_kind: |evc|::EVC_BACKING_STRUCTURAL,
@@ -1267,14 +1194,14 @@ public machine test_element_view_descriptor_home_and_backing_rules()
         access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         collection_identity: 17u64,
         collection_type_id: 3u64,
-        collection_segment_hash: 0u64
+        ..
     };
     assert_true(|evc|::matches_bound_descriptor_home(struct_view, struct_home, struct_home));
     let shifted_seg: |evc|::DescriptorHomeSummary = |evc|::DescriptorHomeSummary {
         opaque_identity: 17u64,
         structural_type: 3u64,
-        segment_empty: false,
-        segment_hash: 11u64
+        segment_hash: 11u64,
+        ..
     };
     assert_true(!|evc|::matches_descriptor_home(struct_view, shifted_seg));
 
@@ -1306,35 +1233,26 @@ public machine test_element_view_execution_ops()
         opaque_identity: 42u64,
         structural_type: 10u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     let mut_view: |evc|::ElementViewDesc = |evc|::ElementViewDesc {
         backing_kind: |evc|::EVC_BACKING_STRUCTURAL,
         window_start: 1u64,
         window_end: 5u64,
-        has_home: false,
-        home_storage_id: 0u64,
-        home_segment_hash: 0u64,
         has_descriptor_home: true,
         descriptor_home: home,
         access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         collection_identity: 42u64,
         collection_type_id: 10u64,
-        collection_segment_hash: 0u64
+        ..
     };
     let imm_seq_view: |evc|::ElementViewDesc = |evc|::ElementViewDesc {
         backing_kind: |evc|::EVC_BACKING_IMMUTABLE_SEQUENCE,
-        window_start: 0u64,
         window_end: 4u64,
-        has_home: false,
-        home_storage_id: 0u64,
-        home_segment_hash: 0u64,
         has_descriptor_home: true,
         descriptor_home: home,
         access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        collection_identity: 0u64,
-        collection_type_id: 0u64,
-        collection_segment_hash: 0u64
+        ..
     };
 
     // 1. EstablishElementView admission (including FixedRange u8 byte-view tail).
@@ -1348,19 +1266,16 @@ public machine test_element_view_execution_ops()
         all_projected_are_element_membership: true,
         result_claims_empty: true,
         producer_matches_slot_and_type: true,
-        descriptor_is_element_view_matching_elem: false,
         descriptor_is_borrowed_byte_carrier: true,
         element_is_unsigned_u8: true,
-        destination_already_live: false,
-        destination_is_claimed: false,
-        destination_has_live_affine_discard: false,
         region_kind: |evc|::EVC_REGION_WHOLE_COLLECTION,
         has_fixed_range_tail: true,
         range_start: 2u64,
         range_end: 6u64,
         source_is_fixed_array_matching_elem: true,
         fixed_array_extent: 8u64,
-        declared_source_matches_slot: true
+        declared_source_matches_slot: true,
+        ..
     };
     assert_true(|evc|::admit_establish_element_view(est_spec) == |evc|::EVC_OK);
 
@@ -1378,8 +1293,8 @@ public machine test_element_view_execution_ops()
         result_is_unit: true,
         scalar_belongs_to_type: true,
         claimed_length: 4u64,
-        index: 0u64,
-        view: imm_seq_view
+        view: imm_seq_view,
+        ..
     }).status == |evc|::EVC_ERR_MALFORMED);
 
     let r_ok: |evc|::StructuralAccessOutcome = |evc|::plan_element_view_read(|evc|::ElementViewReadSpec {
@@ -1402,9 +1317,9 @@ public machine test_element_view_execution_ops()
     let len_ok: |evc|::ElementViewLengthOutcome = |evc|::admit_element_view_length(|evc|::ElementViewLengthSpec {
         result_is_unsigned_u64: true,
         source_access: |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW,
-        segment_contains_referent: false,
         selected_is_element_view: true,
-        view_length: 4u64
+        view_length: 4u64,
+        ..
     });
     assert_true(len_ok.status == |evc|::EVC_OK && len_ok.length == 4u64);
 
@@ -1413,7 +1328,7 @@ public machine test_element_view_execution_ops()
         opaque_identity: 43u64,
         structural_type: 11u64,
         segment_empty: true,
-        segment_hash: 0u64
+        ..
     };
     let fa_ok: |evc|::SubsliceViewOutcome = |evc|::admit_element_view_fixed_array(|evc|::ElementViewFixedArraySpec {
         result_home: result_home,
@@ -1423,7 +1338,6 @@ public machine test_element_view_execution_ops()
         declared_extent_matches: true,
         source_is_element_view: true,
         source_element_matches: true,
-        source_is_borrowed_byte_view: false,
         claimed_length: 4u64,
         extent: 4u64,
         source_qualifications_empty: true,
@@ -1431,9 +1345,8 @@ public machine test_element_view_execution_ops()
         result_projected_empty: true,
         result_establishments_empty: true,
         result_claims_empty: true,
-        destination_already_live: false,
-        destination_has_live_affine_discard: false,
-        view: mut_view
+        view: mut_view,
+        ..
     });
     assert_true(fa_ok.status == |evc|::EVC_OK && fa_ok.view.window_start == 1u64 && fa_ok.view.window_end == 5u64);
     assert_true(|evc|::matches_bound_descriptor_home(fa_ok.view, result_home, result_home));
@@ -1442,7 +1355,6 @@ public machine test_element_view_execution_ops()
     let sub_ok: |evc|::SubsliceViewOutcome = |evc|::admit_element_view_subslice(|evc|::ElementViewSubsliceSpec {
         result_home: result_home,
         has_structural_result: true,
-        result_slot_equals_source_slot: false,
         producer_matches_slot_and_type: true,
         start: 1u64,
         end: 3u64,
@@ -1456,12 +1368,9 @@ public machine test_element_view_execution_ops()
         result_establishments_empty: true,
         result_is_element_view: true,
         result_claims_empty: true,
-        source_is_claimed: false,
-        result_is_claimed: false,
-        result_has_live_affine_discard: false,
         prev_slot_kind: |evc|::EVC_PREV_EMPTY,
-        prev_slot_compatible: false,
-        view: mut_view
+        view: mut_view,
+        ..
     });
     assert_true(sub_ok.status == |evc|::EVC_OK && sub_ok.view.window_start == 2u64 && sub_ok.view.window_end == 4u64 && sub_ok.view.access == |bsb|::BSB_ACCESS_SHARED_BORROW);
     assert_true(|evc|::matches_bound_descriptor_home(sub_ok.view, result_home, result_home));
@@ -1828,13 +1737,12 @@ public machine test_scalar_array_initialization_and_loans()
         has_literal_length: true,
         literal_length: 8u64,
         observed_view_length: 8u64,
-        param_qualifications_empty: false,
         param_projected_empty: true,
-        value_qualifications_empty: false,
         value_projected_empty: true,
         descriptor_home_matches: true,
         collection_type_matches: true,
-        memberships_match: true
+        memberships_match: true,
+        ..
     };
     assert_true(|sab|::admit_scalar_array_loan(loan_spec) == |sab|::SAB_OK);
 }
@@ -1850,22 +1758,13 @@ public machine test_record_construction_byte_fields_move_and_resident_storage()
         carrier_kind: |bso|::BSO_CARRIER_BOUNDED_OWNED,
         carrier_access: |bsb|::BSB_ACCESS_NONE,
         carrier_capacity: 16u64,
-        child_is_shared_readable_view: false,
-        literal_quals_hold: false,
-        field_byte_predicates_hold: false,
         binding_is_immutable: true,
-        binding_is_representation: false,
         child_seg_empty: true,
         byte_length: 12u64,
         child_shape_matches_carrier: true,
-        has_live_affine_discard: false,
         predicates_imply_field: true,
-        declared_type_matches_actual: false,
-        descriptor_transfer_matches: false,
         child_projected_empty: true,
-        mutable_referent_valid: false,
-        operand_staged_ok: false,
-        operand_transferred: false
+        ..
     };
     assert_true(|rcon|::admit_constructor_byte_field(bf_owned) == |rcon|::RC_OK);
 
@@ -1873,25 +1772,18 @@ public machine test_record_construction_byte_fields_move_and_resident_storage()
     let move_ok: |rcon|::StageOperandOutcome = |rcon|::admit_stage_owned_value_move(|rcon|::StageOwnedMoveSpec {
         source_access: |bsb|::BSB_ACCESS_OWNED,
         child_type_matches: true,
-        has_operation: false,
-        result_type_matches: false,
-        moved_owner_carries: false,
-        has_live_loan: false,
-        has_claims: false,
         frontier_hits_source: true,
-        multiplicity: |bsb|::BSB_MULT_AFFINE
+        multiplicity: |bsb|::BSB_MULT_AFFINE,
+        ..
     });
     assert_true(move_ok.status == |rcon|::RC_OK && move_ok.transfers_custody);
     assert_true(|rcon|::admit_stage_owned_value_move(|rcon|::StageOwnedMoveSpec {
         source_access: |bsb|::BSB_ACCESS_OWNED,
         child_type_matches: true,
-        has_operation: false,
-        result_type_matches: false,
-        moved_owner_carries: false,
         has_live_loan: true,
-        has_claims: false,
         frontier_hits_source: true,
-        multiplicity: |bsb|::BSB_MULT_AFFINE
+        multiplicity: |bsb|::BSB_MULT_AFFINE,
+        ..
     }).status == |rcon|::RC_ERR_CONTENT_TRANSFORMATION_MISMATCH);
 
     // 3. Structural array, record headers, packed-scalar slice, home relocation, & resident part.
@@ -1928,26 +1820,21 @@ public machine test_record_construction_byte_fields_move_and_resident_storage()
     assert_true(|rcon|::admit_stage_resident_part(|rcon|::StageResidentPartSpec {
         owner_writes_empty: true,
         transfers_custody: true,
-        all_references_shared: false,
         all_required_refs_present: true,
         has_provider_descriptors: true,
         all_providers_live: true,
         has_activation_descriptors: true,
         has_activation_host_atoms: true,
-        all_byte_descriptors_immutable: false,
-        decoded_cases_agree: true
+        decoded_cases_agree: true,
+        ..
     }) == |rcon|::RC_OK);
     assert_true(|rcon|::admit_stage_resident_part(|rcon|::StageResidentPartSpec {
         owner_writes_empty: true,
-        transfers_custody: false,
-        all_references_shared: false,
         all_required_refs_present: true,
-        has_provider_descriptors: false,
         all_providers_live: true,
-        has_activation_descriptors: false,
-        has_activation_host_atoms: false,
         all_byte_descriptors_immutable: true,
-        decoded_cases_agree: true
+        decoded_cases_agree: true,
+        ..
     }) == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
 }
 
@@ -2319,41 +2206,21 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     mutable destination: [|ss|::CellRow; 2];
     destination[0u64] = |ss|::CellRow {
         key: 10u64,
-        cell: |ss|::ScalarCellMeta {
-            kind: |ss|::CELL_LOCAL,
-            scalar_type: 1u64,
-            backing_id: 0u64,
-            value: 111u64
-        }
+        cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, value: 111u64, .. }
     };
     let dst_st: |ss|::ScalarRowsState = |ss|::ScalarRowsState { count: 1u64, may_have_residents: false, version: 1u64 };
     let src_fail: [|ss|::CellRow; 3] = [
         |ss|::CellRow {
             key: 10u64,
-            cell: |ss|::ScalarCellMeta {
-                kind: |ss|::CELL_LOCAL,
-                scalar_type: 1u64,
-                backing_id: 0u64,
-                value: 999u64
-            }
+            cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, value: 999u64, .. }
         },
         |ss|::CellRow {
             key: 20u64,
-            cell: |ss|::ScalarCellMeta {
-                kind: |ss|::CELL_LOCAL,
-                scalar_type: 1u64,
-                backing_id: 0u64,
-                value: 222u64
-            }
+            cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, value: 222u64, .. }
         },
         |ss|::CellRow {
             key: 30u64,
-            cell: |ss|::ScalarCellMeta {
-                kind: |ss|::CELL_LOCAL,
-                scalar_type: 1u64,
-                backing_id: 0u64,
-                value: 333u64
-            }
+            cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, value: 333u64, .. }
         }
     ];
     let src_fail_st: |ss|::ScalarRowsState = |ss|::ScalarRowsState { count: 3u64, may_have_residents: false, version: 2u64 };
@@ -2366,12 +2233,7 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
         src_fail[1u64],
         |ss|::CellRow {
             key: 20u64,
-            cell: |ss|::ScalarCellMeta {
-                kind: |ss|::CELL_LOCAL,
-                scalar_type: 1u64,
-                backing_id: 0u64,
-                value: 444u64
-            }
+            cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, value: 444u64, .. }
         }
     ];
     let app_ok: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable destination[..], dst_st, @src_ok[..], src_fail_st);
@@ -2403,19 +2265,13 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
 
     let bad_purpose_spec: |bso|::ByteFieldCarrierSpec = |bso|::ByteFieldCarrierSpec {
         purpose: 99u32,
-        root_is_claimed: false,
         segment_empty: true,
-        segment_contains_referent: false,
-        is_parameter_root: false,
         root_access: |bsb|::BSB_ACCESS_OWNED,
         op_result_type_matches: true,
-        is_element_view_root: false,
-        element_view_element_matches_backing: false,
-        parent_is_packed_record: false,
-        releasing_field_identity: 0u32,
         carrier_kind: |bso|::BSO_CARRIER_BOUNDED_OWNED,
         carrier_access: |bsb|::BSB_ACCESS_OWNED,
-        carrier_capacity: 8u64
+        carrier_capacity: 8u64,
+        ..
     };
     let empty_fields: [u32; 0] = [];
     let empty_claims: [|bso|::LiveClaimSummary; 0] = [];
@@ -2429,12 +2285,7 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
         home_storage_id: 0u64,
         home_segment_hash: 0u64,
         has_descriptor_home: false,
-        descriptor_home: |evc|::DescriptorHomeSummary {
-            opaque_identity: 0u64,
-            structural_type: 0u64,
-            segment_empty: true,
-            segment_hash: 0u64
-        },
+        descriptor_home: |evc|::DescriptorHomeSummary { segment_empty: true, .. },
         access: |bsb|::BSB_ACCESS_SHARED_BORROW,
         collection_identity: 0u64,
         collection_type_id: 0u64,
@@ -2447,11 +2298,11 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     let rep_view: |evr|::RepViewDesc = |evr|::RepViewDesc {
         storage_kind: |evr|::STORAGE_ARRAY,
         allocation_id: 1u64,
-        storage_offset: 0u64,
         storage_length: 16u64,
         start_byte: 18446744073709551614u64,
         element_length: 1u64,
-        layout_size: 8u64
+        layout_size: 8u64,
+        ..
     };
     let u32_leaf: |evr|::RepScalarLeafRow = |evr|::RepScalarLeafRow {
         scalar_type_id: 1u32,

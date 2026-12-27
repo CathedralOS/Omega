@@ -254,23 +254,14 @@ machine validate_index_against_shape_slices(
     requires shape_count <= shapes.length {
     let shape_slot: u64 = find_shape_row_slice_loop(shapes, shape_count, root_place, declared_prefix, 0u64);
     match shape_slot == shape_count {
-        true -> IndexSelectionOutcome {
-                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                selected_element: 0u64
-            },
+        true -> IndexSelectionOutcome { status: PROJECTION_ERROR_SHAPE_UNSUPPORTED, .. },
         false -> {
             let shape_row: RuntimeShapeRow = shapes[shape_slot];
             match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
-                true -> IndexSelectionOutcome {
-                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                        selected_element: 0u64
-                    },
+                true -> IndexSelectionOutcome { status: PROJECTION_ERROR_SHAPE_UNSUPPORTED, .. },
                 false ->
                     match index_value >= shape_row.element_length {
-                        true -> IndexSelectionOutcome {
-                                status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
-                                selected_element: 0u64
-                            },
+                        true -> IndexSelectionOutcome { status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS, .. },
                         false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
                     }
             }
@@ -294,19 +285,13 @@ public machine select_runtime_index_slices(
     requires shape_count <= shapes.length {
     let scalar_slot: u64 = find_scalar_binding_slice_loop(scalars, scalar_count, index_place, 0u64);
     match scalar_slot == scalar_count {
-        true -> IndexSelectionOutcome {
-                status: PROJECTION_ERROR_INDEX_MISSING,
-                selected_element: 0u64
-            },
+        true -> IndexSelectionOutcome { status: PROJECTION_ERROR_INDEX_MISSING, .. },
         false -> {
             let binding: RuntimeScalarBinding = scalars[scalar_slot];
             match binding.is_signed {
                 true ->
                     match binding.signed_value < 0i64 {
-                        true -> IndexSelectionOutcome {
-                                status: PROJECTION_ERROR_INDEX_NEGATIVE,
-                                selected_element: 0u64
-                            },
+                        true -> IndexSelectionOutcome { status: PROJECTION_ERROR_INDEX_NEGATIVE, .. },
                         false -> validate_index_against_shape_slices(shapes, shape_count, root_place, declared_prefix, binding.signed_value as u64)
                     },
                 false -> validate_index_against_shape_slices(shapes, shape_count, root_place, declared_prefix, binding.unsigned_value)
@@ -614,8 +599,8 @@ public machine select_operation_projections_slices(
             copy_operands_slice_loop(source_operands, out_operands, operand_count, 0u64);
             SliceOperationProjectionOutcome {
                 status: PROJECTION_STATUS_OK,
-                was_owned: false,
-                operand_count: operand_count
+                operand_count: operand_count,
+                ..
             }
         },
         false ->

@@ -218,15 +218,11 @@ public machine decode_nanosleep_timespec(
     match invalid_fields {
         true ->
             match namespace == CLOCK_NAMESPACE_DARWIN {
-                true -> TimespecDurationResult {
-                        status: TIMESPEC_STATUS_DARWIN_REJECT,
-                        duration_nanoseconds: 0u64,
-                        linux_status_code: 0i64
-                    },
+                true -> TimespecDurationResult { status: TIMESPEC_STATUS_DARWIN_REJECT, .. },
                 false -> TimespecDurationResult {
                         status: TIMESPEC_STATUS_LINUX_EINVAL,
-                        duration_nanoseconds: 0u64,
-                        linux_status_code: -22i64
+                        linux_status_code: -22i64,
+                        ..
                     }
             },
         false -> {
@@ -234,24 +230,15 @@ public machine decode_nanosleep_timespec(
             let nanoseconds_u64: u64 = nanoseconds as u64;
             // Max seconds that fit in u64 nanoseconds is u64::MAX / 1_000_000_000 = 18_446_744_073.
             match seconds_u64 > 18446744073u64 {
-                true -> TimespecDurationResult {
-                        status: TIMESPEC_STATUS_OVERFLOW,
-                        duration_nanoseconds: 0u64,
-                        linux_status_code: 0i64
-                    },
+                true -> TimespecDurationResult { status: TIMESPEC_STATUS_OVERFLOW, .. },
                 false -> {
                     let seconds_ns: u64 = checked_mul_u64_loop(seconds_u64, NANOSECONDS_PER_SECOND, 0u64);
                     match nanoseconds_u64 >(18446744073709551615u64 - seconds_ns) {
-                        true -> TimespecDurationResult {
-                                status: TIMESPEC_STATUS_OVERFLOW,
-                                duration_nanoseconds: 0u64,
-                                linux_status_code: 0i64
-                            },
-                        false ->
-                            TimespecDurationResult {
+                        true -> TimespecDurationResult { status: TIMESPEC_STATUS_OVERFLOW, .. },
+                        false -> TimespecDurationResult {
                                 status: TIMESPEC_STATUS_OK,
                                 duration_nanoseconds: seconds_ns + nanoseconds_u64,
-                                linux_status_code: 0i64
+                                ..
                             }
                     }
                 }
@@ -274,10 +261,7 @@ public machine windows_sleep_milliseconds_to_nanoseconds(
     milliseconds: u64
 ) -> SleepDurationResult {
     match milliseconds == WINDOWS_SLEEP_INFINITE {
-        true -> SleepDurationResult {
-                status: SLEEP_STATUS_INFINITE_REJECTED,
-                duration_nanoseconds: 0u64
-            },
+        true -> SleepDurationResult { status: SLEEP_STATUS_INFINITE_REJECTED, .. },
         false ->
             match milliseconds > 18446744073709u64 {
                 true -> SleepDurationResult { status: SLEEP_STATUS_OVERFLOW, duration_nanoseconds: 0u64 },
@@ -305,11 +289,7 @@ public machine cabi_bump_allocate(
         false -> alignment - remainder
     };
     match cursor > CABI_HEAP_LIMIT || padding >(CABI_HEAP_LIMIT - cursor) {
-        true -> CabiBumpResult {
-                status: CABI_ALLOC_EXHAUSTED,
-                allocated_address: 0u64,
-                next_cursor: cursor
-            },
+        true -> CabiBumpResult { status: CABI_ALLOC_EXHAUSTED, next_cursor: cursor, .. },
         false -> {
             let base_address: u64 = cursor + padding;
             let advance_bytes: u64 = match byte_length == 0u64 {
@@ -317,11 +297,7 @@ public machine cabi_bump_allocate(
                 false -> byte_length
             };
             match advance_bytes >(CABI_HEAP_LIMIT - base_address) {
-                true -> CabiBumpResult {
-                        status: CABI_ALLOC_EXHAUSTED,
-                        allocated_address: 0u64,
-                        next_cursor: cursor
-                    },
+                true -> CabiBumpResult { status: CABI_ALLOC_EXHAUSTED, next_cursor: cursor, .. },
                 false -> CabiBumpResult {
                         status: CABI_ALLOC_OK,
                         allocated_address: base_address,
@@ -625,9 +601,9 @@ public machine select_clock_implementation(
                                         implementation: CLOCK_IMPL_NANOSLEEP
                                     },
                                 false -> ClockSelectResult {
-                                        matched: false,
                                         namespace: CLOCK_NAMESPACE_LINUX,
-                                        implementation: CLOCK_IMPL_NONE
+                                        implementation: CLOCK_IMPL_NONE,
+                                        ..
                                     }
                             }
                         }
@@ -668,11 +644,10 @@ public machine select_clock_implementation(
                                                         namespace: CLOCK_NAMESPACE_WINDOWS,
                                                         implementation: CLOCK_IMPL_WINDOWS_SLEEP
                                                     },
-                                                false ->
-                                                    ClockSelectResult {
-                                                        matched: false,
+                                                false -> ClockSelectResult {
                                                         namespace: CLOCK_NAMESPACE_WINDOWS,
-                                                        implementation: CLOCK_IMPL_NONE
+                                                        implementation: CLOCK_IMPL_NONE,
+                                                        ..
                                                     }
                                             }
                                     }
@@ -710,20 +685,19 @@ public machine select_clock_implementation(
                                                                 namespace: CLOCK_NAMESPACE_DARWIN,
                                                                 implementation: CLOCK_IMPL_NANOSLEEP
                                                             },
-                                                        false ->
-                                                            ClockSelectResult {
-                                                                matched: false,
+                                                        false -> ClockSelectResult {
                                                                 namespace: CLOCK_NAMESPACE_DARWIN,
-                                                                implementation: CLOCK_IMPL_NONE
+                                                                implementation: CLOCK_IMPL_NONE,
+                                                                ..
                                                             }
                                                     }
                                             }
                                     }
                             },
                         false -> ClockSelectResult {
-                                matched: false,
                                 namespace: CLOCK_NAMESPACE_DARWIN,
-                                implementation: CLOCK_IMPL_NONE
+                                implementation: CLOCK_IMPL_NONE,
+                                ..
                             }
                     }
                 }
@@ -829,12 +803,11 @@ public machine admit_clock_import(
         symbol_or_export
     );
     transition (!sel.matched) {
-        true ->
-            ClockAdmitResult {
+        true -> ClockAdmitResult {
                 status: CLOCK_ADMIT_NOT_APPLICABLE,
                 namespace: CLOCK_NAMESPACE_DARWIN,
                 implementation: CLOCK_IMPL_NONE,
-                needs_storage_arg0: false
+                ..
             },
         false -> {
             let selector_valid: bool8 = scalar_params.length == 1u64 && (scalar_params[0u64] == CLOCK_SCALAR_I32 || scalar_params[0u64] == CLOCK_SCALAR_U32);
@@ -915,21 +888,19 @@ public machine admit_clock_import(
                     }
             };
             transition (!shape_and_order_ok || !input.exact_foreign_call_valid) {
-                true ->
-                    ClockAdmitResult {
+                true -> ClockAdmitResult {
                         status: CLOCK_ADMIT_ERR_CONTRACT,
                         namespace: sel.namespace,
                         implementation: sel.implementation,
-                        needs_storage_arg0: false
+                        ..
                     },
                 false -> {
                     transition (!input.has_clock_supply) {
-                        true ->
-                            ClockAdmitResult {
+                        true -> ClockAdmitResult {
                                 status: CLOCK_ADMIT_ERR_NO_CLOCK,
                                 namespace: sel.namespace,
                                 implementation: sel.implementation,
-                                needs_storage_arg0: false
+                                ..
                             },
                         false -> {
                             let live_mismatch: bool8 = clock_env_is_live(input.clock_env_kind) && (!input.has_host_target || input.target_profile != input.host_target);
@@ -939,7 +910,7 @@ public machine admit_clock_import(
                                         status: CLOCK_ADMIT_ERR_LIVE_TARGET_MISMATCH,
                                         namespace: sel.namespace,
                                         implementation: sel.implementation,
-                                        needs_storage_arg0: false
+                                        ..
                                     },
                                 false ->
                                     ClockAdmitResult {
@@ -1016,10 +987,7 @@ public machine compute_poll_timer_duration(
     milliseconds: i64
 ) -> SleepDurationResult {
     transition (descriptor_count != 0u64 || milliseconds < 0i64) {
-        true -> SleepDurationResult {
-                status: SLEEP_STATUS_INFINITE_REJECTED,
-                duration_nanoseconds: 0u64
-            },
+        true -> SleepDurationResult { status: SLEEP_STATUS_INFINITE_REJECTED, .. },
         false -> {
             let ms_u64: u64 = milliseconds as u64;
             transition (ms_u64 > 18446744073709u64) {
@@ -1132,11 +1100,7 @@ public machine decode_clock_timespec_bytes(
     bytes: @[u8]
 ) -> TimespecDurationResult {
     transition (bytes.length < 16u64) {
-        true -> TimespecDurationResult {
-                status: TIMESPEC_STATUS_DARWIN_REJECT,
-                duration_nanoseconds: 0u64,
-                linux_status_code: 0i64
-            },
+        true -> TimespecDurationResult { status: TIMESPEC_STATUS_DARWIN_REJECT, .. },
         false -> {
             let sec_bits: u64 = read_le_u64_end_loop(bytes, 8u64, 8u64, 0u64);
             let ns_bits: u64 = read_le_u64_end_loop(bytes, 16u64, 8u64, 0u64);

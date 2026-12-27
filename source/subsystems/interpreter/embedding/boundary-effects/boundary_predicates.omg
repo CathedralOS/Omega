@@ -182,7 +182,7 @@ public machine bind_scalar_value(
                 is_undetermined_nan: true,
                 nan_format: FLOAT_FORMAT_BINARY32,
                 type_tag: argument.type_tag,
-                raw_bits: 0u64
+                ..
             };
             PRED_STATUS_OK
         },
@@ -193,7 +193,7 @@ public machine bind_scalar_value(
                         is_undetermined_nan: true,
                         nan_format: FLOAT_FORMAT_BINARY64,
                         type_tag: argument.type_tag,
-                        raw_bits: 0u64
+                        ..
                     };
                     PRED_STATUS_OK
                 },
@@ -205,10 +205,10 @@ public machine bind_scalar_value(
                                 true -> PRED_ERR_MALFORMED,
                                 false -> {
                                     out_entry[write_index] = BoundScalarEntry {
-                                        is_undetermined_nan: false,
                                         nan_format: FLOAT_FORMAT_NONE,
                                         type_tag: argument.type_tag,
-                                        raw_bits: argument.raw_bits
+                                        raw_bits: argument.raw_bits,
+                                        ..
                                     };
                                     PRED_STATUS_OK
                                 }
@@ -346,11 +346,7 @@ public machine observed_argument_for_phase(
 ) -> ObservedArgumentLookup
     requires parameter_count <= structural_parameters.length {
     match phase != OBSERVATION_PHASE_ENTRY && phase != OBSERVATION_PHASE_COMPLETION {
-        true -> ObservedArgumentLookup {
-                status: PRED_ERR_MALFORMED,
-                has_position: false,
-                position: 0u64
-            },
+        true -> ObservedArgumentLookup { status: PRED_ERR_MALFORMED, .. },
         false -> find_param(phase, structural_parameters, parameter_count, root_place_id, 0u64)
     }
 
@@ -390,11 +386,7 @@ public machine observed_argument_for_phase(
             },
             false ->
                 match observation_phase == OBSERVATION_PHASE_ENTRY {
-                    true -> ObservedArgumentLookup {
-                            status: PRED_ERR_MALFORMED,
-                            has_position: false,
-                            position: 0u64
-                        },
+                    true -> ObservedArgumentLookup { status: PRED_ERR_MALFORMED, .. },
                     false -> ObservedArgumentLookup { status: PRED_STATUS_OK, has_position: false, position: 0u64 }
                 }
         }
@@ -1284,14 +1276,7 @@ public machine validate_input_requirements_with_scratch(
                     node_index >= prop_nodes.length -> PRED_ERR_MALFORMED,
                     !validate_proposition_subgraph_with_scratch(prop_nodes, node_index, truths) -> PRED_ERR_MALFORMED,
                     _ -> {
-                        let no_aggregate: ReturnedAggregateObservation = ReturnedAggregateObservation {
-                            has_result_place: false,
-                            result_place_id: 0u64,
-                            expected_structural_type_id: 0u64,
-                            actual_structural_type_id: 0u64,
-                            has_selected_case: false,
-                            selected_case_id: 0u64
-                        };
+                        let no_aggregate: ReturnedAggregateObservation = ReturnedAggregateObservation { .. };
                         let truth: u8 = evaluate_closed_proposition_with_scratch(
                             prop_nodes,
                             node_index,

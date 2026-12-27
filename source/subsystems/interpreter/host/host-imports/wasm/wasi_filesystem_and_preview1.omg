@@ -363,25 +363,21 @@ public machine parse_linux_getdents64_entry(
     reaches none {
     let remaining: @[u8] = @buffer[entry_offset..buffer.length];
     match remaining.length < 19u64 {
-        true ->
-            LinuxGetdentsEntry {
+        true -> LinuxGetdentsEntry {
                 status: GETDENTS_END_OF_BUFFER,
                 next_offset: entry_offset,
-                name_start: 0u64,
-                name_end: 0u64,
-                wasi_filetype: WASI_FILETYPE_UNKNOWN
+                wasi_filetype: WASI_FILETYPE_UNKNOWN,
+                ..
             },
         false -> {
             let record_length: u64 = read_little_endian_u16_window(@remaining[16u64..18u64]) as u64;
             let raw_dtype: u8 = remaining[18u64];
             match record_length < 19u64 || record_length > remaining.length {
-                true ->
-                    LinuxGetdentsEntry {
+                true -> LinuxGetdentsEntry {
                         status: GETDENTS_END_OF_BUFFER,
                         next_offset: entry_offset,
-                        name_start: 0u64,
-                        name_end: 0u64,
-                        wasi_filetype: WASI_FILETYPE_UNKNOWN
+                        wasi_filetype: WASI_FILETYPE_UNKNOWN,
+                        ..
                     },
                 false -> {
                     let record_bytes: @[u8] = @remaining[0u64..record_length];
@@ -550,7 +546,7 @@ public machine compute_wasi_argv_sizes(
                     false -> WasiArgvSizes {
                             argument_count: lengths.length + 1u64,
                             total_bytes: running_bytes,
-                            overflowed: false
+                            ..
                         }
                 },
             true -> {
@@ -763,10 +759,9 @@ public machine admit_wasm_import_locator(
 ) -> WasmImportAdmitResult {
     transition (!is_wasm_target || !is_wasm_import_locator) {
         true -> WasmImportAdmitResult {
-                matched: false,
                 import_kind: WASM_IMPORT_KIND_NONE,
-                op: 0u8,
-                synchronization: WASM_SYNC_LOCAL
+                synchronization: WASM_SYNC_LOCAL,
+                ..
             },
         false -> {
             transition (p1_bytes_equal(module_name, "wasi_snapshot_preview1")) {
@@ -774,10 +769,9 @@ public machine admit_wasm_import_locator(
                     let p1_op: u8 = select_wasi_preview1_operation(symbol_name);
                     match p1_op == WASI_P1_OP_NONE {
                         true -> WasmImportAdmitResult {
-                                matched: false,
                                 import_kind: WASM_IMPORT_KIND_NONE,
-                                op: 0u8,
-                                synchronization: WASM_SYNC_LOCAL
+                                synchronization: WASM_SYNC_LOCAL,
+                                ..
                             },
                         false ->
                             WasmImportAdmitResult {
@@ -792,10 +786,9 @@ public machine admit_wasm_import_locator(
                     let p2_op: u8 = |wp2|::select_wasi_preview2_operation(module_name, symbol_name);
                     match p2_op == |wp2|::WASI_P2_OP_NONE {
                         true -> WasmImportAdmitResult {
-                                matched: false,
                                 import_kind: WASM_IMPORT_KIND_NONE,
-                                op: 0u8,
-                                synchronization: WASM_SYNC_LOCAL
+                                synchronization: WASM_SYNC_LOCAL,
+                                ..
                             },
                         false ->
                             WasmImportAdmitResult {

@@ -21,11 +21,7 @@ public machine new_backing_header(
     allocation_id: u64,
     byte_length: u64
 ) -> BackingHeader {
-    BackingHeader {
-        allocation_id: allocation_id,
-        byte_length: byte_length,
-        retired: false
-    }
+    BackingHeader { allocation_id: allocation_id, byte_length: byte_length, .. }
 }
 
 public machine same_backing_header_allocation(
@@ -264,11 +260,7 @@ public machine retire_backing_bytes_slice(
                     zero_bytes_in_slice_loop(backing_bytes, live_length, 0u64, live_length, 0u64);
                     BackingHeaderResult {
                         ok: true,
-                        header: BackingHeader {
-                            allocation_id: header.allocation_id,
-                            byte_length: 0u64,
-                            retired: true
-                        }
+                        header: BackingHeader { allocation_id: header.allocation_id, retired: true, .. }
                     }
                 }
             }

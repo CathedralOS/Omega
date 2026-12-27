@@ -1191,27 +1191,14 @@ public machine entry_scratch_acquire(
 ) -> EntryDescriptionHeader
     reaches none {
     match slot.has_buffer {
-        false ->
-            EntryDescriptionHeader {
-                buffer_id: 0u64,
-                capacity_leaves: 0u64,
-                leaf_count: 0u64,
-                requires_erased_establishment: false,
-                requires_atomic_storage: false
-            },
+        false -> EntryDescriptionHeader { .. },
         true -> {
             let taken_id: u64 = slot.buffer_id;
             let taken_cap: u64 = slot.capacity_leaves;
             slot.has_buffer = false;
             slot.buffer_id = 0u64;
             slot.capacity_leaves = 0u64;
-            EntryDescriptionHeader {
-                buffer_id: taken_id,
-                capacity_leaves: taken_cap,
-                leaf_count: 0u64,
-                requires_erased_establishment: false,
-                requires_atomic_storage: false
-            }
+            EntryDescriptionHeader { buffer_id: taken_id, capacity_leaves: taken_cap, .. }
         }
     }
 }

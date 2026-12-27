@@ -237,34 +237,15 @@ public machine scalar_field_projection(
     segment_count: u64
 ) -> ScalarFieldProjectionSplit {
     match segment_count == 0u64 || segment_count > segments.length {
-        true -> ScalarFieldProjectionSplit {
-                valid: false,
-                carrier_prefix_length: 0u64,
-                field_id: 0u64,
-                has_case_segment: false,
-                case_id: 0u64
-            },
+        true -> ScalarFieldProjectionSplit { .. },
         false -> {
             let last_index: u64 = segment_count - 1u64;
             let last_segment: StoragePathSegment = segments[last_index];
             match last_segment.kind != STORAGE_SEGMENT_FIELD {
-                true -> ScalarFieldProjectionSplit {
-                        valid: false,
-                        carrier_prefix_length: 0u64,
-                        field_id: 0u64,
-                        has_case_segment: false,
-                        case_id: 0u64
-                    },
+                true -> ScalarFieldProjectionSplit { .. },
                 false ->
                     match last_index == 0u64 {
-                        true ->
-                            ScalarFieldProjectionSplit {
-                                valid: true,
-                                carrier_prefix_length: 0u64,
-                                field_id: last_segment.value,
-                                has_case_segment: false,
-                                case_id: 0u64
-                            },
+                        true -> ScalarFieldProjectionSplit { valid: true, field_id: last_segment.value, .. },
                         false -> {
                             let preceding_index: u64 = last_index - 1u64;
                             let preceding_segment: StoragePathSegment = segments[preceding_index];
@@ -277,13 +258,11 @@ public machine scalar_field_projection(
                                         has_case_segment: true,
                                         case_id: preceding_segment.value
                                     },
-                                false ->
-                                    ScalarFieldProjectionSplit {
+                                false -> ScalarFieldProjectionSplit {
                                         valid: true,
                                         carrier_prefix_length: last_index,
                                         field_id: last_segment.value,
-                                        has_case_segment: false,
-                                        case_id: 0u64
+                                        ..
                                     }
                             }
                         }
@@ -298,26 +277,16 @@ public machine empty_endpoint_record(
     PrimitiveStorageEndpointRecord {
         endpoint_kind: ENDPOINT_SCALAR,
         home_kind: HOME_FRAME_LOCAL,
-        home_id: 0u64,
-        place_id: 0u64,
-        field_id: 0u64,
-        element_index: 0u64,
-        projection_id: 0u64,
-        has_original_array: false,
-        original_array_place: 0u64,
-        original_array_length: 0u64,
-        view_window_offset: 0u64,
-        view_window_length: 0u64,
-        view_bytes_length: 0u64
+        ..
     }
 }
 
 public machine empty_storage_encoding(
 ) -> PrimitiveStorageEncoding {
     PrimitiveStorageEncoding {
-        has_encoding: false,
         view_scalar_type: SCALAR_TYPE_U64,
-        stored_scalar_type: SCALAR_TYPE_U64
+        stored_scalar_type: SCALAR_TYPE_U64,
+        ..
     }
 }
 
@@ -384,13 +353,8 @@ public machine original_scalar_storage_endpoint(
                                                     place_id: endpoint.original_array_place,
                                                     field_id: endpoint.field_id,
                                                     element_index: absolute_index,
-                                                    projection_id: 0u64,
-                                                    has_original_array: false,
-                                                    original_array_place: 0u64,
                                                     original_array_length: endpoint.original_array_length,
-                                                    view_window_offset: 0u64,
-                                                    view_window_length: 0u64,
-                                                    view_bytes_length: 0u64
+                                                    ..
                                                 }
                                             }
                                     }
@@ -838,7 +802,7 @@ public machine scalar_reference_observation_slice(
         true -> ScalarObservationOutcome {
                 status: resolved.status,
                 observed_scalar_type: storage.logical_scalar_type,
-                raw_bits: 0u64
+                ..
             },
         false -> {
             let cell_read: ScalarConvertOutcome = primitive_storage_cells_get_slice(cells, cell_count, resolved.endpoint);
@@ -846,7 +810,7 @@ public machine scalar_reference_observation_slice(
                 true -> ScalarObservationOutcome {
                         status: cell_read.status,
                         observed_scalar_type: storage.logical_scalar_type,
-                        raw_bits: 0u64
+                        ..
                     },
                 false -> {
                     let converted: ScalarConvertOutcome = decode_storage_value(storage, cell_read.raw_bits);

@@ -131,17 +131,13 @@ public machine evaluate_wasm_atomic_wait(
     timeout_nanoseconds: i64
 ) -> WasmAtomicWaitDecision {
     match current_word != expected_word {
-        true -> WasmAtomicWaitDecision {
-                outcome: WASM_WAIT_OUTCOME_NOT_EQUAL,
-                return_code: 1i32,
-                sleep_nanoseconds: 0u64
-            },
+        true -> WasmAtomicWaitDecision { outcome: WASM_WAIT_OUTCOME_NOT_EQUAL, return_code: 1i32, .. },
         false ->
             match timeout_nanoseconds < 0i64 {
                 true -> WasmAtomicWaitDecision {
                         outcome: WASM_WAIT_OUTCOME_REJECT_INFINITE,
                         return_code: -1i32,
-                        sleep_nanoseconds: 0u64
+                        ..
                     },
                 false -> WasmAtomicWaitDecision {
                         outcome: WASM_WAIT_OUTCOME_TIMED_OUT,
@@ -295,11 +291,7 @@ public machine linux_topology_open_slot(
             match found_index < slot_count {
                 false -> LinuxTopologyOpenResult { succeeded: false, file_descriptor: -1i32 },
                 true -> {
-                    slots[found_index] = LinuxTopologySlot {
-                        is_open: true,
-                        byte_length: payload_length,
-                        byte_offset: 0u64
-                    };
+                    slots[found_index] = LinuxTopologySlot { is_open: true, byte_length: payload_length, .. };
                     LinuxTopologyOpenResult {
                         succeeded: true,
                         file_descriptor: FIRST_LINUX_TOPOLOGY_FD + (found_index as i32)
@@ -330,11 +322,7 @@ public machine linux_topology_read_slot(
                         true -> LinuxTopologyReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
                         false ->
                             match current.byte_offset >= current.byte_length {
-                                true -> LinuxTopologyReadResult {
-                                        is_valid: true,
-                                        start_offset: current.byte_length,
-                                        bytes_read: 0u64
-                                    },
+                                true -> LinuxTopologyReadResult { is_valid: true, start_offset: current.byte_length, .. },
                                 false -> {
                                     let capped_request: u64 = match requested_bytes <= LINUX_TOPOLOGY_READ_BYTES {
                                         true -> requested_bytes,
@@ -623,7 +611,7 @@ public machine admit_topology_import(
         true -> TopologyAdmitResult {
                 status: TOPO_ADMIT_NOT_APPLICABLE,
                 operation: TOPO_OP_NONE,
-                needs_storage_arg0: false
+                ..
             },
         false -> {
             let contract_ok: bool8 = match op_entry == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
@@ -689,11 +677,7 @@ public machine admit_topology_import(
                         operation: op_entry,
                         needs_storage_arg0: topology_storage_needs_arg0(op_entry)
                     },
-                false -> TopologyAdmitResult {
-                        status: TOPO_ADMIT_ERR_CONTRACT,
-                        operation: op_entry,
-                        needs_storage_arg0: false
-                    }
+                false -> TopologyAdmitResult { status: TOPO_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
             }
         }
     }
@@ -883,7 +867,7 @@ public machine admit_wasm_intrinsic(
                 ok: true,
                 kind: WASM_INTRINSIC_MEMORY_GROW,
                 is_32bit: is_32bit,
-                needs_storage_arg0: false
+                ..
             },
         false -> {
             let is_wait32: bool8 = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32 && scalar_params[1u64] == TOPO_SCALAR_I64
@@ -927,12 +911,7 @@ public machine admit_wasm_intrinsic(
                                         needs_storage_arg0: true
                                     }
                                 },
-                                false -> WasmIntrinsicAdmitResult {
-                                        ok: false,
-                                        kind: WASM_INTRINSIC_NONE,
-                                        is_32bit: false,
-                                        needs_storage_arg0: false
-                                    }
+                                false -> WasmIntrinsicAdmitResult { kind: WASM_INTRINSIC_NONE, .. }
                             }
                         }
                     }

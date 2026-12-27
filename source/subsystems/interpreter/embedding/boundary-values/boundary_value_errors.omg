@@ -125,18 +125,7 @@ public data ArtifactErrorRecord [copy] {
 
 public machine interpret_error_empty(
 ) -> InterpretErrorRecord {
-    InterpretErrorRecord {
-        kind: ERR_NONE,
-        primary_id: 0u64,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
-    }
+    InterpretErrorRecord { kind: ERR_NONE, wrapped_kind: ERR_NONE, .. }
 }
 
 public machine interpret_error_malformed(
@@ -144,15 +133,9 @@ public machine interpret_error_malformed(
 ) -> InterpretErrorRecord {
     InterpretErrorRecord {
         kind: ERR_VERIFIED_OPERATION_MALFORMED,
-        primary_id: 0u64,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
         check_line: check_line,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
+        wrapped_kind: ERR_NONE,
+        ..
     }
 }
 
@@ -160,32 +143,15 @@ public machine interpret_error_undetermined_nan_bits(
 ) -> InterpretErrorRecord {
     InterpretErrorRecord {
         kind: ERR_UNSUPPORTED_SEMANTIC_VARIANT,
-        primary_id: 0u64,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
         stage_code: VARIANT_REASON_UNDETERMINED_NAN_BITS,
-        wrapped_kind: ERR_NONE
+        wrapped_kind: ERR_NONE,
+        ..
     }
 }
 
 public machine interpret_error_host_address_mixed(
 ) -> InterpretErrorRecord {
-    InterpretErrorRecord {
-        kind: ERR_HOST_ADDRESS_MIXED,
-        primary_id: 0u64,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
-    }
+    InterpretErrorRecord { kind: ERR_HOST_ADDRESS_MIXED, wrapped_kind: ERR_NONE, .. }
 }
 
 public machine interpret_error_scalar_obligation_violated(
@@ -194,14 +160,8 @@ public machine interpret_error_scalar_obligation_violated(
     InterpretErrorRecord {
         kind: ERR_SCALAR_OBLIGATION_VIOLATED,
         primary_id: obligation_id,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
+        wrapped_kind: ERR_NONE,
+        ..
     }
 }
 
@@ -213,13 +173,9 @@ public machine interpret_error_effect_rejected(
         kind: ERR_EFFECT_REJECTED,
         primary_id: operation_id,
         secondary_id: rejection_code as u64,
-        tertiary_id: 0u64,
         has_operation: true,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
+        wrapped_kind: ERR_NONE,
+        ..
     }
 }
 
@@ -229,14 +185,8 @@ public machine interpret_error_from_work_meter(
     InterpretErrorRecord {
         kind: ERR_WORK,
         primary_id: work_error_code as u64,
-        secondary_id: 0u64,
-        tertiary_id: 0u64,
-        has_operation: false,
-        has_operation_tag: false,
-        operation_tag: 0u32,
-        check_line: 0u32,
-        stage_code: 0u16,
-        wrapped_kind: ERR_NONE
+        wrapped_kind: ERR_NONE,
+        ..
     }
 }
 

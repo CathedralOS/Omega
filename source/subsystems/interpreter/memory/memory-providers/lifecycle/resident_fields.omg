@@ -275,12 +275,7 @@ machine rebase_field_window_loop(
     transition (index == entries.length) {
         true -> {
             transition (count == 0u64) {
-                true -> FieldWindowRebaseResult {
-                        status: RESIDENT_ERR_MALFORMED,
-                        entry_count: 0u64,
-                        size: 0u64,
-                        align: 1u64
-                    },
+                true -> FieldWindowRebaseResult { status: RESIDENT_ERR_MALFORMED, align: 1u64, .. },
                 false -> FieldWindowRebaseResult {
                         status: RESIDENT_OK,
                         entry_count: count,
@@ -295,20 +290,10 @@ machine rebase_field_window_loop(
                 false -> rebase_field_window_loop(entries, target, base, size, output, publish, index + 1u64, count),
                 true -> {
                     transition (entry.offset_bytes < base) {
-                        true -> FieldWindowRebaseResult {
-                                status: RESIDENT_ERR_MALFORMED,
-                                entry_count: 0u64,
-                                size: 0u64,
-                                align: 1u64
-                            },
+                        true -> FieldWindowRebaseResult { status: RESIDENT_ERR_MALFORMED, align: 1u64, .. },
                         false -> {
                             transition (count < output.length) {
-                                false -> FieldWindowRebaseResult {
-                                        status: RESIDENT_ERR_CAPACITY,
-                                        entry_count: 0u64,
-                                        size: 0u64,
-                                        align: 1u64
-                                    },
+                                false -> FieldWindowRebaseResult { status: RESIDENT_ERR_CAPACITY, align: 1u64, .. },
                                 true -> {
                                     match (publish) {
                                         true -> {
@@ -357,75 +342,31 @@ machine validate_resident_window_geometry(
     let size: u64 = request.value_layout_size;
     let start_in_region: u64 = request.selected_byte_offset;
     transition (request.region_transfer_width_bits % 8u16 != 0u16 || transfer_unit_bytes == 0u64 || size == 0u64) {
-        true -> ResidentFieldWindowResult {
-                status: RESIDENT_ERR_MALFORMED,
-                byte_start: 0u64,
-                byte_end: 0u64,
-                change: default_change
-            },
+        true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
         false -> {
             transition (start_in_region % transfer_unit_bytes != 0u64 || size % transfer_unit_bytes != 0u64) {
-                true -> ResidentFieldWindowResult {
-                        status: RESIDENT_ERR_MALFORMED,
-                        byte_start: 0u64,
-                        byte_end: 0u64,
-                        change: default_change
-                    },
+                true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                 false -> {
                     transition (request.selected_byte_length != size || request.selected_is_scalar || request.field_type_byte_length != request.region_byte_length) {
-                        true -> ResidentFieldWindowResult {
-                                status: RESIDENT_ERR_MALFORMED,
-                                byte_start: 0u64,
-                                byte_end: 0u64,
-                                change: default_change
-                            },
+                        true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                         false -> {
                             transition (start_in_region <= U64_MAX_RESIDENT - size) {
-                                false -> ResidentFieldWindowResult {
-                                        status: RESIDENT_ERR_MALFORMED,
-                                        byte_start: 0u64,
-                                        byte_end: 0u64,
-                                        change: default_change
-                                    },
+                                false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                 true -> {
                                     let region_end_rel: u64 = start_in_region + size;
                                     transition (region_end_rel > request.region_byte_length) {
-                                        true ->
-                                            ResidentFieldWindowResult {
-                                                status: RESIDENT_ERR_MALFORMED,
-                                                byte_start: 0u64,
-                                                byte_end: 0u64,
-                                                change: default_change
-                                            },
+                                        true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                         false -> {
                                             transition (request.region_byte_offset <= U64_MAX_RESIDENT - start_in_region) {
-                                                false ->
-                                                    ResidentFieldWindowResult {
-                                                        status: RESIDENT_ERR_MALFORMED,
-                                                        byte_start: 0u64,
-                                                        byte_end: 0u64,
-                                                        change: default_change
-                                                    },
+                                                false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                 true -> {
                                                     let offset: u64 = request.region_byte_offset + start_in_region;
                                                     transition (offset <= U64_MAX_RESIDENT - size) {
-                                                        false ->
-                                                            ResidentFieldWindowResult {
-                                                                status: RESIDENT_ERR_MALFORMED,
-                                                                byte_start: 0u64,
-                                                                byte_end: 0u64,
-                                                                change: default_change
-                                                            },
+                                                        false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                         true -> {
                                                             let end: u64 = offset + size;
                                                             transition (end > request.binding.length || end > request.supplied_byte_length) {
-                                                                true ->
-                                                                    ResidentFieldWindowResult {
-                                                                        status: RESIDENT_ERR_MALFORMED,
-                                                                        byte_start: 0u64,
-                                                                        byte_end: 0u64,
-                                                                        change: default_change
-                                                                    },
+                                                                true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                                 false -> validate_resident_window_auth(request, vacancies, spans, segments, path, offset, size)
                                                             }
                                                         }
@@ -456,47 +397,22 @@ machine validate_resident_window_auth(
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let valid_borrow: bool8 = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
     transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
-        true -> ResidentFieldWindowResult {
-                status: RESIDENT_ERR_MALFORMED,
-                byte_start: 0u64,
-                byte_end: 0u64,
-                change: default_change
-            },
+        true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
         false -> {
             let shared_mutation: bool8 = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
             transition (shared_mutation || !request.region_projection_authorized || !request.stable_supply_authorized) {
-                true -> ResidentFieldWindowResult {
-                        status: RESIDENT_ERR_ACCESS_REF,
-                        byte_start: 0u64,
-                        byte_end: 0u64,
-                        change: default_change
-                    },
+                true -> ResidentFieldWindowResult { status: RESIDENT_ERR_ACCESS_REF, change: default_change, .. },
                 false -> {
                     transition (request.binding.offset <= U64_MAX_RESIDENT - offset) {
-                        false -> ResidentFieldWindowResult {
-                                status: RESIDENT_ERR_MALFORMED,
-                                byte_start: 0u64,
-                                byte_end: 0u64,
-                                change: default_change
-                            },
+                        false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                         true -> {
                             let absolute_start: u64 = request.binding.offset + offset;
                             transition (absolute_start <= U64_MAX_RESIDENT - size) {
-                                false -> ResidentFieldWindowResult {
-                                        status: RESIDENT_ERR_MALFORMED,
-                                        byte_start: 0u64,
-                                        byte_end: 0u64,
-                                        change: default_change
-                                    },
+                                false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                 true -> {
                                     let prepared: OccupancyPrepareResult = prepare_occupancy_change(vacancies, spans, segments, path, request.accessor_kind);
                                     transition (prepared.status != RESIDENT_OK) {
-                                        true -> ResidentFieldWindowResult {
-                                                status: prepared.status,
-                                                byte_start: 0u64,
-                                                byte_end: 0u64,
-                                                change: default_change
-                                            },
+                                        true -> ResidentFieldWindowResult { status: prepared.status, change: default_change, .. },
                                         false ->
                                             ResidentFieldWindowResult {
                                                 status: RESIDENT_OK,
@@ -530,18 +446,12 @@ public machine validate_resident_field_window(
     transition (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_CONTENT_MISMATCH,
-                byte_start: 0u64,
-                byte_end: 0u64,
-                change: default_change
+                change: default_change,
+                ..
             },
         false -> {
             transition (request.region_observation != OBSERVATION_STABLE || !request.region_supplied || !request.image_field_matches) {
-                true -> ResidentFieldWindowResult {
-                        status: RESIDENT_ERR_MALFORMED,
-                        byte_start: 0u64,
-                        byte_end: 0u64,
-                        change: default_change
-                    },
+                true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                 false -> validate_resident_window_geometry(request, vacancies, spans, segments, path)
             }
         }
@@ -552,12 +462,7 @@ machine fail_scalar_field(
     status: u8,
     vacancies: FlatSegmentSpansState
 ) -> ProviderScalarFieldResult {
-    ProviderScalarFieldResult {
-        status: status,
-        has_scalar_result: false,
-        scalar_bits: 0u64,
-        vacancies: vacancies
-    }
+    ProviderScalarFieldResult { status: status, vacancies: vacancies, .. }
 }
 
 // The decoder checks logical coverage. Claim container bits separately so
@@ -924,9 +829,9 @@ machine fail_extraction(
 ) -> ResidentExtractionResult {
     ResidentExtractionResult {
         status: status,
-        extracted_length: 0u64,
         updated_extent_domain_count: extent_domain_count,
-        updated_binding: binding
+        updated_binding: binding,
+        ..
     }
 }
 

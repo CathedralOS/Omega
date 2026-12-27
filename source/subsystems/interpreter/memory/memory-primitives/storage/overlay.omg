@@ -458,11 +458,7 @@ machine inspect_resident_cells_slice_loop(
                             ),
                         false ->
                             match cell.cell_kind == CELL_KIND_NON_OVERLAY_SCALAR {
-                                true -> ResidentCheckOutcome {
-                                        status: OVERLAY_NON_OVERLAY_RESIDENT,
-                                        has_inherited_backing: false,
-                                        inherited_backing_id: 0u64
-                                    },
+                                true -> ResidentCheckOutcome { status: OVERLAY_NON_OVERLAY_RESIDENT, .. },
                                 false ->
                                     match cell.cell_kind == CELL_KIND_OVERLAY_SCALAR {
                                         false ->
@@ -479,12 +475,7 @@ machine inspect_resident_cells_slice_loop(
                                             ),
                                         true ->
                                             match has_inherited && inherited_id != cell.backing_id {
-                                                true ->
-                                                    ResidentCheckOutcome {
-                                                        status: OVERLAY_BACKING_CONFLICT,
-                                                        has_inherited_backing: false,
-                                                        inherited_backing_id: 0u64
-                                                    },
+                                                true -> ResidentCheckOutcome { status: OVERLAY_BACKING_CONFLICT, .. },
                                                 false ->
                                                     inspect_resident_cells_slice_loop(
                                                         cells,
@@ -701,23 +692,19 @@ public machine bind_overlay_group_slices(
     ensures result.backing_count <= backings.length {
     let bit_extent: u8 = group_extent_slice_loop(group_fields, group_field_count, 0u64, 0u8);
     match bit_extent == 0u8 || bit_extent > 64u8 {
-        true ->
-            OverlaySliceBindOutcome {
+        true -> OverlaySliceBindOutcome {
                 status: OVERLAY_BIT_OUT_OF_RANGE,
-                backing_id: 0u64,
-                bit_extent: 0u8,
                 backing_count: backing_count,
-                next_backing_id: next_backing_id
+                next_backing_id: next_backing_id,
+                ..
             },
         false ->
             match !validate_group_scalar_widths_slice_loop(group_fields, group_field_count, 0u64) {
-                true ->
-                    OverlaySliceBindOutcome {
+                true -> OverlaySliceBindOutcome {
                         status: OVERLAY_SCALAR_RANGE_INVALID,
-                        backing_id: 0u64,
-                        bit_extent: 0u8,
                         backing_count: backing_count,
-                        next_backing_id: next_backing_id
+                        next_backing_id: next_backing_id,
+                        ..
                     },
                 false -> {
                     let resident_check: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
@@ -732,13 +719,11 @@ public machine bind_overlay_group_slices(
                         0u64
                     );
                     match resident_check.status != OVERLAY_OK {
-                        true ->
-                            OverlaySliceBindOutcome {
+                        true -> OverlaySliceBindOutcome {
                                 status: resident_check.status,
-                                backing_id: 0u64,
-                                bit_extent: 0u8,
                                 backing_count: backing_count,
-                                next_backing_id: next_backing_id
+                                next_backing_id: next_backing_id,
+                                ..
                             },
                         false -> {
                             mutable bit_state: BitAccumulationState;
@@ -753,13 +738,11 @@ public machine bind_overlay_group_slices(
                                 0u64
                             );
                             match accum_status != OVERLAY_OK {
-                                true ->
-                                    OverlaySliceBindOutcome {
+                                true -> OverlaySliceBindOutcome {
                                         status: accum_status,
-                                        backing_id: 0u64,
-                                        bit_extent: 0u8,
                                         backing_count: backing_count,
-                                        next_backing_id: next_backing_id
+                                        next_backing_id: next_backing_id,
+                                        ..
                                     },
                                 false ->
                                     match resident_check.has_inherited_backing {
@@ -773,10 +756,9 @@ public machine bind_overlay_group_slices(
                                                 true ->
                                                     OverlaySliceBindOutcome {
                                                         status: OVERLAY_BACKING_CONFLICT,
-                                                        backing_id: 0u64,
-                                                        bit_extent: 0u8,
                                                         backing_count: backing_count,
-                                                        next_backing_id: next_backing_id
+                                                        next_backing_id: next_backing_id,
+                                                        ..
                                                     },
                                                 false -> {
                                                     mutable inherited_backing: OverlayBitBacking = backings[backing_slot];
@@ -784,10 +766,9 @@ public machine bind_overlay_group_slices(
                                                         true ->
                                                             OverlaySliceBindOutcome {
                                                                 status: OVERLAY_STRUCTURAL_CONTENTS_INVALID,
-                                                                backing_id: 0u64,
-                                                                bit_extent: 0u8,
                                                                 backing_count: backing_count,
-                                                                next_backing_id: next_backing_id
+                                                                next_backing_id: next_backing_id,
+                                                                ..
                                                             },
                                                         false -> {
                                                             commit_bits_into_backing_loop(@mutable inherited_backing, @bit_state, 0u64);
@@ -819,10 +800,9 @@ public machine bind_overlay_group_slices(
                                                 true ->
                                                     OverlaySliceBindOutcome {
                                                         status: OVERLAY_CAPACITY_EXCEEDED,
-                                                        backing_id: 0u64,
-                                                        bit_extent: 0u8,
                                                         backing_count: backing_count,
-                                                        next_backing_id: next_backing_id
+                                                        next_backing_id: next_backing_id,
+                                                        ..
                                                     },
                                                 false -> {
                                                     let backing_id: u64 = next_backing_id;

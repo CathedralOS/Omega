@@ -70,75 +70,42 @@ public machine test_boundary_selections_and_exact_foreign_call_policy()
     // Exact foreign-call admission with and without crash routes.
     let valid_call: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
         has_valid_entry_mechanism: true,
-        callback_materialization_count: 0u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
-        crash_route_count: 0u64,
         is_normal_return: true,
-        boundary_entry_plan_valid: true
+        boundary_entry_plan_valid: true,
+        ..
     };
     require_true(|hid|::admit_exact_foreign_call(valid_call) == |hid|::EXACT_CALL_OK);
 
     let with_crash_routes: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
         has_valid_entry_mechanism: true,
-        callback_materialization_count: 0u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
         crash_route_count: 1u64,
         is_normal_return: true,
-        boundary_entry_plan_valid: true
+        boundary_entry_plan_valid: true,
+        ..
     };
     require_true(|hid|::admit_exact_foreign_call(with_crash_routes) == |hid|::EXACT_CALL_ERR_RESIDUE_OBLIGATIONS);
     require_true(|hid|::admit_exact_foreign_call_allowing_crash_routes(with_crash_routes) == |hid|::EXACT_CALL_OK);
 
-    let bad_mech: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
-        has_valid_entry_mechanism: false,
-        callback_materialization_count: 0u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
-        crash_route_count: 0u64,
-        is_normal_return: true,
-        boundary_entry_plan_valid: true
-    };
+    let bad_mech: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput { is_normal_return: true, boundary_entry_plan_valid: true, .. };
     require_true(|hid|::admit_exact_foreign_call(bad_mech) == |hid|::EXACT_CALL_ERR_INVALID_MECHANISM);
 
     let has_callbacks: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
         has_valid_entry_mechanism: true,
         callback_materialization_count: 1u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
-        crash_route_count: 0u64,
         is_normal_return: true,
-        boundary_entry_plan_valid: true
+        boundary_entry_plan_valid: true,
+        ..
     };
     require_true(|hid|::admit_exact_foreign_call(has_callbacks) == |hid|::EXACT_CALL_ERR_CALLBACK_MATERIALIZATIONS);
 
     let non_normal: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
         has_valid_entry_mechanism: true,
-        callback_materialization_count: 0u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
-        crash_route_count: 0u64,
-        is_normal_return: false,
-        boundary_entry_plan_valid: true
+        boundary_entry_plan_valid: true,
+        ..
     };
     require_true(|hid|::admit_exact_foreign_call(non_normal) == |hid|::EXACT_CALL_ERR_NON_NORMAL_COMPLETION);
 
-    let bad_plan: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
-        has_valid_entry_mechanism: true,
-        callback_materialization_count: 0u64,
-        normal_qualification_count: 0u64,
-        content_guarantee_count: 0u64,
-        program_local_root_intro_count: 0u64,
-        crash_route_count: 0u64,
-        is_normal_return: true,
-        boundary_entry_plan_valid: false
-    };
+    let bad_plan: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput { has_valid_entry_mechanism: true, is_normal_return: true, .. };
     require_true(|hid|::admit_exact_foreign_call(bad_plan) == |hid|::EXACT_CALL_ERR_BOUNDARY_ENTRY_PLAN);
 }
 
@@ -895,13 +862,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
         |ser|::SerialSyncRow { tag: 38u8, fact: 253u8 }
     ];
     let bodies_ok: [|ser|::SerialBodySlice; 3] = [
-        |ser|::SerialBodySlice {
-            id: 42u64,
-            calls_start: 0u64,
-            calls_len: 1u64,
-            rows_start: 0u64,
-            rows_len: 3u64
-        },
+        |ser|::SerialBodySlice { id: 42u64, calls_len: 1u64, rows_len: 3u64, .. },
         |ser|::SerialBodySlice {
             id: 7u64,
             calls_start: 1u64,
@@ -909,13 +870,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
             rows_start: 3u64,
             rows_len: 3u64
         },
-        |ser|::SerialBodySlice {
-            id: max_u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 6u64,
-            rows_len: 1u64
-        }
+        |ser|::SerialBodySlice { id: max_u64, rows_start: 6u64, rows_len: 1u64, .. }
     ];
     let res_ok: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
         42u64,
@@ -957,13 +912,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
     require_true(res_unknown_entry.status == |ser|::SYNC_ERR_INVALID_PROVISION);
 
     let bodies_dup: [|ser|::SerialBodySlice; 3] = [
-        |ser|::SerialBodySlice {
-            id: 42u64,
-            calls_start: 0u64,
-            calls_len: 1u64,
-            rows_start: 0u64,
-            rows_len: 3u64
-        },
+        |ser|::SerialBodySlice { id: 42u64, calls_len: 1u64, rows_len: 3u64, .. },
         |ser|::SerialBodySlice {
             id: 7u64,
             calls_start: 1u64,
@@ -971,13 +920,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
             rows_start: 3u64,
             rows_len: 3u64
         },
-        |ser|::SerialBodySlice {
-            id: 7u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 6u64,
-            rows_len: 1u64
-        }
+        |ser|::SerialBodySlice { id: 7u64, rows_start: 6u64, rows_len: 1u64, .. }
     ];
     let res_dup: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
         42u64,
@@ -1005,13 +948,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
         |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 }
     ];
     let bodies_cat: [|ser|::SerialBodySlice; 4] = [
-        |ser|::SerialBodySlice {
-            id: 42u64,
-            calls_start: 0u64,
-            calls_len: 1u64,
-            rows_start: 0u64,
-            rows_len: 3u64
-        },
+        |ser|::SerialBodySlice { id: 42u64, calls_len: 1u64, rows_len: 3u64, .. },
         |ser|::SerialBodySlice {
             id: 7u64,
             calls_start: 1u64,
@@ -1019,13 +956,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
             rows_start: 3u64,
             rows_len: 3u64
         },
-        |ser|::SerialBodySlice {
-            id: max_u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 6u64,
-            rows_len: 1u64
-        },
+        |ser|::SerialBodySlice { id: max_u64, rows_start: 6u64, rows_len: 1u64, .. },
         |ser|::SerialBodySlice {
             id: 11u64,
             calls_start: 2u64,
@@ -1050,13 +981,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
 
     // Positive twin: once u64::MAX uses an admitted row (0, 0), all 4 bodies are live and admitted.
     let bodies_cat_ok: [|ser|::SerialBodySlice; 4] = [
-        |ser|::SerialBodySlice {
-            id: 42u64,
-            calls_start: 0u64,
-            calls_len: 1u64,
-            rows_start: 0u64,
-            rows_len: 3u64
-        },
+        |ser|::SerialBodySlice { id: 42u64, calls_len: 1u64, rows_len: 3u64, .. },
         |ser|::SerialBodySlice {
             id: 7u64,
             calls_start: 1u64,
@@ -1064,13 +989,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
             rows_start: 3u64,
             rows_len: 3u64
         },
-        |ser|::SerialBodySlice {
-            id: max_u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 8u64,
-            rows_len: 1u64
-        },
+        |ser|::SerialBodySlice { id: max_u64, rows_start: 8u64, rows_len: 1u64, .. },
         |ser|::SerialBodySlice {
             id: 11u64,
             calls_start: 2u64,
@@ -1152,16 +1071,7 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
 
     // 3. classify_writeback_output_entry budget & symlink/RO guards.
     mutable budget: |plp|::StagingBudget = |plp|::StagingBudget { bytes_remaining: 100u64, files_remaining: 10u64 };
-    require_true(|plp|::classify_writeback_output_entry(
-        @mutable budget,
-        |plp|::WritebackOutputSpec {
-            exists: false,
-            is_symlink: false,
-            is_regular_file: false,
-            byte_length: 0u64,
-            mapping_is_read_write: true
-        }
-    ) == |plp|::WRITEBACK_OUT_SKIP_NOT_FOUND);
+    require_true(|plp|::classify_writeback_output_entry(@mutable budget, |plp|::WritebackOutputSpec { mapping_is_read_write: true,.. }) == |plp|::WRITEBACK_OUT_SKIP_NOT_FOUND);
     require_true(|plp|::classify_writeback_output_entry(
         @mutable budget,
         |plp|::WritebackOutputSpec {
@@ -1174,23 +1084,17 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
     ) == |plp|::WRITEBACK_OUT_ERR_NOT_REGULAR);
     require_true(|plp|::classify_writeback_output_entry(
         @mutable budget,
-        |plp|::WritebackOutputSpec {
-            exists: true,
-            is_symlink: false,
-            is_regular_file: true,
-            byte_length: 40u64,
-            mapping_is_read_write: false
-        }
+        |plp|::WritebackOutputSpec { exists: true, is_regular_file: true, byte_length: 40u64, .. }
     ) == |plp|::WRITEBACK_OUT_ERR_READ_ONLY_DIR);
     require_true(budget.bytes_remaining == 100u64);
     require_true(|plp|::classify_writeback_output_entry(
         @mutable budget,
         |plp|::WritebackOutputSpec {
             exists: true,
-            is_symlink: false,
             is_regular_file: true,
             byte_length: 60u64,
-            mapping_is_read_write: true
+            mapping_is_read_write: true,
+            ..
         }
     ) == |plp|::WRITEBACK_OUT_COMMIT);
     require_true(budget.bytes_remaining == 40u64);
@@ -1198,10 +1102,10 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
         @mutable budget,
         |plp|::WritebackOutputSpec {
             exists: true,
-            is_symlink: false,
             is_regular_file: true,
             byte_length: 41u64,
-            mapping_is_read_write: true
+            mapping_is_read_write: true,
+            ..
         }
     ) == |plp|::WRITEBACK_OUT_ERR_BUDGET_EXCEEDED);
 
@@ -1212,39 +1116,28 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
     let out_exited: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
         run_status: |plp|::RUN_STATUS_COMPLETED,
         limits_reached_empty: true,
-        abnormal_termination: false,
         has_exit_code: true,
         exit_code: 42u32,
         stdout_truncated: true,
-        stderr_truncated: false,
         effective_timeout_ms: 1000u64,
-        observed_elapsed_ns: 999u64
+        observed_elapsed_ns: 999u64,
+        ..
     });
     require_true(out_exited.outcome == |plp|::LAUNCH_OUTCOME_EXITED && out_exited.exit_code == 42u32 && out_exited.stdout_truncated && out_exited.elapsed_ns == 999u64);
 
     let out_timeout: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
         run_status: |plp|::RUN_STATUS_TIMED_OUT,
         limits_reached_empty: true,
-        abnormal_termination: false,
-        has_exit_code: false,
-        exit_code: 0u32,
-        stdout_truncated: false,
-        stderr_truncated: false,
         effective_timeout_ms: 500u64,
-        observed_elapsed_ns: 0u64
+        ..
     });
     require_true(out_timeout.outcome == |plp|::LAUNCH_OUTCOME_TIMED_OUT && out_timeout.elapsed_ns == 500000000u64);
 
     let out_overflow: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
         run_status: |plp|::RUN_STATUS_OUTPUT_OVERFLOW,
         limits_reached_empty: true,
-        abnormal_termination: false,
-        has_exit_code: false,
-        exit_code: 0u32,
-        stdout_truncated: false,
-        stderr_truncated: false,
         effective_timeout_ms: 500u64,
-        observed_elapsed_ns: 0u64
+        ..
     });
     require_true(out_overflow.outcome == |plp|::LAUNCH_OUTCOME_ABNORMAL_EXIT && out_overflow.stdout_truncated && out_overflow.stderr_truncated);
 
@@ -1294,11 +1187,7 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
             path_matches_fixed_index: true,
             byte_length: 1u64
         },
-        |plp|::BorrowedArgElement {
-            is_bytes: true,
-            path_matches_fixed_index: false,
-            byte_length: 1u64
-        }
+        |plp|::BorrowedArgElement { is_bytes: true, byte_length: 1u64, .. }
     ];
     require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @bad_path_elems[..]) == |plp|::ARG_ARRAY_ERR_MALFORMED);
 
@@ -1453,9 +1342,9 @@ public machine test_macos_gui_symbol_selection_and_admission()
         has_supported_host: true,
         locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
         is_normal_return: true,
-        root_introduction_count: 0u64,
         has_valid_entry_mechanism: true,
-        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL,
+        ..
     };
     require_true(|mgui|::admit_macos_gui_import(
         bad_host,
@@ -1474,9 +1363,9 @@ public machine test_macos_gui_symbol_selection_and_admission()
         has_supported_host: true,
         locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
         is_normal_return: true,
-        root_introduction_count: 0u64,
         has_valid_entry_mechanism: true,
-        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL,
+        ..
     };
     let app_load: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
         ok_bool_decl,
@@ -1497,9 +1386,9 @@ public machine test_macos_gui_symbol_selection_and_admission()
         has_supported_host: true,
         locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
         is_normal_return: true,
-        root_introduction_count: 0u64,
         has_valid_entry_mechanism: true,
-        result_kind: |mgui|::MACOS_RESULT_SCALAR_U64
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_U64,
+        ..
     };
     let get_class_param: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_SHARED_BORROW, structural_type: 10u64, is_borrowed_byte_view: false, has_byte_view_access_ceiling: false, byte_view_access_ceiling: 0u8 }];
     let order_st: [u8; 1] = [|mgui|::MACOS_PARAM_STRUCTURAL];
@@ -1630,23 +1519,15 @@ public machine test_macos_gui_execution_slot_and_operand_validation()
         kind: |mgui|::MACOS_SCALAR_U64,
         is_unsigned_int: true,
         u64_value: 42u64,
-        f64_bits: 0u64,
-        bool_value: false
+        ..
     };
     let u32_huge: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
         kind: |mgui|::MACOS_SCALAR_U64,
         is_unsigned_int: true,
         u64_value: 4294967296u64,
-        f64_bits: 0u64,
-        bool_value: false
+        ..
     };
-    let bool_op: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
-        kind: |mgui|::MACOS_SCALAR_BOOL,
-        is_unsigned_int: false,
-        u64_value: 0u64,
-        f64_bits: 0u64,
-        bool_value: true
-    };
+    let bool_op: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand { kind: |mgui|::MACOS_SCALAR_BOOL, bool_value: true, .. };
 
     // Storage slot lookup: unique ok, missing rejected, duplicate rejected.
     let slots_ok: [u64; 2] = [1u64, 0u64];
@@ -1763,12 +1644,9 @@ public machine test_clock_admission_selection_and_live_host_policy()
         locator_kind: |clk|::CLOCK_LOCATOR_NONE,
         result_kind: |clk|::CLOCK_RESULT_I64,
         structural_param_count: 1u64,
-        structural_is_primitive_scalar: false,
         structural_scalar_kind: |clk|::CLOCK_SCALAR_OTHER,
         structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
         structural_is_unrestricted: true,
-        structural_qual_count: 0u64,
-        structural_proj_qual_count: 0u64,
         has_timespec_layout: true,
         timespec_byte_size: 16u64,
         timespec_alignment: 8u64,
@@ -1776,7 +1654,8 @@ public machine test_clock_admission_selection_and_live_host_policy()
         has_clock_supply: true,
         clock_env_kind: |clk|::CLOCK_ENV_SNAPSHOT,
         has_host_target: true,
-        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64
+        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64,
+        ..
     };
     let ok_snap: |clk|::ClockAdmitResult = |clk|::admit_clock_import(linux_ts_in, "", "", @ts_scalars[..], @ts_order[..]);
     require_true(ok_snap.status == |clk|::CLOCK_ADMIT_OK && ok_snap.needs_storage_arg0);
@@ -1788,12 +1667,9 @@ public machine test_clock_admission_selection_and_live_host_policy()
         locator_kind: |clk|::CLOCK_LOCATOR_NONE,
         result_kind: |clk|::CLOCK_RESULT_I64,
         structural_param_count: 1u64,
-        structural_is_primitive_scalar: false,
         structural_scalar_kind: |clk|::CLOCK_SCALAR_OTHER,
         structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
         structural_is_unrestricted: true,
-        structural_qual_count: 0u64,
-        structural_proj_qual_count: 0u64,
         has_timespec_layout: true,
         timespec_byte_size: 16u64,
         timespec_alignment: 8u64,
@@ -1801,7 +1677,8 @@ public machine test_clock_admission_selection_and_live_host_policy()
         has_clock_supply: true,
         clock_env_kind: |clk|::CLOCK_ENV_HOST_WITHIN,
         has_host_target: true,
-        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64
+        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64,
+        ..
     };
     require_true(|clk|::admit_clock_import(live_mismatch_in, "", "", @ts_scalars[..], @ts_order[..]).status == |clk|::CLOCK_ADMIT_ERR_LIVE_TARGET_MISMATCH);
 
@@ -1809,9 +1686,7 @@ public machine test_clock_admission_selection_and_live_host_policy()
     let empty_u8: [u8; 0] = [];
     let st_order: [u8; 1] = [|clk|::CLOCK_PARAM_STRUCTURAL];
     let win_qpc_in: |clk|::ClockAdmitInput = |clk|::ClockAdmitInput {
-        is_syscall: false,
         target_profile: |clk|::CLOCK_TARGET_WINDOWS_X64,
-        syscall_number: 0u64,
         locator_kind: |clk|::CLOCK_LOCATOR_PE_BY_NAME,
         result_kind: |clk|::CLOCK_RESULT_I32,
         structural_param_count: 1u64,
@@ -1819,16 +1694,11 @@ public machine test_clock_admission_selection_and_live_host_policy()
         structural_scalar_kind: |clk|::CLOCK_SCALAR_I64,
         structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
         structural_is_unrestricted: true,
-        structural_qual_count: 0u64,
-        structural_proj_qual_count: 0u64,
-        has_timespec_layout: false,
-        timespec_byte_size: 0u64,
-        timespec_alignment: 0u64,
         exact_foreign_call_valid: true,
         has_clock_supply: true,
         clock_env_kind: |clk|::CLOCK_ENV_SNAPSHOT,
-        has_host_target: false,
-        host_target: |clk|::CLOCK_TARGET_OTHER
+        host_target: |clk|::CLOCK_TARGET_OTHER,
+        ..
     };
     let win_res: |clk|::ClockAdmitResult = |clk|::admit_clock_import(win_qpc_in, "kernel32.dll", "QueryPerformanceCounter", @empty_u8[..], @st_order[..]);
     require_true(win_res.status == |clk|::CLOCK_ADMIT_OK && !win_res.needs_storage_arg0);
@@ -2328,9 +2198,9 @@ public machine test_windows_network_and_gui_admission_and_helpers()
         host_profile: |wng|::WINDOWS_TARGET_X64,
         is_pe_by_name: true,
         is_normal_return: true,
-        has_root_introductions: false,
         has_valid_entry_mechanism: true,
-        result_scalar_kind: |wng|::RESULT_SCALAR_I32
+        result_scalar_kind: |wng|::RESULT_SCALAR_I32,
+        ..
     };
     let rf_res: |wng|::WindowsImportAdmitResult = |wng|::admit_windows_network_import(rf_in, "ws2_32.dll", "recvfrom", @rf_scalars[..], @rf_structs[..]);
     require_true(rf_res.status == |wng|::WINDOWS_ADMIT_OK && rf_res.operation == |wng|::WINDOWS_NET_OP_RECVFROM && rf_res.storage_argument_count == 3u64);
@@ -2341,9 +2211,9 @@ public machine test_windows_network_and_gui_admission_and_helpers()
         host_profile: |wng|::WINDOWS_TARGET_OTHER,
         is_pe_by_name: true,
         is_normal_return: true,
-        has_root_introductions: false,
         has_valid_entry_mechanism: true,
-        result_scalar_kind: |wng|::RESULT_SCALAR_I32
+        result_scalar_kind: |wng|::RESULT_SCALAR_I32,
+        ..
     };
     require_true(|wng|::admit_windows_network_import(wrong_host, "ws2_32.dll", "recvfrom", @rf_scalars[..], @rf_structs[..]).status == |wng|::WINDOWS_ADMIT_ERR_NON_MATCHING_HOST);
 
@@ -2632,17 +2502,15 @@ public machine test_windows_stdio_and_descriptor_io_admission()
         is_windows_target: true,
         is_pe_by_name: true,
         service_reach_mask: |fs_stdio|::STDIO_REACH_BIT_STDOUT,
-        allow_get_last_error: false,
-        fixed_service_reach_empty: false,
         structural_param_count: 2u64,
         buf_is_borrowed_byte_view_matching_access: true,
-        buf_access_is_mutable: false,
         buf_access_is_shared: true,
         buf_unrestricted_plain: true,
         count_is_u32_mut_unrestricted_plain: true,
         result_scalar: |fs_stdio|::STDIO_SCALAR_I32,
         exact_foreign_call_valid: true,
-        has_output_limits: true
+        has_output_limits: true,
+        ..
     };
     let wf_res: |fs_stdio|::WindowsStdIoAdmitResult = |fs_stdio|::admit_windows_stdio_import(wf_in, "kernel32.dll", "WriteFile", @wf_scalars[..], @wf_order[..]);
     require_true(wf_res.status == |fs_stdio|::WINDOWS_STDIO_ADMIT_OK && wf_res.operation == |fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE && wf_res.needs_storage_arg1
@@ -2665,10 +2533,10 @@ public machine test_windows_stdio_and_descriptor_io_admission()
         buffer_shape_valid: true,
         formal_access: |proc|::PROC_ACCESS_MUTABLE,
         formal_unrestricted_plain: true,
-        result_is_unit: false,
         result_scalar: |proc|::PROC_SCALAR_I64,
         exact_foreign_call_valid: true,
-        has_input_stream: true
+        has_input_stream: true,
+        ..
     };
     let lin_ok: |proc|::DescriptorIoAdmitResult = |proc|::admit_descriptor_io_contract(linux_bytes_read, @bytes_scalars[..], @bytes_order[..]);
     require_true(lin_ok.status == |proc|::DESCRIPTOR_ADMIT_OK && lin_ok.word_bits == 64u16 && !lin_ok.needs_storage_arg0 && lin_ok.supports_linux_fs_delegation);
@@ -2682,10 +2550,9 @@ public machine test_windows_stdio_and_descriptor_io_admission()
         buffer_shape_valid: true,
         formal_access: |proc|::PROC_ACCESS_MUTABLE,
         formal_unrestricted_plain: true,
-        result_is_unit: false,
         result_scalar: |proc|::PROC_SCALAR_I64,
         exact_foreign_call_valid: true,
-        has_input_stream: false
+        ..
     };
     require_true(|proc|::admit_descriptor_io_contract(no_stdin, @bytes_scalars[..], @bytes_order[..]).status == |proc|::DESCRIPTOR_ADMIT_ERR_MISSING_STDIN);
 
@@ -2698,10 +2565,9 @@ public machine test_windows_stdio_and_descriptor_io_admission()
         buffer_shape_valid: true,
         formal_access: |proc|::PROC_ACCESS_SHARED,
         formal_unrestricted_plain: true,
-        result_is_unit: false,
         result_scalar: |proc|::PROC_SCALAR_I32,
         exact_foreign_call_valid: true,
-        has_input_stream: false
+        ..
     };
     require_true(|proc|::admit_descriptor_io_contract(win_bytes_bad, @bytes_scalars[..], @bytes_order[..]).status == |proc|::DESCRIPTOR_ADMIT_ERR_CONTRACT);
 
@@ -2773,20 +2639,8 @@ public machine test_serial_projection_dormant_portable_crossings()
     let empty_calls: [u64; 0] = [];
     let empty_catalog: [u64; 0] = [];
     let bodies: [|ser|::SerialBodySlice; 2] = [
-        |ser|::SerialBodySlice {
-            id: 10u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 0u64,
-            rows_len: 1u64
-        },
-        |ser|::SerialBodySlice {
-            id: 20u64,
-            calls_start: 0u64,
-            calls_len: 0u64,
-            rows_start: 1u64,
-            rows_len: 1u64
-        }
+        |ser|::SerialBodySlice { id: 10u64, rows_len: 1u64, .. },
+        |ser|::SerialBodySlice { id: 20u64, rows_start: 1u64, rows_len: 1u64, .. }
     ];
     let dormant_rows: [|ser|::SerialSyncRow; 2] = [
         |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 },

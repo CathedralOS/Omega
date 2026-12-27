@@ -80,8 +80,8 @@ public machine scalar_cell_relocate(
         false -> ScalarCellMeta {
                 kind: CELL_LOCAL,
                 scalar_type: cell.scalar_type,
-                backing_id: 0u64,
-                value: cell.value
+                value: cell.value,
+                ..
             }
     }
 }
@@ -274,12 +274,7 @@ public machine scalar_rows_insert_local(
                             let entry_index: u64 = state.count;
                             rows[entry_index] = CellRow {
                                 key: key,
-                                cell: ScalarCellMeta {
-                                    kind: CELL_LOCAL,
-                                    scalar_type: scalar_type,
-                                    backing_id: 0u64,
-                                    value: value
-                                }
+                                cell: ScalarCellMeta { kind: CELL_LOCAL, scalar_type: scalar_type, value: value, .. }
                             };
                             ScalarRowsOpResult {
                                 status: ROWS_OK,
@@ -477,13 +472,9 @@ public machine scalar_rows_take(
         taken: ScalarRowsState {
             count: state.count,
             may_have_residents: state.may_have_residents,
-            version: 0u64
+            ..
         },
-        emptied: ScalarRowsState {
-            count: 0u64,
-            may_have_residents: false,
-            version: state.version +% 1u64
-        }
+        emptied: ScalarRowsState { version: state.version +% 1u64, .. }
     }
 }
 
@@ -593,11 +584,7 @@ public machine scalar_rows_append(
                                             may_have_residents: dst_state.may_have_residents || src_state.may_have_residents,
                                             version: dst_state.version +% 1u64
                                         },
-                                        src: ScalarRowsState {
-                                            count: 0u64,
-                                            may_have_residents: false,
-                                            version: src_state.version +% 1u64
-                                        }
+                                        src: ScalarRowsState { version: src_state.version +% 1u64, .. }
                                     }
                             }
                         }

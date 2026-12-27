@@ -349,10 +349,8 @@ machine admit_err(
         status: status,
         symbol: symbol,
         operation: MACOS_GUI_OP_NONE,
-        uses_single_storage_argument: false,
-        has_captured_layout: false,
-        captured_layout_byte_size: 0u64,
-        captured_layout_access: MACOS_ACCESS_OWNED
+        captured_layout_access: MACOS_ACCESS_OWNED,
+        ..
     }
 }
 
@@ -364,10 +362,8 @@ machine admit_ok_simple(
         status: MACOS_ADMIT_OK,
         symbol: symbol,
         operation: operation,
-        uses_single_storage_argument: false,
-        has_captured_layout: false,
-        captured_layout_byte_size: 0u64,
-        captured_layout_access: MACOS_ACCESS_OWNED
+        captured_layout_access: MACOS_ACCESS_OWNED,
+        ..
     }
 }
 

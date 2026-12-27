@@ -27,16 +27,7 @@ public machine build_carrier_layout(
     case_tag_alignment: u64
 ) -> TargetCarrierLayout {
     transition (pointer_size > U64_MAX_VI - pointer_size) {
-        true ->
-            TargetCarrierLayout {
-                ok: false,
-                pointer_byte_size: 0u64,
-                pointer_byte_alignment: 0u64,
-                descriptor_byte_size: 0u64,
-                descriptor_byte_alignment: 0u64,
-                case_tag_byte_size: 0u64,
-                case_tag_byte_alignment: 0u64
-            },
+        true -> TargetCarrierLayout { .. },
         false ->
             TargetCarrierLayout {
                 ok: true,
@@ -76,17 +67,17 @@ machine scalar_image(
     match little_endian {
         true -> ScalarImage {
                 order: |fw|::BYTE_ORDER_LITTLE,
-                low_start: 0u64,
                 low_length: low,
                 high_start: low,
-                high_length: high
+                high_length: high,
+                ..
             },
         false -> ScalarImage {
                 order: |fw|::BYTE_ORDER_BIG,
                 low_start: high,
                 low_length: low,
-                high_start: 0u64,
-                high_length: high
+                high_length: high,
+                ..
             }
     }
 }

@@ -673,9 +673,7 @@ public machine guest_address_table_state_new(
     GuestAddressTableState {
         storage_cursor: GUEST_STORAGE_BASE,
         machine_cursor: GUEST_MACHINE_BASE,
-        by_storage_len: 0u64,
-        by_machine_len: 0u64,
-        spans_len: 0u64
+        ..
     }
 }
 
@@ -1020,9 +1018,9 @@ public machine guest_address_table_insert_storage(
             transition (position.found && position.index < state.by_storage_len) {
                 true -> GuestInsertResult {
                         ok: true,
-                        inserted: false,
                         address: by_storage[position.index].base,
-                        next_state: state
+                        next_state: state,
+                        ..
                     },
                 false -> {
                     transition (state.by_storage_len >= by_storage.length || state.spans_len >= spans.length || state.spans_len >= span_rows.length
@@ -1194,12 +1192,9 @@ machine layout_eval_stack_loop(
                                             stack[depth] = LayoutStackFrame {
                                                 kind: LAYOUT_FRAME_FIXED_ARRAY,
                                                 count_or_start: count,
-                                                fields_len: 0u64,
-                                                next_idx: 0u64,
-                                                acc_size: 0u64,
                                                 acc_align: 1u64,
                                                 awaiting_child: true,
-                                                pending_field_offset: 0u64
+                                                ..
                                             };
                                             layout_eval_stack_loop(
                                                 types,
@@ -1248,11 +1243,9 @@ machine layout_eval_stack_loop(
                                                         kind: LAYOUT_FRAME_RECORD_AUTHORED,
                                                         count_or_start: decl.fields_start,
                                                         fields_len: decl.fields_len,
-                                                        next_idx: 0u64,
                                                         acc_size: decl.authored_byte_size,
                                                         acc_align: init_align,
-                                                        awaiting_child: false,
-                                                        pending_field_offset: 0u64
+                                                        ..
                                                     };
                                                     layout_eval_stack_loop(
                                                         types,
@@ -1297,11 +1290,8 @@ machine layout_eval_stack_loop(
                                                                 kind: LAYOUT_FRAME_RECORD_AUTO,
                                                                 count_or_start: decl.fields_start,
                                                                 fields_len: decl.fields_len,
-                                                                next_idx: 0u64,
-                                                                acc_size: 0u64,
                                                                 acc_align: 1u64,
-                                                                awaiting_child: false,
-                                                                pending_field_offset: 0u64
+                                                                ..
                                                             };
                                                             layout_eval_stack_loop(
                                                                 types,
@@ -1447,8 +1437,7 @@ machine layout_eval_stack_loop(
                                                         next_idx: cur_idx + 1u64,
                                                         acc_size: folded_size,
                                                         acc_align: folded_align,
-                                                        awaiting_child: false,
-                                                        pending_field_offset: 0u64
+                                                        ..
                                                     };
                                                     layout_eval_stack_loop(
                                                         types,
@@ -1705,16 +1694,7 @@ public machine guest_record_field_offsets(
 
 machine empty_scalar_value(
 ) -> GuestScalarValue {
-    GuestScalarValue {
-        value_kind: GUEST_SCALAR_VALUE_BOOL,
-        bool_value: false,
-        f32_bits: 0u64,
-        f64_bits: 0u64,
-        int_lo: 0u64,
-        int_hi: 0u64,
-        int_is_signed: false,
-        host_address: 0u64
-    }
+    GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_BOOL, .. }
 }
 
 // Mirrors `zero_scalar_for_type`.
@@ -1722,51 +1702,21 @@ public machine zero_scalar_for_type(
     scalar: GuestScalarType
 ) -> GuestScalarDecodeResult {
     transition (scalar.kind == SCALAR_KIND_BOOL) {
-        true ->
-            GuestScalarDecodeResult {
+        true -> GuestScalarDecodeResult {
                 ok: true,
-                value: GuestScalarValue {
-                    value_kind: GUEST_SCALAR_VALUE_BOOL,
-                    bool_value: false,
-                    f32_bits: 0u64,
-                    f64_bits: 0u64,
-                    int_lo: 0u64,
-                    int_hi: 0u64,
-                    int_is_signed: false,
-                    host_address: 0u64
-                }
+                value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_BOOL, .. }
             },
         false -> {
             transition (scalar.kind == SCALAR_KIND_F32) {
-                true ->
-                    GuestScalarDecodeResult {
+                true -> GuestScalarDecodeResult {
                         ok: true,
-                        value: GuestScalarValue {
-                            value_kind: GUEST_SCALAR_VALUE_F32,
-                            bool_value: false,
-                            f32_bits: 0u64,
-                            f64_bits: 0u64,
-                            int_lo: 0u64,
-                            int_hi: 0u64,
-                            int_is_signed: false,
-                            host_address: 0u64
-                        }
+                        value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F32, .. }
                     },
                 false -> {
                     transition (scalar.kind == SCALAR_KIND_F64) {
-                        true ->
-                            GuestScalarDecodeResult {
+                        true -> GuestScalarDecodeResult {
                                 ok: true,
-                                value: GuestScalarValue {
-                                    value_kind: GUEST_SCALAR_VALUE_F64,
-                                    bool_value: false,
-                                    f32_bits: 0u64,
-                                    f64_bits: 0u64,
-                                    int_lo: 0u64,
-                                    int_hi: 0u64,
-                                    int_is_signed: false,
-                                    host_address: 0u64
-                                }
+                                value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F64, .. }
                             },
                         false -> {
                             transition (scalar.kind == SCALAR_KIND_INT || scalar.kind == SCALAR_KIND_ADDR) {
@@ -1775,13 +1725,8 @@ public machine zero_scalar_for_type(
                                         ok: true,
                                         value: GuestScalarValue {
                                             value_kind: GUEST_SCALAR_VALUE_INT,
-                                            bool_value: false,
-                                            f32_bits: 0u64,
-                                            f64_bits: 0u64,
-                                            int_lo: 0u64,
-                                            int_hi: 0u64,
                                             int_is_signed: scalar.is_signed,
-                                            host_address: 0u64
+                                            ..
                                         }
                                     },
                                 false -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() }
@@ -2027,12 +1972,7 @@ public machine decode_scalar_bytes(
                                 value: GuestScalarValue {
                                     value_kind: GUEST_SCALAR_VALUE_BOOL,
                                     bool_value: bytes[0u64] != 0u8,
-                                    f32_bits: 0u64,
-                                    f64_bits: 0u64,
-                                    int_lo: 0u64,
-                                    int_hi: 0u64,
-                                    int_is_signed: false,
-                                    host_address: 0u64
+                                    ..
                                 }
                             }
                     }
@@ -2046,16 +1986,7 @@ public machine decode_scalar_bytes(
                                     let bits: u64 = read_u64_le_offset_rev_loop(bytes, 0u64, 4u64, 0u64);
                                     GuestScalarDecodeResult {
                                         ok: true,
-                                        value: GuestScalarValue {
-                                            value_kind: GUEST_SCALAR_VALUE_F32,
-                                            bool_value: false,
-                                            f32_bits: bits,
-                                            f64_bits: 0u64,
-                                            int_lo: 0u64,
-                                            int_hi: 0u64,
-                                            int_is_signed: false,
-                                            host_address: 0u64
-                                        }
+                                        value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F32, f32_bits: bits, .. }
                                     }
                                 }
                             }
@@ -2069,16 +2000,7 @@ public machine decode_scalar_bytes(
                                             let bits: u64 = read_u64_le_offset_rev_loop(bytes, 0u64, 8u64, 0u64);
                                             GuestScalarDecodeResult {
                                                 ok: true,
-                                                value: GuestScalarValue {
-                                                    value_kind: GUEST_SCALAR_VALUE_F64,
-                                                    bool_value: false,
-                                                    f32_bits: 0u64,
-                                                    f64_bits: bits,
-                                                    int_lo: 0u64,
-                                                    int_hi: 0u64,
-                                                    int_is_signed: false,
-                                                    host_address: 0u64
-                                                }
+                                                value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F64, f64_bits: bits, .. }
                                             }
                                         }
                                     }
@@ -2107,13 +2029,10 @@ public machine decode_scalar_bytes(
                                                         ok: true,
                                                         value: GuestScalarValue {
                                                             value_kind: GUEST_SCALAR_VALUE_INT,
-                                                            bool_value: false,
-                                                            f32_bits: 0u64,
-                                                            f64_bits: 0u64,
                                                             int_lo: norm.lo,
                                                             int_hi: norm.hi,
                                                             int_is_signed: scalar.is_signed,
-                                                            host_address: 0u64
+                                                            ..
                                                         }
                                                     }
                                                 }
@@ -2153,12 +2072,7 @@ public machine compute_guest_byte_overlap(
         false -> node_end
     };
     transition (start >= end) {
-        true -> GuestByteOverlap {
-                has_overlap: false,
-                req_rel_start: 0u64,
-                node_rel_start: 0u64,
-                copy_len: 0u64
-            },
+        true -> GuestByteOverlap { .. },
         false -> GuestByteOverlap {
                 has_overlap: true,
                 req_rel_start: start - req_offset,

@@ -728,22 +728,11 @@ public machine select_captured_scalar_restoration_owner(
     owner_path_starts_with_presentation: bool8
 ) -> RestorationOwnerOutcome {
     match endpoint_kind > SCALAR_ENDPOINT_VIEW_BYTE {
-        true -> RestorationOwnerOutcome {
-                status: SCALAR_LOAN_ERR_MALFORMED,
-                uses_qualification_owner: false,
-                opaque_identity: 0u64,
-                path_hash: 0u64
-            },
+        true -> RestorationOwnerOutcome { status: SCALAR_LOAN_ERR_MALFORMED, .. },
         false -> {
             let owner: QualificationOwnerEntry = resolve_scalar_qualification_owner(endpoint_kind, direct_owner, fragment_owners);
             match !owner.has_owner && endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
-                true ->
-                    RestorationOwnerOutcome {
-                        status: SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER,
-                        uses_qualification_owner: false,
-                        opaque_identity: 0u64,
-                        path_hash: 0u64
-                    },
+                true -> RestorationOwnerOutcome { status: SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER, .. },
                 false ->
                     match owner.has_owner && (owner.opaque_identity != presentation_opaque_identity || !owner_path_starts_with_presentation) {
                         true ->
@@ -756,9 +745,9 @@ public machine select_captured_scalar_restoration_owner(
                         false ->
                             RestorationOwnerOutcome {
                                 status: SCALAR_LOAN_OK,
-                                uses_qualification_owner: false,
                                 opaque_identity: presentation_opaque_identity,
-                                path_hash: presentation_path_hash
+                                path_hash: presentation_path_hash,
+                                ..
                             }
                     }
             }

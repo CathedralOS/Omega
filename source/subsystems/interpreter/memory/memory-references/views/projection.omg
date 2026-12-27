@@ -164,13 +164,10 @@ public machine present_structural_argument(
     transition (must_validate_claims && !owned_claims_valid) {
         true ->
             StructuralArgumentPresentation {
-                ok: false,
                 error_code: PROJECTION_ERR_MALFORMED,
                 validate_owned_claims: must_validate_claims,
                 owned_prefix_length: owned_prefix,
-                has_aggregate_backing: false,
-                presented_structural_type: 0u64,
-                updated_placed_access: 0u8
+                ..
             },
         false -> {
             let has_region_tip: bool8 = tip_kind == |aggregate_views|::TIP_AGGREGATE;
@@ -184,13 +181,10 @@ public machine present_structural_argument(
             transition (bad_region || bad_byte_region || bad_placed) {
                 true ->
                     StructuralArgumentPresentation {
-                        ok: false,
                         error_code: PROJECTION_ERR_MALFORMED,
                         validate_owned_claims: must_validate_claims,
                         owned_prefix_length: owned_prefix,
-                        has_aggregate_backing: false,
-                        presented_structural_type: 0u64,
-                        updated_placed_access: 0u8
+                        ..
                     },
                 false -> {
                     let after_region_type: u64 = match has_region_tip {
@@ -228,22 +222,15 @@ public machine present_owned_descriptor(
     memberships_present_ok: bool8
 ) -> OwnedDescriptorPresentation {
     transition (value_structural_type == expected_structural_type) {
-        true ->
-            OwnedDescriptorPresentation {
+        true -> OwnedDescriptorPresentation {
                 ok: true,
                 error_code: PROJECTION_ERR_OK,
                 presented_structural_type: value_structural_type,
-                memberships_rewritten: false
+                ..
             },
         false -> {
             transition (!descriptor_transfer_matches || !memberships_present_ok) {
-                true ->
-                    OwnedDescriptorPresentation {
-                        ok: false,
-                        error_code: PROJECTION_ERR_MALFORMED,
-                        presented_structural_type: 0u64,
-                        memberships_rewritten: false
-                    },
+                true -> OwnedDescriptorPresentation { error_code: PROJECTION_ERR_MALFORMED, .. },
                 false ->
                     OwnedDescriptorPresentation {
                         ok: true,
@@ -374,32 +361,14 @@ public machine step_element_view_index_boundary(
     tip_view_is_element_view: bool8
 ) -> ElementViewIndexStep {
     transition (has_required_access && !|origin_backings|::access_covers(element_view_access, required_access)) {
-        true ->
-            ElementViewIndexStep {
-                ok: false,
-                error_code: PROJECTION_ERR_MALFORMED,
-                activates_element_aggregate_view: false,
-                uses_shared_observation: false
-            },
+        true -> ElementViewIndexStep { error_code: PROJECTION_ERR_MALFORMED, .. },
         false -> {
             transition (tip_kind == |aggregate_views|::TIP_SCALAR || tip_kind == |aggregate_views|::TIP_SCALAR_REGION || tip_kind > |aggregate_views|::TIP_AGGREGATE) {
-                true ->
-                    ElementViewIndexStep {
-                        ok: false,
-                        error_code: PROJECTION_ERR_MALFORMED,
-                        activates_element_aggregate_view: false,
-                        uses_shared_observation: false
-                    },
+                true -> ElementViewIndexStep { error_code: PROJECTION_ERR_MALFORMED, .. },
                 false -> {
                     let has_agg_tip: bool8 = tip_kind == |aggregate_views|::TIP_AGGREGATE;
                     transition (has_agg_tip && !tip_view_is_element_view) {
-                        true ->
-                            ElementViewIndexStep {
-                                ok: false,
-                                error_code: PROJECTION_ERR_MALFORMED,
-                                activates_element_aggregate_view: false,
-                                uses_shared_observation: false
-                            },
+                        true -> ElementViewIndexStep { error_code: PROJECTION_ERR_MALFORMED, .. },
                         false ->
                             ElementViewIndexStep {
                                 ok: true,
@@ -456,16 +425,7 @@ public machine step_referent_dereference_boundary(
             }
     };
     transition (has_required_access && !|origin_backings|::access_covers(authority_access, required_access)) {
-        true ->
-            ProjectionDereferenceStep {
-                ok: false,
-                error_code: PROJECTION_ERR_MALFORMED,
-                resolved_referent_type: 0u64,
-                output_structural_type: 0u64,
-                activates_aggregate_view: false,
-                retains_placed: false,
-                uses_collection_scalar_storage: false
-            },
+        true -> ProjectionDereferenceStep { error_code: PROJECTION_ERR_MALFORMED, .. },
         false -> {
             let uses_collection_scalar: bool8 = has_collection_loan && !has_captured_aggregate_view && has_nonempty_suffix && suffix_is_primitive_projection;
             transition (has_placed) {
@@ -474,15 +434,10 @@ public machine step_referent_dereference_boundary(
                             placed_access,
                             authority_access
                         )) {
-                        true ->
-                            ProjectionDereferenceStep {
-                                ok: false,
+                        true -> ProjectionDereferenceStep {
                                 error_code: PROJECTION_ERR_MALFORMED,
                                 resolved_referent_type: referent_type,
-                                output_structural_type: 0u64,
-                                activates_aggregate_view: false,
-                                retains_placed: false,
-                                uses_collection_scalar_storage: false
+                                ..
                             },
                         false ->
                             ProjectionDereferenceStep {
@@ -490,9 +445,9 @@ public machine step_referent_dereference_boundary(
                                 error_code: PROJECTION_ERR_OK,
                                 resolved_referent_type: referent_type,
                                 output_structural_type: placed_presentation_type,
-                                activates_aggregate_view: false,
                                 retains_placed: true,
-                                uses_collection_scalar_storage: uses_collection_scalar
+                                uses_collection_scalar_storage: uses_collection_scalar,
+                                ..
                             }
                     }
                 },
@@ -500,15 +455,10 @@ public machine step_referent_dereference_boundary(
                     transition (has_captured_aggregate_view) {
                         true -> {
                             transition (captured_view_structural_type != referent_type || !captured_view_fits) {
-                                true ->
-                                    ProjectionDereferenceStep {
-                                        ok: false,
+                                true -> ProjectionDereferenceStep {
                                         error_code: PROJECTION_ERR_MALFORMED,
                                         resolved_referent_type: referent_type,
-                                        output_structural_type: 0u64,
-                                        activates_aggregate_view: false,
-                                        retains_placed: false,
-                                        uses_collection_scalar_storage: false
+                                        ..
                                     },
                                 false ->
                                     ProjectionDereferenceStep {
@@ -517,22 +467,17 @@ public machine step_referent_dereference_boundary(
                                         resolved_referent_type: referent_type,
                                         output_structural_type: captured_view_backing_type,
                                         activates_aggregate_view: true,
-                                        retains_placed: false,
-                                        uses_collection_scalar_storage: uses_collection_scalar
+                                        uses_collection_scalar_storage: uses_collection_scalar,
+                                        ..
                                     }
                             }
                         },
                         false -> {
                             transition (!referent_compatible) {
-                                true ->
-                                    ProjectionDereferenceStep {
-                                        ok: false,
+                                true -> ProjectionDereferenceStep {
                                         error_code: PROJECTION_ERR_MALFORMED,
                                         resolved_referent_type: referent_type,
-                                        output_structural_type: 0u64,
-                                        activates_aggregate_view: false,
-                                        retains_placed: false,
-                                        uses_collection_scalar_storage: false
+                                        ..
                                     },
                                 false ->
                                     ProjectionDereferenceStep {
@@ -540,9 +485,8 @@ public machine step_referent_dereference_boundary(
                                         error_code: PROJECTION_ERR_OK,
                                         resolved_referent_type: referent_type,
                                         output_structural_type: referent_type,
-                                        activates_aggregate_view: false,
-                                        retains_placed: false,
-                                        uses_collection_scalar_storage: uses_collection_scalar
+                                        uses_collection_scalar_storage: uses_collection_scalar,
+                                        ..
                                     }
                             }
                         }
