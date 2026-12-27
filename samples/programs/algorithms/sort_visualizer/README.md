@@ -1,10 +1,10 @@
 # Bubble-sort visualizer
 
-This customer of `CANONICALIZE-SCALAR-RANGE-CONTRACTS` preserves five field intervals from `7a9a7b8287e6`: `i` and `j` stay in `0..=7`; `jp`, `ry` and `cx` stay in `0..=8`. The common data predicate retains both endpoints, including terminal render counters of eight. Loop guards and the sorting/rendering operations remain unchanged. The 34 terminal calls acknowledge the existing blocking-input path.
+The visualizer draws the initial array, then redraws it after each of seven bubble-sort passes. Each pass compares adjacent bars while `left_index < comparison_limit` and leaves the longest remaining bar in place.
 
-`input.txt` supplies one newline and then EOF. `expected_stdout.txt` pins all eight frames, their home escape sequences and padded rows, and the final prompt: 754 bytes. The last frame contains bars of lengths one through eight. Native and Psi execution must both exit zero and produce those exact bytes.
+The `SortVisualizer` data predicate preserves the five inclusive intervals from `7a9a7b8287e6` covered by `CANONICALIZE-SCALAR-RANGE-CONTRACTS`. The fields `pass_index` and `left_index` stay in `0..=7`. The fields `right_index`, `render_row` and `render_column` stay in `0..=8`. Eight marks the end of a row or frame. Out-of-range stores must fail even if a later guard would prevent a read.
 
-The expected frames were independently derived from the initial array and seven bubble-sort passes before execution. The historical field contracts are formation restrictions as well as use-site bounds: out-of-range stores must reject, even if a later index guard would avoid reading them.
+All 34 transition calls use `blocks?` because the exit prompt reads from standard input. The expected frames were derived independently from the initial array and the seven passes. `input.txt` supplies one newline and then EOF. Both native and Psi execution must exit zero and match all 754 bytes of `expected_stdout.txt`, including cursor movement, row padding and the final prompt. The last frame shows bars of lengths one through eight.
 
 From this folder on an ARM64 Mac, run the animation through Psi with the fixture input.
 

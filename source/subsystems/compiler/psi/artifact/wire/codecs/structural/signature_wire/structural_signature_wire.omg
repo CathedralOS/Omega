@@ -329,36 +329,36 @@ public machine encode_execution(
         check != OK -> WireCursor { code: check, offset: offset },
         is_unit_execution_tag(exec.tag) -> write_u8(buffer, offset, exec.tag),
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE -> {
-            let first_value: WireCursor = write_u8(buffer, offset, exec.tag);
-            match first_value.code == OK {
-                false -> first_value,
+            let after_execution_tag: WireCursor = write_u8(buffer, offset, exec.tag);
+            match after_execution_tag.code == OK {
+                false -> after_execution_tag,
                 true -> {
-                    let second_value: WireCursor = write_u8(buffer, first_value.offset, exec.sub_op);
-                    match second_value.code == OK {
-                        false -> second_value,
-                        true -> write_u64_le(buffer, second_value.offset, exec.id_payload)
+                    let after_sub_operation: WireCursor = write_u8(buffer, after_execution_tag.offset, exec.sub_op);
+                    match after_sub_operation.code == OK {
+                        false -> after_sub_operation,
+                        true -> write_u64_le(buffer, after_sub_operation.offset, exec.id_payload)
                     }
                 }
             }
         },
         exec.tag == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
-            let low_word: WireCursor = write_u8(buffer, offset, exec.tag);
-            match low_word.code == OK {
-                false -> low_word,
+            let after_execution_tag: WireCursor = write_u8(buffer, offset, exec.tag);
+            match after_execution_tag.code == OK {
+                false -> after_execution_tag,
                 true -> {
-                    let high_word: WireCursor = write_u64_le(buffer, low_word.offset, exec.id_payload);
-                    match high_word.code == OK {
-                        false -> high_word,
-                        true -> write_u64_le(buffer, high_word.offset, exec.secondary_id)
+                    let after_primary_identity: WireCursor = write_u64_le(buffer, after_execution_tag.offset, exec.id_payload);
+                    match after_primary_identity.code == OK {
+                        false -> after_primary_identity,
+                        true -> write_u64_le(buffer, after_primary_identity.offset, exec.secondary_id)
                     }
                 }
             }
         },
         _ -> {
-            let left_value: WireCursor = write_u8(buffer, offset, exec.tag);
-            match left_value.code == OK {
-                false -> left_value,
-                true -> write_u8(buffer, left_value.offset, exec.sub_op)
+            let after_execution_tag: WireCursor = write_u8(buffer, offset, exec.tag);
+            match after_execution_tag.code == OK {
+                false -> after_execution_tag,
+                true -> write_u8(buffer, after_execution_tag.offset, exec.sub_op)
             }
         }
     }

@@ -353,8 +353,9 @@ fn saved_mutable_defaults_authenticate_zero_and_issuer_permission() {
         .iter()
         .enumerate()
         .find_map(|(owner, machine)| {
-            machine.operations().find_map(|op| {
-                let terminal_psi::OperationKind::EstablishRecord { fields } = &op.kind else {
+            machine.operations().find_map(|operation| {
+                let terminal_psi::OperationKind::EstablishRecord { fields } = &operation.kind
+                else {
                     return None;
                 };
                 fields.iter().find_map(|field| match field.value {

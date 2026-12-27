@@ -214,7 +214,7 @@ machine entry() reaches TimeObservation crashes? Trap {{
         "WallClock and RealClock must collapse to one generic application of stamp; got {:?}",
         stamps
             .iter()
-            .map(|m| m.declaration.as_ref())
+            .map(|machine| machine.declaration.as_ref())
             .collect::<Vec<_>>()
     );
     let services = published_service_names(&module, stamps[0]);
@@ -774,8 +774,14 @@ machine build(builder: @mutable BuildPlan) {{
     let decl_a: &CheckedMachineDeclaration = stamps_a[0].declaration.as_ref().unwrap();
     let decl_b: &CheckedMachineDeclaration = stamps_b[0].declaration.as_ref().unwrap();
     assert_eq!(
-        decl_a.specialization.as_ref().map(|s| s.commitment),
-        decl_b.specialization.as_ref().map(|s| s.commitment),
+        decl_a
+            .specialization
+            .as_ref()
+            .map(|specialization| specialization.commitment),
+        decl_b
+            .specialization
+            .as_ref()
+            .map(|specialization| specialization.commitment),
         "switching selected provider must keep specialization commitment unchanged"
     );
     assert_eq!(
@@ -820,11 +826,15 @@ machine build(builder: @mutable BuildPlan) {{
         "switching selected provider must change recorded realization dependency"
     );
     assert!(
-        providers_a.iter().any(|p| p.contains("ProviderA")),
+        providers_a
+            .iter()
+            .any(|provider| provider.contains("ProviderA")),
         "{providers_a:?}"
     );
     assert!(
-        providers_b.iter().any(|p| p.contains("ProviderB")),
+        providers_b
+            .iter()
+            .any(|provider| provider.contains("ProviderB")),
         "{providers_b:?}"
     );
 }

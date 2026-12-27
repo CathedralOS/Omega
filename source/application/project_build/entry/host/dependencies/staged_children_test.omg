@@ -48,7 +48,8 @@ public data TestFunction = machine(buffers: @mutable Buffers) reaches |os_vm|::O
 
 public machine with_buffers<const Test: TestFunction>()
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
@@ -89,7 +90,8 @@ machine with_work_buffer<const Test: TestFunction>(
     scope_buffers: |scope|::Buffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> {
             |scope|::release_buffers(move scope_buffers);
@@ -158,7 +160,8 @@ machine require_ok(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -171,7 +174,8 @@ machine marker_at(
     host_bufs: @|requests|::HostBuffers,
     index: u64
 ) -> |handles|::MintedMarker
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     require_ok(index < rows.length);
     rows[index].marker
@@ -181,7 +185,8 @@ machine dep_at(
     host_bufs: @|requests|::HostBuffers,
     index: u64
 ) -> |requests|::Dependency
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     require_ok(index < rows.length);
     rows[index]
@@ -192,7 +197,8 @@ machine set_request_ordinal(
     index: u64,
     ordinal: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(host_bufs);
     require_ok(index < rows.length);
     rows[index].dependency.request_ordinal = ordinal;
@@ -201,7 +207,8 @@ machine set_request_ordinal(
 machine check_unprepared2(
     host_bufs: @|requests|::HostBuffers
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     require_ok(rows.length >= 2u64 && !rows[0].prepared && !rows[1].prepared);
 }
@@ -211,7 +218,8 @@ machine issue(
     host_bufs: @mutable |requests|::HostBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue_for(host, host_bufs, 7);
 }
 
@@ -221,7 +229,8 @@ machine issue_for(
     owner: u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     host.registrations.owner.activation_id = owner;
     require_ok(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, 2u64));
     require_ok(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable host_bufs.dependencies, 2u64));
@@ -267,7 +276,8 @@ machine collect(
     second: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let next: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, second.length);
@@ -279,7 +289,8 @@ public machine collect_bundles(
     buffers: @mutable Buffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
 }
@@ -289,7 +300,8 @@ public machine test_child_names_follow_the_issued_alias_and_the_returned_product
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     collect_bundles(buffers);
     match |children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) {
         |children|::Result::Checked { count } -> require_ok(count == 2),
@@ -319,7 +331,8 @@ public machine test_checked_directory_survives_sibling_reuse_until_reset(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable key: [u8; 32];
     mutable content: [u8; 32];
@@ -362,7 +375,8 @@ public machine test_bundled_child_cannot_return_the_explicit_alias_as_its_name(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 5);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
@@ -378,7 +392,8 @@ public machine test_bundled_child_must_match_the_live_requested_name(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "server");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -401,7 +416,8 @@ public machine test_child_rows_reject_foreign_markers_and_wrong_ordinals(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
     let markers_mut: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
@@ -424,7 +440,8 @@ public machine test_no_child_result_survives_a_failed_return(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let wrong: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_APPLICATION, 3);
@@ -443,7 +460,8 @@ public machine test_settled_aliases_survive_child_storage_reuse(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -481,7 +499,8 @@ public machine test_settled_aliases_survive_child_storage_reuse(
         span: |planner|::ManifestTextSpan,
         text: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|views|::view_bytes_equal(|planner|::plan_text_slice(pb), |views|::FieldSpan { offset: span.offset, length: span.length }, text));
     }
 }
@@ -491,7 +510,8 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
@@ -551,7 +571,8 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -588,7 +609,8 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
         deferred_count: u64,
         locator_offset: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let deps: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_bufs);
         require_ok(deps.length >= 2u64);
         deps[1].service_count = service_count;
@@ -603,7 +625,8 @@ machine local_second(
     alias: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let locator: @[u8] = "../subsystems/compiler/psi";
     require_ok(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, 8u64 +| alias.length +| locator.length));
     let txt_mut: @mutable [u8] = |requests|::text_mut_slice(host_bufs);
@@ -626,17 +649,18 @@ machine collect_mixed(
     member: @[u8]
 ) -> |children|::Result
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    let second_dependency: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_path(
         @buffers.host,
         @buffers.host_bufs,
         1,
         marker_at(@buffers.host_bufs, 1),
-        d1.alias,
+        second_dependency.alias,
         "source/application",
         member,
         |children|::Member::Unavailable,
@@ -652,7 +676,8 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     local_second(@mutable buffers.host, @mutable buffers.host_bufs, "");
     let member: @[u8] = "source/subsystems/compiler/psi";
@@ -668,13 +693,13 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     require_ok(manifest.dependency_count == 2);
     check_unprepared2(@buffers.host_bufs);
-    let m_deps_1: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
-    match m_deps_1.length < 2 {
+    let initial_manifest_dependencies: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match initial_manifest_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            let raw: |planner|::ManifestTextSpan = m_deps_1[1].locator;
+            let raw: |planner|::ManifestTextSpan = initial_manifest_dependencies[1].locator;
             require_ok(|views|::view_bytes_equal(
                 |planner|::manifest_text_slice(@buffers.manifest_buffers),
                 |views|::FieldSpan { offset: raw.offset, length: raw.length },
@@ -692,19 +717,19 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
         @mutable plan,
         @mutable buffers.plan_buffers
     );
-    let p_deps_1: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
-    let p_text_1: @[u8] = |planner|::plan_text_slice(@buffers.plan_buffers);
-    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1 && p_deps_1.length >= 2);
-    match p_deps_1.length < 2 {
+    let planned_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(@buffers.plan_buffers);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1 && planned_dependencies.length >= 2);
+    match planned_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            require_ok(p_deps_1[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && p_deps_1[1].source_kind == |planner|::DEP_SOURCE_PATH);
-            let path: |planner|::ManifestTextSpan = p_deps_1[1].normalized_locator;
-            let alias: |planner|::ManifestTextSpan = p_deps_1[1].alias;
-            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: path.offset, length: path.length }, member));
-            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
+            require_ok(planned_dependencies[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && planned_dependencies[1].source_kind == |planner|::DEP_SOURCE_PATH);
+            let path: |planner|::ManifestTextSpan = planned_dependencies[1].normalized_locator;
+            let alias: |planner|::ManifestTextSpan = planned_dependencies[1].alias;
+            require_ok(|views|::view_bytes_equal(plan_text, |views|::FieldSpan { offset: path.offset, length: path.length }, member));
+            require_ok(|views|::view_bytes_equal(plan_text, |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
         }
     };
 
@@ -713,13 +738,13 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
-    let m_deps_2: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
-    match m_deps_2.length < 2 {
+    let updated_manifest_dependencies: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match updated_manifest_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            let explicit: |planner|::ManifestTextSpan = m_deps_2[1].alias;
+            let explicit: |planner|::ManifestTextSpan = updated_manifest_dependencies[1].alias;
             require_ok(|views|::view_bytes_equal(
                 |planner|::manifest_text_slice(@buffers.manifest_buffers),
                 |views|::FieldSpan { offset: explicit.offset, length: explicit.length },
@@ -734,7 +759,8 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     collect(buffers, "compiler_psi");
@@ -776,17 +802,18 @@ machine external(
     member: @[u8]
 ) -> |children|::Result
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    let second_dependency: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_external(
         @buffers.host,
         @buffers.host_bufs,
         1,
         marker_at(@buffers.host_bufs, 1),
-        d1.alias,
+        second_dependency.alias,
         requester,
         member,
         named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
@@ -801,7 +828,8 @@ public machine test_returned_external_child_retains_its_issued_locator(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     let requester: @[u8] = "/work tree/source/application";
@@ -837,7 +865,8 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
@@ -949,7 +978,8 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     require_ok(|scope|::enter(
@@ -986,7 +1016,8 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 1];
     mutable flags: [bool8; 1];
     files[0].path = |custody|::TextSpan { start: 1, len: 2 };
@@ -1016,7 +1047,8 @@ public machine test_installed_declaration_requires_matching_catalog_and_content(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable package_key: [u8; 32];
     mutable content: [u8; 32];
     mutable output: [u8; 3];
@@ -1047,7 +1079,8 @@ machine issue_paths(
     network: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
@@ -1088,7 +1121,8 @@ machine visit_path(
     eval_count: @mutable u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let edge: |requests|::Dependency = dep_at(@buffers.host_bufs, slot);
     mutable files: [|custody|::SourceFile; 1];
     mutable flags: [bool8; 1];
@@ -1146,7 +1180,8 @@ public machine test_one_child_build_preserves_each_product_service_ceiling(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue_paths(buffers, false);
     mutable eval_count: u64 = 0;
     visit_path(buffers, 0, 0, @mutable eval_count);
@@ -1173,7 +1208,8 @@ public machine test_delegated_network_needs_another_child_build(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue_paths(buffers, true);
     mutable eval_count: u64 = 0;
     visit_path(buffers, 0, 0, @mutable eval_count);
@@ -1192,7 +1228,8 @@ public machine test_different_arguments_need_another_child_build(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue_paths(buffers, false);
     mutable eval_count: u64 = 0;
     visit_path(buffers, 0, 0, @mutable eval_count);
@@ -1205,7 +1242,8 @@ public machine test_changed_entry_is_rejected_after_index_growth_and_collisions(
 )
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue_paths(buffers, false);
     mutable eval_count: u64 = 0;
     visit_path(buffers, 0, 0, @mutable eval_count);

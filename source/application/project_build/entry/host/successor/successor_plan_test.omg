@@ -59,7 +59,8 @@ machine check(
 )
     ensures accepted
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition accepted {
         true -> {},
         false -> {
@@ -141,7 +142,8 @@ machine set_plan_dep_service_count(
 machine marker0(
     host_bufs: @|requests|::HostBuffers
 ) -> |handles|::MintedMarker
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     check(rows.length >= 1u64);
     rows[0].marker
@@ -150,7 +152,8 @@ machine marker0(
 machine dep0(
     host_bufs: @|requests|::HostBuffers
 ) -> |requests|::Dependency
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     check(rows.length >= 1u64);
     rows[0]
@@ -159,7 +162,8 @@ machine dep0(
 machine check_unprepared0(
     host_bufs: @|requests|::HostBuffers
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     check(rows.length >= 1u64 && !rows[0].prepared);
 }
@@ -169,7 +173,8 @@ machine issue(
     host_bufs: @mutable |requests|::HostBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     host.receiver_type = 8;
     host.registrations.owner.activation_id = 7;
     check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, 1u64));
@@ -197,7 +202,8 @@ machine plan_next(
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> |successor|::Result
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     plan_member(buffers, root, target, |children|::Member::Unavailable, plan)
 }
 
@@ -209,7 +215,8 @@ machine plan_member(
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> |successor|::Result
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -252,7 +259,8 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "clockslib"));
     buffers.host.used = 9;
@@ -437,7 +445,8 @@ machine registered_package(
     planning: @mutable |product_plan|::Planning
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -529,7 +538,8 @@ machine close_registered_package(
     plan: @mutable |planner|::ValidatedBuildPlan,
     owners: @[|provenance|::PackageKeyIdentity]
 ) -> |closure|::Status
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |closure|::finish_test_package(
         @mutable buffers.packages,
         @mutable buffers.closure_bufs,
@@ -549,7 +559,8 @@ public machine test_registered_package_closes_only_the_checked_local_plan(
 )
     satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable planning: |product_plan|::Planning;
     mutable owners: [|provenance|::PackageKeyIdentity; 1];
     registered_package(buffers, false, @mutable planning);
@@ -573,7 +584,8 @@ machine refuse_test_package(
     plan: @mutable |planner|::ValidatedBuildPlan
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable owners: [|provenance|::PackageKeyIdentity; 1];
     check(close_registered_package(buffers, plan, @owners[..0]) in |closure|::Status::Invalid);
     check(!|closure|::readable(@buffers.packages, @buffers.closure_bufs));
@@ -585,7 +597,8 @@ public machine test_registered_package_preserves_the_service_on_its_edge(
 )
     satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable planning: |product_plan|::Planning;
     mutable owners: [|provenance|::PackageKeyIdentity; 1];
     registered_package(buffers, true, @mutable planning);
@@ -604,7 +617,8 @@ public machine test_registered_package_refuses_an_open_service_range(
 )
     satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable planning: |product_plan|::Planning;
     registered_package(buffers, true, @mutable planning);
     // Leave the first service without an edge. Both names are valid.
@@ -622,7 +636,8 @@ public machine test_registered_package_checks_the_captured_child_owner(
 )
     satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable planning: |product_plan|::Planning;
     registered_package(buffers, true, @mutable planning);
     mutable owners: [|provenance|::PackageKeyIdentity; 1];
@@ -640,7 +655,8 @@ public machine test_registered_package_refuses_unretained_authority(
 )
     satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable planning: |product_plan|::Planning;
     mutable owners: [|provenance|::PackageKeyIdentity; 1];
     registered_package(buffers, false, @mutable planning);
@@ -679,7 +695,8 @@ public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let deps_mut_u4: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
@@ -713,7 +730,8 @@ public machine test_returned_package_tests_are_separate_from_product_requests(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -744,7 +762,8 @@ public machine test_nested_rows_grow_across_live_issuers(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |staged|::issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let child: |receiver|::Invocation = |staged|::named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1024));
@@ -814,7 +833,8 @@ public machine test_nested_rows_grow_across_live_issuers(
         issued: @mutable [|registrations|::Registration],
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> {},
             false -> {
@@ -830,7 +850,8 @@ public machine test_root_service_paths_survive_the_issuing_build(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -917,7 +938,8 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -971,7 +993,8 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
         service_count: u64,
         deferred_count: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let deps: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
         check(deps.length >= 1u64);
         deps[0].service_start = service_start;
@@ -985,7 +1008,8 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
@@ -1032,7 +1056,8 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
         start: u64,
         end: u64
     ) -> |ids|::Identifier
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
@@ -1042,7 +1067,8 @@ public machine test_successor_keeps_child_alias_and_permitted_services_after_reu
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
@@ -1106,7 +1132,8 @@ public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
@@ -1133,7 +1160,8 @@ public machine test_successor_checks_executed_selections_and_returned_settings(
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let absent: |receiver|::ProofLimit = |receiver|::ProofLimit::Absent;
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     // The static companion may include sites that never ran.
@@ -1163,7 +1191,8 @@ public machine test_plain_registration_still_requires_valid_target_and_issued_ch
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "invalid", @mutable plan) in |successor|::Result::InvalidPlan);
@@ -1185,7 +1214,8 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "clocksystem"));
     buffers.host.used = 11;
@@ -1562,7 +1592,8 @@ machine set_dep0_alias_def(
     alias_len: u64,
     deferred_count: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let deps: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
     check(deps.length >= 1u64);
     deps[0].alias.length = alias_len;
@@ -1576,7 +1607,8 @@ machine request(
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
 ) -> bool8
-    requires length <= 4294967288u64 && end <= 4294967295u64 {
+    requires length <= 4294967288u64 && end <= 4294967295u64
+{
     let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
     |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
 
@@ -1584,7 +1616,8 @@ machine request(
         start: u64,
         end: u64
     ) -> |ids|::Identifier
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
@@ -1596,7 +1629,8 @@ machine supplied_pages(
     snapshot: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 28];
     mutable chosen: |scope|::SourceSelection;
     mutable prepared: |prelude|::PreparedSources;
@@ -1640,7 +1674,8 @@ machine supplied_file(
     key: [u8; 32]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 27];
     mutable chosen: |scope|::SourceSelection;
     chosen.kind = |scope|::SEL_EXPLICIT;
@@ -1696,7 +1731,8 @@ machine supplied_batch(
     inventory: @[|member|::Entry]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 29];
     mutable chosen: |scope|::SourceSelection;
     mutable pool: [u8; 128];
@@ -1885,7 +1921,8 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -1954,7 +1991,8 @@ machine capture_time_import(
     table: @mutable |ceilings|::Table,
     table_bufs: @mutable |ceilings|::TableBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let source: @[u8] = "use {system}/time/time_host.omg;";
     let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
     let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: source.length as u32 } })];
@@ -1964,7 +2002,8 @@ machine capture_time_import(
         start: u64,
         end: u64
     ) -> |ids|::Identifier
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
@@ -1974,7 +2013,8 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -2075,7 +2115,8 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     buffers.packages.status = |closure|::Status::Closed;
     buffers.packages.root.bytes[0] = 1u8;
@@ -2099,7 +2140,8 @@ public machine test_request_closure_preserves_member_keys_and_ranges_after_issue
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/unrelated/root");
     let supplier: [u8; 32] = |identity|::package_key_identity_local_project("system", "/unrelated/supplier");
@@ -2152,9 +2194,9 @@ public machine test_request_closure_preserves_member_keys_and_ranges_after_issue
         @buffers.plan_buffers
     ) in |closure|::Status::Invalid);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
-    let keys_mut_0: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
-    check(keys_mut_0.length > 0);
-    keys_mut_0[0] = |planner|::DependencyIdentity::Acquired { digest: root };
+    let keys_for_root: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
+    check(keys_for_root.length > 0);
+    keys_for_root[0] = |planner|::DependencyIdentity::Acquired { digest: root };
     check(|closure|::finish_application(
         @mutable buffers.packages,
         @mutable buffers.closure_bufs,
@@ -2167,9 +2209,9 @@ public machine test_request_closure_preserves_member_keys_and_ranges_after_issue
         @mutable plan,
         @buffers.plan_buffers
     ) in |closure|::Status::Invalid);
-    let keys_mut_1: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
-    check(keys_mut_1.length > 0);
-    keys_mut_1[0] = |planner|::DependencyIdentity::Acquired { digest: supplier };
+    let keys_for_supplier: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
+    check(keys_for_supplier.length > 0);
+    keys_for_supplier[0] = |planner|::DependencyIdentity::Acquired { digest: supplier };
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     check(|closure|::finish_application(
         @mutable buffers.packages,
@@ -2205,7 +2247,8 @@ public machine test_retain_reuses_matching_diamond_edge_and_refuses_conflicting_
 )
     satisfies SuccessorPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/unrelated/root");
     let supplier: [u8; 32] = |identity|::package_key_identity_local_project("system", "/unrelated/supplier");
@@ -2280,7 +2323,8 @@ public trait SnapshotRangeTests {
 
 public machine test_snapshot_checks_request_and_inventory_ranges()
     satisfies SnapshotRangeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let key: [u8; 32] = |identity|::package_key_identity_local_project("app", "/project");
     let member: |children|::Member = |children|::Member::Snapshot { first: 1, end: 4, root: 3, limit: 6, package_key: key };
     match |closure|::snapshot(6, 4, member) {

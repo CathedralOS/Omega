@@ -95,7 +95,7 @@ pub(super) fn compile(
     }
     if root_path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
     {
         return Err(vec![
             Diagnostic::error("execution of a saved Psi program requires producer trust")

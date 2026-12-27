@@ -297,9 +297,10 @@ machine build(builder: @mutable BuildPlan) blocks? {
     .err()
     .expect("missing ProgramLaunch ceiling must refuse before entry");
     assert!(
-        no_ceiling.iter().any(
-            |d| d.message.contains("ProgramLaunch") && d.message.contains("without permission")
-        ),
+        no_ceiling
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("ProgramLaunch")
+                && diagnostic.message.contains("without permission")),
         "{no_ceiling:?}"
     );
 
@@ -482,7 +483,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
     assert_eq!(pkg.name.as_str(), "skipped_untaken");
 
     // 2. Literal ungranted path fails at the executed call and preserves earlier live write.
-    let literal_err = run_case(
+    let literal_path_diagnostics = run_case(
         "literal",
         r#"use {omega}/build/program.omg;
 use {system}/filesystem/filesystem.omg as files;
@@ -499,10 +500,11 @@ machine build(builder: @mutable BuildPlan) blocks? terminates? {
     .err()
     .expect("literal ungranted path must fail at runtime");
     assert!(
-        literal_err.iter().any(|d| {
-            d.message.contains("build") && d.message.contains("/tools/missing_literal")
+        literal_path_diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("build")
+                && diagnostic.message.contains("/tools/missing_literal")
         }),
-        "{literal_err:?}"
+        "{literal_path_diagnostics:?}"
     );
     assert_eq!(
         fs::read(out_dir.join("before_literal.txt")).unwrap(),
@@ -510,7 +512,7 @@ machine build(builder: @mutable BuildPlan) blocks? terminates? {
     );
 
     // 3. Computed ungranted path fails at the executed call and preserves earlier live write.
-    let computed_err = run_case(
+    let computed_path_diagnostics = run_case(
         "computed",
         r#"use {omega}/build/program.omg;
 use {system}/filesystem/filesystem.omg as files;
@@ -529,10 +531,11 @@ machine build(builder: @mutable BuildPlan) blocks? terminates? {
     .err()
     .expect("computed ungranted path must fail at runtime");
     assert!(
-        computed_err
+        computed_path_diagnostics
             .iter()
-            .any(|d| d.message.contains("build") && d.message.contains("/tools/y")),
-        "{computed_err:?}"
+            .any(|diagnostic| diagnostic.message.contains("build")
+                && diagnostic.message.contains("/tools/y")),
+        "{computed_path_diagnostics:?}"
     );
     assert_eq!(
         fs::read(out_dir.join("before_computed.txt")).unwrap(),

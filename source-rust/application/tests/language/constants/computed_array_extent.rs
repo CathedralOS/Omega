@@ -39,7 +39,7 @@ fn a_computed_extent_of_three_is_refused_where_two_bytes_are_required() {
 fn a_literal_initializer_supplies_its_declared_array_length() {
     let source = std::fs::read_to_string(fixture("run").join("main.omg")).unwrap();
     let (before, after) = source.split_once("const N: u64 = extent();").unwrap();
-    let literal = |n| format!("{before}const N: u64 = {n}u64;{after}");
+    let literal = |array_length| format!("{before}const N: u64 = {array_length}u64;{after}");
     program::assert_silent_return(&literal(2));
     let (output, report) = invoke(&literal(3), &["--check"]);
     assert!(!output.status.success(), "{report}");

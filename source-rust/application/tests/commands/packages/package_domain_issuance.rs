@@ -162,7 +162,7 @@ fn review_highlights_restricted_to_unrestricted_domain_issuance_change() {
     )
     .unwrap();
 
-    let v1 = r#"use {omega}/language/core/memory/layout.omg as layout;
+    let restricted_issuance_source = r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Ticket [copy] { number: u64; }
@@ -173,7 +173,7 @@ public domain Ticket::Alias = Ticket::Stamped;
 machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
-    fs::write(dir.path().join("main.omg"), v1).unwrap();
+    fs::write(dir.path().join("main.omg"), restricted_issuance_source).unwrap();
 
     // Lock v1 with restricted issuance.
     let (accepted, diagnostic) = project::status(&project::omega(
@@ -191,7 +191,7 @@ public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number 
     assert!(lock.contains("row domain_issuance"), "{lock}");
 
     // Change v2 so Ticket::Stamped becomes unrestricted (and so do its child and alias).
-    let v2 = r#"use {omega}/language/core/memory/layout.omg as layout;
+    let unrestricted_issuance_source = r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/memory/access.omg as access;
 use {omega}/language/core/types/reflect.omg as reflect;
 
@@ -210,7 +210,7 @@ OpenAccess satisfies |layout|::AccessPolicy {
 machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
-    fs::write(dir.path().join("main.omg"), v2).unwrap();
+    fs::write(dir.path().join("main.omg"), unrestricted_issuance_source).unwrap();
 
     let output = project::omega(
         dir.path(),

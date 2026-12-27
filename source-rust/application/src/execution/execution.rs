@@ -39,15 +39,18 @@ impl RunScratchDirectory {
     // directory inside the caller's own writable working directory.
     fn create(purpose: &str, keep: bool) -> io::Result<Self> {
         match TemporaryDirectory::create(purpose, keep) {
-            Ok(dir) => Ok(Self::Temp(dir)),
+            Ok(temporary_directory) => Ok(Self::Temp(temporary_directory)),
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                let cwd = std::env::current_dir()?;
+                let working_directory = std::env::current_dir()?;
                 let builder = &mut std::fs::DirBuilder::new();
                 #[cfg(unix)]
                 std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
                 loop {
-                    let seq = NEXT_LOCAL_RUN_SCRATCH.fetch_add(1, Ordering::Relaxed);
-                    let path = cwd.join(format!("omega-{purpose}-{}-{seq}", std::process::id()));
+                    let scratch_sequence = NEXT_LOCAL_RUN_SCRATCH.fetch_add(1, Ordering::Relaxed);
+                    let path = working_directory.join(format!(
+                        "omega-{purpose}-{}-{scratch_sequence}",
+                        std::process::id()
+                    ));
                     match builder.create(&path) {
                         Ok(()) => return Ok(Self::Local { path, keep }),
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -61,7 +64,7 @@ impl RunScratchDirectory {
 
     fn path(&self) -> &Path {
         match self {
-            Self::Temp(dir) => dir.path(),
+            Self::Temp(temporary_directory) => temporary_directory.path(),
             Self::Local { path, .. } => path,
         }
     }
@@ -171,12 +174,12 @@ pub fn prepare_project(
     );
     let output_directory = RunScratchDirectory::create("run", request.keep_artifacts)
         .map_err(RunError::TemporaryStorage)?;
-    let build_dir = output_directory.path().to_path_buf();
+    let build_directory = output_directory.path().to_path_buf();
     let report = prepare_program(
         artifact,
         compilation::ProjectInput {
             root_path: request.root_path,
-            build_directory: build_dir.clone(),
+            build_directory: build_directory.clone(),
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
             test_selection: request.test_selection.as_ref(),
@@ -186,7 +189,7 @@ pub fn prepare_project(
     )?;
     Ok(PreparedProjectRun {
         _output_directory: output_directory,
-        build_dir,
+        build_dir: build_directory,
         report,
         psi_work_budget,
         run_directories: request.run_directories,
@@ -200,7 +203,7 @@ pub fn prepare_project(
 pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutcome, RunError> {
     let PreparedProjectRun {
         _output_directory,
-        build_dir,
+        build_dir: build_directory,
         report,
         psi_work_budget,
         run_directories,
@@ -247,29 +250,29 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
     ));
     if keep_artifacts && let TerminalOutcome::Completed(observation) = &outcome {
         // Only retain code after the host has admitted the actual installation.
-        retained_artifacts::retain(&report, &build_dir)?;
-        retain_terminal_observation(&build_dir, observation, psi_work_budget)?;
+        retained_artifacts::retain(&report, &build_directory)?;
+        retain_terminal_observation(&build_directory, observation, psi_work_budget)?;
     }
     Ok(RunOutcome { execution: outcome })
 }
 
 fn retain_terminal_observation(
-    build_dir: &std::path::Path,
+    build_directory: &std::path::Path,
     reference: &terminal_runtime::TerminalRuntimeObservation,
     psi_work_budget: u64,
 ) -> Result<(), RunError> {
-    std::fs::write(build_dir.join("terminal.stdout"), &reference.stdout)
+    std::fs::write(build_directory.join("terminal.stdout"), &reference.stdout)
         .map_err(RunError::ReferenceOutput)?;
-    std::fs::write(build_dir.join("terminal.stderr"), &reference.stderr)
+    std::fs::write(build_directory.join("terminal.stderr"), &reference.stderr)
         .map_err(RunError::ReferenceOutput)?;
     std::fs::write(
-        build_dir.join("psi.work.tsv"),
+        build_directory.join("psi.work.tsv"),
         format_work_tsv(reference, psi_work_budget),
     )
     .map_err(RunError::ReferenceOutput)?;
     use std::fmt::Write as _;
     std::fs::write(
-        build_dir.join("psi.dispatch"),
+        build_directory.join("psi.dispatch"),
         reference.synchronization_dispatch.as_bytes(),
     )
     .map_err(RunError::ReferenceOutput)?;
@@ -277,11 +280,11 @@ fn retain_terminal_observation(
     for effect in &reference.effects {
         let _ = writeln!(events, "{effect:?}");
     }
-    std::fs::write(build_dir.join("terminal.effects"), events)
+    std::fs::write(build_directory.join("terminal.effects"), events)
         .map_err(RunError::ReferenceOutput)?;
     for (position, contents) in &reference.private_entry_ram {
         std::fs::write(
-            build_dir.join(format!("terminal.entry-ram.{position}.bin")),
+            build_directory.join(format!("terminal.entry-ram.{position}.bin")),
             contents,
         )
         .map_err(RunError::ReferenceOutput)?;

@@ -38,14 +38,18 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<bool, String> {
-    let mut args = std::env::args_os().skip(1);
-    let mut argument = |name| args.next().ok_or_else(|| format!("missing {name}"));
-    let project = PathBuf::from(argument("Build project")?);
-    let directory = PathBuf::from(argument("observation directory")?);
-    let libraries: Vec<_> = std::env::split_paths(&argument("fixture library names")?)
+    let mut remaining_arguments = std::env::args_os().skip(1);
+    let mut required_argument = |name| {
+        remaining_arguments
+            .next()
+            .ok_or_else(|| format!("missing {name}"))
+    };
+    let project = PathBuf::from(required_argument("Build project")?);
+    let directory = PathBuf::from(required_argument("observation directory")?);
+    let libraries: Vec<_> = std::env::split_paths(&required_argument("fixture library names")?)
         .filter(|path| !path.as_os_str().is_empty())
         .collect();
-    let filesystem = match argument("fixture filesystem")?.to_str() {
+    let filesystem = match required_argument("fixture filesystem")?.to_str() {
         Some("scratch-directory") => TerminalFilesystemDelegation::HostDirectory(
             std::env::current_dir()
                 .map_err(|error| error.to_string())?
@@ -54,28 +58,29 @@ fn run() -> Result<bool, String> {
         Some("unprovided") => TerminalFilesystemDelegation::Unprovided,
         _ => return Err("invalid fixture filesystem".into()),
     };
-    let allows_memset = match argument("memset fixture grant")?.to_str() {
+    let allows_memset = match required_argument("memset fixture grant")?.to_str() {
         Some("true") => true,
         Some("false") => false,
         _ => return Err("invalid memset fixture grant".into()),
     };
-    let allows_host_audio = match argument("host audio fixture grant")?.to_str() {
+    let allows_host_audio = match required_argument("host audio fixture grant")?.to_str() {
         Some("true") => true,
         Some("false") => false,
         _ => return Err("invalid host audio fixture grant".into()),
     };
-    let retained_native_image = match argument("retained native image grant")?.to_str() {
+    let retained_native_image = match required_argument("retained native image grant")?.to_str() {
         Some("true") => true,
         Some("false") => false,
         _ => return Err("invalid retained native image grant".into()),
     };
-    let budget = argument("Psi work budget")?
+    let budget = required_argument("Psi work budget")?
         .to_str()
-        .and_then(|arg| arg.parse::<std::num::NonZeroU64>().ok())
+        .and_then(|budget_text| budget_text.parse::<std::num::NonZeroU64>().ok())
         .ok_or("invalid Psi work budget")?;
-    let inputs = args
-        .map(|arg| {
-            arg.into_string()
+    let inputs = remaining_arguments
+        .map(|source_argument| {
+            source_argument
+                .into_string()
                 .map(|source| (source.into_bytes(), BuildSourceCaptureObligation::Required))
                 .map_err(|_| "source input requires UTF-8")
         })

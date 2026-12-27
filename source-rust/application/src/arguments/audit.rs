@@ -28,7 +28,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
     let mut build_directories = Default::default();
     let mut grants = super::build_grants::Arguments::default();
     let mut source_kind = None;
-    let mut rev = None;
+    let mut git_revision = None;
     let mut locator = None;
     while let Some(argument) = arguments.next_argument() {
         if grants.take(&argument, arguments)? {
@@ -51,7 +51,9 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
                 }
                 Ok(kind)
             })?,
-            Some("--rev") => super::set_once(&mut rev, "--rev", || take_text(arguments, "--rev"))?,
+            Some("--rev") => {
+                super::set_once(&mut git_revision, "--rev", || take_text(arguments, "--rev"))?
+            }
             Some("--project") => super::set_once(&mut project_root, "--project", || {
                 take_value(arguments, "--project").map(PathBuf::from)
             })?,
@@ -67,7 +69,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         return Ok(None);
     }
     let (programs, network) = grants.finish()?;
-    let project_arguments = programs.allow
+    let has_project_arguments = programs.allow
         || network.is_granted()
         || project_root.is_some()
         || !target_names.is_empty()
@@ -75,19 +77,20 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         || offline
         || !build_inputs.is_empty()
         || !build_directories.is_empty();
-    let locator_arguments = source_kind.is_some() || rev.is_some() || locator.is_some();
+    let has_locator_arguments =
+        source_kind.is_some() || git_revision.is_some() || locator.is_some();
     // Locator audits (`--kind`/`--rev`/positional) and project audits
     // (`--project`/`--target`/`--details`/`--offline`/build grants) are
     // mutually exclusive command forms.
-    if locator_arguments && project_arguments {
+    if has_locator_arguments && has_project_arguments {
         return Err(
             "a --kind package-source audit cannot include project audit arguments".to_owned(),
         );
     }
-    if locator_arguments {
+    if has_locator_arguments {
         let source_kind = source_kind
             .ok_or_else(|| "--kind <local|git> is required to audit a package source".to_owned())?;
-        if source_kind == "local" && rev.is_some() {
+        if source_kind == "local" && git_revision.is_some() {
             return Err("--rev applies only to --kind git".to_owned());
         }
         let locator = locator.ok_or_else(|| "missing source locator".to_owned())?;
@@ -97,7 +100,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
         return Ok(Some(ParsedAudit::Locator(SourceArguments {
             source_kind,
             locator,
-            rev,
+            rev: git_revision,
         })));
     }
     let targets = explicit_targets(&target_names)?;

@@ -143,22 +143,24 @@ impl Arguments {
         separator: &str,
         stop_at_guest: bool,
     ) -> Result<Vec<String>, String> {
-        let mut result = Vec::new();
-        while let Some(raw) = self.next_value() {
-            if stop_at_guest && raw == "--" {
-                self.remaining.push_front(raw);
+        let mut section_arguments = Vec::new();
+        while let Some(argument) = self.next_value() {
+            if stop_at_guest && argument == "--" {
+                self.remaining.push_front(argument);
                 break;
             }
-            let index = result.len();
+            let index = section_arguments.len();
             let invalid =
                 |reason| format!("{recipient} argument {index} after `{separator}` {reason}");
-            let text = raw.into_string().map_err(|_| invalid("must be UTF-8"))?;
-            if text.contains('\0') {
+            let argument_text = argument
+                .into_string()
+                .map_err(|_| invalid("must be UTF-8"))?;
+            if argument_text.contains('\0') {
                 return Err(invalid("cannot contain NUL"));
             }
-            result.push(text);
+            section_arguments.push(argument_text);
         }
-        Ok(result)
+        Ok(section_arguments)
     }
 
     fn next_value(&mut self) -> Option<OsString> {
@@ -180,21 +182,21 @@ pub(crate) fn parse(
 }
 
 fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
-    let first = arguments.next_argument();
-    match first.as_deref().and_then(std::ffi::OsStr::to_str) {
+    let first_argument = arguments.next_argument();
+    match first_argument.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("packages") => parse_packages_subsystem(arguments),
         Some("psi") => parse_psi_subsystem(arguments),
         Some("source") => return source::parse(arguments),
         Some("build") => {
-            let next = arguments.next_argument();
-            if next.as_deref().is_some_and(|flag| flag == "--list-profiles") {
+            let build_argument = arguments.next_argument();
+            if build_argument.as_deref().is_some_and(|flag| flag == "--list-profiles") {
                 let path = take_value(arguments, "--list-profiles")?;
                 if arguments.next_argument().is_some() {
                     return Err("usage: omega build --list-profiles <root.omg>".to_owned().into());
                 }
                 return Ok(Invocation::ListProfiles(path.into()));
             }
-            if let Some(token) = next {
+            if let Some(token) = build_argument {
                 arguments.remaining.push_front(token);
             }
             finish_subcommand(
@@ -209,7 +211,7 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                         if arguments
                             .root_path
                             .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
                         {
                             return Err(
                                 "omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>".into(),
@@ -233,8 +235,8 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
             Ok(Invocation::Version)
         }
         _ => {
-            if let Some(first) = first {
-                arguments.remaining.push_front(first);
+            if let Some(first_argument) = first_argument {
+                arguments.remaining.push_front(first_argument);
             }
             finish_subcommand(
                 compile::parse_arguments(arguments),
@@ -557,11 +559,11 @@ mod tests {
                 "duplicate --max-psi-input-bytes",
             ),
         ] {
-            let args: Vec<_> = command.split_ascii_whitespace().collect();
-            let err = parse_slice(&args)
+            let arguments: Vec<_> = command.split_ascii_whitespace().collect();
+            let parse_error = parse_slice(&arguments)
                 .err()
                 .expect("inapplicable or malformed byte limit");
-            assert!(err.contains(reason), "{command}: {err}");
+            assert!(parse_error.contains(reason), "{command}: {parse_error}");
         }
         let Invocation::InspectTerminal(InspectTerminalArguments::Artifact {
             max_psi_input_bytes,
@@ -1125,22 +1127,22 @@ mod tests {
             "--target",
             "linux_x86_64",
         ];
-        let typed = |prefix: &[&'static str]| [prefix, &targets[..]].concat();
+        let with_targets = |prefix: &[&'static str]| [prefix, &targets[..]].concat();
         for command in [&["packages", "install", "lib"][..], &["packages", "update"]] {
-            match parse_slice(&typed(command)) {
+            match parse_slice(&with_targets(command)) {
                 Ok(Invocation::Package { options, .. }) => {
                     assert_eq!(options.targets, [LinuxArm64, LinuxX64], "{command:?}");
                 }
                 _ => panic!("{command:?} with a repeated --target did not parse"),
             }
         }
-        match parse_slice(&typed(&["packages", "audit"])) {
+        match parse_slice(&with_targets(&["packages", "audit"])) {
             Ok(Invocation::AuditPackages(options)) => {
                 assert_eq!(options.targets, [LinuxArm64, LinuxX64]);
             }
             _ => panic!("audit with a repeated --target did not parse"),
         }
-        match parse_slice(&typed(&["build", "main.omg"])) {
+        match parse_slice(&with_targets(&["build", "main.omg"])) {
             Ok(Invocation::Compile(arguments)) => {
                 assert_eq!(arguments.target_names, ["linux_x86_64", "linux_arm64"]);
             }
@@ -1161,22 +1163,25 @@ mod tests {
 
     #[test]
     fn source_rewrite_accepts_exact_rules_check_and_target_and_rejects_unknown_rules() {
-        let Invocation::RewriteSource(args) =
+        let Invocation::RewriteSource(rewrite_arguments) =
             parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"]).unwrap()
         else {
             panic!("expected RewriteSource");
         };
         assert_eq!(
-            args.query,
+            rewrite_arguments.query,
             compiler::SourceRewriteQuery {
                 redundant_call_markers: true,
                 ..Default::default()
             }
         );
-        assert_eq!(args.root_path, std::path::PathBuf::from("main.omg"));
-        assert_eq!(args.target_name, None);
-        assert!(!args.check);
-        let Invocation::RewriteSource(args) = parse_slice(&[
+        assert_eq!(
+            rewrite_arguments.root_path,
+            std::path::PathBuf::from("main.omg")
+        );
+        assert_eq!(rewrite_arguments.target_name, None);
+        assert!(!rewrite_arguments.check);
+        let Invocation::RewriteSource(rewrite_arguments) = parse_slice(&[
             "source",
             "rewrite",
             "redundant-terminates",
@@ -1190,16 +1195,22 @@ mod tests {
             panic!("expected RewriteSource with multiple rules");
         };
         assert_eq!(
-            args.query,
+            rewrite_arguments.query,
             compiler::SourceRewriteQuery {
                 redundant_terminates: true,
                 redundant_effect_clauses: true,
                 ..Default::default()
             }
         );
-        assert_eq!(args.root_path, std::path::PathBuf::from("build.omg"));
-        assert_eq!(args.target_name.as_deref(), Some("linux_x86_64"));
-        assert!(args.check);
+        assert_eq!(
+            rewrite_arguments.root_path,
+            std::path::PathBuf::from("build.omg")
+        );
+        assert_eq!(
+            rewrite_arguments.target_name.as_deref(),
+            Some("linux_x86_64")
+        );
+        assert!(rewrite_arguments.check);
         let error = parse_slice(&["source", "rewrite", "unknown-rule", "main.omg"])
             .err()
             .unwrap();
@@ -1353,24 +1364,24 @@ mod tests {
 
     #[test]
     fn native_source_publication_requires_build() {
-        for args in [
+        for arguments in [
             &["main.omg"][..],
             &["path/to/build.omg"],
             &["--target", "linux_x86_64", "main.omg"],
             &["main.omg", "--timings"],
         ] {
-            let error = parse_slice(args).err().expect("missing build command");
+            let error = parse_slice(arguments).err().expect("missing build command");
             assert!(
                 error.starts_with("native source compilation requires `omega build"),
                 "{error}"
             );
         }
-        for args in [
+        for arguments in [
             &["build", "main.omg"][..],
             &["--check", "main.omg"],
             &["--emit-psi", "main.psi", "main.omg"],
         ] {
-            assert!(matches!(parse_slice(args), Ok(Invocation::Compile(_))));
+            assert!(matches!(parse_slice(arguments), Ok(Invocation::Compile(_))));
         }
     }
 

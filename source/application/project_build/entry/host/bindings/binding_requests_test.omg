@@ -25,7 +25,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -51,7 +52,8 @@ machine pair(
     bindings: @mutable |roots|::Bindings,
     root_names: @mutable |roots|::CompanionNames
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     pair_rows(bindings);
     |roots|::companion_names_clear(root_names);
     bindings.rows[0].request.slot = |roots|::intern_name(root_names, "A");
@@ -64,7 +66,8 @@ machine stage(
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
     host.receiver_type = original.record_type;
@@ -116,7 +119,8 @@ machine prepare(
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |adapter|::response(host, host_bufs, act_bufs, dep_bufs, "", vm) {
         |requests|::Response::Unsigned { serial, value } -> {
             check(serial == vm.waiting.serial && value == 0);
@@ -146,7 +150,8 @@ machine refused(
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |adapter|::response(host, host_bufs, act_bufs, dep_bufs, "", vm) {
         |requests|::Response::Opaque { reply } -> check(reply.identity == 0),
         _ -> {
@@ -162,7 +167,8 @@ public machine test_original_receiver_and_zero_ticket(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     prepare(
@@ -197,7 +203,8 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = true;
@@ -209,9 +216,9 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.vm
     );
     buffers.vm.waiting.call.aggregate = false;
-    mutable tmp_v_1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_1.root_id = 42;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_1);
+    mutable detached_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    detached_receiver.root_id = 42;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, detached_receiver);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -219,12 +226,12 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.session_buffers.host_deps,
         @mutable buffers.vm
     );
-    mutable tmp_v_2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_2.root_id = 41;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_2);
-    mutable tmp_v_3: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_3.path.len = 1;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_3);
+    mutable original_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    original_receiver.root_id = 41;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, original_receiver);
+    mutable projected_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    projected_receiver.path.len = 1;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, projected_receiver);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -232,9 +239,9 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.session_buffers.host_deps,
         @mutable buffers.vm
     );
-    mutable tmp_v_4: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_4.path.len = 0;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_4);
+    mutable whole_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    whole_receiver.path.len = 0;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, whole_receiver);
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 1;
     refused(
         @mutable host,
@@ -261,7 +268,8 @@ public machine test_unused_ticket_revokes_dependency_registration(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     prepare(
@@ -273,9 +281,9 @@ public machine test_unused_ticket_revokes_dependency_registration(
     );
     host.registrations.count = 1;
     host.used = 4;
-    mutable tmp_v_5: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
-    tmp_v_5.hi = 1;
-    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v_5);
+    mutable ticket_with_high_bits: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+    ticket_with_high_bits.hi = 1;
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, ticket_with_high_bits);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -303,7 +311,8 @@ public machine test_consumed_ticket_and_aborted_build(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     prepare(
@@ -348,7 +357,8 @@ public machine test_root_pair_needs_two_free_sites_before_insertion(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |roots|::Bindings;
     pair(@mutable bindings, @mutable buffers.session_buffers.published_names.roots);
     mutable calls: [|requests|::Site; 3];
@@ -376,7 +386,8 @@ public machine test_install_stops_at_the_first_duplicate_operation(
     satisfies BindingRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |roots|::Bindings;
     pair_rows(@mutable bindings);
     bindings.rows[1] = bindings.rows[0];

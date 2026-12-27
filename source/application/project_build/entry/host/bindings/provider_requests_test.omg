@@ -26,7 +26,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -38,7 +39,8 @@ machine check(
 machine stage(
     vm: @mutable |storage|::InterpreterState
 ) -> |providers|::Binding
-    crashes? Trap {
+    crashes? Trap
+{
     vm.next_root_id = 5;
     vm.case_count = 0;
     vm.waiting.serial = 3;
@@ -68,7 +70,8 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let row: |providers|::Binding = stage(@mutable buffers.vm);
     let invalid: bool8 = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
     check(invalid);
@@ -93,27 +96,27 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
     buffers.vm.waiting.call.site.operation_id = 8;
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
     buffers.vm.waiting.call.site.operation_id = 9;
-    mutable tmp_v_1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_1.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_1);
+    mutable shared_provider: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    shared_provider.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, shared_provider);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_2.access = |tags|::ACCESS_OWNED;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_2);
-    mutable tmp_v_3: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_3.type_id = 9;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_3);
+    mutable owned_provider: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    owned_provider.access = |tags|::ACCESS_OWNED;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, owned_provider);
+    mutable wrong_provider_type: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    wrong_provider_type.type_id = 9;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, wrong_provider_type);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_4: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_4.type_id = 8;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_4);
-    mutable tmp_v_5: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_5.path.len = 1;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_5);
+    mutable restored_provider_type: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    restored_provider_type.type_id = 8;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, restored_provider_type);
+    mutable projected_provider: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    projected_provider.path.len = 1;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, projected_provider);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_6: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_6.path.len = 0;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_6);
+    mutable whole_provider: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    whole_provider.path.len = 0;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, whole_provider);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::i64_val(0, false));
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
 }
@@ -124,7 +127,8 @@ public machine test_provider_target_and_mode_use_distinct_argument_shapes(
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 47));
     row.option.target = false;
@@ -156,7 +160,8 @@ public machine test_group_option_requires_a_whole_mutable_settings_loan(
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     row.option.target = false;
     row.option.storage = 0;
@@ -166,27 +171,27 @@ public machine test_group_option_requires_a_whole_mutable_settings_loan(
     buffers.vm.waiting.call.scalar_count = 2;
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::u64_val(1));
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_7: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_7.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_7);
+    mutable shared_settings: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    shared_settings.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, shared_settings);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_8: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_8.access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_8);
-    mutable tmp_v_9: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_9.type_id = 9;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_9);
+    mutable mutable_settings: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    mutable_settings.access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, mutable_settings);
+    mutable wrong_settings_type: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    wrong_settings_type.type_id = 9;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, wrong_settings_type);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_10: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_10.type_id = 8;
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_10);
-    mutable tmp_v_11: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_11.path = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 1);
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_11);
+    mutable restored_settings_type: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    restored_settings_type.type_id = 8;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, restored_settings_type);
+    mutable settings_field: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    settings_field.path = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 1);
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, settings_field);
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
-    mutable tmp_v_12: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-    tmp_v_12.path = |storage|::empty_path();
-    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_12);
+    mutable whole_settings: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    whole_settings.path = |storage|::empty_path();
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, whole_settings);
     match |adapter|::arguments(@row, @buffers.vm) {
         |tickets|::Arguments::TargetedGroup { ticket, code, settings_root } -> check(ticket == 0 && code == 1 && settings_root == 5),
         _ -> check(false)
@@ -201,7 +206,8 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     buffers.companion.refused = false;
     |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
@@ -338,7 +344,8 @@ machine choose(
     args: |tickets|::Arguments
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start, boundary_id: 3 };
     let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start +| 1, boundary_id: 4 };
     check(|tickets|::dispatch(host, act_bufs, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
@@ -351,7 +358,8 @@ machine linux(
     output: @mutable |returned|::Targeted,
     out_bufs: @mutable |returned|::ExecutedBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |returned|::for_target(
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
@@ -376,7 +384,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     buffers.companion.refused = false;
     buffers.companion.fingerprint[0] = 17;
@@ -573,7 +582,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         bufs: @|returned|::ExecutedBuffers,
         index: u64
     ) -> |returned|::Selection
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @[|returned|::Selection] = |returned|::rows_slice(bufs);
         check(index < rows.length);
         rows[index]
@@ -584,7 +594,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         index: u64,
         value: |returned|::Selection
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|returned|::Selection] = |returned|::rows_mut_slice(bufs);
         check(index < rows.length);
         rows[index] = value;
@@ -595,7 +606,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         index: u64,
         scope: |tickets|::ProviderScope
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|returned|::Selection] = |returned|::rows_mut_slice(bufs);
         check(index < rows.length);
         rows[index].scope = scope;

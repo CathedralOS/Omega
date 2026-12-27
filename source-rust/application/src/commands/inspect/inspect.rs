@@ -129,7 +129,7 @@ fn inspect_profile(
             let bytes = module.observation_profile()?;
             let directory = path
                 .parent()
-                .filter(|dir| !dir.as_os_str().is_empty())
+                .filter(|parent_directory| !parent_directory.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             let name = Path::new(path.file_name().ok_or("missing profile output file name")?);
             let refuse = |error| format!("cannot save observation profile: {error}");

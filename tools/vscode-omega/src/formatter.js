@@ -13,7 +13,7 @@ const INDENT_CONTINUATION_KEYWORDS = new Set([
   'outcomes', 'selectors', 'invariant', 'preserves', 'where',
 ]);
 
-const CONTROL_PAREN_KEYWORDS = new Set([
+const CONTROL_PARENTHESIS_KEYWORDS = new Set([
   'as', 'crashes', 'else', 'ensures', 'if', 'in', 'invariant', 'match',
   'preserves', 'reaches', 'requires', 'return', 'terminates', 'transition',
   'when', 'while',
@@ -40,7 +40,7 @@ const UNARY_PRECEDING_KEYWORDS = new Set([
 
 // @Volatile: longest-match punctuation table; keep in sync with
 // source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/punctuation.rs.
-const MULTI_PUNCT = [
+const MULTI_CHARACTER_PUNCTUATION = [
   '<<%', '<<|', '<<!', '..=',
   '+%', '+|', '+!', '+=',
   '-%', '-|', '-!', '->', '-=',
@@ -62,7 +62,7 @@ const BINARY_OPERATORS = new Set([
   '&&', '||', '&', '|', '^', '->',
 ]);
 
-const CONTINUATION_ENDING_PUNCT = new Set([
+const CONTINUATION_ENDING_PUNCTUATION = new Set([
   ',', '=', '+=', '-=', '*=', '/=', '%=', '->',
   '+', '+%', '+|', '+!', '-', '-%', '-|', '-!',
   '*', '*%', '*|', '*!', '/', '/%', '/|', '/!',
@@ -71,20 +71,20 @@ const CONTINUATION_ENDING_PUNCT = new Set([
   '==', '!=', '<', '>', '<=', '>=', '&&', '||', '&', '|', '^',
 ]);
 
-const IDENT_START = /[A-Za-z_]/;
-const IDENT_PART = /[A-Za-z_0-9]/;
+const IDENTIFIER_START = /[A-Za-z_]/;
+const IDENTIFIER_PART = /[A-Za-z_0-9]/;
 const DIGIT = /[0-9]/;
 
-function isWordStart(ch) {
-  return ch !== undefined && IDENT_START.test(ch);
+function isWordStart(character) {
+  return character !== undefined && IDENTIFIER_START.test(character);
 }
 
-function isWordPart(ch) {
-  return ch !== undefined && IDENT_PART.test(ch);
+function isWordPart(character) {
+  return character !== undefined && IDENTIFIER_PART.test(character);
 }
 
-function isDigit(ch) {
-  return ch !== undefined && DIGIT.test(ch);
+function isDigit(character) {
+  return character !== undefined && DIGIT.test(character);
 }
 
 // Lexes Omega source into a flat stream of tokens including newlines and comments.
@@ -96,37 +96,37 @@ function tokenize(text) {
   let expectingUsePath = false;
 
   while (index < length) {
-    const ch = text[index];
-    const next = text[index + 1];
+    const character = text[index];
+    const nextCharacter = text[index + 1];
 
     // Newlines
-    if (ch === '\r' || ch === '\n') {
+    if (character === '\r' || character === '\n') {
       const start = index;
-      if (ch === '\r' && next === '\n') index += 2;
+      if (character === '\r' && nextCharacter === '\n') index += 2;
       else index += 1;
       tokens.push({ kind: 'newline', text: text.slice(start, index), start, end: index });
       continue;
     }
 
     // Horizontal whitespace
-    if (ch === ' ' || ch === '\t') {
+    if (character === ' ' || character === '\t') {
       index += 1;
       while (index < length && (text[index] === ' ' || text[index] === '\t')) index += 1;
       continue;
     }
 
     // Line comments (`//` and `///`)
-    if (ch === '/' && next === '/') {
+    if (character === '/' && nextCharacter === '/') {
       const start = index;
       index += 2;
       while (index < length && text[index] !== '\n' && text[index] !== '\r') index += 1;
-      const raw = text.slice(start, index).replace(/[ \t]+$/, '');
-      tokens.push({ kind: 'lineComment', text: raw, start, end: index });
+      const commentText = text.slice(start, index).replace(/[ \t]+$/, '');
+      tokens.push({ kind: 'lineComment', text: commentText, start, end: index });
       continue;
     }
 
     // Nested block comments (`/* ... /* ... */ ... */`)
-    if (ch === '/' && next === '*') {
+    if (character === '/' && nextCharacter === '*') {
       const start = index;
       let depth = 0;
       while (index < length) {
@@ -167,7 +167,7 @@ function tokenize(text) {
     }
 
     // String literals
-    if (ch === '"') {
+    if (character === '"') {
       const start = index;
       index += 1;
       while (index < length && text[index] !== '"' && text[index] !== '\n' && text[index] !== '\r') {
@@ -183,7 +183,7 @@ function tokenize(text) {
     }
 
     // Lifetimes (`'a`, `'storage`)
-    if (ch === "'" && isWordStart(next)) {
+    if (character === "'" && isWordStart(nextCharacter)) {
       const start = index;
       index += 2;
       while (index < length && isWordPart(text[index])) index += 1;
@@ -192,21 +192,26 @@ function tokenize(text) {
     }
 
     // Import alias (`|alias|` immediately followed by `::`)
-    if (ch === '|' && next !== '|' && isWordStart(next)) {
-      let scan = index + 2;
-      while (scan < length && isWordPart(text[scan])) scan += 1;
-      if (text[scan] === '|' && text[scan + 1] === ':' && text[scan + 2] === ':') {
+    if (character === '|' && nextCharacter !== '|' && isWordStart(nextCharacter)) {
+      let aliasEnd = index + 2;
+      while (aliasEnd < length && isWordPart(text[aliasEnd])) aliasEnd += 1;
+      if (text[aliasEnd] === '|' && text[aliasEnd + 1] === ':' && text[aliasEnd + 2] === ':') {
         const start = index;
-        index = scan + 1;
+        index = aliasEnd + 1;
         tokens.push({ kind: 'alias', text: text.slice(start, index), start, end: index });
         continue;
       }
     }
 
     // Numeric literals (hex, binary, octal, decimal, floats, type suffixes)
-    if (isDigit(ch)) {
+    if (isDigit(character)) {
       const start = index;
-      if (ch === '0' && (next === 'x' || next === 'X' || next === 'b' || next === 'B' || next === 'o' || next === 'O')) {
+      if (
+        character === '0' &&
+        (nextCharacter === 'x' || nextCharacter === 'X' ||
+          nextCharacter === 'b' || nextCharacter === 'B' ||
+          nextCharacter === 'o' || nextCharacter === 'O')
+      ) {
         index += 2;
         while (index < length && /[0-9A-Fa-f_]/.test(text[index])) index += 1;
       } else {
@@ -218,7 +223,11 @@ function tokenize(text) {
           while (index < length && /[0-9_]/.test(text[index])) index += 1;
         }
         // Exponent (`e10`, `e-3`, `E+2`)
-        if ((text[index] === 'e' || text[index] === 'E') && (isDigit(text[index + 1]) || ((text[index + 1] === '+' || text[index + 1] === '-') && isDigit(text[index + 2])))) {
+        if (
+          (text[index] === 'e' || text[index] === 'E') &&
+          (isDigit(text[index + 1]) ||
+            ((text[index + 1] === '+' || text[index + 1] === '-') && isDigit(text[index + 2])))
+        ) {
           index += 1;
           if (text[index] === '+' || text[index] === '-') index += 1;
           while (index < length && /[0-9_]/.test(text[index])) index += 1;
@@ -233,13 +242,16 @@ function tokenize(text) {
     }
 
     // Identifiers and keywords
-    if (isWordStart(ch)) {
+    if (isWordStart(character)) {
       const start = index;
       index += 1;
       while (index < length && isWordPart(text[index])) index += 1;
       const word = text.slice(start, index);
-      const prevCode = previousCodeToken(tokens);
-      if (word === 'use' && (!prevCode || prevCode.text === ';' || prevCode.text === '{' || prevCode.text === '}')) {
+      const precedingToken = previousCodeToken(tokens);
+      if (
+        word === 'use' &&
+        (!precedingToken || precedingToken.text === ';' || precedingToken.text === '{' || precedingToken.text === '}')
+      ) {
         expectingUsePath = true;
       }
       tokens.push({ kind: 'word', text: word, start, end: index });
@@ -247,34 +259,34 @@ function tokenize(text) {
     }
 
     // Multi-character punctuation
-    let matched = '';
-    for (const candidate of MULTI_PUNCT) {
+    let matchedPunctuation = '';
+    for (const candidate of MULTI_CHARACTER_PUNCTUATION) {
       if (text.startsWith(candidate, index)) {
-        matched = candidate;
+        matchedPunctuation = candidate;
         break;
       }
     }
-    if (matched) {
+    if (matchedPunctuation) {
       const start = index;
-      index += matched.length;
-      tokens.push({ kind: 'punct', text: matched, start, end: index });
+      index += matchedPunctuation.length;
+      tokens.push({ kind: 'punct', text: matchedPunctuation, start, end: index });
       continue;
     }
 
     // Single-character punctuation or unknown symbol
     const start = index;
     index += 1;
-    tokens.push({ kind: 'punct', text: ch, start, end: index });
+    tokens.push({ kind: 'punct', text: character, start, end: index });
   }
 
   return tokens;
 }
 
 function previousCodeToken(tokens) {
-  for (let i = tokens.length - 1; i >= 0; i -= 1) {
-    const kind = tokens[i].kind;
+  for (let tokenIndex = tokens.length - 1; tokenIndex >= 0; tokenIndex -= 1) {
+    const kind = tokens[tokenIndex].kind;
     if (kind !== 'newline' && kind !== 'lineComment' && kind !== 'blockComment') {
-      return tokens[i];
+      return tokens[tokenIndex];
     }
   }
   return null;
@@ -289,117 +301,117 @@ function previousCodeToken(tokens) {
 function classifyTokens(rawTokens) {
   // Pre-pass: split `>=` into `>` + `=` when `>=` immediately closes a generic
   // argument list (e.g. `Vec<Option<u64>>=empty`).
-  const expanded = expandGenericTrailingEquals(rawTokens);
+  const expandedTokens = expandGenericTrailingEquals(rawTokens);
 
   // First pass: identify generic `<` and `>` pairs on non-comment/newline code indices.
   const codeIndices = [];
-  for (let i = 0; i < expanded.length; i += 1) {
-    const k = expanded[i].kind;
-    if (k !== 'newline' && k !== 'lineComment' && k !== 'blockComment') {
-      codeIndices.push(i);
+  for (let expandedTokenIndex = 0; expandedTokenIndex < expandedTokens.length; expandedTokenIndex += 1) {
+    const tokenKind = expandedTokens[expandedTokenIndex].kind;
+    if (tokenKind !== 'newline' && tokenKind !== 'lineComment' && tokenKind !== 'blockComment') {
+      codeIndices.push(expandedTokenIndex);
     }
   }
 
   const genericOpen = new Set();
   const genericClose = new Set();
 
-  for (let ci = 0; ci < codeIndices.length; ci += 1) {
-    const idx = codeIndices[ci];
-    const tok = expanded[idx];
-    if (tok.kind !== 'punct' || tok.text !== '<') continue;
+  for (let codeTokenIndex = 0; codeTokenIndex < codeIndices.length; codeTokenIndex += 1) {
+    const expandedTokenIndex = codeIndices[codeTokenIndex];
+    const expandedToken = expandedTokens[expandedTokenIndex];
+    if (expandedToken.kind !== 'punct' || expandedToken.text !== '<') continue;
 
-    const prev = ci > 0 ? expanded[codeIndices[ci - 1]] : null;
-    const prev2 = ci > 1 ? expanded[codeIndices[ci - 2]] : null;
-    if (!couldOpenGeneric(prev, prev2, expanded, codeIndices, ci)) continue;
+    const previousToken = codeTokenIndex > 0 ? expandedTokens[codeIndices[codeTokenIndex - 1]] : null;
+    const tokenBeforePrevious = codeTokenIndex > 1 ? expandedTokens[codeIndices[codeTokenIndex - 2]] : null;
+    if (!couldOpenGeneric(previousToken, tokenBeforePrevious, expandedTokens, codeIndices, codeTokenIndex)) continue;
 
-    const closeCi = findMatchingGenericClose(expanded, codeIndices, ci);
-    if (closeCi >= 0) {
-      genericOpen.add(idx);
-      genericClose.add(codeIndices[closeCi]);
+    const closingCodeTokenIndex = findMatchingGenericClose(expandedTokens, codeIndices, codeTokenIndex);
+    if (closingCodeTokenIndex >= 0) {
+      genericOpen.add(expandedTokenIndex);
+      genericClose.add(codeIndices[closingCodeTokenIndex]);
     }
   }
 
   // Second pass: copy tokens, merging touching right-shift operators when outside generics.
   const tokens = [];
-  let i = 0;
-  while (i < expanded.length) {
-    const tok = expanded[i];
+  let expandedTokenIndex = 0;
+  while (expandedTokenIndex < expandedTokens.length) {
+    const expandedToken = expandedTokens[expandedTokenIndex];
     if (
-      tok.kind === 'punct' &&
-      tok.text === '>' &&
-      !genericClose.has(i) &&
-      i + 1 < expanded.length &&
-      expanded[i + 1].kind === 'punct' &&
-      expanded[i + 1].text === '>' &&
-      !genericClose.has(i + 1) &&
-      tok.end === expanded[i + 1].start
+      expandedToken.kind === 'punct' &&
+      expandedToken.text === '>' &&
+      !genericClose.has(expandedTokenIndex) &&
+      expandedTokenIndex + 1 < expandedTokens.length &&
+      expandedTokens[expandedTokenIndex + 1].kind === 'punct' &&
+      expandedTokens[expandedTokenIndex + 1].text === '>' &&
+      !genericClose.has(expandedTokenIndex + 1) &&
+      expandedToken.end === expandedTokens[expandedTokenIndex + 1].start
     ) {
       // Check for policy suffix `%`, `|`, `!` touching the second `>`
-      const third = expanded[i + 2];
+      const policySuffix = expandedTokens[expandedTokenIndex + 2];
       if (
-        third &&
-        third.kind === 'punct' &&
-        (third.text === '%' || third.text === '|' || third.text === '!') &&
-        expanded[i + 1].end === third.start
+        policySuffix &&
+        policySuffix.kind === 'punct' &&
+        (policySuffix.text === '%' || policySuffix.text === '|' || policySuffix.text === '!') &&
+        expandedTokens[expandedTokenIndex + 1].end === policySuffix.start
       ) {
         tokens.push({
           kind: 'punct',
-          text: '>>' + third.text,
-          start: tok.start,
-          end: third.end,
+          text: '>>' + policySuffix.text,
+          start: expandedToken.start,
+          end: policySuffix.end,
         });
-        i += 3;
+        expandedTokenIndex += 3;
         continue;
       }
       tokens.push({
         kind: 'punct',
         text: '>>',
-        start: tok.start,
-        end: expanded[i + 1].end,
+        start: expandedToken.start,
+        end: expandedTokens[expandedTokenIndex + 1].end,
       });
-      i += 2;
+      expandedTokenIndex += 2;
       continue;
     }
 
-    const copy = { ...tok };
-    if (genericOpen.has(i)) copy.role = 'genericOpen';
-    else if (genericClose.has(i)) copy.role = 'genericClose';
-    tokens.push(copy);
-    i += 1;
+    const classifiedToken = { ...expandedToken };
+    if (genericOpen.has(expandedTokenIndex)) classifiedToken.role = 'genericOpen';
+    else if (genericClose.has(expandedTokenIndex)) classifiedToken.role = 'genericClose';
+    tokens.push(classifiedToken);
+    expandedTokenIndex += 1;
   }
 
   // Third pass: mark unary `-`, declaration/generic parameter attributes (`[copy]`,
   // `[linear]`), and postfix `as` cast entry signs (`+Wrapping`, `-Km`, `=Valid`).
-  let prevCode = null;
-  let prev2Code = null;
+  let previousToken = null;
+  let tokenBeforePrevious = null;
   let genericDepth = 0;
-  for (let k = 0; k < tokens.length; k += 1) {
-    const tok = tokens[k];
-    if (tok.kind === 'newline' || tok.kind === 'lineComment' || tok.kind === 'blockComment') {
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
+    const token = tokens[tokenIndex];
+    if (token.kind === 'newline' || token.kind === 'lineComment' || token.kind === 'blockComment') {
       continue;
     }
-    if (tok.role === 'genericOpen') {
+    if (token.role === 'genericOpen') {
       genericDepth += 1;
-    } else if (tok.role === 'genericClose') {
+    } else if (token.role === 'genericClose') {
       genericDepth = Math.max(0, genericDepth - 1);
-    } else if (tok.kind === 'punct' && tok.text === '-') {
-      if (isUnaryContext(prevCode)) {
-        tok.role = 'unary';
+    } else if (token.kind === 'punct' && token.text === '-') {
+      if (isUnaryContext(previousToken)) {
+        token.role = 'unary';
       }
-    } else if (tok.kind === 'punct' && tok.text === '[') {
+    } else if (token.kind === 'punct' && token.text === '[') {
       if (
-        (genericDepth > 0 && prevCode && prevCode.kind === 'word') ||
-        (prevCode &&
-          prevCode.kind === 'word' &&
-          prev2Code &&
-          prev2Code.kind === 'word' &&
-          ATTRIBUTE_OWNER_KEYWORDS.has(prev2Code.text))
+        (genericDepth > 0 && previousToken && previousToken.kind === 'word') ||
+        (previousToken &&
+          previousToken.kind === 'word' &&
+          tokenBeforePrevious &&
+          tokenBeforePrevious.kind === 'word' &&
+          ATTRIBUTE_OWNER_KEYWORDS.has(tokenBeforePrevious.text))
       ) {
-        tok.role = 'attrOpen';
+        token.role = 'attrOpen';
       }
     }
-    prev2Code = prevCode;
-    prevCode = tok;
+    tokenBeforePrevious = previousToken;
+    previousToken = token;
   }
 
   markCastEntrySigns(tokens);
@@ -415,178 +427,181 @@ function classifyTokens(rawTokens) {
 //   `sum as + |units|::u64::Distance`
 function markCastEntrySigns(tokens) {
   const codeIndices = [];
-  for (let i = 0; i < tokens.length; i += 1) {
-    const k = tokens[i].kind;
-    if (k !== 'newline' && k !== 'lineComment' && k !== 'blockComment') {
-      codeIndices.push(i);
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
+    const tokenKind = tokens[tokenIndex].kind;
+    if (tokenKind !== 'newline' && tokenKind !== 'lineComment' && tokenKind !== 'blockComment') {
+      codeIndices.push(tokenIndex);
     }
   }
 
-  const isCastSign = (tok) =>
-    tok && tok.kind === 'punct' && (tok.text === '+' || tok.text === '-' || tok.text === '=');
+  const isCastSign = (token) =>
+    token && token.kind === 'punct' && (token.text === '+' || token.text === '-' || token.text === '=');
 
-  // Advances past one type or domain path starting at code position `ci`, returning
-  // the next code position, or `ci` if no path starts here.
-  const scanPath = (ci) => {
-    let cur = ci;
-    const at = (pos) => (pos < codeIndices.length ? tokens[codeIndices[pos]] : null);
+  // Advances past one type or domain path starting at code position `startIndex`, returning
+  // the next code position, or `startIndex` if no path starts here.
+  const scanPath = (startIndex) => {
+    let cursor = startIndex;
+    const tokenAt = (position) => (position < codeIndices.length ? tokens[codeIndices[position]] : null);
 
     // Optional borrow prefix: `@['a] [mutable|write]`
-    if (at(cur) && at(cur).kind === 'punct' && at(cur).text === '@') {
-      cur += 1;
-      if (at(cur) && at(cur).kind === 'lifetime') cur += 1;
-      if (at(cur) && at(cur).kind === 'word' && (at(cur).text === 'mutable' || at(cur).text === 'write')) {
-        cur += 1;
+    if (tokenAt(cursor) && tokenAt(cursor).kind === 'punct' && tokenAt(cursor).text === '@') {
+      cursor += 1;
+      if (tokenAt(cursor) && tokenAt(cursor).kind === 'lifetime') cursor += 1;
+      if (
+        tokenAt(cursor) && tokenAt(cursor).kind === 'word' &&
+        (tokenAt(cursor).text === 'mutable' || tokenAt(cursor).text === 'write')
+      ) {
+        cursor += 1;
       }
     }
 
-    const head = at(cur);
-    if (!head) return ci;
+    const pathStart = tokenAt(cursor);
+    if (!pathStart) return startIndex;
 
     // Bracketed carrier type `[u8]`, `[u8; 4]` (may be followed by `::Domain`)
-    if (head.kind === 'punct' && head.text === '[') {
-      let depth = 0;
-      while (cur < codeIndices.length) {
-        const t = at(cur);
-        if (t.kind === 'punct' && t.text === '[') depth += 1;
-        else if (t.kind === 'punct' && t.text === ']') {
-          depth -= 1;
-          cur += 1;
-          if (depth === 0) break;
+    if (pathStart.kind === 'punct' && pathStart.text === '[') {
+      let bracketDepth = 0;
+      while (cursor < codeIndices.length) {
+        const pathToken = tokenAt(cursor);
+        if (pathToken.kind === 'punct' && pathToken.text === '[') bracketDepth += 1;
+        else if (pathToken.kind === 'punct' && pathToken.text === ']') {
+          bracketDepth -= 1;
+          cursor += 1;
+          if (bracketDepth === 0) break;
           continue;
         }
-        cur += 1;
+        cursor += 1;
       }
-    } else if (head.kind === 'alias' || head.kind === 'word') {
-      cur += 1;
+    } else if (pathStart.kind === 'alias' || pathStart.kind === 'word') {
+      cursor += 1;
     } else {
-      return ci;
+      return startIndex;
     }
 
     // Consume chained `::segment` and `<...>` generic arguments.
-    while (cur < codeIndices.length) {
-      const t = at(cur);
-      if (t.kind === 'punct' && t.text === '::') {
-        cur += 1;
-        if (at(cur) && (at(cur).kind === 'word' || at(cur).kind === 'alias')) {
-          cur += 1;
-        } else if (at(cur) && at(cur).role === 'genericOpen') {
-          let depth = 0;
-          while (cur < codeIndices.length) {
-            if (at(cur).role === 'genericOpen') depth += 1;
-            else if (at(cur).role === 'genericClose') {
-              depth -= 1;
-              cur += 1;
-              if (depth === 0) break;
+    while (cursor < codeIndices.length) {
+      const pathToken = tokenAt(cursor);
+      if (pathToken.kind === 'punct' && pathToken.text === '::') {
+        cursor += 1;
+        if (tokenAt(cursor) && (tokenAt(cursor).kind === 'word' || tokenAt(cursor).kind === 'alias')) {
+          cursor += 1;
+        } else if (tokenAt(cursor) && tokenAt(cursor).role === 'genericOpen') {
+          let genericDepth = 0;
+          while (cursor < codeIndices.length) {
+            if (tokenAt(cursor).role === 'genericOpen') genericDepth += 1;
+            else if (tokenAt(cursor).role === 'genericClose') {
+              genericDepth -= 1;
+              cursor += 1;
+              if (genericDepth === 0) break;
               continue;
             }
-            cur += 1;
+            cursor += 1;
           }
         }
-      } else if (t.role === 'genericOpen') {
-        let depth = 0;
-        while (cur < codeIndices.length) {
-          if (at(cur).role === 'genericOpen') depth += 1;
-          else if (at(cur).role === 'genericClose') {
-            depth -= 1;
-            cur += 1;
-            if (depth === 0) break;
+      } else if (pathToken.role === 'genericOpen') {
+        let genericDepth = 0;
+        while (cursor < codeIndices.length) {
+          if (tokenAt(cursor).role === 'genericOpen') genericDepth += 1;
+          else if (tokenAt(cursor).role === 'genericClose') {
+            genericDepth -= 1;
+            cursor += 1;
+            if (genericDepth === 0) break;
             continue;
           }
-          cur += 1;
+          cursor += 1;
         }
       } else {
         break;
       }
     }
-    return cur;
+    return cursor;
   };
 
-  for (let ci = 0; ci < codeIndices.length; ci += 1) {
-    const tok = tokens[codeIndices[ci]];
-    if (tok.kind !== 'word' || tok.text !== 'as') continue;
+  for (let codeTokenIndex = 0; codeTokenIndex < codeIndices.length; codeTokenIndex += 1) {
+    const token = tokens[codeIndices[codeTokenIndex]];
+    if (token.kind !== 'word' || token.text !== 'as') continue;
 
     // Skip `use path as alias;`
-    const prev = ci > 0 ? tokens[codeIndices[ci - 1]] : null;
-    if (prev && prev.kind === 'usePath') continue;
+    const previousToken = codeTokenIndex > 0 ? tokens[codeIndices[codeTokenIndex - 1]] : null;
+    if (previousToken && previousToken.kind === 'usePath') continue;
 
-    let cur = ci + 1;
-    const at = (pos) => (pos < codeIndices.length ? tokens[codeIndices[pos]] : null);
+    let cursor = codeTokenIndex + 1;
+    const tokenAt = (position) => (position < codeIndices.length ? tokens[codeIndices[position]] : null);
 
     // Optional carrier type (including optional `in Domain [& Domain]*`).
-    if (at(cur) && !isCastSign(at(cur))) {
-      const afterType = scanPath(cur);
-      if (afterType === cur) continue;
-      cur = afterType;
-      if (at(cur) && at(cur).kind === 'word' && at(cur).text === 'in') {
-        cur += 1;
-        cur = scanPath(cur);
-        while (at(cur) && at(cur).kind === 'punct' && at(cur).text === '&') {
-          cur += 1;
-          cur = scanPath(cur);
+    if (tokenAt(cursor) && !isCastSign(tokenAt(cursor))) {
+      const afterType = scanPath(cursor);
+      if (afterType === cursor) continue;
+      cursor = afterType;
+      if (tokenAt(cursor) && tokenAt(cursor).kind === 'word' && tokenAt(cursor).text === 'in') {
+        cursor += 1;
+        cursor = scanPath(cursor);
+        while (tokenAt(cursor) && tokenAt(cursor).kind === 'punct' && tokenAt(cursor).text === '&') {
+          cursor += 1;
+          cursor = scanPath(cursor);
         }
       }
     }
 
     // Longest run of `+D`, `-D`, `=D` domain cast entries.
-    while (isCastSign(at(cur))) {
-      const signTok = at(cur);
-      const afterDomain = scanPath(cur + 1);
-      if (afterDomain === cur + 1) break;
-      signTok.role = 'castSign';
-      cur = afterDomain;
+    while (isCastSign(tokenAt(cursor))) {
+      const signToken = tokenAt(cursor);
+      const afterDomain = scanPath(cursor + 1);
+      if (afterDomain === cursor + 1) break;
+      signToken.role = 'castSign';
+      cursor = afterDomain;
     }
   }
 }
 
 function expandGenericTrailingEquals(rawTokens) {
   const codeIndices = [];
-  for (let i = 0; i < rawTokens.length; i += 1) {
-    const k = rawTokens[i].kind;
-    if (k !== 'newline' && k !== 'lineComment' && k !== 'blockComment') {
-      codeIndices.push(i);
+  for (let rawTokenIndex = 0; rawTokenIndex < rawTokens.length; rawTokenIndex += 1) {
+    const tokenKind = rawTokens[rawTokenIndex].kind;
+    if (tokenKind !== 'newline' && tokenKind !== 'lineComment' && tokenKind !== 'blockComment') {
+      codeIndices.push(rawTokenIndex);
     }
   }
-  const splitAt = new Set();
-  for (let ci = 0; ci < codeIndices.length; ci += 1) {
-    const idx = codeIndices[ci];
-    const tok = rawTokens[idx];
-    if (tok.kind !== 'punct' || tok.text !== '<') continue;
-    const prev = ci > 0 ? rawTokens[codeIndices[ci - 1]] : null;
-    const prev2 = ci > 1 ? rawTokens[codeIndices[ci - 2]] : null;
-    if (!couldOpenGeneric(prev, prev2, rawTokens, codeIndices, ci)) continue;
+  const splitIndices = new Set();
+  for (let codeTokenIndex = 0; codeTokenIndex < codeIndices.length; codeTokenIndex += 1) {
+    const rawTokenIndex = codeIndices[codeTokenIndex];
+    const rawToken = rawTokens[rawTokenIndex];
+    if (rawToken.kind !== 'punct' || rawToken.text !== '<') continue;
+    const previousToken = codeTokenIndex > 0 ? rawTokens[codeIndices[codeTokenIndex - 1]] : null;
+    const tokenBeforePrevious = codeTokenIndex > 1 ? rawTokens[codeIndices[codeTokenIndex - 2]] : null;
+    if (!couldOpenGeneric(previousToken, tokenBeforePrevious, rawTokens, codeIndices, codeTokenIndex)) continue;
 
     let angleDepth = 1;
-    let parenDepth = 0;
+    let parenthesisDepth = 0;
     let bracketDepth = 0;
-    for (let scan = ci + 1; scan < codeIndices.length; scan += 1) {
-      const t = rawTokens[codeIndices[scan]];
-      if (t.kind !== 'punct') continue;
-      if (t.text === '(') parenDepth += 1;
-      else if (t.text === ')') {
-        if (parenDepth === 0) break;
-        parenDepth -= 1;
-      } else if (t.text === '[') bracketDepth += 1;
-      else if (t.text === ']') {
+    for (let scanIndex = codeTokenIndex + 1; scanIndex < codeIndices.length; scanIndex += 1) {
+      const candidate = rawTokens[codeIndices[scanIndex]];
+      if (candidate.kind !== 'punct') continue;
+      if (candidate.text === '(') parenthesisDepth += 1;
+      else if (candidate.text === ')') {
+        if (parenthesisDepth === 0) break;
+        parenthesisDepth -= 1;
+      } else if (candidate.text === '[') bracketDepth += 1;
+      else if (candidate.text === ']') {
         if (bracketDepth === 0) break;
         bracketDepth -= 1;
-      } else if (parenDepth === 0 && bracketDepth === 0) {
-        if (t.text === '<') angleDepth += 1;
-        else if (t.text === '>') {
+      } else if (parenthesisDepth === 0 && bracketDepth === 0) {
+        if (candidate.text === '<') angleDepth += 1;
+        else if (candidate.text === '>') {
           angleDepth -= 1;
           if (angleDepth === 0) break;
-        } else if (t.text === '>=' && angleDepth === 1) {
-          splitAt.add(codeIndices[scan]);
+        } else if (candidate.text === '>=' && angleDepth === 1) {
+          splitIndices.add(codeIndices[scanIndex]);
           break;
         } else if (
-          t.text === ';' ||
-          t.text === '{' ||
-          t.text === '}' ||
-          t.text === '&&' ||
-          t.text === '||' ||
-          t.text === '==' ||
-          t.text === '!=' ||
-          t.text === '<='
+          candidate.text === ';' ||
+          candidate.text === '{' ||
+          candidate.text === '}' ||
+          candidate.text === '&&' ||
+          candidate.text === '||' ||
+          candidate.text === '==' ||
+          candidate.text === '!=' ||
+          candidate.text === '<='
         ) {
           break;
         }
@@ -594,69 +609,73 @@ function expandGenericTrailingEquals(rawTokens) {
     }
   }
 
-  if (splitAt.size === 0) return rawTokens;
-  const out = [];
-  for (let i = 0; i < rawTokens.length; i += 1) {
-    const tok = rawTokens[i];
-    if (splitAt.has(i)) {
-      out.push({ kind: 'punct', text: '>', start: tok.start, end: tok.start + 1 });
-      out.push({ kind: 'punct', text: '=', start: tok.start + 1, end: tok.end });
+  if (splitIndices.size === 0) return rawTokens;
+  const expandedTokens = [];
+  for (let rawTokenIndex = 0; rawTokenIndex < rawTokens.length; rawTokenIndex += 1) {
+    const rawToken = rawTokens[rawTokenIndex];
+    if (splitIndices.has(rawTokenIndex)) {
+      expandedTokens.push({ kind: 'punct', text: '>', start: rawToken.start, end: rawToken.start + 1 });
+      expandedTokens.push({ kind: 'punct', text: '=', start: rawToken.start + 1, end: rawToken.end });
     } else {
-      out.push(tok);
+      expandedTokens.push(rawToken);
     }
   }
-  return out;
+  return expandedTokens;
 }
 
-function couldOpenGeneric(prev, prev2, rawTokens, codeIndices, ci) {
-  if (!prev) return false;
+function couldOpenGeneric(previousToken, tokenBeforePrevious, tokens, codeIndices, codeTokenIndex) {
+  if (!previousToken) return false;
   // Turbofish: `foo::<T>`
-  if (prev.kind === 'punct' && prev.text === '::') return true;
-  if (prev.kind !== 'word') return false;
+  if (previousToken.kind === 'punct' && previousToken.text === '::') return true;
+  if (previousToken.kind !== 'word') return false;
   // Declaration header, including qualified names and operator tokens:
   // `machine foo<T>`, `machine Foo::bar<T>`, `machine [] read<T>`, `machine + add<T>`.
-  for (let back = ci - 2; back >= Math.max(0, ci - 12); back -= 1) {
-    const t = rawTokens[codeIndices[back]];
-    if (t.kind === 'word' && DECLARATION_HEADER_KEYWORDS.has(t.text)) return true;
-    if (t.kind === 'punct' && (t.text === ';' || t.text === '{' || t.text === '}' || t.text === '(' || t.text === ')')) {
+  for (let lookbackIndex = codeTokenIndex - 2; lookbackIndex >= Math.max(0, codeTokenIndex - 12); lookbackIndex -= 1) {
+    const candidate = tokens[codeIndices[lookbackIndex]];
+    if (candidate.kind === 'word' && DECLARATION_HEADER_KEYWORDS.has(candidate.text)) return true;
+    if (
+      candidate.kind === 'punct' &&
+      (candidate.text === ';' || candidate.text === '{' || candidate.text === '}' ||
+        candidate.text === '(' || candidate.text === ')')
+    ) {
       break;
     }
   }
   // PascalCase type name: `Vec<u32>`, `Source<'storage>`
-  if (/^[A-Z]/.test(prev.text)) return true;
+  if (/^[A-Z]/.test(previousToken.text)) return true;
   return false;
 }
 
-function findMatchingGenericClose(rawTokens, codeIndices, openCi) {
+function findMatchingGenericClose(tokens, codeIndices, openingCodeTokenIndex) {
   let angleDepth = 1;
-  let parenDepth = 0;
+  let parenthesisDepth = 0;
   let bracketDepth = 0;
-  for (let ci = openCi + 1; ci < codeIndices.length; ci += 1) {
-    const tok = rawTokens[codeIndices[ci]];
-    if (tok.kind === 'punct') {
-      if (tok.text === '(') parenDepth += 1;
-      else if (tok.text === ')') {
-        if (parenDepth === 0) return -1;
-        parenDepth -= 1;
-      } else if (tok.text === '[') bracketDepth += 1;
-      else if (tok.text === ']') {
+  for (let codeTokenIndex = openingCodeTokenIndex + 1; codeTokenIndex < codeIndices.length; codeTokenIndex += 1) {
+    const token = tokens[codeIndices[codeTokenIndex]];
+    if (token.kind === 'punct') {
+      if (token.text === '(') parenthesisDepth += 1;
+      else if (token.text === ')') {
+        if (parenthesisDepth === 0) return -1;
+        parenthesisDepth -= 1;
+      } else if (token.text === '[') bracketDepth += 1;
+      else if (token.text === ']') {
         if (bracketDepth === 0) return -1;
         bracketDepth -= 1;
-      } else if (parenDepth === 0 && bracketDepth === 0) {
-        if (tok.text === '<') angleDepth += 1;
-        else if (tok.text === '>') {
+      } else if (parenthesisDepth === 0 && bracketDepth === 0) {
+        if (token.text === '<') angleDepth += 1;
+        else if (token.text === '>') {
           angleDepth -= 1;
-          if (angleDepth === 0) return ci;
+          if (angleDepth === 0) return codeTokenIndex;
         } else if (
-          tok.text === ';' ||
-          tok.text === '{' ||
-          tok.text === '}' ||
-          tok.text === '&&' ||
-          tok.text === '||' ||
-          tok.text === '==' ||
-          tok.text === '!=' ||
-          tok.text === '<=' ||
-          tok.text === '>='
+          token.text === ';' ||
+          token.text === '{' ||
+          token.text === '}' ||
+          token.text === '&&' ||
+          token.text === '||' ||
+          token.text === '==' ||
+          token.text === '!=' ||
+          token.text === '<=' ||
+          token.text === '>='
         ) {
           return -1;
         }
@@ -666,120 +685,142 @@ function findMatchingGenericClose(rawTokens, codeIndices, openCi) {
   return -1;
 }
 
-function isUnaryContext(prev) {
-  if (!prev) return true;
-  if (prev.kind === 'word') return UNARY_PRECEDING_KEYWORDS.has(prev.text);
-  if (prev.kind === 'punct') {
-    if (prev.role === 'genericClose') return false;
+function isUnaryContext(previousToken) {
+  if (!previousToken) return true;
+  if (previousToken.kind === 'word') return UNARY_PRECEDING_KEYWORDS.has(previousToken.text);
+  if (previousToken.kind === 'punct') {
+    if (previousToken.role === 'genericClose') return false;
     return (
-      prev.text === '(' ||
-      prev.text === '[' ||
-      prev.text === '{' ||
-      prev.text === ',' ||
-      prev.text === ';' ||
-      prev.text === ':' ||
-      prev.text === '!' ||
-      prev.text === '~' ||
-      BINARY_OPERATORS.has(prev.text)
+      previousToken.text === '(' ||
+      previousToken.text === '[' ||
+      previousToken.text === '{' ||
+      previousToken.text === ',' ||
+      previousToken.text === ';' ||
+      previousToken.text === ':' ||
+      previousToken.text === '!' ||
+      previousToken.text === '~' ||
+      BINARY_OPERATORS.has(previousToken.text)
     );
   }
   return false;
 }
 
 // Decides whether a single space belongs between two adjacent tokens on the same line.
-function needsSpace(prev, curr) {
-  if (!prev || !curr) return false;
+function needsSpace(previousToken, currentToken) {
+  if (!previousToken || !currentToken) return false;
 
   // Comments on the same line always get a separating space.
-  if (curr.kind === 'lineComment' || curr.kind === 'blockComment') return true;
-  if (prev.kind === 'blockComment') {
-    return !(curr.kind === 'punct' && (curr.text === ',' || curr.text === ';' || curr.text === ')' || curr.text === ']'));
+  if (currentToken.kind === 'lineComment' || currentToken.kind === 'blockComment') return true;
+  if (previousToken.kind === 'blockComment') {
+    return !(
+      currentToken.kind === 'punct' &&
+      (currentToken.text === ',' || currentToken.text === ';' ||
+        currentToken.text === ')' || currentToken.text === ']')
+    );
   }
 
-  const p = prev.text;
-  const c = curr.text;
+  const previousText = previousToken.text;
+  const currentText = currentToken.text;
 
   // Empty delimiters: `()`, `[]`, `{}`
-  if (p === '(' && c === ')') return false;
-  if (p === '[' && c === ']') return false;
-  if (p === '{' && c === '}') return false;
+  if (previousText === '(' && currentText === ')') return false;
+  if (previousText === '[' && currentText === ']') return false;
+  if (previousText === '{' && currentText === '}') return false;
 
   // Path separator `::` never has surrounding spaces.
-  if (p === '::' || c === '::') return false;
+  if (previousText === '::' || currentText === '::') return false;
 
   // Member access `.` and ranges `..` / `..=` never have surrounding spaces.
-  if (p === '.' || c === '.' || p === '..' || c === '..' || p === '..=' || c === '..=') return false;
+  if (
+    previousText === '.' || currentText === '.' ||
+    previousText === '..' || currentText === '..' ||
+    previousText === '..=' || currentText === '..='
+  ) return false;
 
   // Borrow `@` and dereference `$` attach directly to their target (`@x`, `$view`, `@mutable x`, `@'a T`, `@[u8]`, `@|a|::T`).
-  if (p === '@' || p === '$') return false;
+  if (previousText === '@' || previousText === '$') return false;
 
   // Postfix `as` cast entry signs (`+Wrapping`, `-Km`, `=Valid`) attach to their
   // domain path, except before `|alias|::...` where `+ |a|::D` and `- |a|::D`
   // must keep a space so they do not lex as `+|` or `-|`.
-  if (prev.role === 'castSign') {
-    if (curr.kind === 'alias' || c.startsWith('|') || c.startsWith('%') || c.startsWith('!') || c.startsWith('=')) {
+  if (previousToken.role === 'castSign') {
+    if (
+      currentToken.kind === 'alias' ||
+      currentText.startsWith('|') || currentText.startsWith('%') ||
+      currentText.startsWith('!') || currentText.startsWith('=')
+    ) {
       return true;
     }
     return false;
   }
-  if (curr.role === 'castSign') return true;
+  if (currentToken.role === 'castSign') return true;
 
   // Unary `!`, `~`, `-` attach directly to their operand, EXCEPT when joining
   // `-` with `|alias|::...` (or another punctuation token) would lex as `-|`.
-  if (p === '!' || p === '~') return false;
-  if (prev.role === 'unary') {
-    if (curr.kind === 'alias' || c.startsWith('|') || c.startsWith('%') || c.startsWith('!') || c.startsWith('=')) {
+  if (previousText === '!' || previousText === '~') return false;
+  if (previousToken.role === 'unary') {
+    if (
+      currentToken.kind === 'alias' ||
+      currentText.startsWith('|') || currentText.startsWith('%') ||
+      currentText.startsWith('!') || currentText.startsWith('=')
+    ) {
       return true;
     }
     return false;
   }
 
   // Generic `<` and `>`:
-  if (prev.role === 'genericOpen') return false;
-  if (curr.role === 'genericOpen') return false;
-  if (curr.role === 'genericClose') return false;
-  if (prev.role === 'genericClose') {
-    if (curr.role === 'genericClose') return false;
-    if (c === '(' || c === '[' || c === ',' || c === ';' || c === ')' || c === ']' || c === ':') return false;
+  if (previousToken.role === 'genericOpen') return false;
+  if (currentToken.role === 'genericOpen') return false;
+  if (currentToken.role === 'genericClose') return false;
+  if (previousToken.role === 'genericClose') {
+    if (currentToken.role === 'genericClose') return false;
+    if (
+      currentText === '(' || currentText === '[' || currentText === ',' || currentText === ';' ||
+      currentText === ')' || currentText === ']' || currentText === ':'
+    ) return false;
     return true;
   }
 
   // Opening/closing parens & brackets:
-  if (p === '(' || p === '[') return false;
-  if (c === ')' || c === ']') return false;
+  if (previousText === '(' || previousText === '[') return false;
+  if (currentText === ')' || currentText === ']') return false;
 
   // Commas, semicolons, colons, and effect `?` markers (`crashes?`, `blocks?`, `terminates?`, `suspends?`):
-  if (c === ',' || c === ';' || c === ':' || c === '?') return false;
-  if (p === ',' || p === ';' || p === ':') return true;
+  if (currentText === ',' || currentText === ';' || currentText === ':' || currentText === '?') return false;
+  if (previousText === ',' || previousText === ';' || previousText === ':') return true;
 
   // Inline braces:
-  if (p === '{') return true;
-  if (c === '}') return true;
-  if (c === '{') {
-    if (p === '(' || p === '[' || p === '{') return false;
+  if (previousText === '{') return true;
+  if (currentText === '}') return true;
+  if (currentText === '{') {
+    if (previousText === '(' || previousText === '[' || previousText === '{') return false;
     return true;
   }
-  if (p === '}') {
-    if (c === '(' || c === '[' || c === ',' || c === ';' || c === ')' || c === ']' || c === '}') return false;
+  if (previousText === '}') {
+    if (
+      currentText === '(' || currentText === '[' || currentText === ',' || currentText === ';' ||
+      currentText === ')' || currentText === ']' || currentText === '}'
+    ) return false;
     return true;
   }
 
   // Binary operators always have spaces around them (note generic `<`/`>` already handled above).
-  if (prev.kind === 'punct' && BINARY_OPERATORS.has(p)) return true;
-  if (curr.kind === 'punct' && BINARY_OPERATORS.has(c)) return true;
+  if (previousToken.kind === 'punct' && BINARY_OPERATORS.has(previousText)) return true;
+  if (currentToken.kind === 'punct' && BINARY_OPERATORS.has(currentText)) return true;
 
   // Opening `(` after control keywords gets a space; after call/machine/case names no space.
-  if (c === '(') {
-    return prev.kind === 'word' && CONTROL_PAREN_KEYWORDS.has(p);
+  if (currentText === '(') {
+    return previousToken.kind === 'word' && CONTROL_PARENTHESIS_KEYWORDS.has(previousText);
   }
 
   // Opening `[` after declaration attributes (`data Foo [linear]`), lifetimes
   // (`@'storage [u8]`) or keywords (`@mutable [T; N]`) gets a space; after
   // expressions/identifiers (`entries[0]`) no space.
-  if (c === '[') {
-    if (curr.role === 'attrOpen') return true;
-    if (prev.kind === 'lifetime') return true;
-    return prev.kind === 'word' && SPACE_BEFORE_BRACKET_KEYWORDS.has(p);
+  if (currentText === '[') {
+    if (currentToken.role === 'attrOpen') return true;
+    if (previousToken.kind === 'lifetime') return true;
+    return previousToken.kind === 'word' && SPACE_BEFORE_BRACKET_KEYWORDS.has(previousText);
   }
 
   // Everything else between value-like tokens (words, numbers, strings, lifetimes, aliases, `@`, etc.) gets a space.
@@ -788,51 +829,51 @@ function needsSpace(prev, curr) {
 
 // Formats a single line's token list (excluding leading/trailing whitespace and newlines).
 function formatLineTokens(lineTokens) {
-  let out = '';
-  for (let i = 0; i < lineTokens.length; i += 1) {
-    const tok = lineTokens[i];
-    if (i > 0 && needsSpace(lineTokens[i - 1], tok)) {
-      out += ' ';
+  let formattedLine = '';
+  for (let tokenIndex = 0; tokenIndex < lineTokens.length; tokenIndex += 1) {
+    const token = lineTokens[tokenIndex];
+    if (tokenIndex > 0 && needsSpace(lineTokens[tokenIndex - 1], token)) {
+      formattedLine += ' ';
     }
-    out += tok.text;
+    formattedLine += token.text;
   }
-  return out;
+  return formattedLine;
 }
 
 // Splits tokens into per-line arrays, preserving line count 1-to-1 with source lines.
 // Multi-line block comments are split across lines while retaining their internal lines.
 function splitIntoLines(tokens) {
   const lines = [[]];
-  for (const tok of tokens) {
-    if (tok.kind === 'newline') {
+  for (const token of tokens) {
+    if (token.kind === 'newline') {
       lines.push([]);
-    } else if (tok.kind === 'blockComment' && tok.text.includes('\n')) {
-      const parts = tok.text.split(/\r?\n/);
+    } else if (token.kind === 'blockComment' && token.text.includes('\n')) {
+      const commentLines = token.text.split(/\r?\n/);
       lines[lines.length - 1].push({
         kind: 'blockComment',
-        text: parts[0].replace(/[ \t]+$/, ''),
+        text: commentLines[0].replace(/[ \t]+$/, ''),
         multilineStart: true,
       });
-      for (let p = 1; p < parts.length; p += 1) {
+      for (let commentLineIndex = 1; commentLineIndex < commentLines.length; commentLineIndex += 1) {
         lines.push([{
           kind: 'blockComment',
-          text: parts[p].replace(/[ \t]+$/, ''),
+          text: commentLines[commentLineIndex].replace(/[ \t]+$/, ''),
           multilineContinuation: true,
         }]);
       }
     } else {
-      lines[lines.length - 1].push(tok);
+      lines[lines.length - 1].push(token);
     }
   }
   return lines;
 }
 
-function isOpener(tok) {
-  return tok.kind === 'punct' && (tok.text === '{' || tok.text === '(' || tok.text === '[');
+function isOpener(token) {
+  return token.kind === 'punct' && (token.text === '{' || token.text === '(' || token.text === '[');
 }
 
-function isCloser(tok) {
-  return tok.kind === 'punct' && (tok.text === '}' || tok.text === ')' || tok.text === ']');
+function isCloser(token) {
+  return token.kind === 'punct' && (token.text === '}' || token.text === ')' || token.text === ']');
 }
 
 // Computes the formatted lines for the entire document, returning an array of
@@ -853,8 +894,8 @@ function formatAllLines(text, indentUnit) {
 
   const rawTextLines = text.split(/\r?\n/);
 
-  for (let lineIdx = 0; lineIdx < sourceLines.length; lineIdx += 1) {
-    const lineTokens = sourceLines[lineIdx];
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    const lineTokens = sourceLines[lineIndex];
 
     // Blank line
     if (lineTokens.length === 0) {
@@ -880,14 +921,14 @@ function formatAllLines(text, indentUnit) {
       continue;
     }
 
-    const codeTokens = lineTokens.filter((t) => t.kind !== 'lineComment' && t.kind !== 'blockComment');
+    const codeTokens = lineTokens.filter((token) => token.kind !== 'lineComment' && token.kind !== 'blockComment');
     const firstCode = codeTokens[0] || null;
     const lastCode = codeTokens.length > 0 ? codeTokens[codeTokens.length - 1] : null;
 
     // Count leading closers on this line that close outer scopes.
     let leadingClosers = 0;
-    for (const tok of codeTokens) {
-      if (isCloser(tok)) leadingClosers += 1;
+    for (const token of codeTokens) {
+      if (isCloser(token)) leadingClosers += 1;
       else break;
     }
 
@@ -902,7 +943,9 @@ function formatAllLines(text, indentUnit) {
       firstCode &&
       firstCode.kind === 'word' &&
       (firstCode.text === 'blocks' || firstCode.text === 'suspends') &&
-      codeTokens.some((tok, idx) => idx > 0 && !(tok.kind === 'punct' && (tok.text === '?' || tok.text === '{' || tok.text === ';')));
+      codeTokens.some((token, tokenIndex) =>
+        tokenIndex > 0 && !(token.kind === 'punct' && (token.text === '?' || token.text === '{' || token.text === ';'))
+      );
     const startsClause =
       firstCode &&
       firstCode.kind === 'word' &&
@@ -933,9 +976,9 @@ function formatAllLines(text, indentUnit) {
     const indent = indentUnit.repeat(lineDepth + extraIndent);
 
     // Remember block comment baseline if this line starts a multiline block comment.
-    if (lineTokens.some((t) => t.multilineStart)) {
+    if (lineTokens.some((token) => token.multilineStart)) {
       blockCommentBaseIndent = indent;
-      const rawLine = rawTextLines[lineIdx] || '';
+      const rawLine = rawTextLines[lineIndex] || '';
       blockCommentOriginalIndent = rawLine.match(/^[ \t]*/)[0].length;
     }
 
@@ -943,15 +986,15 @@ function formatAllLines(text, indentUnit) {
 
     // Update blockDepth from net open/close brackets on this line.
     let netDelta = 0;
-    for (const tok of codeTokens) {
-      if (isOpener(tok)) netDelta += 1;
-      else if (isCloser(tok)) netDelta -= 1;
+    for (const token of codeTokens) {
+      if (isOpener(token)) netDelta += 1;
+      else if (isCloser(token)) netDelta -= 1;
     }
     blockDepth = Math.max(0, blockDepth + netDelta);
 
     // Update continuation state for the next line.
     if (codeTokens.length > 0) {
-      const startsDecl =
+      const startsDeclaration =
         firstCode &&
         firstCode.kind === 'word' &&
         (firstCode.text === 'public' || firstCode.text === 'boundary' || DECLARATION_HEADER_KEYWORDS.has(firstCode.text));
@@ -974,18 +1017,18 @@ function formatAllLines(text, indentUnit) {
         inHeaderOrClause = true;
       } else if (
         lastCode.kind === 'punct' &&
-        CONTINUATION_ENDING_PUNCT.has(lastCode.text)
+        CONTINUATION_ENDING_PUNCTUATION.has(lastCode.text)
       ) {
         // A trailing `,` inside a block (`transition` arms, record literals) separates
         // sibling entries; it only indents when continuing a declaration header or clause.
-        if (startsClause || (inHeaderOrClause && !startsDecl)) {
+        if (startsClause || (inHeaderOrClause && !startsDeclaration)) {
           inClauseContinuation = true;
           inContinuation = false;
-        } else if (lastCode.text !== ',' || startsDecl) {
+        } else if (lastCode.text !== ',' || startsDeclaration) {
           inContinuation = true;
         }
-        if (startsDecl) inHeaderOrClause = true;
-      } else if (startsDecl) {
+        if (startsDeclaration) inHeaderOrClause = true;
+      } else if (startsDeclaration) {
         // Unterminated declaration header (`domain Foo::Bar\n    access Policy;`
         // or `machine foo(...)\n    -> Bar;`) continues on the next line unless
         // the next line starts a clause or `{`.
@@ -1003,7 +1046,7 @@ function formatAllLines(text, indentUnit) {
   return formattedLines;
 }
 
-function detectEol(text) {
+function detectLineEnding(text) {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
@@ -1026,12 +1069,12 @@ function formatDocument(text, options = {}) {
   while (end > start && lines[end - 1] === '') end -= 1;
 
   const collapsed = [];
-  let prevBlank = false;
-  for (let i = start; i < end; i += 1) {
-    const isBlank = lines[i] === '';
-    if (isBlank && prevBlank) continue;
-    collapsed.push(lines[i]);
-    prevBlank = isBlank;
+  let previousLineWasBlank = false;
+  for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
+    const isBlank = lines[lineIndex] === '';
+    if (isBlank && previousLineWasBlank) continue;
+    collapsed.push(lines[lineIndex]);
+    previousLineWasBlank = isBlank;
   }
 
   return collapsed.join('\n') + '\n';
@@ -1040,12 +1083,12 @@ function formatDocument(text, options = {}) {
 // Formats a 0-based inclusive line range `[startLine, endLine]` using full-document
 // indentation context. Returns the formatted text for those lines (without trailing EOL).
 function formatLineRange(text, startLine, endLine, options = {}) {
-  const eol = detectEol(text);
+  const lineEnding = detectLineEnding(text);
   const indentUnit = makeIndentUnit(options);
   const lines = formatAllLines(text, indentUnit);
   const clampedStart = Math.max(0, Math.min(startLine, lines.length - 1));
   const clampedEnd = Math.max(clampedStart, Math.min(endLine, lines.length - 1));
-  return lines.slice(clampedStart, clampedEnd + 1).join(eol);
+  return lines.slice(clampedStart, clampedEnd + 1).join(lineEnding);
 }
 
 module.exports = {

@@ -92,7 +92,8 @@ machine out_percent_2dp(
     part: u32,
     total: u32
 )
-    terminates? {
+    terminates?
+{
     transition total == 0u32 {
         true -> out_bytes(buffer, st, "0.00"),
         false -> {
@@ -187,7 +188,8 @@ machine out_opt_bytes(
     has_val: bool8,
     value: u64
 )
-    terminates? {
+    terminates?
+{
     match has_val {
         false -> out_bytes(buffer, st, "unknown size"),
         true -> {
@@ -219,7 +221,8 @@ machine out_padding_fields_loop(
     count: u64
 )
     requires start <= pfields.length, count <= pfields.length - start, index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -252,7 +255,8 @@ machine out_padding_order_loop(
 )
     requires fstart <= pfields.length, fcount <= pfields.length - fstart
     requires ostart <= porders.length, ocount <= porders.length - ostart, index <= ocount
-    terminates by ocount - index {
+    terminates by ocount - index
+{
     match index < ocount {
         false -> {},
         true -> {
@@ -283,7 +287,8 @@ machine out_sparse_fields_loop(
     count: u64
 )
     requires start <= sfields.length, count <= sfields.length - start, index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -308,7 +313,8 @@ machine render_finding(
     row: @|model|::Finding,
     details: bool8
 )
-    terminates? {
+    terminates?
+{
     out_bytes(buffer, st, "    #");
     out_u64(buffer, st, number);
     out_byte(buffer, st, 32u8);
@@ -495,7 +501,8 @@ machine count_rule_findings_loop(
 ) -> u64
     requires total <= findings.length, index <= total, accumulator <= index
     ensures result <= total
-    terminates by total - index {
+    terminates by total - index
+{
     match index < total && findings[index].rule == rule {
         true -> count_rule_findings_loop(findings, index + 1u64, total, rule, accumulator + 1u64),
         false -> accumulator
@@ -516,7 +523,8 @@ machine render_findings_slice_loop(
     details: bool8
 )
     requires start <= findings.length, shown <= findings.length - start, index <= shown
-    terminates? {
+    terminates?
+{
     match index < shown {
         false -> {},
         true -> {
@@ -547,7 +555,8 @@ machine render_rule_section(
     view_kind: u8
 ) -> RuleSectionResult
     requires total <= findings.length, start <= total, total <= 1048576u64
-    terminates? {
+    terminates?
+{
     let raw_count: u64 = count_rule_findings_loop(findings, start, total, rule, 0u64);
     let count: u64 = match raw_count <= total - start {
         true -> raw_count,
@@ -624,7 +633,8 @@ public machine render_report(
     view_kind: u8,
     finding_number: u64
 ) -> RenderOutcome
-    terminates? {
+    terminates?
+{
     mutable st: OutBuf = OutBuf { pos: 0u64, overflow: false };
     out_bytes(out_buf, @mutable st, "Omega source analysis   ");
     out_slice(out_buf, @mutable st, pool, report.target);
@@ -664,7 +674,7 @@ public machine render_report(
             mutable omitted: bool8 = false;
             match report.config.padding && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let second_value: RuleSectionResult = render_rule_section(
+                    let padding_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -678,14 +688,14 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = second_value.next_start;
-                    omitted = omitted || second_value.omitted;
+                    start = padding_section.next_start;
+                    omitted = omitted || padding_section.omitted;
                 },
                 false -> {}
             };
             match report.config.sparse && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let r2: RuleSectionResult = render_rule_section(
+                    let sparse_access_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -699,14 +709,14 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = r2.next_start;
-                    omitted = omitted || r2.omitted;
+                    start = sparse_access_section.next_start;
+                    omitted = omitted || sparse_access_section.omitted;
                 },
                 false -> {}
             };
             match report.config.allocations && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let r3: RuleSectionResult = render_rule_section(
+                    let allocation_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -720,8 +730,8 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = r3.next_start;
-                    omitted = omitted || r3.omitted;
+                    start = allocation_section.next_start;
+                    omitted = omitted || allocation_section.omitted;
                 },
                 false -> {}
             };

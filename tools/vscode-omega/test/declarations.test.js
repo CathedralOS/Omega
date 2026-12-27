@@ -179,8 +179,8 @@ test('use lines and where they point', () => {
   assert.deepEqual(target(0, 'plan', { alias: 'abi' }), { file: 'calling.omg' });
   assert.equal(target(0, 'plan'), null);
   assert.equal(target(0, 'plan', { alias: 'calling' }), null);
-  assert.deepEqual(target(1, 'convert', { alias: 'numeric_conversion' }), { library: 'core', file: 'numeric_conversion.omg' });
-  assert.deepEqual(target(2, 'Path', { alias: 'paths' }), { dependency: 'system', file: 'filesystem_host.omg' });
+  assert.deepEqual(target(1, 'convert', { alias: 'numeric_conversion' }), { library: 'core', file: 'numeric/numeric_conversion.omg' });
+  assert.deepEqual(target(2, 'Path', { alias: 'paths' }), { dependency: 'system', file: 'filesystem/filesystem_host.omg' });
   assert.deepEqual(target(3, 'write_wav', { alias: 'output' }), { dependency: 'wav_output', file: 'wav_output/wav_output.omg' });
   assert.deepEqual(target(4, 'pin', { alias: 'remote' }), { library: 'build', file: 'dependencies/providers/git.omg' });
   assert.equal(scan.importTarget({ path: 'old\\kit', alias: 'kit' }, { alias: 'kit' }), null);

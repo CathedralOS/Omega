@@ -18,11 +18,11 @@ pub(crate) fn read_artifact(
             )
         };
         let metadata = file.metadata()?;
-        let file_len = metadata.len();
-        if metadata.is_file() && file_len > limit {
+        let file_size_bytes = metadata.len();
+        if metadata.is_file() && file_size_bytes > limit {
             return Err(exceeded());
         }
-        let initial_capacity = usize::try_from(file_len)
+        let initial_capacity = usize::try_from(file_size_bytes)
             .unwrap_or(MAX_INITIAL_ARTIFACT_CAPACITY)
             .min(MAX_INITIAL_ARTIFACT_CAPACITY);
         let mut bytes = Vec::with_capacity(initial_capacity);
@@ -36,8 +36,8 @@ pub(crate) fn read_artifact(
         let initial_capacity = file
             .metadata()
             .ok()
-            .filter(|meta| meta.is_file())
-            .and_then(|meta| usize::try_from(meta.len()).ok())
+            .filter(|metadata| metadata.is_file())
+            .and_then(|metadata| usize::try_from(metadata.len()).ok())
             .unwrap_or(0)
             .min(MAX_INITIAL_ARTIFACT_CAPACITY);
         let mut bytes = Vec::with_capacity(initial_capacity);
@@ -133,8 +133,8 @@ mod tests {
 
     #[test]
     fn read_artifact_enforces_exact_byte_limits_and_reads_unbounded_files() {
-        let temp = TemporaryDirectory::create("saved-program-read", false).unwrap();
-        let file = temp.path().join("sample.psi");
+        let artifact_directory = TemporaryDirectory::create("saved-program-read", false).unwrap();
+        let file = artifact_directory.path().join("sample.psi");
         std::fs::write(&file, b"0123456789").unwrap();
 
         assert_eq!(read_artifact(&file, None).unwrap(), b"0123456789");
@@ -143,7 +143,8 @@ mod tests {
         let error = read_artifact(&file, Some(9)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::FileTooLarge);
 
-        let missing = read_artifact(&temp.path().join("missing.psi"), Some(10)).unwrap_err();
+        let missing =
+            read_artifact(&artifact_directory.path().join("missing.psi"), Some(10)).unwrap_err();
         assert_eq!(missing.kind(), ErrorKind::NotFound);
     }
 }

@@ -101,7 +101,7 @@ pub(super) fn parse_arguments(
             let root_path = root_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
             if root_path
                 .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
             {
                 return Err(
                     "inspect a saved .psi artifact with omega psi inspect --artifact <file>".into(),

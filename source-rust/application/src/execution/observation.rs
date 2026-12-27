@@ -83,19 +83,19 @@ mod tests {
 
     #[test]
     fn observation_write_sanitizes_multiline_and_tab_details_and_refuses_existing_directory() {
-        let temp = TemporaryDirectory::create("observation-tsv", false).unwrap();
-        let output_dir = temp.path().join("run-out");
+        let temporary_directory = TemporaryDirectory::create("observation-tsv", false).unwrap();
+        let output_directory = temporary_directory.path().join("run-out");
 
         let outcome = TerminalOutcome::Failed("line one\tcol\r\nline two".to_owned());
-        let complete = write(&output_dir, &outcome).unwrap();
+        let complete = write(&output_directory, &outcome).unwrap();
         assert!(!complete);
 
-        let recorded = std::fs::read_to_string(output_dir.join("termination.tsv")).unwrap();
+        let recorded = std::fs::read_to_string(output_directory.join("termination.tsv")).unwrap();
         assert_eq!(recorded, "psi\tfailed\tline one col  line two\n");
         assert_eq!(recorded.lines().count(), 1);
         assert_eq!(recorded.trim_end_matches('\n').split('\t').count(), 3);
 
-        let existing = write(&output_dir, &outcome).unwrap_err();
+        let existing = write(&output_directory, &outcome).unwrap_err();
         assert_eq!(existing.kind(), ErrorKind::AlreadyExists);
     }
 }

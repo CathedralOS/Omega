@@ -274,6 +274,78 @@ public machine main() {
     }
 }
 
+// In this fixture the two u64 payloads precede the flag at byte offset 24.
+// The flag address may already be live from the preceding release stores.
+fn has_ordered_acquire_payload_access(instruction_words: &[u32]) -> bool {
+    instruction_words.windows(4).any(|window| {
+        let acquire_load = window[2];
+        let second_payload_load = window[3];
+        if acquire_load & 0xffff_fc00 != 0xc8df_fc00
+            || second_payload_load & 0xffff_fc00 != 0xf940_0400
+        {
+            return false;
+        }
+
+        // Accept only ADD Xd, Xn, #24 between the first access and LDAR,
+        // and only when it computes the address read by that LDAR.
+        let preceding_instruction = window[1];
+        let computes_flag_address = preceding_instruction & 0xffff_fc00 == 0x9100_6000
+            && preceding_instruction & 0x1f == (acquire_load >> 5) & 0x1f
+            && preceding_instruction & 0x3e0 == second_payload_load & 0x3e0;
+        let first_payload_access = if computes_flag_address {
+            window[0]
+        } else {
+            preceding_instruction
+        };
+        // Inlining can forward the preceding payload store into the first read.
+        matches!(
+            first_payload_access & 0xffff_fc00,
+            0xf940_0000 | 0xf900_0000
+        ) && first_payload_access & 0x3e0 == second_payload_load & 0x3e0
+    })
+}
+
+#[test]
+fn acquire_pattern_requires_ordered_accesses_to_the_same_payload() {
+    let store_first_payload = 0xf900_03e0;
+    let compute_flag_address = 0x9100_63e1;
+    let acquire_flag = 0xc8df_fc25;
+    let load_second_payload = 0xf940_07e4;
+    let load_from_different_base = 0xf940_0464;
+    let compute_unrelated_address = 0x9100_63e2;
+
+    assert!(has_ordered_acquire_payload_access(&[
+        compute_flag_address,
+        store_first_payload,
+        acquire_flag,
+        load_second_payload,
+    ]));
+    assert!(has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_flag_address,
+        acquire_flag,
+        load_second_payload,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        load_second_payload,
+        compute_flag_address,
+        acquire_flag,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_flag_address,
+        acquire_flag,
+        load_from_different_base,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_unrelated_address,
+        acquire_flag,
+        load_second_payload,
+    ]));
+}
+
 #[test]
 fn aarch64_linux_and_macos_emit_ordered_atomic_instructions_without_reordering() {
     let app_build = r#"
@@ -406,7 +478,7 @@ stderr: {}",
         );
 
         let image_bytes = std::fs::read(build_dir.join("omega-program")).unwrap();
-        let words: Vec<u32> = image_bytes
+        let instruction_words: Vec<u32> = image_bytes
             .as_chunks::<4>()
             .0
             .iter()
@@ -414,70 +486,73 @@ stderr: {}",
             .map(u32::from_le_bytes)
             .collect();
 
-        let count = |pred: fn(u32) -> bool| words.iter().copied().filter(|&w| pred(w)).count();
+        let count_instructions = |matches_opcode: fn(u32) -> bool| {
+            instruction_words
+                .iter()
+                .copied()
+                .filter(|&instruction_word| matches_opcode(instruction_word))
+                .count()
+        };
 
         // Ordered atomic loads (LDARB, LDARH, LDAR X) — never plain LDR.
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0x08df_fc00) >= 1,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x08df_fc00)
+                >= 1,
             "{target}: expected LDARB for AtomicU8 load(Receive)"
         );
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0x48df_fc00) >= 1,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x48df_fc00)
+                >= 1,
             "{target}: expected LDARH for AtomicU16 load(GlobalOrder)"
         );
         // 2 in acquire_load_barrier + 4 in duplicate_atomics (unused + a + b + seq_cst_read).
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0xc8df_fc00) >= 6,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0xc8df_fc00)
+                >= 6,
             "{target}: expected all 6 64-bit LDAR instructions preserved without CSE/DCE"
         );
 
         // Ordered atomic stores (STLRB, STLRH, STLR W, STLR X) — never plain STR.
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0x089f_fc00) >= 1,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x089f_fc00)
+                >= 1,
             "{target}: expected STLRB for AtomicU8 store(Publish)"
         );
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0x489f_fc00) >= 1,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x489f_fc00)
+                >= 1,
             "{target}: expected STLRH for AtomicU16 store(Publish)"
         );
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0x889f_fc00) >= 1,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x889f_fc00)
+                >= 1,
             "{target}: expected STLR W for AtomicU32 store(NoOrdering)"
         );
         // 2 in release_store_barrier + 2 in duplicate_atomics.
         assert!(
-            count(|w| (w & 0xffff_fc00) == 0xc89f_fc00) >= 4,
+            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0xc89f_fc00)
+                >= 4,
             "{target}: expected all 4 64-bit STLR instructions preserved without DSE/merging"
         );
 
         // RMW/CAS exclusive pairs + full DMB barriers (5 RMW/CAS ops => >= 10 DMB SY).
         assert!(
-            count(|w| w == 0xd503_3fbf) >= 10,
+            count_instructions(|instruction_word| instruction_word == 0xd503_3fbf) >= 10,
             "{target}: expected >= 10 DMB SY barriers around RMW/CAS sequences"
         );
         assert!(
-            count(|w| w == 0xd503_3f5f) >= 1,
+            count_instructions(|instruction_word| instruction_word == 0xd503_3f5f) >= 1,
             "{target}: expected CLREX in compare_exchange failure path"
         );
 
-        // Verify acquire_load_barrier ordering: non-atomic [base] (LDR, or STR when the
-        // preceding write forwards across inlining) -> ... -> LDAR -> non-atomic LDR [base, #8]
-        // (no hoisting or ldp pairing across LDAR).
-        let acquire_pattern_found = words.windows(6).any(|window| {
-            let is_base0_access = (window[0] & 0xffff_fc00) == 0xf940_0000
-                || (window[0] & 0xffff_fc00) == 0xf900_0000;
-            let is_ldar_64 = (window[2] & 0xffff_fc00) == 0xc8df_fc00;
-            let is_ldr_base8 = (window[3] & 0xffff_fc00) == 0xf940_0400;
-            is_base0_access && is_ldar_64 && is_ldr_base8
-        });
         assert!(
-            acquire_pattern_found,
+            has_ordered_acquire_payload_access(&instruction_words),
             "{target}: acquire_load_barrier must keep non-atomic LDR [base, #8] strictly after LDAR"
         );
 
         // Verify release_store_barrier ordering: non-atomic STR [x2] -> ... -> STLR -> non-atomic STR [x2, #8]
         // (no sinking, stp pairing, or DSE across STLR).
-        let release_pattern_found = words.windows(6).any(|window| {
+        let release_pattern_found = instruction_words.windows(6).any(|window| {
             let is_str_base0 = (window[0] & 0xffff_fc00) == 0xf900_0000;
             let is_stlr_64 = (window[3] & 0xffff_fc00) == 0xc89f_fc00;
             let is_str_base8 = (window[4] & 0xffff_fc00) == 0xf900_0400;

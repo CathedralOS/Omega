@@ -31,8 +31,9 @@ fn assert_silent_return_under_each_selection(source: &str) {
 fn disassemble_linux_x86_64(binary: &std::path::Path) -> String {
     let bytes = fs::read(binary).unwrap();
     assert_eq!(&bytes[..6], b"\x7fELF\x02\x01");
-    let first_header = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
-    let segment = &bytes[first_header..first_header + 56];
+    let first_program_header_offset =
+        u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+    let segment = &bytes[first_program_header_offset..first_program_header_offset + 56];
     let segment_type = u32::from_le_bytes(segment[0..4].try_into().unwrap());
     let segment_flags = u32::from_le_bytes(segment[4..8].try_into().unwrap());
     let segment_offset = u64::from_le_bytes(segment[8..16].try_into().unwrap());
@@ -43,15 +44,18 @@ fn disassemble_linux_x86_64(binary: &std::path::Path) -> String {
 
     // Omega's static ELF has no section table. Its first load segment includes
     // the headers and padding up to the 4 KiB text offset.
-    let disasm = std::process::Command::new("objdump")
+    let disassembler_output = std::process::Command::new("objdump")
         .args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel"])
         .arg("--start-address=0x1000")
         .arg(format!("--stop-address={segment_size:#x}"))
         .arg(binary)
         .output()
         .unwrap();
-    assert!(disasm.status.success(), "{disasm:?}");
-    String::from_utf8(disasm.stdout).unwrap()
+    assert!(
+        disassembler_output.status.success(),
+        "{disassembler_output:?}"
+    );
+    String::from_utf8(disassembler_output.stdout).unwrap()
 }
 
 fn project_source(source: &str) -> TemporaryDirectory {
@@ -554,83 +558,101 @@ fn transpose(rows: &[[i16; 8]; 4], half: usize) -> [[i16; 4]; 4] {
 
 #[test]
 fn every_lane_of_the_simd_library_matches_a_scalar_reference_on_psi_and_native() {
-    let a: [i16; 8] = [-3, 100, -32768, 7, 32767, -1, 3, -4];
-    let b: [i16; 8] = [1, -100, 1, -8, 1, 32767, -32768, 4];
-    let bytes8: [u8; 8] = [0, 128, 255, 1, 2, 127, 4, 200];
-    let bytes4: [u8; 4] = [10, 200, 255, 0];
-    let clip: [i16; 8] = [-1, 0, 127, 255, 256, 32767, -32768, 42];
-    let quad: [i16; 4] = [-10, 20, 300, -400];
+    let left_lanes: [i16; 8] = [-3, 100, -32768, 7, 32767, -1, 3, -4];
+    let right_lanes: [i16; 8] = [1, -100, 1, -8, 1, 32767, -32768, 4];
+    let eight_bytes: [u8; 8] = [0, 128, 255, 1, 2, 127, 4, 200];
+    let four_bytes: [u8; 4] = [10, 200, 255, 0];
+    let clamping_inputs: [i16; 8] = [-1, 0, 127, 255, 256, 32767, -32768, 42];
+    let four_words: [i16; 4] = [-10, 20, 300, -400];
     let rows: [[i16; 8]; 4] =
         std::array::from_fn(|row| std::array::from_fn(|lane| (row * 10 + lane) as i16 - 17));
 
-    let sub: Vec<i16> = (0..8).map(|lane| a[lane].wrapping_sub(b[lane])).collect();
-    let add: Vec<i16> = (0..8).map(|lane| a[lane].wrapping_add(b[lane])).collect();
-    let shift1: Vec<i16> = a.iter().map(|value| value >> 1).collect();
-    let shift15: Vec<i16> = a.iter().map(|value| value >> 15).collect();
-    let widen8: Vec<i16> = bytes8.iter().map(|&value| i16::from(value)).collect();
-    let widen4: Vec<i16> = (0..8)
-        .map(|lane| bytes4.get(lane).map_or(0, |&value| i16::from(value)))
+    let expected_difference: Vec<i16> = (0..8)
+        .map(|lane| left_lanes[lane].wrapping_sub(right_lanes[lane]))
         .collect();
-    let narrow8: Vec<String> = clip
+    let expected_sum: Vec<i16> = (0..8)
+        .map(|lane| left_lanes[lane].wrapping_add(right_lanes[lane]))
+        .collect();
+    let shifted_by_one: Vec<i16> = left_lanes.iter().map(|value| value >> 1).collect();
+    let shifted_by_fifteen: Vec<i16> = left_lanes.iter().map(|value| value >> 15).collect();
+    let eight_widened_bytes: Vec<i16> = eight_bytes.iter().map(|&value| i16::from(value)).collect();
+    let four_widened_bytes: Vec<i16> = (0..8)
+        .map(|lane| four_bytes.get(lane).map_or(0, |&value| i16::from(value)))
+        .collect();
+    let eight_narrowed_words: Vec<String> = clamping_inputs
         .iter()
         .map(|&value| narrow(value).to_string())
         .collect();
-    let narrow4: Vec<String> = clip[..4]
+    let four_narrowed_words: Vec<String> = clamping_inputs[..4]
         .iter()
         .map(|&value| narrow(value).to_string())
         .collect();
-    let low4: Vec<i16> = (0..8)
-        .map(|lane| quad.get(lane).copied().unwrap_or(0))
+    let lower_words: Vec<i16> = (0..8)
+        .map(|lane| four_words.get(lane).copied().unwrap_or(0))
         .collect();
-    let concat: Vec<i16> = a[..4].iter().chain(&b[..4]).copied().collect();
-    let high: Vec<i16> = a[4..].iter().chain(&a[4..]).copied().collect();
-    let low_t = transpose(&rows, 0);
-    let high_t = transpose(&rows, 1);
+    let concatenated_low_halves: Vec<i16> = left_lanes[..4]
+        .iter()
+        .chain(&right_lanes[..4])
+        .copied()
+        .collect();
+    let duplicated_high_half: Vec<i16> = left_lanes[4..]
+        .iter()
+        .chain(&left_lanes[4..])
+        .copied()
+        .collect();
+    let transposed_low_half = transpose(&rows, 0);
+    let transposed_high_half = transpose(&rows, 1);
 
     // One program keeps all 21 packed results live until its final
     // transition, so native register allocation must spill the frame
     // addresses its packed stores establish.
     let mut groups: Vec<Vec<(String, String)>> = vec![
         vec![
-            ("ok_sub".into(), i16_checks("ok_sub", "sub.values", &sub)),
-            ("ok_add".into(), i16_checks("ok_add", "add.values", &add)),
+            (
+                "ok_sub".into(),
+                i16_checks("ok_sub", "sub.values", &expected_difference),
+            ),
+            (
+                "ok_add".into(),
+                i16_checks("ok_add", "add.values", &expected_sum),
+            ),
             (
                 "ok_shift1".into(),
-                i16_checks("ok_shift1", "shift1.values", &shift1),
+                i16_checks("ok_shift1", "shift1.values", &shifted_by_one),
             ),
             (
                 "ok_shift15".into(),
-                i16_checks("ok_shift15", "shift15.values", &shift15),
+                i16_checks("ok_shift15", "shift15.values", &shifted_by_fifteen),
             ),
             (
                 "ok_widen8".into(),
-                i16_checks("ok_widen8", "widen8.values", &widen8),
+                i16_checks("ok_widen8", "widen8.values", &eight_widened_bytes),
             ),
             (
                 "ok_widen4".into(),
-                i16_checks("ok_widen4", "widen4.values", &widen4),
+                i16_checks("ok_widen4", "widen4.values", &four_widened_bytes),
             ),
         ],
         vec![
             (
                 "ok_narrow8".into(),
-                lane_checks("ok_narrow8", "narrow8", "u8", &narrow8),
+                lane_checks("ok_narrow8", "narrow8", "u8", &eight_narrowed_words),
             ),
             (
                 "ok_narrow4".into(),
-                lane_checks("ok_narrow4", "narrow4", "u8", &narrow4),
+                lane_checks("ok_narrow4", "narrow4", "u8", &four_narrowed_words),
             ),
             (
                 "ok_low4".into(),
-                i16_checks("ok_low4", "low4.values", &low4),
+                i16_checks("ok_low4", "low4.values", &lower_words),
             ),
             (
                 "ok_concat".into(),
-                i16_checks("ok_concat", "concat.values", &concat),
+                i16_checks("ok_concat", "concat.values", &concatenated_low_halves),
             ),
             (
                 "ok_high".into(),
-                i16_checks("ok_high", "high.values", &high),
+                i16_checks("ok_high", "high.values", &duplicated_high_half),
             ),
         ],
         Vec::new(),
@@ -638,16 +660,32 @@ fn every_lane_of_the_simd_library_matches_a_scalar_reference_on_psi_and_native()
     for row in 0..4 {
         // The single transpose repeats its four lanes in the upper half; the
         // pair transposes the upper four columns into the upper half.
-        let single: Vec<i16> = low_t[row].iter().chain(&low_t[row]).copied().collect();
-        let pair: Vec<i16> = low_t[row].iter().chain(&high_t[row]).copied().collect();
-        let (t, p) = (format!("ok_t{row}"), format!("ok_p{row}"));
+        let single_transpose_lanes: Vec<i16> = transposed_low_half[row]
+            .iter()
+            .chain(&transposed_low_half[row])
+            .copied()
+            .collect();
+        let paired_transpose_lanes: Vec<i16> = transposed_low_half[row]
+            .iter()
+            .chain(&transposed_high_half[row])
+            .copied()
+            .collect();
+        let (single_check_name, paired_check_name) = (format!("ok_t{row}"), format!("ok_p{row}"));
         groups[2].push((
-            t.clone(),
-            i16_checks(&t, &format!("t.row{row}.values"), &single),
+            single_check_name.clone(),
+            i16_checks(
+                &single_check_name,
+                &format!("t.row{row}.values"),
+                &single_transpose_lanes,
+            ),
         ));
         groups[2].push((
-            p.clone(),
-            i16_checks(&p, &format!("p.row{row}.values"), &pair),
+            paired_check_name.clone(),
+            i16_checks(
+                &paired_check_name,
+                &format!("p.row{row}.values"),
+                &paired_transpose_lanes,
+            ),
         ));
     }
 
@@ -700,12 +738,12 @@ public machine main() crashes? Trap {{
     machine wrong() crashes Trap {{ crash Trap; }}
 }}
 "#,
-            a = i16_array(&a),
-            b = i16_array(&b),
-            bytes8 = u8_array(&bytes8),
-            bytes4 = u8_array(&bytes4),
-            clip = i16_array(&clip),
-            quad = i16_array(&quad),
+            a = i16_array(&left_lanes),
+            b = i16_array(&right_lanes),
+            bytes8 = u8_array(&eight_bytes),
+            bytes4 = u8_array(&four_bytes),
+            clip = i16_array(&clamping_inputs),
+            quad = i16_array(&four_words),
             r0 = i16_array(&rows[0]),
             r1 = i16_array(&rows[1]),
             r2 = i16_array(&rows[2]),
@@ -1151,15 +1189,20 @@ public machine main() crashes? Trap {{
 #[test]
 fn signed_dword_shifts_preserve_sign_and_round_down() {
     let lanes = [i32::MIN, -3, 3, i32::MAX];
-    let input = lanes.map(|x| format!("{x}i32")).join(", ");
+    let input = lanes
+        .map(|lane_value| format!("{lane_value}i32"))
+        .join(", ");
     let mut operations = String::new();
     let mut checks = Vec::new();
     for count in [0, 1, 7, 9, 31] {
         operations.push_str(&format!(
             "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic::<{count}u64>(@input);\n"
         ));
-        for (i, value) in lanes.iter().enumerate() {
-            checks.push(format!("r{count}.values[{i}] == {}i32", value >> count));
+        for (lane_index, value) in lanes.iter().enumerate() {
+            checks.push(format!(
+                "r{count}.values[{lane_index}] == {}i32",
+                value >> count
+            ));
         }
     }
     let checks = checks.join(" && ");
@@ -1182,12 +1225,21 @@ public machine main() crashes? Trap {{
 fn signed_dword_products_wrap_independently() {
     let left = [i32::MIN, i32::MAX, -65537, 12345];
     let right = [-1, 2, 65537, -7];
-    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let literals = |lanes: [i32; 4]| {
+        lanes
+            .map(|lane_value| format!("{lane_value}i32"))
+            .join(", ")
+    };
     let checks = left
         .iter()
         .zip(right)
         .enumerate()
-        .map(|(i, (a, b))| format!("product.values[{i}] == {}i32", a.wrapping_mul(b)))
+        .map(|(lane_index, (left_value, right_value))| {
+            format!(
+                "product.values[{lane_index}] == {}i32",
+                left_value.wrapping_mul(right_value)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" && ");
     let source = format!(
@@ -1213,12 +1265,21 @@ public machine main() crashes? Trap {{
 fn signed_dword_subtractions_wrap_independently() {
     let left = [7i32, -11, i32::MAX, i32::MIN + 1];
     let right = [9, -20, -1, 2];
-    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let literals = |lanes: [i32; 4]| {
+        lanes
+            .map(|lane_value| format!("{lane_value}i32"))
+            .join(", ")
+    };
     let checks = left
         .iter()
         .zip(right)
         .enumerate()
-        .map(|(i, (a, b))| format!("difference.values[{i}] == {}i32", a.wrapping_sub(b)))
+        .map(|(lane_index, (left_value, right_value))| {
+            format!(
+                "difference.values[{lane_index}] == {}i32",
+                left_value.wrapping_sub(right_value)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" && ");
     let source = format!(
@@ -1336,42 +1397,54 @@ public machine main() crashes? Trap {
     let bytes: |simd|::Lanes<u8, 16> = |words|::saturating_narrow_pair_u8x16(@pair, @dup);
 "#,
     );
-    let a = [i32::MIN, -3, 3, i32::MAX];
-    let b = [-32769i32, -32768, 32767, 32768];
-    let signed = |x: i32| x.clamp(i16::MIN.into(), i16::MAX.into());
-    let pair: Vec<_> = a.into_iter().chain(b).map(signed).collect();
-    let dup = [0, 127, 128, 255]
+    let extreme_inputs = [i32::MIN, -3, 3, i32::MAX];
+    let narrowing_inputs = [-32769i32, -32768, 32767, 32768];
+    let clamp_to_signed_word = |lane_value: i32| lane_value.clamp(i16::MIN.into(), i16::MAX.into());
+    let narrowed_pair: Vec<_> = extreme_inputs
         .into_iter()
-        .flat_map(|x| [x, x])
+        .chain(narrowing_inputs)
+        .map(clamp_to_signed_word)
+        .collect();
+    let duplicated_lanes = [0, 127, 128, 255]
+        .into_iter()
+        .flat_map(|lane_value| [lane_value, lane_value])
         .collect::<Vec<_>>();
     let mut checks = Vec::new();
-    let mut check = |name: &str, ty: &str, lanes: &[i32]| {
-        for (i, value) in lanes.iter().enumerate() {
-            checks.push(format!("{name}[{i}] == {value}{ty}"));
+    let mut check_lanes = |name: &str, type_suffix: &str, lanes: &[i32]| {
+        for (lane_index, value) in lanes.iter().enumerate() {
+            checks.push(format!("{name}[{lane_index}] == {value}{type_suffix}"));
         }
     };
-    check("wide.values", "i32", &[-32768, -1, 0, 32767]);
-    check("dup.values", "i16", &dup);
-    check("pair.values", "i16", &pair);
-    check("low.values", "i32", &pair[..4]);
-    check("high.values", "i32", &pair[4..]);
-    check("narrow", "i16", &b.map(signed));
-    let bytes: Vec<_> = pair.iter().chain(&dup).map(|&x| x.clamp(0, 255)).collect();
-    check("bytes.values", "u8", &bytes);
+    check_lanes("wide.values", "i32", &[-32768, -1, 0, 32767]);
+    check_lanes("dup.values", "i16", &duplicated_lanes);
+    check_lanes("pair.values", "i16", &narrowed_pair);
+    check_lanes("low.values", "i32", &narrowed_pair[..4]);
+    check_lanes("high.values", "i32", &narrowed_pair[4..]);
+    check_lanes("narrow", "i16", &narrowing_inputs.map(clamp_to_signed_word));
+    let bytes: Vec<_> = narrowed_pair
+        .iter()
+        .chain(&duplicated_lanes)
+        .map(|&lane_value| lane_value.clamp(0, 255))
+        .collect();
+    check_lanes("bytes.values", "u8", &bytes);
     for shift in [0, 1, 15, 31] {
         source.push_str(&format!("    let r{shift}: |simd|::Lanes<i32, 4> = |dwords|::rounding_shift_right_arithmetic::<{shift}u64>(@a);\n"));
-        let rounded = a.map(|x| {
+        let rounded = extreme_inputs.map(|lane_value| {
             if shift == 0 {
-                x
+                lane_value
             } else {
-                ((i64::from(x) + (1i64 << (shift - 1))) >> shift) as i32
+                ((i64::from(lane_value) + (1i64 << (shift - 1))) >> shift) as i32
             }
         });
-        check(&format!("r{shift}.values"), "i32", &rounded);
+        check_lanes(&format!("r{shift}.values"), "i32", &rounded);
         source.push_str(&format!(
             "    let n{shift}: [i16; 4] = |dwords|::saturating_narrow_i16x4(@r{shift});\n"
         ));
-        check(&format!("n{shift}"), "i16", &rounded.map(signed));
+        check_lanes(
+            &format!("n{shift}"),
+            "i16",
+            &rounded.map(clamp_to_signed_word),
+        );
     }
     source.push_str(&format!("    transition {} {{ true -> done(), false -> wrong() }}\n    machine done() {{}}\n    machine wrong() crashes Trap {{ crash Trap; }}\n}}\n", checks.join(" && ")));
     assert_silent_return_under_each_selection(&source);
@@ -1396,27 +1469,33 @@ fn u32x4_load_le_and_unpack_transpose_match_psi_and_native() {
         0x9f,
     ];
     let rows = [row0, row1, row2, row3];
-    let be_word = |r: &[u8; 16], j: usize| -> u32 {
-        u32::from_be_bytes([r[j * 4], r[j * 4 + 1], r[j * 4 + 2], r[j * 4 + 3]])
+    let read_big_endian_word = |row_bytes: &[u8; 16], word_index: usize| -> u32 {
+        u32::from_be_bytes([
+            row_bytes[word_index * 4],
+            row_bytes[word_index * 4 + 1],
+            row_bytes[word_index * 4 + 2],
+            row_bytes[word_index * 4 + 3],
+        ])
     };
-    let w0: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 0));
-    let w1: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 1));
-    let w2: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 2));
-    let w3: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 3));
+    let first_column: [u32; 4] = std::array::from_fn(|lane| read_big_endian_word(&rows[lane], 0));
+    let second_column: [u32; 4] = std::array::from_fn(|lane| read_big_endian_word(&rows[lane], 1));
+    let third_column: [u32; 4] = std::array::from_fn(|lane| read_big_endian_word(&rows[lane], 2));
+    let fourth_column: [u32; 4] = std::array::from_fn(|lane| read_big_endian_word(&rows[lane], 3));
 
-    let fmt_u8x16 = |v: [u8; 16]| {
+    let format_byte_array = |lanes: [u8; 16]| {
         format!(
             "[{}]",
-            v.iter()
-                .map(|b| format!("{b}u8"))
+            lanes
+                .iter()
+                .map(|byte| format!("{byte}u8"))
                 .collect::<Vec<_>>()
                 .join(", ")
         )
     };
-    let fmt_eq = |name: &str, v: [u32; 4]| {
+    let format_word_checks = |name: &str, lanes: [u32; 4]| {
         format!(
             "{name}[0] == {}u32 && {name}[1] == {}u32 && {name}[2] == {}u32 && {name}[3] == {}u32",
-            v[0], v[1], v[2], v[3]
+            lanes[0], lanes[1], lanes[2], lanes[3]
         )
     };
 
@@ -1481,14 +1560,14 @@ public machine main() crashes? Trap {{
     machine wrong() crashes Trap {{ crash Trap; }}
 }}
 "#,
-        r0_lit = fmt_u8x16(row0),
-        r1_lit = fmt_u8x16(row1),
-        r2_lit = fmt_u8x16(row2),
-        r3_lit = fmt_u8x16(row3),
-        eq0 = fmt_eq("out0", w0),
-        eq1 = fmt_eq("out1", w1),
-        eq2 = fmt_eq("out2", w2),
-        eq3 = fmt_eq("out3", w3),
+        r0_lit = format_byte_array(row0),
+        r1_lit = format_byte_array(row1),
+        r2_lit = format_byte_array(row2),
+        r3_lit = format_byte_array(row3),
+        eq0 = format_word_checks("out0", first_column),
+        eq1 = format_word_checks("out1", second_column),
+        eq2 = format_word_checks("out2", third_column),
+        eq3 = format_word_checks("out3", fourth_column),
     );
     assert_silent_return_under_each_selection(&source);
 
@@ -1547,8 +1626,9 @@ fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
     let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 0, i16::MIN, -1, 21, 8];
     let right: [i16; 8] = [i16::MAX, i16::MIN, 0, i16::MIN, -1, -1, -12, -7];
     // The library stores the unsigned distance in the bits of an i16 lane.
-    let expected: [i16; 8] =
-        std::array::from_fn(|i| i32::from(left[i]).abs_diff(i32::from(right[i])) as u16 as i16);
+    let expected: [i16; 8] = std::array::from_fn(|lane_index| {
+        i32::from(left[lane_index]).abs_diff(i32::from(right[lane_index])) as u16 as i16
+    });
     let source = format!(
         r#"
 use {{hardware}}/simd/i16x8.omg as words;
@@ -1581,7 +1661,8 @@ public machine main() crashes? Trap {{
 fn signed_word_products_keep_the_low_half() {
     let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 30000, -30000, -1, 0, 513];
     let right: [i16; 8] = [-1, i16::MAX, 2, 3, 3, -1, i16::MIN, -257];
-    let expected: [i16; 8] = std::array::from_fn(|i| left[i].wrapping_mul(right[i]));
+    let expected: [i16; 8] =
+        std::array::from_fn(|lane_index| left[lane_index].wrapping_mul(right[lane_index]));
     let source = format!(
         r#"
 use {{hardware}}/simd/i16x8.omg as words;
@@ -1612,44 +1693,55 @@ public machine main() crashes? Trap {{
 
 #[test]
 fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets() {
-    let a: [f32; 8] = [1.0, -2.0, 3.5, 4.0, -0.5, 6.0, 7.25, -8.0];
-    let b: [f32; 8] = [2.0, 3.0, 4.0, -1.0, 8.0, 0.5, 4.0, -0.25];
-    let c: [f32; 8] = [0.25, 1.5, -2.0, 3.0, 4.5, -1.25, 0.5, 2.0];
-    let splat_val: f32 = 1.75;
+    let left_lanes: [f32; 8] = [1.0, -2.0, 3.5, 4.0, -0.5, 6.0, 7.25, -8.0];
+    let right_lanes: [f32; 8] = [2.0, 3.0, 4.0, -1.0, 8.0, 0.5, 4.0, -0.25];
+    let addends: [f32; 8] = [0.25, 1.5, -2.0, 3.0, 4.5, -1.25, 0.5, 2.0];
+    let broadcast_value: f32 = 1.75;
 
-    let exp_add: [f32; 8] = std::array::from_fn(|i| a[i] + b[i]);
-    let exp_sub: [f32; 8] = std::array::from_fn(|i| a[i] - b[i]);
-    let exp_mul: [f32; 8] = std::array::from_fn(|i| a[i] * b[i]);
-    let exp_fma: [f32; 8] = std::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
-    let exp_hsum: f32 = {
-        let s = [a[0] + a[4], a[1] + a[5], a[2] + a[6], a[3] + a[7]];
-        (s[0] + s[1]) + (s[2] + s[3])
+    let expected_sums: [f32; 8] =
+        std::array::from_fn(|lane_index| left_lanes[lane_index] + right_lanes[lane_index]);
+    let expected_differences: [f32; 8] =
+        std::array::from_fn(|lane_index| left_lanes[lane_index] - right_lanes[lane_index]);
+    let expected_products: [f32; 8] =
+        std::array::from_fn(|lane_index| left_lanes[lane_index] * right_lanes[lane_index]);
+    let expected_fused_results: [f32; 8] = std::array::from_fn(|lane_index| {
+        left_lanes[lane_index].mul_add(right_lanes[lane_index], addends[lane_index])
+    });
+    let expected_horizontal_sum: f32 = {
+        let half_sums = [
+            left_lanes[0] + left_lanes[4],
+            left_lanes[1] + left_lanes[5],
+            left_lanes[2] + left_lanes[6],
+            left_lanes[3] + left_lanes[7],
+        ];
+        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
     };
 
     // Multi-iteration fma_f32x8 dot-product loop: 4 iterations accumulating into acc.
-    let exp_loop_hsum: f32 = {
-        let mut acc = [0.0f32; 8];
-        let mut cur_a = a;
+    let expected_loop_sum: f32 = {
+        let mut accumulators = [0.0f32; 8];
+        let mut current_left_lanes = left_lanes;
         let step = [0.5f32; 8];
         for _ in 0..4 {
-            for i in 0..8 {
-                acc[i] = cur_a[i].mul_add(b[i], acc[i]);
-                cur_a[i] += step[i];
+            for lane_index in 0..8 {
+                accumulators[lane_index] = current_left_lanes[lane_index]
+                    .mul_add(right_lanes[lane_index], accumulators[lane_index]);
+                current_left_lanes[lane_index] += step[lane_index];
             }
         }
-        let s = [
-            acc[0] + acc[4],
-            acc[1] + acc[5],
-            acc[2] + acc[6],
-            acc[3] + acc[7],
+        let half_sums = [
+            accumulators[0] + accumulators[4],
+            accumulators[1] + accumulators[5],
+            accumulators[2] + accumulators[6],
+            accumulators[3] + accumulators[7],
         ];
-        (s[0] + s[1]) + (s[2] + s[3])
+        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
     };
 
-    let fmt_f32_slice = |xs: &[f32]| -> String {
-        let body = xs
+    let format_float_array = |lanes: &[f32]| -> String {
+        let body = lanes
             .iter()
-            .map(|v| format!("{v:?}f32"))
+            .map(|lane_value| format!("{lane_value:?}f32"))
             .collect::<Vec<_>>()
             .join(", ");
         format!("[{body}]")
@@ -1784,44 +1876,44 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
     }}
 }}
 "#,
-        a_lit = fmt_f32_slice(&a),
-        b_lit = fmt_f32_slice(&b),
-        c_lit = fmt_f32_slice(&c),
-        splat_val = splat_val,
-        add0 = exp_add[0],
-        add1 = exp_add[1],
-        add2 = exp_add[2],
-        add3 = exp_add[3],
-        add4 = exp_add[4],
-        add5 = exp_add[5],
-        add6 = exp_add[6],
-        add7 = exp_add[7],
-        sub0 = exp_sub[0],
-        sub1 = exp_sub[1],
-        sub2 = exp_sub[2],
-        sub3 = exp_sub[3],
-        sub4 = exp_sub[4],
-        sub5 = exp_sub[5],
-        sub6 = exp_sub[6],
-        sub7 = exp_sub[7],
-        mul0 = exp_mul[0],
-        mul1 = exp_mul[1],
-        mul2 = exp_mul[2],
-        mul3 = exp_mul[3],
-        mul4 = exp_mul[4],
-        mul5 = exp_mul[5],
-        mul6 = exp_mul[6],
-        mul7 = exp_mul[7],
-        fma0 = exp_fma[0],
-        fma1 = exp_fma[1],
-        fma2 = exp_fma[2],
-        fma3 = exp_fma[3],
-        fma4 = exp_fma[4],
-        fma5 = exp_fma[5],
-        fma6 = exp_fma[6],
-        fma7 = exp_fma[7],
-        exp_hsum = exp_hsum,
-        exp_loop_hsum = exp_loop_hsum,
+        a_lit = format_float_array(&left_lanes),
+        b_lit = format_float_array(&right_lanes),
+        c_lit = format_float_array(&addends),
+        splat_val = broadcast_value,
+        add0 = expected_sums[0],
+        add1 = expected_sums[1],
+        add2 = expected_sums[2],
+        add3 = expected_sums[3],
+        add4 = expected_sums[4],
+        add5 = expected_sums[5],
+        add6 = expected_sums[6],
+        add7 = expected_sums[7],
+        sub0 = expected_differences[0],
+        sub1 = expected_differences[1],
+        sub2 = expected_differences[2],
+        sub3 = expected_differences[3],
+        sub4 = expected_differences[4],
+        sub5 = expected_differences[5],
+        sub6 = expected_differences[6],
+        sub7 = expected_differences[7],
+        mul0 = expected_products[0],
+        mul1 = expected_products[1],
+        mul2 = expected_products[2],
+        mul3 = expected_products[3],
+        mul4 = expected_products[4],
+        mul5 = expected_products[5],
+        mul6 = expected_products[6],
+        mul7 = expected_products[7],
+        fma0 = expected_fused_results[0],
+        fma1 = expected_fused_results[1],
+        fma2 = expected_fused_results[2],
+        fma3 = expected_fused_results[3],
+        fma4 = expected_fused_results[4],
+        fma5 = expected_fused_results[5],
+        fma6 = expected_fused_results[6],
+        fma7 = expected_fused_results[7],
+        exp_hsum = expected_horizontal_sum,
+        exp_loop_hsum = expected_loop_sum,
     );
 
     assert_silent_return_under_each_selection(&source);
@@ -1849,58 +1941,60 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
 
 #[test]
 fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
-    let a: [f32; 8] = [1.0, -2.5, 3.25, 4.0, -0.5, 6.0, 7.5, -8.0];
-    let b: [f32; 8] = [0.25, 0.5, -1.0, 2.0, 1.5, -0.75, 0.5, 1.25];
+    let left_lanes: [f32; 8] = [1.0, -2.5, 3.25, 4.0, -0.5, 6.0, 7.5, -8.0];
+    let right_lanes: [f32; 8] = [0.25, 0.5, -1.0, 2.0, 1.5, -0.75, 0.5, 1.25];
     let gain: f32 = 1.5;
     let bias: f32 = 0.25;
 
     // Chain: splat(gain) -> mul(a, g) -> sub(m, splat(bias)) -> fma(s, b, g) -> hsum
-    let exp_chain: f32 = {
-        let mut out = [0.0f32; 8];
-        for i in 0..8 {
-            let m = a[i] * gain;
-            let s = m - bias;
-            out[i] = b[i].mul_add(gain, s);
+    let expected_chain_result: f32 = {
+        let mut result_lanes = [0.0f32; 8];
+        for lane_index in 0..8 {
+            let scaled_value = left_lanes[lane_index] * gain;
+            let adjusted_value = scaled_value - bias;
+            result_lanes[lane_index] = right_lanes[lane_index].mul_add(gain, adjusted_value);
         }
-        let s = [
-            out[0] + out[4],
-            out[1] + out[5],
-            out[2] + out[6],
-            out[3] + out[7],
+        let half_sums = [
+            result_lanes[0] + result_lanes[4],
+            result_lanes[1] + result_lanes[5],
+            result_lanes[2] + result_lanes[6],
+            result_lanes[3] + result_lanes[7],
         ];
-        (s[0] + s[1]) + (s[2] + s[3])
+        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
     };
 
     // 16-iteration dual-accumulator fma_f32x8 loop.
-    let exp_loop: f32 = {
-        let mut acc0 = [0.0f32; 8];
-        let mut acc1 = [0.0f32; 8];
-        let mut cur = a;
+    let expected_loop_result: f32 = {
+        let mut product_accumulators = [0.0f32; 8];
+        let mut step_accumulators = [0.0f32; 8];
+        let mut current_left_lanes = left_lanes;
         let step = [0.125f32; 8];
         for _ in 0..16 {
-            for i in 0..8 {
-                acc0[i] = cur[i].mul_add(b[i], acc0[i]);
-                acc1[i] = b[i].mul_add(step[i], acc1[i]);
-                cur[i] += step[i];
+            for lane_index in 0..8 {
+                product_accumulators[lane_index] = current_left_lanes[lane_index]
+                    .mul_add(right_lanes[lane_index], product_accumulators[lane_index]);
+                step_accumulators[lane_index] = right_lanes[lane_index]
+                    .mul_add(step[lane_index], step_accumulators[lane_index]);
+                current_left_lanes[lane_index] += step[lane_index];
             }
         }
         let mut combined = [0.0f32; 8];
-        for i in 0..8 {
-            combined[i] = acc0[i] - acc1[i];
+        for lane_index in 0..8 {
+            combined[lane_index] = product_accumulators[lane_index] - step_accumulators[lane_index];
         }
-        let s = [
+        let half_sums = [
             combined[0] + combined[4],
             combined[1] + combined[5],
             combined[2] + combined[6],
             combined[3] + combined[7],
         ];
-        (s[0] + s[1]) + (s[2] + s[3])
+        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
     };
 
-    let fmt_f32_slice = |xs: &[f32]| -> String {
-        let body = xs
+    let format_float_array = |lanes: &[f32]| -> String {
+        let body = lanes
             .iter()
-            .map(|v| format!("{v:?}f32"))
+            .map(|lane_value| format!("{lane_value:?}f32"))
             .collect::<Vec<_>>()
             .join(", ");
         format!("[{body}]")
@@ -2031,12 +2125,12 @@ machine dual_fma_loop(
     }}
 }}
 "#,
-        a_lit = fmt_f32_slice(&a),
-        b_lit = fmt_f32_slice(&b),
+        a_lit = format_float_array(&left_lanes),
+        b_lit = format_float_array(&right_lanes),
         gain = gain,
         bias = bias,
-        exp_chain = exp_chain,
-        exp_loop = exp_loop,
+        exp_chain = expected_chain_result,
+        exp_loop = expected_loop_result,
     );
 
     assert_silent_return_under_each_selection(&source);
@@ -4430,44 +4524,77 @@ public machine main() crashes? Trap {
 
 #[test]
 fn hardware_16bit_64bit_shift_ops_match_psi_and_native() {
-    let w_in: [i16; 8] = [-32768, -1, 0, 1, 0x1234, -4660, 32767, -2];
-    let uw_in: [u16; 8] = [0x8000, 0xffff, 0, 1, 0x1234, 0xedcc, 0x7fff, 0xfffe];
-    let q_in: [u64; 2] = [0x8123_4567_89ab_cdef, 0x0fed_cba9_8765_4321];
-    let iq_in: [i64; 2] = [i64::MIN, -1];
+    let signed_words: [i16; 8] = [-32768, -1, 0, 1, 0x1234, -4660, 32767, -2];
+    let unsigned_words: [u16; 8] = [0x8000, 0xffff, 0, 1, 0x1234, 0xedcc, 0x7fff, 0xfffe];
+    let unsigned_quadwords: [u64; 2] = [0x8123_4567_89ab_cdef, 0x0fed_cba9_8765_4321];
+    let signed_quadwords: [i64; 2] = [i64::MIN, -1];
 
-    let w_shl4: [i16; 8] = w_in.map(|x| ((x as u16) << 4) as i16);
-    let w_srl4: [i16; 8] = w_in.map(|x| ((x as u16) >> 4) as i16);
-    let w_shl15: [i16; 8] = w_in.map(|x| ((x as u16) << 15) as i16);
-    let w_srl15: [i16; 8] = w_in.map(|x| ((x as u16) >> 15) as i16);
-    let uw_chain: [u16; 8] = uw_in.map(|x| (x << 3) >> 2);
-    let q_shl13: [u64; 2] = q_in.map(|x| x << 13);
-    let q_srl13: [u64; 2] = q_in.map(|x| x >> 13);
-    let q_shl63: [u64; 2] = q_in.map(|x| x << 63);
-    let q_srl63: [u64; 2] = q_in.map(|x| x >> 63);
-    let q_chain: [u64; 2] = q_in.map(|x| (x << 7) >> 3);
-    let iq_shl1: [i64; 2] = iq_in.map(|x| ((x as u64) << 1) as i64);
-    let iq_srl63: [i64; 2] = iq_in.map(|x| ((x as u64) >> 63) as i64);
+    let words_left_by_four: [i16; 8] =
+        signed_words.map(|lane_value| ((lane_value as u16) << 4) as i16);
+    let words_right_by_four: [i16; 8] =
+        signed_words.map(|lane_value| ((lane_value as u16) >> 4) as i16);
+    let words_left_by_fifteen: [i16; 8] =
+        signed_words.map(|lane_value| ((lane_value as u16) << 15) as i16);
+    let words_right_by_fifteen: [i16; 8] =
+        signed_words.map(|lane_value| ((lane_value as u16) >> 15) as i16);
+    let shifted_unsigned_words: [u16; 8] = unsigned_words.map(|lane_value| (lane_value << 3) >> 2);
+    let quadwords_left_by_thirteen: [u64; 2] =
+        unsigned_quadwords.map(|lane_value| lane_value << 13);
+    let quadwords_right_by_thirteen: [u64; 2] =
+        unsigned_quadwords.map(|lane_value| lane_value >> 13);
+    let quadwords_left_by_sixty_three: [u64; 2] =
+        unsigned_quadwords.map(|lane_value| lane_value << 63);
+    let quadwords_right_by_sixty_three: [u64; 2] =
+        unsigned_quadwords.map(|lane_value| lane_value >> 63);
+    let shifted_unsigned_quadwords: [u64; 2] =
+        unsigned_quadwords.map(|lane_value| (lane_value << 7) >> 3);
+    let signed_quadwords_left_by_one: [i64; 2] =
+        signed_quadwords.map(|lane_value| ((lane_value as u64) << 1) as i64);
+    let signed_quadwords_right_by_sixty_three: [i64; 2] =
+        signed_quadwords.map(|lane_value| ((lane_value as u64) >> 63) as i64);
 
-    let fmt_i16x8 = |v: [i16; 8]| format!("[{}]", v.map(|x| format!("{x}i16")).join(", "));
-    let fmt_u16x8 = |v: [u16; 8]| format!("[{}]", v.map(|x| format!("{x}u16")).join(", "));
-    let fmt_u64x2 = |v: [u64; 2]| format!("[{}u64, {}u64]", v[0], v[1]);
-    let fmt_i64x2 = |v: [i64; 2]| format!("[{}i64, {}i64]", v[0], v[1]);
-    let eq_i16x8 = |name: &str, v: [i16; 8]| {
+    let format_i16_lanes = |lanes: [i16; 8]| {
+        format!(
+            "[{}]",
+            lanes
+                .map(|lane_value| format!("{lane_value}i16"))
+                .join(", ")
+        )
+    };
+    let format_u16_lanes = |lanes: [u16; 8]| {
+        format!(
+            "[{}]",
+            lanes
+                .map(|lane_value| format!("{lane_value}u16"))
+                .join(", ")
+        )
+    };
+    let format_u64_lanes = |lanes: [u64; 2]| format!("[{}u64, {}u64]", lanes[0], lanes[1]);
+    let format_i64_lanes = |lanes: [i64; 2]| format!("[{}i64, {}i64]", lanes[0], lanes[1]);
+    let format_i16_checks = |name: &str, lanes: [i16; 8]| {
         (0..8)
-            .map(|i| format!("{name}[{i}] == {}i16", v[i]))
+            .map(|lane_index| format!("{name}[{lane_index}] == {}i16", lanes[lane_index]))
             .collect::<Vec<_>>()
             .join(" && ")
     };
-    let eq_u16x8 = |name: &str, v: [u16; 8]| {
+    let format_u16_checks = |name: &str, lanes: [u16; 8]| {
         (0..8)
-            .map(|i| format!("{name}[{i}] == {}u16", v[i]))
+            .map(|lane_index| format!("{name}[{lane_index}] == {}u16", lanes[lane_index]))
             .collect::<Vec<_>>()
             .join(" && ")
     };
-    let eq_u64x2 =
-        |name: &str, v: [u64; 2]| format!("{name}[0] == {}u64 && {name}[1] == {}u64", v[0], v[1]);
-    let eq_i64x2 =
-        |name: &str, v: [i64; 2]| format!("{name}[0] == {}i64 && {name}[1] == {}i64", v[0], v[1]);
+    let format_u64_checks = |name: &str, lanes: [u64; 2]| {
+        format!(
+            "{name}[0] == {}u64 && {name}[1] == {}u64",
+            lanes[0], lanes[1]
+        )
+    };
+    let format_i64_checks = |name: &str, lanes: [i64; 2]| {
+        format!(
+            "{name}[0] == {}i64 && {name}[1] == {}i64",
+            lanes[0], lanes[1]
+        )
+    };
 
     let source = format!(
         r#"
@@ -4560,35 +4687,35 @@ public machine main() crashes? Trap {{
     machine wrong() crashes Trap {{ crash Trap; }}
 }}
 "#,
-        w_lit = fmt_i16x8(w_in),
-        uw_lit = fmt_u16x8(uw_in),
-        q_lit = fmt_u64x2(q_in),
-        iq_lit = fmt_i64x2(iq_in),
-        eq_w_l0 = eq_i16x8("w_l0.values", w_in),
-        eq_w_r0 = eq_i16x8("w_r0.values", w_in),
-        eq_w_l4 = eq_i16x8("w_l4.values", w_shl4),
-        eq_w_r4 = eq_i16x8("w_r4.values", w_srl4),
-        eq_w_l15 = eq_i16x8("w_l15.values", w_shl15),
-        eq_w_r15 = eq_i16x8("w_r15.values", w_srl15),
-        eq_uw_ch = eq_u16x8("uw_ch.values", uw_chain),
-        eq_q_l0 = eq_u64x2("q_l0.values", q_in),
-        eq_q_r0 = eq_u64x2("q_r0.values", q_in),
-        eq_q_l13 = eq_u64x2("q_l13.values", q_shl13),
-        eq_q_r13 = eq_u64x2("q_r13.values", q_srl13),
-        eq_q_l63 = eq_u64x2("q_l63.values", q_shl63),
-        eq_q_r63 = eq_u64x2("q_r63.values", q_srl63),
-        eq_q_ch = eq_u64x2("q_ch.values", q_chain),
-        eq_iq_l1 = eq_i64x2("iq_l1.values", iq_shl1),
-        eq_iq_r63 = eq_i64x2("iq_r63.values", iq_srl63),
-        eq_xw_l4 = eq_i16x8("xw_l4", w_shl4),
-        eq_xw_r4 = eq_i16x8("xw_r4", w_srl4),
-        eq_xq_l13 = eq_u64x2("xq_l13", q_shl13),
-        eq_xq_r13 = eq_u64x2("xq_r13", q_srl13),
-        eq_aw_l4 = eq_i16x8("aw_l4.lanes", w_shl4),
-        eq_auw_ch = eq_u16x8("auw_ch.lanes", uw_chain),
-        eq_aq_l13 = eq_u64x2("aq_l13.lanes", q_shl13),
-        eq_aq_r13 = eq_u64x2("aq_r13.lanes", q_srl13),
-        eq_aiq_l1 = eq_i64x2("aiq_l1.lanes", iq_shl1),
+        w_lit = format_i16_lanes(signed_words),
+        uw_lit = format_u16_lanes(unsigned_words),
+        q_lit = format_u64_lanes(unsigned_quadwords),
+        iq_lit = format_i64_lanes(signed_quadwords),
+        eq_w_l0 = format_i16_checks("w_l0.values", signed_words),
+        eq_w_r0 = format_i16_checks("w_r0.values", signed_words),
+        eq_w_l4 = format_i16_checks("w_l4.values", words_left_by_four),
+        eq_w_r4 = format_i16_checks("w_r4.values", words_right_by_four),
+        eq_w_l15 = format_i16_checks("w_l15.values", words_left_by_fifteen),
+        eq_w_r15 = format_i16_checks("w_r15.values", words_right_by_fifteen),
+        eq_uw_ch = format_u16_checks("uw_ch.values", shifted_unsigned_words),
+        eq_q_l0 = format_u64_checks("q_l0.values", unsigned_quadwords),
+        eq_q_r0 = format_u64_checks("q_r0.values", unsigned_quadwords),
+        eq_q_l13 = format_u64_checks("q_l13.values", quadwords_left_by_thirteen),
+        eq_q_r13 = format_u64_checks("q_r13.values", quadwords_right_by_thirteen),
+        eq_q_l63 = format_u64_checks("q_l63.values", quadwords_left_by_sixty_three),
+        eq_q_r63 = format_u64_checks("q_r63.values", quadwords_right_by_sixty_three),
+        eq_q_ch = format_u64_checks("q_ch.values", shifted_unsigned_quadwords),
+        eq_iq_l1 = format_i64_checks("iq_l1.values", signed_quadwords_left_by_one),
+        eq_iq_r63 = format_i64_checks("iq_r63.values", signed_quadwords_right_by_sixty_three),
+        eq_xw_l4 = format_i16_checks("xw_l4", words_left_by_four),
+        eq_xw_r4 = format_i16_checks("xw_r4", words_right_by_four),
+        eq_xq_l13 = format_u64_checks("xq_l13", quadwords_left_by_thirteen),
+        eq_xq_r13 = format_u64_checks("xq_r13", quadwords_right_by_thirteen),
+        eq_aw_l4 = format_i16_checks("aw_l4.lanes", words_left_by_four),
+        eq_auw_ch = format_u16_checks("auw_ch.lanes", shifted_unsigned_words),
+        eq_aq_l13 = format_u64_checks("aq_l13.lanes", quadwords_left_by_thirteen),
+        eq_aq_r13 = format_u64_checks("aq_r13.lanes", quadwords_right_by_thirteen),
+        eq_aiq_l1 = format_i64_checks("aiq_l1.lanes", signed_quadwords_left_by_one),
     );
     assert_silent_return_under_each_selection(&source);
 
@@ -6954,7 +7081,7 @@ public machine main() crashes? Trap {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&build, build_source).unwrap();
-        let out_dir = format!("out-{target}");
+        let output_directory = format!("out-{target}");
         let (output, report) = observations::run(
             &scratch,
             &[
@@ -6963,7 +7090,7 @@ public machine main() crashes? Trap {
                 "--target",
                 target,
                 "--build-dir",
-                &out_dir,
+                &output_directory,
             ],
             &["build.omg"],
         );
@@ -6971,21 +7098,21 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos_arm64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "macos_arm64 run failed: {run:?}"
         );
 
-        let disasm = std::process::Command::new("otool")
+        let disassembler_output = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&executable)
             .output()
             .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(disassembler_output.status.success());
+        let text = String::from_utf8_lossy(&disassembler_output.stdout);
         let mut store16_zero_spill_count = 0usize;
         let mut saw_reverse = false;
         for section in text.split("\n_omega_terminal_machine_").skip(1) {
@@ -7031,14 +7158,14 @@ public machine main() crashes? Trap {
             "expected reverse_f32x4_helper with rev64.4s in disassembly:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch.path().join("out-linux_x86_64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-linux_x86_64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "linux_x86_64 run failed: {run:?}"
         );
-        let text = disassemble_linux_x86_64(&bin);
+        let text = disassemble_linux_x86_64(&executable);
         assert!(
             text.contains("vpshufd"),
             "expected register-only vpshufd in linux_x86_64 disassembly:\n{text}"
@@ -7460,7 +7587,7 @@ public machine main() crashes? Trap {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&build, build_source).unwrap();
-        let out_dir = scratch.path().join(format!("out-{target}"));
+        let output_directory = scratch.path().join(format!("out-{target}"));
         let (output, report) = observations::run(
             &scratch,
             &[
@@ -7469,7 +7596,7 @@ public machine main() crashes? Trap {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
             ],
             &["build.omg"],
         );
@@ -7477,20 +7604,20 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos_arm64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "macos_arm64 run failed: {run:?}"
         );
-        let disasm = std::process::Command::new("otool")
+        let disassembler_output = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&executable)
             .output()
             .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(disassembler_output.status.success());
+        let text = String::from_utf8_lossy(&disassembler_output.stdout);
         let mut saw_ubfx = false;
         let mut saw_umlal_loop = false;
         let mut saw_mla_loop = false;
@@ -7513,10 +7640,10 @@ public machine main() crashes? Trap {
             }
             if section.contains("umull.8h") && section.contains("umlal.8h") {
                 saw_umlal_loop = true;
-                let umlal_count = section.matches("umlal.8h").count();
+                let multiply_accumulate_count = section.matches("umlal.8h").count();
                 assert_eq!(
-                    umlal_count, 3,
-                    "expected 3 umlal.8h in chroma_umlal_loop, got {umlal_count}:\n{section}"
+                    multiply_accumulate_count, 3,
+                    "expected 3 umlal.8h in chroma_umlal_loop, got {multiply_accumulate_count}:\n{section}"
                 );
                 assert!(
                     section.contains("uqrshrn.8b"),
@@ -7533,10 +7660,10 @@ public machine main() crashes? Trap {
             }
             if section.contains("sqshrun.8b") && section.contains("mla.8h") {
                 saw_mla_loop = true;
-                let mov_count = section.matches("mov.16b").count();
+                let move_count = section.matches("mov.16b").count();
                 assert!(
-                    mov_count <= 1,
-                    "expected at most 1 mov.16b (top_h=bot_h loop carry) in chroma_mla_loop, got {mov_count}:\n{section}"
+                    move_count <= 1,
+                    "expected at most 1 mov.16b (top_h=bot_h loop carry) in chroma_mla_loop, got {move_count}:\n{section}"
                 );
                 assert!(
                     !section.contains("str\td8") && !section.contains("str\tq"),
@@ -7557,14 +7684,14 @@ public machine main() crashes? Trap {
             "expected chroma_mla_loop with coalesced mla.8h in macos_arm64 disassembly:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch.path().join("out-linux_x86_64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-linux_x86_64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "linux_x86_64 run failed: {run:?}"
         );
-        let text = disassemble_linux_x86_64(&bin);
+        let text = disassemble_linux_x86_64(&executable);
         assert!(
             text.contains("pmullw") && text.contains("packuswb"),
             "expected baseline SSE2 pmullw + packuswb in linux_x86_64 disassembly:\n{text}"
@@ -8147,7 +8274,7 @@ public machine main() crashes? Trap {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&build, build_source).unwrap();
-        let out_dir = scratch.path().join(format!("out-{target}"));
+        let output_directory = scratch.path().join(format!("out-{target}"));
         let (output, report) = observations::run(
             &scratch,
             &[
@@ -8156,7 +8283,7 @@ public machine main() crashes? Trap {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
             ],
             &["build.omg"],
         );
@@ -8164,20 +8291,20 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos_arm64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "macos_arm64 run failed: {run:?}"
         );
-        let disasm = std::process::Command::new("otool")
+        let disassembler_output = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&executable)
             .output()
             .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(disassembler_output.status.success());
+        let text = String::from_utf8_lossy(&disassembler_output.stdout);
         let mut saw_udot_loop = false;
         let mut saw_sdot_loop = false;
         let mut saw_copy_add_pair = false;
@@ -8618,7 +8745,7 @@ public machine main() crashes? Trap {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&build, build_source).unwrap();
-        let out_dir = scratch.path().join(format!("out-{target}"));
+        let output_directory = scratch.path().join(format!("out-{target}"));
         let (output, report) = observations::run(
             &scratch,
             &[
@@ -8627,7 +8754,7 @@ public machine main() crashes? Trap {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
             ],
             &["build.omg"],
         );
@@ -8636,20 +8763,20 @@ public machine main() crashes? Trap {
 
     // 3. Execute macos_arm64 binary and pin exact NEON disassembly!
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos_arm64/omega-program");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "macos_arm64 native run failed: {run:?}"
         );
-        let disasm = std::process::Command::new("otool")
+        let disassembler_output = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&executable)
             .output()
             .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        assert!(disassembler_output.status.success());
+        let text = String::from_utf8_lossy(&disassembler_output.stdout);
         let mut saw_copy_xor = false;
         let mut saw_dynamic_splats = false;
         let mut saw_reduce_and_mask = false;
@@ -8709,7 +8836,7 @@ public machine main() crashes? Trap {
             }
             if section.contains("cmhs.8h") && section.contains("uhsub.8h") {
                 saw_av1_kernel = true;
-                for insn in [
+                for mnemonic in [
                     "cmhi.8h",
                     "uqsub.8h",
                     "umull.4s",
@@ -8721,8 +8848,8 @@ public machine main() crashes? Trap {
                     "bsl.16b",
                 ] {
                     assert!(
-                        section.contains(insn),
-                        "AV1 kernel missing expected NEON instruction `{insn}`:\n{section}"
+                        section.contains(mnemonic),
+                        "AV1 kernel missing expected NEON instruction `{mnemonic}`:\n{section}"
                     );
                 }
             }
@@ -10066,7 +10193,7 @@ public machine main()
             "SelectedPackedVectorPromotion",
         ],
     );
-    let out_dir = scratch.path().join("out-linux_x86_64");
+    let output_directory = scratch.path().join("out-linux_x86_64");
     let (output, report) = observations::run(
         &scratch,
         &[
@@ -10075,7 +10202,7 @@ public machine main()
             "--target",
             "linux_x86_64",
             "--build-dir",
-            out_dir.to_str().unwrap(),
+            output_directory.to_str().unwrap(),
         ],
         &["build.omg"],
     );
@@ -10282,7 +10409,14 @@ public machine main()
         "    builder.x86_deployment_features = X86DeploymentFeatures::Baseline;\n    Build::bind(",
         1,
     );
-    fs::write(&build_path, &build).unwrap();
+    // Inspect each loop as its own function. The caller also initializes the
+    // input array on the stack. Keep the original policy for the comparison.
+    let standalone_loop_build = build.replacen(
+        "    Build::bind(",
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Build::bind(",
+        1,
+    );
+    fs::write(&build_path, standalone_loop_build).unwrap();
     let (output, report) = observations::run(
         &scratch,
         &["build", "--every-validator", "--target", "linux_x86_64"],
@@ -10295,38 +10429,41 @@ public machine main()
 
     // Split disassembly into individual function bodies using `call <addr>` targets
     // (every standalone loop machine is reached by a direct `call` from `main`).
-    let insns: Vec<(u64, &str, &str)> = disassembly
+    let instructions: Vec<(u64, &str, &str)> = disassembly
         .lines()
         .filter_map(|line| {
             let trimmed = line.trim();
-            let (addr_hex, rest) = trimmed.split_once(":\t")?;
-            let addr = u64::from_str_radix(addr_hex.trim(), 16).ok()?;
+            let (hexadecimal_address, rest) = trimmed.split_once(":\t")?;
+            let address = u64::from_str_radix(hexadecimal_address.trim(), 16).ok()?;
             let mnemonic = rest.rsplit('\t').next().unwrap_or("").trim();
-            Some((addr, line, mnemonic))
+            Some((address, line, mnemonic))
         })
         .collect();
-    let mut func_starts: Vec<u64> = vec![0x1000];
-    for &(_, _, mnemonic) in &insns {
+    let mut function_starts: Vec<u64> = vec![0x1000];
+    for &(_, _, mnemonic) in &instructions {
         if let Some(target_hex) = mnemonic
             .strip_prefix("call")
             .map(str::trim)
-            .and_then(|s| s.strip_prefix("0x"))
+            .and_then(|call_operand| call_operand.strip_prefix("0x"))
             && let Ok(target) = u64::from_str_radix(target_hex, 16)
         {
-            func_starts.push(target);
+            function_starts.push(target);
         }
     }
-    func_starts.sort_unstable();
-    func_starts.dedup();
+    function_starts.sort_unstable();
+    function_starts.dedup();
     let mut blocks: Vec<Vec<&str>> = Vec::new();
-    for (idx, &start) in func_starts.iter().enumerate() {
-        let next_start = func_starts.get(idx + 1).copied().unwrap_or(u64::MAX);
+    for (function_index, &start) in function_starts.iter().enumerate() {
+        let next_start = function_starts
+            .get(function_index + 1)
+            .copied()
+            .unwrap_or(u64::MAX);
         let mut body: Vec<&str> = Vec::new();
-        for &(addr, line, mnemonic) in &insns {
-            if addr < start {
+        for &(address, line, mnemonic) in &instructions {
+            if address < start {
                 continue;
             }
-            if addr >= next_start {
+            if address >= next_start {
                 break;
             }
             body.push(line);
@@ -10350,20 +10487,20 @@ public machine main()
         );
         for block in matching {
             let body = block.join("\n");
-            let frame_allocs = block
+            let frame_allocation_count = block
                 .iter()
                 .filter(|line| line.contains("sub") && line.contains("rsp"))
                 .count();
-            let stack_refs = block
+            let stack_reference_count = block
                 .iter()
                 .filter(|line| line.contains("[rsp") || line.contains("[rbp"))
                 .count();
             assert_eq!(
-                frame_allocs, 0,
+                frame_allocation_count, 0,
                 "{label}: expected frame_size == 0 (zero `sub rsp`), got:\n{body}"
             );
             assert_eq!(
-                stack_refs, 0,
+                stack_reference_count, 0,
                 "{label}: expected stack_spills == 0 & vec_stack_ops == 0 (zero `[rsp`/`[rbp`), got:\n{body}"
             );
         }

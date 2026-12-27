@@ -81,19 +81,19 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
         allocations: false,
         ..Config::default()
     };
-    let mut all = false;
+    let mut all_rules = false;
     let mut target = None;
     let mut view = View::Brief;
     let mut wire = None;
     let mut timings = false;
     let mut root = None;
     let mut artifact = None;
-    let mut limit = None;
-    let mut min_padding = None;
-    let mut min_padding_percent = None;
-    let mut min_element_size = None;
-    let mut max_access_percent = None;
-    let mut min_allocation = None;
+    let mut artifact_byte_limit = None;
+    let mut minimum_padding = None;
+    let mut minimum_padding_percent = None;
+    let mut minimum_element_size = None;
+    let mut maximum_access_percent = None;
+    let mut minimum_allocation = None;
     while let Some(argument) = arguments.next_argument() {
         let flag = argument.to_str().unwrap_or_default();
         match flag {
@@ -101,21 +101,21 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
             "--artifact" => set_once(&mut artifact, flag, || {
                 take_value(arguments, flag).map(PathBuf::from)
             })?,
-            "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut limit)?,
+            "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut artifact_byte_limit)?,
             "--wire" => set_once(&mut wire, flag, || {
                 take_value(arguments, flag).map(PathBuf::from)
             })?,
             "--timings" => set_flag(&mut timings, flag)?,
             "--target" => set_once(&mut target, flag, || take_text(arguments, flag))?,
-            "--all" => set_flag(&mut all, flag)?,
+            "--all" => set_flag(&mut all_rules, flag)?,
             "--padding" => set_flag(&mut config.padding, flag)?,
             "--sparse-access" => set_flag(&mut config.sparse, flag)?,
             "--allocations" => set_flag(&mut config.allocations, flag)?,
-            "--min-padding" => threshold(arguments, flag, &mut min_padding)?,
-            "--min-padding-percent" => threshold(arguments, flag, &mut min_padding_percent)?,
-            "--min-element-size" => threshold(arguments, flag, &mut min_element_size)?,
-            "--max-access-percent" => threshold(arguments, flag, &mut max_access_percent)?,
-            "--min-allocation" => threshold(arguments, flag, &mut min_allocation)?,
+            "--min-padding" => threshold(arguments, flag, &mut minimum_padding)?,
+            "--min-padding-percent" => threshold(arguments, flag, &mut minimum_padding_percent)?,
+            "--min-element-size" => threshold(arguments, flag, &mut minimum_element_size)?,
+            "--max-access-percent" => threshold(arguments, flag, &mut maximum_access_percent)?,
+            "--min-allocation" => threshold(arguments, flag, &mut minimum_allocation)?,
             "--summary" | "--details" | "--finding" => view = take_view(arguments, flag, &view)?,
             _ => positional(argument, &mut root, |path| Ok(PathBuf::from(path)))?,
         }
@@ -127,19 +127,19 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
         config.padding = true;
         config.sparse = true;
         config.allocations = true;
-    } else if all {
+    } else if all_rules {
         return Err("choose --all or individual rules".into());
     }
-    config.min_padding = min_padding.unwrap_or(config.min_padding);
-    config.min_padding_percent = min_padding_percent.unwrap_or(config.min_padding_percent);
-    config.min_element_size = min_element_size.unwrap_or(config.min_element_size);
-    config.max_access_percent = max_access_percent.unwrap_or(config.max_access_percent);
-    config.min_allocation = min_allocation.unwrap_or(config.min_allocation);
+    config.min_padding = minimum_padding.unwrap_or(config.min_padding);
+    config.min_padding_percent = minimum_padding_percent.unwrap_or(config.min_padding_percent);
+    config.min_element_size = minimum_element_size.unwrap_or(config.min_element_size);
+    config.max_access_percent = maximum_access_percent.unwrap_or(config.max_access_percent);
+    config.min_allocation = minimum_allocation.unwrap_or(config.min_allocation);
     config.validate()?;
     let input = match (root, artifact) {
-        (Some(path), None) if limit.is_none() => Input::Source(path),
+        (Some(path), None) if artifact_byte_limit.is_none() => Input::Source(path),
         (Some(_), None) => return Err("--max-psi-input-bytes requires --artifact".into()),
-        (None, Some(path)) => Input::Artifact(path, limit),
+        (None, Some(path)) => Input::Artifact(path, artifact_byte_limit),
         _ => return Err("provide exactly one <root.omg> or --artifact <file>".into()),
     };
     Ok(Some(Request {

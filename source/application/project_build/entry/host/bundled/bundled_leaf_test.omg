@@ -40,7 +40,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         false -> {
@@ -54,7 +55,8 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
 )
     satisfies BundledLeafTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     buffers.host.receiver_type = 8;
     buffers.host.registrations.owner.activation_id = 7;
     check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1u64));
@@ -526,22 +528,22 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
             let changed: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 1 };
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, changed));
             content[31] = 1;
-            let sources_mut_0: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
-            check(sources_mut_0.length > 0);
-            sources_mut_0[0] = |children|::Captured::Bundled {
+            let sources_with_installed_member: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
+            check(sources_with_installed_member.length > 0);
+            sources_with_installed_member[0] = |children|::Captured::Bundled {
                 member: |children|::Member::Installed { directory: 0, package_key: key, content: content }
             };
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
-            let sources_mut_1: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
-            check(sources_mut_1.length > 0);
-            sources_mut_1[0] = |children|::Captured::Bundled { member: source };
-            let markers_mut_0: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
-            check(markers_mut_0.length > 0);
-            markers_mut_0[0].opaque_identity = 0;
+            let restored_sources: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
+            check(restored_sources.length > 0);
+            restored_sources[0] = |children|::Captured::Bundled { member: source };
+            let markers_for_invalidation: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
+            check(markers_for_invalidation.length > 0);
+            markers_for_invalidation[0].opaque_identity = 0;
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
-            let markers_mut_1: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
-            check(markers_mut_1.length > 0);
-            markers_mut_1[0] = marker;
+            let restored_markers: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
+            check(restored_markers.length > 0);
+            restored_markers[0] = marker;
             |children|::reset(@mutable buffers.work);
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
         },
@@ -556,7 +558,8 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
 )
     satisfies BundledLeafTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roots: |planner|::EntryDeclarations;
     check(!|leaf|::separate(roots));
     roots.free_build_machine_count = 1;

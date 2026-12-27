@@ -90,18 +90,21 @@ fn finding(number: usize, row: &Finding, details: bool) {
     }
     if !details {
         match &row.evidence {
-            Evidence::Padding(data) => {
-                println!("  {} → {} bytes if reordered", data.size, data.alternative)
+            Evidence::Padding(padding) => {
+                println!(
+                    "  {} → {} bytes if reordered",
+                    padding.size, padding.alternative
+                )
             }
-            Evidence::Sparse(data) => println!(
+            Evidence::Sparse(sparse_access) => println!(
                 "  {} / {} bytes of direct fields in {}",
-                data.accessed_bytes, data.element_size, data.name
+                sparse_access.accessed_bytes, sparse_access.element_size, sparse_access.name
             ),
-            Evidence::Allocation(data) => println!(
+            Evidence::Allocation(allocation_site) => println!(
                 "  {:?} request, {} in cycle #{}",
-                data.kind,
-                bytes(data.requested),
-                data.cycle
+                allocation_site.kind,
+                bytes(allocation_site.requested),
+                allocation_site.cycle
             ),
         }
         return;
@@ -112,48 +115,51 @@ fn finding(number: usize, row: &Finding, details: bool) {
         row.observation, row.advice
     );
     match &row.evidence {
-        Evidence::Padding(data) => {
+        Evidence::Padding(padding) => {
             println!(
                 "      Size  {} bytes    Alignment  {} bytes    Fields  {} bytes",
-                data.size, data.alignment, data.storage
+                padding.size, padding.alignment, padding.storage
             );
             println!(
                 "      Interior padding  {} bytes    Trailing padding  {} bytes",
-                data.interior, data.trailing
+                padding.interior, padding.trailing
             );
-            for field in &data.fields {
+            for field in &padding.fields {
                 println!(
                     "        {}  offset {}  size {}  alignment {}",
                     field.name, field.offset, field.size, field.alignment
                 );
             }
-            let order = data
+            let field_order = padding
                 .order
                 .iter()
-                .map(|&index| data.fields[index as usize].name.as_str())
+                .map(|&field_index| padding.fields[field_index as usize].name.as_str())
                 .collect::<Vec<_>>();
-            let savings = data.size - data.alternative;
-            println!("      Candidate order  {}", order.join(", "));
+            let savings = padding.size - padding.alternative;
+            println!("      Candidate order  {}", field_order.join(", "));
             println!(
                 "      Alternative  {} bytes    Savings  {savings} bytes per instance ({:.2}%)",
-                data.alternative,
-                percent(savings, data.size)
+                padding.alternative,
+                percent(savings, padding.size)
             );
             println!(
                 "      Review ABI, serialization, reflection and cleanup order before reordering."
             );
         }
-        Evidence::Sparse(data) => {
+        Evidence::Sparse(sparse_access) => {
             println!(
                 "      Cycle  #{}    Element  {} [id {}]",
-                data.cycle, data.name, data.element
+                sparse_access.cycle, sparse_access.name, sparse_access.element
             );
-            println!("      Possible direct fields  {}", data.fields.join(", "));
+            println!(
+                "      Possible direct fields  {}",
+                sparse_access.fields.join(", ")
+            );
             println!(
                 "      Accessed storage  {} / {} bytes ({:.2}%)",
-                data.accessed_bytes,
-                data.element_size,
-                percent(data.accessed_bytes, data.element_size)
+                sparse_access.accessed_bytes,
+                sparse_access.element_size,
+                percent(sparse_access.accessed_bytes, sparse_access.element_size)
             );
             println!(
                 "      This union covers direct projections. Indirect effects and cache traffic are unknown."
@@ -162,7 +168,7 @@ fn finding(number: usize, row: &Finding, details: bool) {
                 "      Measure a separate collection for these fields against the full workload."
             );
         }
-        Evidence::Allocation(data) => allocation(data),
+        Evidence::Allocation(allocation_site) => allocation(allocation_site),
     }
 }
 
@@ -174,33 +180,35 @@ fn bytes(count: Option<u64>) -> String {
     count.map_or_else(|| "unknown size".into(), |size| format!("{size} bytes"))
 }
 
-fn allocation(data: &Allocation) {
+fn allocation(allocation_site: &Allocation) {
     println!(
         "      Cycle  #{}    Block  #{}    Operation  #{}",
-        data.cycle, data.block, data.operation
+        allocation_site.cycle, allocation_site.block, allocation_site.operation
     );
-    match data.max_visits {
-        Some(bound) => println!("      Site visits  at most {bound} per machine invocation"),
+    match allocation_site.max_visits {
+        Some(visit_limit) => {
+            println!("      Site visits  at most {visit_limit} per machine invocation")
+        }
         None => println!("      Site visits  unknown"),
     }
-    let storage = match data.kind {
+    let storage_kind = match allocation_site.kind {
         AllocationKind::Activation => "activation-local stack storage",
         AllocationKind::Bump => "arena storage",
         AllocationKind::CollectionGrowth => "possible collection growth",
         AllocationKind::VirtualMemory => "virtual memory request",
     };
     println!(
-        "      Kind  {:?} ({storage})    Requested  {}",
-        data.kind,
-        bytes(data.requested)
+        "      Kind  {:?} ({storage_kind})    Requested  {}",
+        allocation_site.kind,
+        bytes(allocation_site.requested)
     );
-    if let Some(bound) = data.bound {
-        println!("      Bound  {bound} bytes");
+    if let Some(byte_limit) = allocation_site.bound {
+        println!("      Bound  {byte_limit} bytes");
     }
-    if let Some(via) = &data.via {
+    if let Some(via) = &allocation_site.via {
         println!("      Via  {via}");
     }
-    let advice = match data.lifetime {
+    let advice = match allocation_site.lifetime {
         Lifetime::Iteration => {
             "Released on the success path. Check whether the backing is already reused."
         }
@@ -217,5 +225,5 @@ fn allocation(data: &Allocation) {
             "Escape and reuse are unknown. Check ownership and measure actual allocations."
         }
     };
-    println!("      Lifetime  {:?}    {advice}", data.lifetime);
+    println!("      Lifetime  {:?}    {advice}", allocation_site.lifetime);
 }

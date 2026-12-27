@@ -31,7 +31,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
     let root_path = arguments.root_path.clone();
     let writable_root = root_path
         .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|parent_directory| !parent_directory.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_path_buf();
 
@@ -54,7 +54,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
 
     let scratch =
         match platform_custody::temporary_directory::TemporaryDirectory::create("rewrite", false) {
-            Ok(dir) => dir,
+            Ok(directory) => directory,
             Err(error) => {
                 eprintln!("cannot prepare rewrite scratch directory: {error}");
                 return REWRITE_FAILURE_EXIT;
@@ -100,7 +100,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
     // Group findings per writable file (`SourceId`) using flat sorted arrays
     // instead of `BTreeMap` node allocations.
     let mut snapshots = analysis.snapshots;
-    snapshots.sort_unstable_by_key(|snap| snap.source_id.0);
+    snapshots.sort_unstable_by_key(|snapshot| snapshot.source_id.0);
 
     let mut findings = analysis.findings;
     findings.sort_by_key(|finding| finding.source_id.0);
@@ -109,27 +109,29 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         Vec::new();
     let mut candidates: Vec<RewriteCandidate> = Vec::new();
     let mut snapshot_cursor = 0usize;
-    let mut iter = findings.into_iter().peekable();
-    while let Some(first) = iter.next() {
-        let source_id_raw = first.source_id.0;
-        let Some(snap_idx) =
-            find_by_usize_key_from(&snapshots, snapshot_cursor, source_id_raw, |snap| {
-                snap.source_id.0
+    let mut remaining_findings = findings.into_iter().peekable();
+    while let Some(first_finding) = remaining_findings.next() {
+        let source_key = first_finding.source_id.0;
+        let Some(snapshot_index) =
+            find_by_usize_key_from(&snapshots, snapshot_cursor, source_key, |snapshot| {
+                snapshot.source_id.0
             })
         else {
             eprintln!("internal rewrite error: missing source snapshot for finding");
             return REWRITE_FAILURE_EXIT;
         };
-        snapshot_cursor = snap_idx + 1;
-        let snap = &snapshots[snap_idx];
+        snapshot_cursor = snapshot_index + 1;
+        let snapshot = &snapshots[snapshot_index];
         candidates.clear();
-        let (rule, target) = convert_finding(first.kind);
+        let (rule, target) = convert_finding(first_finding.kind);
         candidates.push(RewriteCandidate {
             rule,
             target,
-            description: first.description.into_string(),
+            description: first_finding.description.into_string(),
         });
-        while let Some(finding) = iter.next_if(|next| next.source_id.0 == source_id_raw) {
+        while let Some(finding) =
+            remaining_findings.next_if(|next_finding| next_finding.source_id.0 == source_key)
+        {
             let (rule, target) = convert_finding(finding.kind);
             candidates.push(RewriteCandidate {
                 rule,
@@ -137,30 +139,30 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
                 description: finding.description.into_string(),
             });
         }
-        let edits = match plan_file_edits(&snap.source, &candidates) {
+        let edits = match plan_file_edits(&snapshot.source, &candidates) {
             Ok(edits) => edits,
             Err(error) => {
-                eprintln!("{}: {error}", snap.path.display());
+                eprintln!("{}: {error}", snapshot.path.display());
                 return REWRITE_FAILURE_EXIT;
             }
         };
         if edits.is_empty() {
             continue;
         }
-        let updated = match apply_edits(&snap.source, &edits) {
+        let updated = match apply_edits(&snapshot.source, &edits) {
             Ok(updated) => updated,
             Err(error) => {
-                eprintln!("{}: {error}", snap.path.display());
+                eprintln!("{}: {error}", snapshot.path.display());
                 return REWRITE_FAILURE_EXIT;
             }
         };
-        if updated == snap.source.as_ref() {
+        if updated == snapshot.source.as_ref() {
             continue;
         }
         planned_files.push((
-            snap.source_id,
-            snap.path.to_path_buf(),
-            Arc::clone(&snap.source),
+            snapshot.source_id,
+            snapshot.path.to_path_buf(),
+            Arc::clone(&snapshot.source),
             updated,
             edits,
         ));
@@ -174,8 +176,8 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
     // in memory before reporting or modifying any file on disk.
     let overrides: Vec<StagedSourceOverride> = planned_files
         .iter()
-        .map(|(id, _, _, updated, edits)| StagedSourceOverride {
-            source_id: *id,
+        .map(|(source_id, _, _, updated, edits)| StagedSourceOverride {
+            source_id: *source_id,
             updated_source: Arc::<str>::from(updated.as_str()),
             edit_deltas: edits
                 .iter()
@@ -273,11 +275,11 @@ fn convert_finding(kind: SourceRewriteFindingKind) -> (RewriteRule, RewriteTarge
 fn report_compiler_failure(diagnostics: &[Diagnostic], output: DiagnosticOutput) -> i32 {
     eprintln!("{}", output.diagnostics(diagnostics));
     let outcome = CompilerRequestOutcome::of_refusal(diagnostics);
-    let code = i32::from(outcome.halt_value());
-    if code <= 2 {
+    let exit_code = i32::from(outcome.halt_value());
+    if exit_code <= 2 {
         REWRITE_FAILURE_EXIT
     } else {
-        code
+        exit_code
     }
 }
 

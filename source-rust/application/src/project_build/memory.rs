@@ -107,23 +107,27 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                 target.get()
             );
         }
-        let mut sites = Vec::new();
+        let mut site_origins = Vec::new();
         if let Some(machine) = module.machine(row.machine) {
-            let mut regions = Vec::new();
+            let mut cycle_membership = Vec::new();
             if let Ok(cycles) = terminal_semantics::control_graph::control_cycle_members(machine) {
                 for cycle in cycles {
-                    if let Some(&first) = cycle.first() {
-                        regions.extend(cycle.into_iter().map(|id| (id, first)));
+                    if let Some(&representative_block) = cycle.first() {
+                        cycle_membership.extend(
+                            cycle
+                                .into_iter()
+                                .map(|block_id| (block_id, representative_block)),
+                        );
                     }
                 }
-                regions.sort_unstable();
+                cycle_membership.sort_unstable();
             }
             for block in &machine.blocks {
-                let region = regions
+                let cycle_representative = cycle_membership
                     .binary_search_by_key(&block.id, |entry| entry.0)
                     .ok()
-                    .map(|index| regions[index].1);
-                let ids = block
+                    .map(|index| cycle_membership[index].1);
+                let charge_sites = block
                     .operations
                     .iter()
                     .map(|operation| terminal_work::WorkChargeSite::Operation(operation.id))
@@ -133,12 +137,14 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                             .edges()
                             .map(terminal_work::WorkChargeSite::Edge),
                     );
-                sites.extend(ids.map(|id| (id, (block.id, region))));
+                site_origins.extend(
+                    charge_sites.map(|charge_site| (charge_site, (block.id, cycle_representative))),
+                );
             }
-            sites.sort_unstable();
+            site_origins.sort_unstable();
         }
         for block in row.blocks {
-            let ids = block
+            let charge_sites = block
                 .operations
                 .into_iter()
                 .map(terminal_work::WorkChargeSite::Operation)
@@ -148,37 +154,37 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                         .into_iter()
                         .map(terminal_work::WorkChargeSite::Edge),
                 );
-            let mut origins: Vec<_> = ids
-                .filter_map(|id| {
-                    sites
-                        .binary_search_by_key(&id, |entry| entry.0)
+            let mut origins: Vec<_> = charge_sites
+                .filter_map(|charge_site| {
+                    site_origins
+                        .binary_search_by_key(&charge_site, |entry| entry.0)
                         .ok()
-                        .map(|index| sites[index].1)
+                        .map(|index| site_origins[index].1)
                 })
                 .collect();
             origins.sort_unstable();
             origins.dedup();
-            let mut psi = String::new();
-            for (id, cycle) in origins {
-                if !psi.is_empty() {
-                    psi.push(',');
+            let mut psi_origins = String::new();
+            for (block_id, cycle_representative) in origins {
+                if !psi_origins.is_empty() {
+                    psi_origins.push(',');
                 }
-                let _ = write!(psi, "b{}", id.get());
-                if let Some(cycle) = cycle {
-                    let _ = write!(psi, "/cycle{}", cycle.get());
+                let _ = write!(psi_origins, "b{}", block_id.get());
+                if let Some(cycle_representative) = cycle_representative {
+                    let _ = write!(psi_origins, "/cycle{}", cycle_representative.get());
                 }
             }
-            if psi.is_empty() {
-                psi.push_str("unknown");
+            if psi_origins.is_empty() {
+                psi_origins.push_str("unknown");
             }
             let transfers = block.transfers;
-            let count: u64 = transfers.stores.iter().sum();
-            let distinct = transfers
+            let store_count: u64 = transfers.stores.iter().sum();
+            let distinct_byte_count = transfers
                 .distinct_bytes
                 .map_or_else(|| "unknown".into(), |byte_count| byte_count.to_string());
             // `transfers.stores` buckets store counts by log2 transfer width (1, 2, 4, 8, 16, 32 bytes),
             // so shifting each bucket count by its index sums total bytes stored.
-            let bytes: u64 = transfers
+            let stored_bytes: u64 = transfers
                 .stores
                 .iter()
                 .enumerate()
@@ -186,7 +192,7 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                 .sum();
             let _ = write!(
                 report,
-                "\n    b{} +{:#x} psi={psi} loads={:?} stores={:?} store_count={count} store_bytes={bytes} distinct_bytes={distinct} sp_stores={} zero_stores={} zero_backedges={} repeat_candidates={} unclassified={}",
+                "\n    b{} +{:#x} psi={psi_origins} loads={:?} stores={:?} store_count={store_count} store_bytes={stored_bytes} distinct_bytes={distinct_byte_count} sp_stores={} zero_stores={} zero_backedges={} repeat_candidates={} unclassified={}",
                 block.block,
                 block.function_offset,
                 transfers.loads,

@@ -404,18 +404,21 @@ fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
         compare(source, None);
     }
     compare(&format!("data Big = [u8; {}u8];", "1".repeat(4096)), None);
-    for op in ["+=", "-=", "*=", "/=", "%="] {
-        compare(&format!("machine f() {{ a.b[i.x] {op} 2 * 3; }}"), None);
+    for compound_assignment_operator in ["+=", "-=", "*=", "/=", "%="] {
         compare(
-            &format!("machine f() {{ a[i + 1] {op} ; }}"),
+            &format!("machine f() {{ a.b[i.x] {compound_assignment_operator} 2 * 3; }}"),
+            None,
+        );
+        compare(
+            &format!("machine f() {{ a[i + 1] {compound_assignment_operator} ; }}"),
             Some("compound assignment target must be a place"),
         );
     }
-    for op in ["+%", "-|", "*!", "/%", "%|", "<<!", ">>%", ">>|", ">>!"] {
-        compare(&format!("machine f() {{ x {op} 2 }}"), None);
+    for policy_operator in ["+%", "-|", "*!", "/%", "%|", "<<!", ">>%", ">>|", ">>!"] {
+        compare(&format!("machine f() {{ x {policy_operator} 2 }}"), None);
         compare(
-            &format!("data Buffer = [u8; (n {op} 1)];"),
-            Some(&format!("the policy operator `{op}`")),
+            &format!("data Buffer = [u8; (n {policy_operator} 1)];"),
+            Some(&format!("the policy operator `{policy_operator}`")),
         );
     }
     for (source, message) in [

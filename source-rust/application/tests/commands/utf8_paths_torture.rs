@@ -141,7 +141,10 @@ fn utf8_literals_escapes_and_crlf_vs_lf_execute_and_format_identically() {
     let expected = expected_utf8_escapes_stdout();
     let lf_main = UTF8_ESCAPES_MAIN;
     assert!(
-        lf_main.as_bytes().windows(3).any(|w| w == b"e\xcc\x81"),
+        lf_main
+            .as_bytes()
+            .windows(3)
+            .any(|byte_window| byte_window == b"e\xcc\x81"),
         "test fixture must contain NFD e+combining-acute bytes"
     );
     let crlf_main = lf_main.replace('\n', "\r\n");

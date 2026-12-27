@@ -287,7 +287,7 @@ fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
     assert!(admitted.status.success(), "{}", report(&admitted));
     let packets = fixture.packets();
     assert!(
-        !packets.is_empty() && packets.iter().all(|s| s == "live"),
+        !packets.is_empty() && packets.iter().all(|packet| packet == "live"),
         "{packets:?}"
     );
 
@@ -305,7 +305,7 @@ fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
         message.contains("requires Network before entry") && message.contains("offline"),
         "{message}"
     );
-    assert!(fixture.packets().iter().all(|s| s == "live"));
+    assert!(fixture.packets().iter().all(|packet| packet == "live"));
     assert_eq!(fs::read(&lock).unwrap(), accepted_lock);
 }
 

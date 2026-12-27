@@ -507,11 +507,11 @@ machine build(builder: @mutable BuildPlan) {
                 let lines: Vec<&str> = section.lines().collect();
                 let scalar_half_copies = lines
                     .windows(4)
-                    .filter(|w| {
-                        w[0].contains("\tldr\tx")
-                            && w[1].contains("\tstr\tx")
-                            && w[2].contains("\tldr\tx")
-                            && w[3].contains("\tstr\tx")
+                    .filter(|instruction_lines| {
+                        instruction_lines[0].contains("\tldr\tx")
+                            && instruction_lines[1].contains("\tstr\tx")
+                            && instruction_lines[2].contains("\tldr\tx")
+                            && instruction_lines[3].contains("\tstr\tx")
                     })
                     .count();
                 assert_eq!(

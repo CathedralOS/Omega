@@ -228,7 +228,8 @@ public machine test_u8x16(
     mask: @Mask<u8, 16>,
     index: u64
 ) -> bool8
-    requires index < 16u64 {
+    requires index < 16u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -503,7 +504,8 @@ public machine test_u16x8(
     mask: @Mask<u16, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] & 32768u16) != 0u16
 }
 
@@ -765,7 +767,8 @@ public machine test_u32x4(
     mask: @Mask<u32, 4>,
     index: u64
 ) -> bool8
-    requires index < 4u64 {
+    requires index < 4u64
+{
     (mask.lanes[index] & 2147483648u32) != 0u32
 }
 
@@ -1092,7 +1095,8 @@ public machine test_u64x2(
     mask: @Mask<u64, 2>,
     index: u64
 ) -> bool8
-    requires index < 2u64 {
+    requires index < 2u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -1193,49 +1197,49 @@ public machine and_u8x32(
     left: @Mask<u8, 32>,
     right: @Mask<u8, 32>
 ) -> Mask<u8, 32> {
-    let l0: Mask<u8, 16> = lo_u8x32(left);
-    let first_value: Mask<u8, 16> = lo_u8x32(right);
-    let l1: Mask<u8, 16> = hi_u8x32(left);
-    let second_value: Mask<u8, 16> = hi_u8x32(right);
-    let o0: Mask<u8, 16> = and_u8x16(@l0, @first_value);
-    let o1: Mask<u8, 16> = and_u8x16(@l1, @second_value);
-    join_u8x32(@o0, @o1)
+    let left_low_half: Mask<u8, 16> = lo_u8x32(left);
+    let right_low_half: Mask<u8, 16> = lo_u8x32(right);
+    let left_high_half: Mask<u8, 16> = hi_u8x32(left);
+    let right_high_half: Mask<u8, 16> = hi_u8x32(right);
+    let intersection_low_half: Mask<u8, 16> = and_u8x16(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u8, 16> = and_u8x16(@left_high_half, @right_high_half);
+    join_u8x32(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u8x32(
     left: @Mask<u8, 32>,
     right: @Mask<u8, 32>
 ) -> Mask<u8, 32> {
-    let l0: Mask<u8, 16> = lo_u8x32(left);
-    let first_value: Mask<u8, 16> = lo_u8x32(right);
-    let l1: Mask<u8, 16> = hi_u8x32(left);
-    let second_value: Mask<u8, 16> = hi_u8x32(right);
-    let o0: Mask<u8, 16> = or_u8x16(@l0, @first_value);
-    let o1: Mask<u8, 16> = or_u8x16(@l1, @second_value);
-    join_u8x32(@o0, @o1)
+    let left_low_half: Mask<u8, 16> = lo_u8x32(left);
+    let right_low_half: Mask<u8, 16> = lo_u8x32(right);
+    let left_high_half: Mask<u8, 16> = hi_u8x32(left);
+    let right_high_half: Mask<u8, 16> = hi_u8x32(right);
+    let union_low_half: Mask<u8, 16> = or_u8x16(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u8, 16> = or_u8x16(@left_high_half, @right_high_half);
+    join_u8x32(@union_low_half, @union_high_half)
 }
 
 public machine xor_u8x32(
     left: @Mask<u8, 32>,
     right: @Mask<u8, 32>
 ) -> Mask<u8, 32> {
-    let l0: Mask<u8, 16> = lo_u8x32(left);
-    let first_value: Mask<u8, 16> = lo_u8x32(right);
-    let l1: Mask<u8, 16> = hi_u8x32(left);
-    let second_value: Mask<u8, 16> = hi_u8x32(right);
-    let o0: Mask<u8, 16> = xor_u8x16(@l0, @first_value);
-    let o1: Mask<u8, 16> = xor_u8x16(@l1, @second_value);
-    join_u8x32(@o0, @o1)
+    let left_low_half: Mask<u8, 16> = lo_u8x32(left);
+    let right_low_half: Mask<u8, 16> = lo_u8x32(right);
+    let left_high_half: Mask<u8, 16> = hi_u8x32(left);
+    let right_high_half: Mask<u8, 16> = hi_u8x32(right);
+    let symmetric_difference_low_half: Mask<u8, 16> = xor_u8x16(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u8, 16> = xor_u8x16(@left_high_half, @right_high_half);
+    join_u8x32(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u8x32(
     mask: @Mask<u8, 32>
 ) -> Mask<u8, 32> {
-    let m0: Mask<u8, 16> = lo_u8x32(mask);
-    let m1: Mask<u8, 16> = hi_u8x32(mask);
-    let o0: Mask<u8, 16> = not_u8x16(@m0);
-    let o1: Mask<u8, 16> = not_u8x16(@m1);
-    join_u8x32(@o0, @o1)
+    let mask_low_half: Mask<u8, 16> = lo_u8x32(mask);
+    let mask_high_half: Mask<u8, 16> = hi_u8x32(mask);
+    let inverted_low_half: Mask<u8, 16> = not_u8x16(@mask_low_half);
+    let inverted_high_half: Mask<u8, 16> = not_u8x16(@mask_high_half);
+    join_u8x32(@inverted_low_half, @inverted_high_half)
 }
 
 public machine from_raw_u8x32(
@@ -1256,7 +1260,8 @@ public machine to_bitmask_u8x32(
 public machine to_bitmask_u8x32_wide(
     mask: @Mask<u8, 32>
 ) -> u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable bits: [u32; 1];
     vpmovmskb_u8x32(@write bits, mask);
     bits[0] as u64
@@ -1266,7 +1271,8 @@ asm machine vpmovmskb_u8x32(
     destination: @write [u32; 1],
     source: @Mask<u8, 32>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     vpmovmskb_u8x32 $destination, source.lanes;
     ret;
 }
@@ -1295,7 +1301,8 @@ public machine test_u8x32(
     mask: @Mask<u8, 32>,
     index: u64
 ) -> bool8
-    requires index < 32u64 {
+    requires index < 32u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -1595,49 +1602,49 @@ public machine and_u8x64(
     left: @Mask<u8, 64>,
     right: @Mask<u8, 64>
 ) -> Mask<u8, 64> {
-    let l0: Mask<u8, 32> = lo_u8x64(left);
-    let first_value: Mask<u8, 32> = lo_u8x64(right);
-    let l1: Mask<u8, 32> = hi_u8x64(left);
-    let second_value: Mask<u8, 32> = hi_u8x64(right);
-    let o0: Mask<u8, 32> = and_u8x32(@l0, @first_value);
-    let o1: Mask<u8, 32> = and_u8x32(@l1, @second_value);
-    join_u8x64(@o0, @o1)
+    let left_low_half: Mask<u8, 32> = lo_u8x64(left);
+    let right_low_half: Mask<u8, 32> = lo_u8x64(right);
+    let left_high_half: Mask<u8, 32> = hi_u8x64(left);
+    let right_high_half: Mask<u8, 32> = hi_u8x64(right);
+    let intersection_low_half: Mask<u8, 32> = and_u8x32(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u8, 32> = and_u8x32(@left_high_half, @right_high_half);
+    join_u8x64(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u8x64(
     left: @Mask<u8, 64>,
     right: @Mask<u8, 64>
 ) -> Mask<u8, 64> {
-    let l0: Mask<u8, 32> = lo_u8x64(left);
-    let first_value: Mask<u8, 32> = lo_u8x64(right);
-    let l1: Mask<u8, 32> = hi_u8x64(left);
-    let second_value: Mask<u8, 32> = hi_u8x64(right);
-    let o0: Mask<u8, 32> = or_u8x32(@l0, @first_value);
-    let o1: Mask<u8, 32> = or_u8x32(@l1, @second_value);
-    join_u8x64(@o0, @o1)
+    let left_low_half: Mask<u8, 32> = lo_u8x64(left);
+    let right_low_half: Mask<u8, 32> = lo_u8x64(right);
+    let left_high_half: Mask<u8, 32> = hi_u8x64(left);
+    let right_high_half: Mask<u8, 32> = hi_u8x64(right);
+    let union_low_half: Mask<u8, 32> = or_u8x32(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u8, 32> = or_u8x32(@left_high_half, @right_high_half);
+    join_u8x64(@union_low_half, @union_high_half)
 }
 
 public machine xor_u8x64(
     left: @Mask<u8, 64>,
     right: @Mask<u8, 64>
 ) -> Mask<u8, 64> {
-    let l0: Mask<u8, 32> = lo_u8x64(left);
-    let first_value: Mask<u8, 32> = lo_u8x64(right);
-    let l1: Mask<u8, 32> = hi_u8x64(left);
-    let second_value: Mask<u8, 32> = hi_u8x64(right);
-    let o0: Mask<u8, 32> = xor_u8x32(@l0, @first_value);
-    let o1: Mask<u8, 32> = xor_u8x32(@l1, @second_value);
-    join_u8x64(@o0, @o1)
+    let left_low_half: Mask<u8, 32> = lo_u8x64(left);
+    let right_low_half: Mask<u8, 32> = lo_u8x64(right);
+    let left_high_half: Mask<u8, 32> = hi_u8x64(left);
+    let right_high_half: Mask<u8, 32> = hi_u8x64(right);
+    let symmetric_difference_low_half: Mask<u8, 32> = xor_u8x32(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u8, 32> = xor_u8x32(@left_high_half, @right_high_half);
+    join_u8x64(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u8x64(
     mask: @Mask<u8, 64>
 ) -> Mask<u8, 64> {
-    let m0: Mask<u8, 32> = lo_u8x64(mask);
-    let m1: Mask<u8, 32> = hi_u8x64(mask);
-    let o0: Mask<u8, 32> = not_u8x32(@m0);
-    let o1: Mask<u8, 32> = not_u8x32(@m1);
-    join_u8x64(@o0, @o1)
+    let mask_low_half: Mask<u8, 32> = lo_u8x64(mask);
+    let mask_high_half: Mask<u8, 32> = hi_u8x64(mask);
+    let inverted_low_half: Mask<u8, 32> = not_u8x32(@mask_low_half);
+    let inverted_high_half: Mask<u8, 32> = not_u8x32(@mask_high_half);
+    join_u8x64(@inverted_low_half, @inverted_high_half)
 }
 
 public machine to_bitmask_u8x64(
@@ -1672,7 +1679,8 @@ public machine test_u8x64(
     mask: @Mask<u8, 64>,
     index: u64
 ) -> bool8
-    requires index < 64u64 {
+    requires index < 64u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -1938,49 +1946,49 @@ public machine and_u32x8(
     left: @Mask<u32, 8>,
     right: @Mask<u32, 8>
 ) -> Mask<u32, 8> {
-    let l0: Mask<u32, 4> = lo_u32x8(left);
-    let first_value: Mask<u32, 4> = lo_u32x8(right);
-    let l1: Mask<u32, 4> = hi_u32x8(left);
-    let second_value: Mask<u32, 4> = hi_u32x8(right);
-    let o0: Mask<u32, 4> = and_u32x4(@l0, @first_value);
-    let o1: Mask<u32, 4> = and_u32x4(@l1, @second_value);
-    join_u32x8(@o0, @o1)
+    let left_low_half: Mask<u32, 4> = lo_u32x8(left);
+    let right_low_half: Mask<u32, 4> = lo_u32x8(right);
+    let left_high_half: Mask<u32, 4> = hi_u32x8(left);
+    let right_high_half: Mask<u32, 4> = hi_u32x8(right);
+    let intersection_low_half: Mask<u32, 4> = and_u32x4(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u32, 4> = and_u32x4(@left_high_half, @right_high_half);
+    join_u32x8(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u32x8(
     left: @Mask<u32, 8>,
     right: @Mask<u32, 8>
 ) -> Mask<u32, 8> {
-    let l0: Mask<u32, 4> = lo_u32x8(left);
-    let first_value: Mask<u32, 4> = lo_u32x8(right);
-    let l1: Mask<u32, 4> = hi_u32x8(left);
-    let second_value: Mask<u32, 4> = hi_u32x8(right);
-    let o0: Mask<u32, 4> = or_u32x4(@l0, @first_value);
-    let o1: Mask<u32, 4> = or_u32x4(@l1, @second_value);
-    join_u32x8(@o0, @o1)
+    let left_low_half: Mask<u32, 4> = lo_u32x8(left);
+    let right_low_half: Mask<u32, 4> = lo_u32x8(right);
+    let left_high_half: Mask<u32, 4> = hi_u32x8(left);
+    let right_high_half: Mask<u32, 4> = hi_u32x8(right);
+    let union_low_half: Mask<u32, 4> = or_u32x4(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u32, 4> = or_u32x4(@left_high_half, @right_high_half);
+    join_u32x8(@union_low_half, @union_high_half)
 }
 
 public machine xor_u32x8(
     left: @Mask<u32, 8>,
     right: @Mask<u32, 8>
 ) -> Mask<u32, 8> {
-    let l0: Mask<u32, 4> = lo_u32x8(left);
-    let first_value: Mask<u32, 4> = lo_u32x8(right);
-    let l1: Mask<u32, 4> = hi_u32x8(left);
-    let second_value: Mask<u32, 4> = hi_u32x8(right);
-    let o0: Mask<u32, 4> = xor_u32x4(@l0, @first_value);
-    let o1: Mask<u32, 4> = xor_u32x4(@l1, @second_value);
-    join_u32x8(@o0, @o1)
+    let left_low_half: Mask<u32, 4> = lo_u32x8(left);
+    let right_low_half: Mask<u32, 4> = lo_u32x8(right);
+    let left_high_half: Mask<u32, 4> = hi_u32x8(left);
+    let right_high_half: Mask<u32, 4> = hi_u32x8(right);
+    let symmetric_difference_low_half: Mask<u32, 4> = xor_u32x4(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u32, 4> = xor_u32x4(@left_high_half, @right_high_half);
+    join_u32x8(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u32x8(
     mask: @Mask<u32, 8>
 ) -> Mask<u32, 8> {
-    let m0: Mask<u32, 4> = lo_u32x8(mask);
-    let m1: Mask<u32, 4> = hi_u32x8(mask);
-    let o0: Mask<u32, 4> = not_u32x4(@m0);
-    let o1: Mask<u32, 4> = not_u32x4(@m1);
-    join_u32x8(@o0, @o1)
+    let mask_low_half: Mask<u32, 4> = lo_u32x8(mask);
+    let mask_high_half: Mask<u32, 4> = hi_u32x8(mask);
+    let inverted_low_half: Mask<u32, 4> = not_u32x4(@mask_low_half);
+    let inverted_high_half: Mask<u32, 4> = not_u32x4(@mask_high_half);
+    join_u32x8(@inverted_low_half, @inverted_high_half)
 }
 
 public machine to_bitmask_u32x8(
@@ -2015,7 +2023,8 @@ public machine test_u32x8(
     mask: @Mask<u32, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2200,49 +2209,49 @@ public machine and_u32x16(
     left: @Mask<u32, 16>,
     right: @Mask<u32, 16>
 ) -> Mask<u32, 16> {
-    let l0: Mask<u32, 8> = lo_u32x16(left);
-    let first_value: Mask<u32, 8> = lo_u32x16(right);
-    let l1: Mask<u32, 8> = hi_u32x16(left);
-    let second_value: Mask<u32, 8> = hi_u32x16(right);
-    let o0: Mask<u32, 8> = and_u32x8(@l0, @first_value);
-    let o1: Mask<u32, 8> = and_u32x8(@l1, @second_value);
-    join_u32x16(@o0, @o1)
+    let left_low_half: Mask<u32, 8> = lo_u32x16(left);
+    let right_low_half: Mask<u32, 8> = lo_u32x16(right);
+    let left_high_half: Mask<u32, 8> = hi_u32x16(left);
+    let right_high_half: Mask<u32, 8> = hi_u32x16(right);
+    let intersection_low_half: Mask<u32, 8> = and_u32x8(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u32, 8> = and_u32x8(@left_high_half, @right_high_half);
+    join_u32x16(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u32x16(
     left: @Mask<u32, 16>,
     right: @Mask<u32, 16>
 ) -> Mask<u32, 16> {
-    let l0: Mask<u32, 8> = lo_u32x16(left);
-    let first_value: Mask<u32, 8> = lo_u32x16(right);
-    let l1: Mask<u32, 8> = hi_u32x16(left);
-    let second_value: Mask<u32, 8> = hi_u32x16(right);
-    let o0: Mask<u32, 8> = or_u32x8(@l0, @first_value);
-    let o1: Mask<u32, 8> = or_u32x8(@l1, @second_value);
-    join_u32x16(@o0, @o1)
+    let left_low_half: Mask<u32, 8> = lo_u32x16(left);
+    let right_low_half: Mask<u32, 8> = lo_u32x16(right);
+    let left_high_half: Mask<u32, 8> = hi_u32x16(left);
+    let right_high_half: Mask<u32, 8> = hi_u32x16(right);
+    let union_low_half: Mask<u32, 8> = or_u32x8(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u32, 8> = or_u32x8(@left_high_half, @right_high_half);
+    join_u32x16(@union_low_half, @union_high_half)
 }
 
 public machine xor_u32x16(
     left: @Mask<u32, 16>,
     right: @Mask<u32, 16>
 ) -> Mask<u32, 16> {
-    let l0: Mask<u32, 8> = lo_u32x16(left);
-    let first_value: Mask<u32, 8> = lo_u32x16(right);
-    let l1: Mask<u32, 8> = hi_u32x16(left);
-    let second_value: Mask<u32, 8> = hi_u32x16(right);
-    let o0: Mask<u32, 8> = xor_u32x8(@l0, @first_value);
-    let o1: Mask<u32, 8> = xor_u32x8(@l1, @second_value);
-    join_u32x16(@o0, @o1)
+    let left_low_half: Mask<u32, 8> = lo_u32x16(left);
+    let right_low_half: Mask<u32, 8> = lo_u32x16(right);
+    let left_high_half: Mask<u32, 8> = hi_u32x16(left);
+    let right_high_half: Mask<u32, 8> = hi_u32x16(right);
+    let symmetric_difference_low_half: Mask<u32, 8> = xor_u32x8(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u32, 8> = xor_u32x8(@left_high_half, @right_high_half);
+    join_u32x16(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u32x16(
     mask: @Mask<u32, 16>
 ) -> Mask<u32, 16> {
-    let m0: Mask<u32, 8> = lo_u32x16(mask);
-    let m1: Mask<u32, 8> = hi_u32x16(mask);
-    let o0: Mask<u32, 8> = not_u32x8(@m0);
-    let o1: Mask<u32, 8> = not_u32x8(@m1);
-    join_u32x16(@o0, @o1)
+    let mask_low_half: Mask<u32, 8> = lo_u32x16(mask);
+    let mask_high_half: Mask<u32, 8> = hi_u32x16(mask);
+    let inverted_low_half: Mask<u32, 8> = not_u32x8(@mask_low_half);
+    let inverted_high_half: Mask<u32, 8> = not_u32x8(@mask_high_half);
+    join_u32x16(@inverted_low_half, @inverted_high_half)
 }
 
 public machine to_bitmask_u32x16(
@@ -2277,7 +2286,8 @@ public machine test_u32x16(
     mask: @Mask<u32, 16>,
     index: u64
 ) -> bool8
-    requires index < 16u64 {
+    requires index < 16u64
+{
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2478,49 +2488,49 @@ public machine and_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    let l0: Mask<u64, 2> = lo_u64x4(left);
-    let r0: Mask<u64, 2> = lo_u64x4(right);
-    let l1: Mask<u64, 2> = hi_u64x4(left);
-    let r1: Mask<u64, 2> = hi_u64x4(right);
-    let o0: Mask<u64, 2> = and_u64x2(@l0, @r0);
-    let o1: Mask<u64, 2> = and_u64x2(@l1, @r1);
-    join_u64x4(@o0, @o1)
+    let left_low_half: Mask<u64, 2> = lo_u64x4(left);
+    let right_low_half: Mask<u64, 2> = lo_u64x4(right);
+    let left_high_half: Mask<u64, 2> = hi_u64x4(left);
+    let right_high_half: Mask<u64, 2> = hi_u64x4(right);
+    let intersection_low_half: Mask<u64, 2> = and_u64x2(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u64, 2> = and_u64x2(@left_high_half, @right_high_half);
+    join_u64x4(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    let l0: Mask<u64, 2> = lo_u64x4(left);
-    let r0: Mask<u64, 2> = lo_u64x4(right);
-    let l1: Mask<u64, 2> = hi_u64x4(left);
-    let r1: Mask<u64, 2> = hi_u64x4(right);
-    let o0: Mask<u64, 2> = or_u64x2(@l0, @r0);
-    let o1: Mask<u64, 2> = or_u64x2(@l1, @r1);
-    join_u64x4(@o0, @o1)
+    let left_low_half: Mask<u64, 2> = lo_u64x4(left);
+    let right_low_half: Mask<u64, 2> = lo_u64x4(right);
+    let left_high_half: Mask<u64, 2> = hi_u64x4(left);
+    let right_high_half: Mask<u64, 2> = hi_u64x4(right);
+    let union_low_half: Mask<u64, 2> = or_u64x2(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u64, 2> = or_u64x2(@left_high_half, @right_high_half);
+    join_u64x4(@union_low_half, @union_high_half)
 }
 
 public machine xor_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    let l0: Mask<u64, 2> = lo_u64x4(left);
-    let r0: Mask<u64, 2> = lo_u64x4(right);
-    let l1: Mask<u64, 2> = hi_u64x4(left);
-    let r1: Mask<u64, 2> = hi_u64x4(right);
-    let o0: Mask<u64, 2> = xor_u64x2(@l0, @r0);
-    let o1: Mask<u64, 2> = xor_u64x2(@l1, @r1);
-    join_u64x4(@o0, @o1)
+    let left_low_half: Mask<u64, 2> = lo_u64x4(left);
+    let right_low_half: Mask<u64, 2> = lo_u64x4(right);
+    let left_high_half: Mask<u64, 2> = hi_u64x4(left);
+    let right_high_half: Mask<u64, 2> = hi_u64x4(right);
+    let symmetric_difference_low_half: Mask<u64, 2> = xor_u64x2(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u64, 2> = xor_u64x2(@left_high_half, @right_high_half);
+    join_u64x4(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u64x4(
     mask: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    let m0: Mask<u64, 2> = lo_u64x4(mask);
-    let m1: Mask<u64, 2> = hi_u64x4(mask);
-    let o0: Mask<u64, 2> = not_u64x2(@m0);
-    let o1: Mask<u64, 2> = not_u64x2(@m1);
-    join_u64x4(@o0, @o1)
+    let mask_low_half: Mask<u64, 2> = lo_u64x4(mask);
+    let mask_high_half: Mask<u64, 2> = hi_u64x4(mask);
+    let inverted_low_half: Mask<u64, 2> = not_u64x2(@mask_low_half);
+    let inverted_high_half: Mask<u64, 2> = not_u64x2(@mask_high_half);
+    join_u64x4(@inverted_low_half, @inverted_high_half)
 }
 
 public machine to_bitmask_u64x4(
@@ -2555,7 +2565,8 @@ public machine test_u64x4(
     mask: @Mask<u64, 4>,
     index: u64
 ) -> bool8
-    requires index < 4u64 {
+    requires index < 4u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -2640,49 +2651,49 @@ public machine and_u64x8(
     left: @Mask<u64, 8>,
     right: @Mask<u64, 8>
 ) -> Mask<u64, 8> {
-    let l0: Mask<u64, 4> = lo_u64x8(left);
-    let first_value: Mask<u64, 4> = lo_u64x8(right);
-    let l1: Mask<u64, 4> = hi_u64x8(left);
-    let second_value: Mask<u64, 4> = hi_u64x8(right);
-    let o0: Mask<u64, 4> = and_u64x4(@l0, @first_value);
-    let o1: Mask<u64, 4> = and_u64x4(@l1, @second_value);
-    join_u64x8(@o0, @o1)
+    let left_low_half: Mask<u64, 4> = lo_u64x8(left);
+    let right_low_half: Mask<u64, 4> = lo_u64x8(right);
+    let left_high_half: Mask<u64, 4> = hi_u64x8(left);
+    let right_high_half: Mask<u64, 4> = hi_u64x8(right);
+    let intersection_low_half: Mask<u64, 4> = and_u64x4(@left_low_half, @right_low_half);
+    let intersection_high_half: Mask<u64, 4> = and_u64x4(@left_high_half, @right_high_half);
+    join_u64x8(@intersection_low_half, @intersection_high_half)
 }
 
 public machine or_u64x8(
     left: @Mask<u64, 8>,
     right: @Mask<u64, 8>
 ) -> Mask<u64, 8> {
-    let l0: Mask<u64, 4> = lo_u64x8(left);
-    let first_value: Mask<u64, 4> = lo_u64x8(right);
-    let l1: Mask<u64, 4> = hi_u64x8(left);
-    let second_value: Mask<u64, 4> = hi_u64x8(right);
-    let o0: Mask<u64, 4> = or_u64x4(@l0, @first_value);
-    let o1: Mask<u64, 4> = or_u64x4(@l1, @second_value);
-    join_u64x8(@o0, @o1)
+    let left_low_half: Mask<u64, 4> = lo_u64x8(left);
+    let right_low_half: Mask<u64, 4> = lo_u64x8(right);
+    let left_high_half: Mask<u64, 4> = hi_u64x8(left);
+    let right_high_half: Mask<u64, 4> = hi_u64x8(right);
+    let union_low_half: Mask<u64, 4> = or_u64x4(@left_low_half, @right_low_half);
+    let union_high_half: Mask<u64, 4> = or_u64x4(@left_high_half, @right_high_half);
+    join_u64x8(@union_low_half, @union_high_half)
 }
 
 public machine xor_u64x8(
     left: @Mask<u64, 8>,
     right: @Mask<u64, 8>
 ) -> Mask<u64, 8> {
-    let l0: Mask<u64, 4> = lo_u64x8(left);
-    let first_value: Mask<u64, 4> = lo_u64x8(right);
-    let l1: Mask<u64, 4> = hi_u64x8(left);
-    let second_value: Mask<u64, 4> = hi_u64x8(right);
-    let o0: Mask<u64, 4> = xor_u64x4(@l0, @first_value);
-    let o1: Mask<u64, 4> = xor_u64x4(@l1, @second_value);
-    join_u64x8(@o0, @o1)
+    let left_low_half: Mask<u64, 4> = lo_u64x8(left);
+    let right_low_half: Mask<u64, 4> = lo_u64x8(right);
+    let left_high_half: Mask<u64, 4> = hi_u64x8(left);
+    let right_high_half: Mask<u64, 4> = hi_u64x8(right);
+    let symmetric_difference_low_half: Mask<u64, 4> = xor_u64x4(@left_low_half, @right_low_half);
+    let symmetric_difference_high_half: Mask<u64, 4> = xor_u64x4(@left_high_half, @right_high_half);
+    join_u64x8(@symmetric_difference_low_half, @symmetric_difference_high_half)
 }
 
 public machine not_u64x8(
     mask: @Mask<u64, 8>
 ) -> Mask<u64, 8> {
-    let m0: Mask<u64, 4> = lo_u64x8(mask);
-    let m1: Mask<u64, 4> = hi_u64x8(mask);
-    let o0: Mask<u64, 4> = not_u64x4(@m0);
-    let o1: Mask<u64, 4> = not_u64x4(@m1);
-    join_u64x8(@o0, @o1)
+    let mask_low_half: Mask<u64, 4> = lo_u64x8(mask);
+    let mask_high_half: Mask<u64, 4> = hi_u64x8(mask);
+    let inverted_low_half: Mask<u64, 4> = not_u64x4(@mask_low_half);
+    let inverted_high_half: Mask<u64, 4> = not_u64x4(@mask_high_half);
+    join_u64x8(@inverted_low_half, @inverted_high_half)
 }
 
 public machine to_bitmask_u64x8(
@@ -2717,7 +2728,8 @@ public machine test_u64x8(
     mask: @Mask<u64, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 

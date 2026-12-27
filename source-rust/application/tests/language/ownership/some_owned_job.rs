@@ -60,22 +60,22 @@ fn a_stored_operation_consumes_an_owner_and_repackages_its_custody() {
     let sites = &lost_domains.execution.packages.sites;
     let mut removed = false;
     for machine in &mut lost_domains.machines {
-        for op in machine
+        for operation in machine
             .blocks
             .iter_mut()
             .flat_map(|block| &mut block.operations)
         {
             if matches!(
-                op.kind,
+                operation.kind,
                 terminal_psi::OperationKind::MoveStructuralValue { .. }
             ) && sites.iter().any(|site| {
                 site.machine == machine.id
-                    && site.operation == op.id
+                    && site.operation == operation.id
                     && matches!(
                         site.event,
                         terminal_psi::TerminalPackageEvent::Project { .. }
                     )
-            }) && let Some(result) = op.result.structural_mut()
+            }) && let Some(result) = operation.result.structural_mut()
             {
                 removed |= !result.projected_qualifications.is_empty();
                 result.projected_qualifications.clear();

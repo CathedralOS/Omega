@@ -38,33 +38,33 @@ impl Trace {
             let elapsed = start.elapsed();
             // Nested `analysis part` rows share one walk and are already
             // included in the elapsed time of their parent `inspect_psi` span.
-            if let Some(times) = timings {
+            if let Some(stage_timings) = timings {
                 if config.padding || config.sparse {
-                    row("layout", &times.layout, false);
+                    row("layout", &stage_timings.layout, false);
                 }
                 if config.sparse || config.allocations {
-                    row("control_flow", &times.cycles, false);
+                    row("control_flow", &stage_timings.cycles, false);
                 }
                 for (rule, stage) in [
-                    (Rule::Padding, times.padding),
-                    (Rule::Sparse, times.sparse),
-                    (Rule::Allocation, times.allocations),
+                    (Rule::Padding, stage_timings.padding),
+                    (Rule::Sparse, stage_timings.sparse),
+                    (Rule::Allocation, stage_timings.allocations),
                 ] {
                     if rule.selected(&config) {
                         row(rule.id(), &stage, true);
                     }
                 }
-                row("report", &times.report, false);
+                row("report", &stage_timings.report, false);
             }
             eprintln!("analysis total elapsed_ns={}", elapsed.as_nanos());
         }
     }
 }
 
-fn row(name: &str, stage: &Stage, scratch: bool) {
+fn row(name: &str, stage: &Stage, report_scratch_usage: bool) {
     let elapsed = stage.elapsed.as_nanos();
     let calls = stage.calls;
-    if scratch {
+    if report_scratch_usage {
         eprintln!(
             "analysis part {name} elapsed_ns={elapsed} calls={calls} peak_scratch_bytes={}",
             stage.peak_scratch_bytes

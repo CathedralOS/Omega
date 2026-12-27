@@ -34,10 +34,10 @@ pub(super) fn standalone_filesystem(
             capability: "working directory mount",
             reason: error.to_string().into(),
         };
-        let cwd = std::env::current_dir().map_err(unavailable)?;
+        let working_directory = std::env::current_dir().map_err(unavailable)?;
         directories
             .grant(
-                &cwd,
+                &working_directory,
                 "/",
                 platform_custody::directory_mappings::DirectoryAccess::ReadWrite,
             )

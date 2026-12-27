@@ -99,10 +99,10 @@ impl<'a> SharedNativePublication<'a> {
                     observer.on_target_advisories(&advisories);
                     observer.finish_interval("report_product_advisories");
                     let deployments = observer.record_timeline("prepare_native_program", || {
-                        let built = publication.into_deployments(deployments);
+                        let built_deployments = publication.into_deployments(deployments);
                         std::mem::take(deployments)
                             .into_iter()
-                            .zip(built)
+                            .zip(built_deployments)
                             .collect::<Vec<_>>()
                     });
                     *state = NativePublicationState::Published(deployments);
@@ -114,11 +114,11 @@ impl<'a> SharedNativePublication<'a> {
         }
         match &mut *state {
             NativePublicationState::Published(deployments) => {
-                let index = deployments
+                let deployment_index = deployments
                     .iter()
                     .position(|(target, _)| *target == profile)
                     .expect("prepared native deployment matches its requested target");
-                Ok(deployments.swap_remove(index).1)
+                Ok(deployments.swap_remove(deployment_index).1)
             }
             NativePublicationState::Failed(errors) => {
                 Err(observer.record_timeline("copy_product_errors", || errors.clone()))

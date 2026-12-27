@@ -80,20 +80,22 @@ impl Origins for SourceInspection {
         true
     }
 
-    fn machine_name(&self, id: MachineId) -> Option<String> {
-        self.0.machine_name(id).map(str::to_owned)
+    fn machine_name(&self, machine_id: MachineId) -> Option<String> {
+        self.0.machine_name(machine_id).map(str::to_owned)
     }
 
-    fn record_name(&self, id: StructuralTypeId) -> Option<String> {
-        self.0.record_name(id).map(str::to_owned)
+    fn record_name(&self, structural_type_id: StructuralTypeId) -> Option<String> {
+        self.0.record_name(structural_type_id).map(str::to_owned)
     }
 
-    fn field_name(&self, id: StructuralTypeId, ordinal: usize) -> Option<String> {
-        self.0.field_name(id, ordinal).map(str::to_owned)
+    fn field_name(&self, structural_type_id: StructuralTypeId, ordinal: usize) -> Option<String> {
+        self.0
+            .field_name(structural_type_id, ordinal)
+            .map(str::to_owned)
     }
 
-    fn record_location(&self, id: StructuralTypeId) -> Option<Location> {
-        location(self.0.record_location(id)?)
+    fn record_location(&self, structural_type_id: StructuralTypeId) -> Option<Location> {
+        location(self.0.record_location(structural_type_id)?)
     }
 
     fn block_location(&self, machine: MachineId, block: BlockId) -> Option<Location> {

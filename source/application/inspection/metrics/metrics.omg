@@ -44,13 +44,13 @@ public data CompilerOutcomeKind [copy] {
     case InternalFailure;
 }
 
-machine is_ascii_ws(
+machine is_ascii_whitespace(
     byte: u8
 ) -> bool8 {
     byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
-machine skip_ws_loop(
+machine skip_whitespace_loop(
     bytes: @[u8],
     index: u64,
     limit: u64
@@ -59,18 +59,19 @@ machine skip_ws_loop(
     requires index <= limit
     ensures result >= index
     ensures result <= limit
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index < limit {
         false -> index,
         true ->
-            match is_ascii_ws(bytes[index]) {
-                true -> skip_ws_loop(bytes, index + 1u64, limit),
+            match is_ascii_whitespace(bytes[index]) {
+                true -> skip_whitespace_loop(bytes, index + 1u64, limit),
                 false -> index
             }
     }
 }
 
-machine skip_non_ws_loop(
+machine skip_field_loop(
     bytes: @[u8],
     index: u64,
     limit: u64
@@ -79,13 +80,14 @@ machine skip_non_ws_loop(
     requires index <= limit
     ensures result >= index
     ensures result <= limit
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index < limit {
         false -> index,
         true ->
-            match is_ascii_ws(bytes[index]) {
+            match is_ascii_whitespace(bytes[index]) {
                 true -> index,
-                false -> skip_non_ws_loop(bytes, index + 1u64, limit)
+                false -> skip_field_loop(bytes, index + 1u64, limit)
             }
     }
 }
@@ -98,7 +100,8 @@ machine parse_u64_token_loop(
 ) -> OptionalU64
     requires end <= bytes.length
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     match index < end {
         false -> OptionalU64 { found: true, value: accumulator },
         true -> {
@@ -129,7 +132,8 @@ machine parse_u64_token(
     end: u64
 ) -> OptionalU64
     requires end <= bytes.length
-    requires start <= end {
+    requires start <= end
+{
     match start == end {
         true -> OptionalU64 { found: false, value: 0u64 },
         false -> parse_u64_token_loop(bytes, start, end, 0u64)
@@ -143,7 +147,8 @@ machine find_line_end_loop(
     requires index <= bytes.length
     ensures result <= bytes.length
     ensures result >= index
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> bytes.length,
         true ->
@@ -160,7 +165,8 @@ machine line_has_vm_hwm_prefix(
     line_end: u64
 ) -> bool8
     requires line_end <= bytes.length
-    requires start <= line_end {
+    requires start <= line_end
+{
     // "VmHWM:" = [86, 109, 72, 87, 77, 58]
     match line_end >= 6u64 {
         false -> false,
@@ -168,12 +174,13 @@ machine line_has_vm_hwm_prefix(
             match start <= line_end - 6u64 {
                 false -> false,
                 true -> {
-                    let i1: u64 = start + 1u64;
-                    let i2: u64 = start + 2u64;
-                    let i3: u64 = start + 3u64;
-                    let i4: u64 = start + 4u64;
-                    let i5: u64 = start + 5u64;
-                    bytes[start] == 86u8 && bytes[i1] == 109u8 && bytes[i2] == 72u8 && bytes[i3] == 87u8 && bytes[i4] == 77u8 && bytes[i5] == 58u8
+                    let memory_initial_index: u64 = start + 1u64;
+                    let high_initial_index: u64 = start + 2u64;
+                    let water_initial_index: u64 = start + 3u64;
+                    let mark_initial_index: u64 = start + 4u64;
+                    let colon_index: u64 = start + 5u64;
+                    bytes[start] == 86u8 && bytes[memory_initial_index] == 109u8 && bytes[high_initial_index] == 72u8 && bytes[water_initial_index] == 87u8
+                        && bytes[mark_initial_index] == 77u8 && bytes[colon_index] == 58u8
                 }
             }
     }
@@ -185,7 +192,8 @@ machine parse_vm_hwm_lines_loop(
     remaining: u64
 ) -> OptionalU64
     requires line_start <= bytes.length
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining > 0u64 && line_start < bytes.length {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> {
@@ -193,9 +201,9 @@ machine parse_vm_hwm_lines_loop(
             match line_has_vm_hwm_prefix(bytes, line_start, line_end) && line_end >= 6u64 && line_start <= line_end - 6u64 {
                 true -> {
                     let after_prefix: u64 = line_start + 6u64;
-                    let val_start: u64 = skip_ws_loop(bytes, after_prefix, line_end);
-                    let val_end: u64 = skip_non_ws_loop(bytes, val_start, line_end);
-                    parse_u64_token(bytes, val_start, val_end)
+                    let value_start: u64 = skip_whitespace_loop(bytes, after_prefix, line_end);
+                    let value_end: u64 = skip_field_loop(bytes, value_start, line_end);
+                    parse_u64_token(bytes, value_start, value_end)
                 },
                 false ->
                     match line_end < bytes.length {
@@ -213,22 +221,23 @@ public machine parse_proc_status_vm_hwm_kib(
     parse_vm_hwm_lines_loop(status, 0u64, status.length)
 }
 
-machine find_last_rparen_loop(
+machine find_last_closing_parenthesis_loop(
     bytes: @[u8],
     index: u64,
     found: bool8,
-    last_pos: u64
+    last_closing_parenthesis: u64
 ) -> OptionalU64
     requires index <= bytes.length
-    requires !found || last_pos < bytes.length
+    requires !found || last_closing_parenthesis < bytes.length
     ensures !result.found || result.value < bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
-        false -> OptionalU64 { found: found, value: last_pos },
+        false -> OptionalU64 { found: found, value: last_closing_parenthesis },
         true ->
             match bytes[index] == 41u8 {
-                true -> find_last_rparen_loop(bytes, index + 1u64, true, index),
-                false -> find_last_rparen_loop(bytes, index + 1u64, found, last_pos)
+                true -> find_last_closing_parenthesis_loop(bytes, index + 1u64, true, index),
+                false -> find_last_closing_parenthesis_loop(bytes, index + 1u64, found, last_closing_parenthesis)
             }
     }
 }
@@ -237,36 +246,37 @@ machine parse_stat_fields_loop(
     bytes: @[u8],
     index: u64,
     field_index: u64,
-    has_min: bool8,
-    min_val: u64
+    has_minor_fault_count: bool8,
+    minor_fault_count: u64
 ) -> ProcPageFaults
     requires index <= bytes.length
     requires field_index <= 10u64
-    terminates by 10u64 - field_index {
-    let tok_start: u64 = skip_ws_loop(bytes, index, bytes.length);
-    match tok_start < bytes.length {
+    terminates by 10u64 - field_index
+{
+    let field_start: u64 = skip_whitespace_loop(bytes, index, bytes.length);
+    match field_start < bytes.length {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
         true -> {
-            let tok_end: u64 = skip_non_ws_loop(bytes, tok_start, bytes.length);
-            match tok_end > index {
+            let field_end: u64 = skip_field_loop(bytes, field_start, bytes.length);
+            match field_end > index {
                 false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
                 true ->
                     match field_index == 7u64 {
                         true -> {
-                            let parsed: OptionalU64 = parse_u64_token(bytes, tok_start, tok_end);
+                            let parsed: OptionalU64 = parse_u64_token(bytes, field_start, field_end);
                             match parsed.found {
                                 false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
-                                true -> parse_stat_fields_loop(bytes, tok_end, 8u64, true, parsed.value)
+                                true -> parse_stat_fields_loop(bytes, field_end, 8u64, true, parsed.value)
                             }
                         },
                         false ->
                             match field_index == 9u64 {
                                 true -> {
-                                    let parsed: OptionalU64 = parse_u64_token(bytes, tok_start, tok_end);
-                                    match has_min && parsed.found {
+                                    let parsed: OptionalU64 = parse_u64_token(bytes, field_start, field_end);
+                                    match has_minor_fault_count && parsed.found {
                                         true -> ProcPageFaults {
                                                 found: true,
-                                                minor_faults: min_val,
+                                                minor_faults: minor_fault_count,
                                                 major_faults: parsed.value
                                             },
                                         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 }
@@ -274,7 +284,7 @@ machine parse_stat_fields_loop(
                                 },
                                 false ->
                                     match field_index < 9u64 {
-                                        true -> parse_stat_fields_loop(bytes, tok_end, field_index + 1u64, has_min, min_val),
+                                        true -> parse_stat_fields_loop(bytes, field_end, field_index + 1u64, has_minor_fault_count, minor_fault_count),
                                         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 }
                                     }
                             }
@@ -287,10 +297,10 @@ machine parse_stat_fields_loop(
 public machine parse_proc_stat_page_faults(
     stat: @[u8]
 ) -> ProcPageFaults {
-    let rparen: OptionalU64 = find_last_rparen_loop(stat, 0u64, false, 0u64);
-    match rparen.found {
+    let closing_parenthesis: OptionalU64 = find_last_closing_parenthesis_loop(stat, 0u64, false, 0u64);
+    match closing_parenthesis.found {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
-        true -> parse_stat_fields_loop(stat, rparen.value + 1u64, 0u64, false, 0u64)
+        true -> parse_stat_fields_loop(stat, closing_parenthesis.value + 1u64, 0u64, false, 0u64)
     }
 }
 

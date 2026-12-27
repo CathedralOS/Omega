@@ -15,7 +15,8 @@ machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine check(
 public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -74,7 +76,8 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -83,29 +86,30 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
             mutable group_names: |companion_names|::CompanionNames = move owned_names;
             mutable events: |returned|::Executed;
             mutable table: |catalog|::Catalog;
-            let ok0: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
-            let ok0_vals: bool8 = table.used == 1 && table.count == 0 && table.tag_count == 0;
+            let empty_catalog_accepted: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let empty_catalog_counts_match: bool8 = table.used == 1 && table.count == 0 && table.tag_count == 0;
             events.count = 1;
-            let ok1: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let missing_name_rejected: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
             events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable group_names, "Tests::");
-            let ok2: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let incomplete_name_rejected: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
             events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable group_names, "Tests::alpha");
             events.tags.count = 1;
             events.tags.used = 1;
             events.tags.bytes[0] = 120;
             events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
-            let ok3: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let registered_tag_accepted: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
             events.tags.rows[0].registration = 1;
-            let ok4: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
-            let ok4_vals: bool8 = table.count == 0 && table.tag_count == 0 && table.used == 0;
+            let unknown_registration_rejected: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let failed_catalog_counts_reset: bool8 = table.count == 0 && table.tag_count == 0 && table.used == 0;
             events.tags.rows[0].registration = 0;
             events.tags.rows[0].start = 1;
-            let ok5: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let invalid_tag_span_rejected: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
             events.tags.rows[0].start = 0;
             events.count = 513;
-            let ok6: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let excess_registrations_rejected: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
             |companion_names|::companion_names_release(move group_names);
-            check(ok0 && ok0_vals && ok1 && ok2 && ok3 && ok4 && ok4_vals && ok5 && ok6);
+            check(empty_catalog_accepted && empty_catalog_counts_match && missing_name_rejected && incomplete_name_rejected && registered_tag_accepted
+                && unknown_registration_rejected && failed_catalog_counts_reset && invalid_tag_span_rejected && excess_registrations_rejected);
         }
     }
 }
@@ -113,7 +117,8 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
 public machine test_selection_preserves_ordinals_and_validates_before_writing()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = "A::runB::runfastslowmissing";
     let groups: [|selection|::Group; 2] = [
         |selection|::Group {

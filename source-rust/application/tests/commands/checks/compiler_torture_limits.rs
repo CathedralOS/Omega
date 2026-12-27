@@ -538,21 +538,29 @@ fn axis2_record_64_fields_and_36_parameters() {
 
     writeln!(source, "data WideRecord {{").unwrap();
     let field_types = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "u13"];
-    for idx in 0..64usize {
-        let ty = field_types[idx % field_types.len()];
-        writeln!(source, "    field_{idx}: {ty};").unwrap();
+    for field_index in 0..64usize {
+        let field_type = field_types[field_index % field_types.len()];
+        writeln!(source, "    field_{field_index}: {field_type};").unwrap();
     }
     writeln!(source, "}}").unwrap();
 
     writeln!(source, "machine make_wide(seed: u8) -> WideRecord {{").unwrap();
     writeln!(source, "    WideRecord {{").unwrap();
-    for idx in 0..64usize {
-        let ty = field_types[idx % field_types.len()];
-        let val = (idx % 17) + 1;
-        match ty {
-            "u8" => writeln!(source, "        field_{idx}: seed +% {val}u8,").unwrap(),
-            "i8" => writeln!(source, "        field_{idx}: -{val}i8,").unwrap(),
-            _ => writeln!(source, "        field_{idx}: {val}{ty},").unwrap(),
+    for field_index in 0..64usize {
+        let field_type = field_types[field_index % field_types.len()];
+        let field_magnitude = (field_index % 17) + 1;
+        match field_type {
+            "u8" => writeln!(
+                source,
+                "        field_{field_index}: seed +% {field_magnitude}u8,"
+            )
+            .unwrap(),
+            "i8" => writeln!(source, "        field_{field_index}: -{field_magnitude}i8,").unwrap(),
+            _ => writeln!(
+                source,
+                "        field_{field_index}: {field_magnitude}{field_type},"
+            )
+            .unwrap(),
         }
     }
     writeln!(source, "    }}\n}}").unwrap();
@@ -565,54 +573,68 @@ fn axis2_record_64_fields_and_36_parameters() {
 
     writeln!(source, "machine sum_wide(record: WideRecord) -> u64 {{").unwrap();
     writeln!(source, "    mutable acc: u64 = 0u64;").unwrap();
-    for idx in 0..64usize {
-        let ty = field_types[idx % field_types.len()];
-        if ty.starts_with('i') {
-            writeln!(source, "    let t_{idx}: i64 = record.field_{idx} as i64;").unwrap();
+    for field_index in 0..64usize {
+        let field_type = field_types[field_index % field_types.len()];
+        if field_type.starts_with('i') {
             writeln!(
                 source,
-                "    let p_{idx}: u64 = match t_{idx} < 0i64 {{ true -> (0i64 - t_{idx}) as u64, false -> t_{idx} as u64 }};"
+                "    let t_{field_index}: i64 = record.field_{field_index} as i64;"
             )
             .unwrap();
-            writeln!(source, "    acc = acc +% p_{idx};").unwrap();
+            writeln!(
+                source,
+                "    let p_{field_index}: u64 = match t_{field_index} < 0i64 {{ true -> (0i64 - t_{field_index}) as u64, false -> t_{field_index} as u64 }};"
+            )
+            .unwrap();
+            writeln!(source, "    acc = acc +% p_{field_index};").unwrap();
         } else {
-            writeln!(source, "    acc = acc +% (record.field_{idx} as u64);").unwrap();
+            writeln!(
+                source,
+                "    acc = acc +% (record.field_{field_index} as u64);"
+            )
+            .unwrap();
         }
     }
     writeln!(source, "    acc\n}}").unwrap();
 
-    let params: Vec<String> = (0..36usize).map(|i| format!("param_{i}: u64")).collect();
+    let parameter_declarations: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("param_{parameter_index}: u64"))
+        .collect();
     writeln!(
         source,
         "machine sum_36_params({}) -> u64 {{",
-        params.join(", ")
+        parameter_declarations.join(", ")
     )
     .unwrap();
-    let sum_expr: Vec<String> = (0..36usize)
-        .map(|i| format!("(param_{i} *% {}u64)", i + 1))
+    let weighted_terms: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("(param_{parameter_index} *% {}u64)", parameter_index + 1))
         .collect();
-    writeln!(source, "    {}\n}}", sum_expr.join(" +% ")).unwrap();
+    writeln!(source, "    {}\n}}", weighted_terms.join(" +% ")).unwrap();
 
-    let args: Vec<String> = (0..36usize).map(|i| format!("{}u64", i + 1)).collect();
-    let expected_36: u64 = (0..36u64).map(|i| (i + 1) * (i + 1)).sum();
+    let call_arguments: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("{}u64", parameter_index + 1))
+        .collect();
+    let expected_parameter_sum: u64 = (0..36u64)
+        .map(|parameter_index| (parameter_index + 1) * (parameter_index + 1))
+        .sum();
 
-    let mut expected_wide: u64 = 0;
-    for idx in 0..64usize {
-        let ty = field_types[idx % field_types.len()];
-        let val = ((idx % 17) + 1) as u64;
-        let mut entry = match ty {
-            "u8" => (5u8.wrapping_add(val as u8)) as u64,
-            "i8" => val,
-            _ => val,
+    let mut expected_record_sum: u64 = 0;
+    for field_index in 0..64usize {
+        let field_type = field_types[field_index % field_types.len()];
+        let field_magnitude = ((field_index % 17) + 1) as u64;
+        let mut field_contribution = match field_type {
+            "u8" => (5u8.wrapping_add(field_magnitude as u8)) as u64,
+            "i8" => field_magnitude,
+            _ => field_magnitude,
         };
-        if idx == 0 {
-            entry = ((5u8.wrapping_add(val as u8)).wrapping_add(1)) as u64;
-        } else if idx == 31 {
-            entry += 2;
-        } else if idx == 63 {
-            entry += 3;
+        if field_index == 0 {
+            field_contribution = ((5u8.wrapping_add(field_magnitude as u8)).wrapping_add(1)) as u64;
+        } else if field_index == 31 {
+            field_contribution += 2;
+        } else if field_index == 63 {
+            field_contribution += 3;
         }
-        expected_wide = expected_wide.wrapping_add(entry);
+        expected_record_sum = expected_record_sum.wrapping_add(field_contribution);
     }
 
     writeln!(
@@ -623,13 +645,13 @@ machine main() crashes? Trap {{
     bump_wide(@mutable rec);
     let w_sum: u64 = sum_wide(rec);
     let p_sum: u64 = sum_36_params({});
-    match w_sum == {expected_wide}u64 && p_sum == {expected_36}u64 {{
+    match w_sum == {expected_record_sum}u64 && p_sum == {expected_parameter_sum}u64 {{
         true -> {{}},
         false -> {{ crash Trap; }},
     }}
 }}
 "#,
-        args.join(", ")
+        call_arguments.join(", ")
     )
     .unwrap();
 
@@ -645,11 +667,11 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
     let mut source = String::new();
 
     writeln!(source, "data Level0 {{ leaf: u64; tag: u8; }}").unwrap();
-    for lvl in 1..16usize {
+    for level_index in 1..16usize {
         writeln!(
             source,
-            "data Level{lvl} {{ inner: Level{}; delta: u64; }}",
-            lvl - 1
+            "data Level{level_index} {{ inner: Level{}; delta: u64; }}",
+            level_index - 1
         )
         .unwrap();
     }
@@ -660,11 +682,11 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
         "    let v0: Level0 = Level0 {{ leaf: base, tag: 7u8 }};"
     )
     .unwrap();
-    for lvl in 1..16usize {
+    for level_index in 1..16usize {
         writeln!(
             source,
-            "    let v{lvl}: Level{lvl} = Level{lvl} {{ inner: v{}, delta: {lvl}u64 }};",
-            lvl - 1
+            "    let v{level_index}: Level{level_index} = Level{level_index} {{ inner: v{}, delta: {level_index}u64 }};",
+            level_index - 1
         )
         .unwrap();
     }
@@ -681,36 +703,40 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
     .unwrap();
 
     writeln!(source, "data WideSum {{").unwrap();
-    for v in 0..32usize {
-        if v % 3 == 0 {
-            writeln!(source, "    case V{v}(a: u64, b: u16);").unwrap();
-        } else if v % 3 == 1 {
-            writeln!(source, "    case V{v}(x: u32);").unwrap();
+    for variant_index in 0..32usize {
+        if variant_index % 3 == 0 {
+            writeln!(source, "    case V{variant_index}(a: u64, b: u16);").unwrap();
+        } else if variant_index % 3 == 1 {
+            writeln!(source, "    case V{variant_index}(x: u32);").unwrap();
         } else {
-            writeln!(source, "    case V{v};").unwrap();
+            writeln!(source, "    case V{variant_index};").unwrap();
         }
     }
     writeln!(source, "}}").unwrap();
 
     writeln!(source, "machine make_variant(index: u64) -> WideSum {{").unwrap();
     writeln!(source, "    match index % 32u64 {{").unwrap();
-    for v in 0..31usize {
-        if v % 3 == 0 {
+    for variant_index in 0..31usize {
+        if variant_index % 3 == 0 {
             writeln!(
                 source,
-                "        {v}u64 -> WideSum::V{v} {{ a: {v}u64, b: {}u16 }},",
-                v + 1
+                "        {variant_index}u64 -> WideSum::V{variant_index} {{ a: {variant_index}u64, b: {}u16 }},",
+                variant_index + 1
             )
             .unwrap();
-        } else if v % 3 == 1 {
+        } else if variant_index % 3 == 1 {
             writeln!(
                 source,
-                "        {v}u64 -> WideSum::V{v} {{ x: {}u32 }},",
-                v * 2
+                "        {variant_index}u64 -> WideSum::V{variant_index} {{ x: {}u32 }},",
+                variant_index * 2
             )
             .unwrap();
         } else {
-            writeln!(source, "        {v}u64 -> WideSum::V{v},").unwrap();
+            writeln!(
+                source,
+                "        {variant_index}u64 -> WideSum::V{variant_index},"
+            )
+            .unwrap();
         }
     }
     writeln!(source, "        _ -> WideSum::V31 {{ x: 62u32 }},").unwrap();
@@ -718,17 +744,25 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
 
     writeln!(source, "machine eval_variant(item: WideSum) -> u64 {{").unwrap();
     writeln!(source, "    match item {{").unwrap();
-    for v in 0..32usize {
-        if v % 3 == 0 {
+    for variant_index in 0..32usize {
+        if variant_index % 3 == 0 {
             writeln!(
                 source,
-                "        WideSum::V{v} {{ a, b }} -> a +% (b as u64),"
+                "        WideSum::V{variant_index} {{ a, b }} -> a +% (b as u64),"
             )
             .unwrap();
-        } else if v % 3 == 1 {
-            writeln!(source, "        WideSum::V{v} {{ x }} -> x as u64,").unwrap();
+        } else if variant_index % 3 == 1 {
+            writeln!(
+                source,
+                "        WideSum::V{variant_index} {{ x }} -> x as u64,"
+            )
+            .unwrap();
         } else {
-            writeln!(source, "        WideSum::V{v} -> {v}u64,").unwrap();
+            writeln!(
+                source,
+                "        WideSum::V{variant_index} -> {variant_index}u64,"
+            )
+            .unwrap();
         }
     }
     writeln!(source, "    }}\n}}").unwrap();
@@ -753,13 +787,13 @@ machine sum_all_variants(remaining: u64, acc: u64) -> u64
     .unwrap();
 
     let expected_sum: u64 = (0..32u64)
-        .map(|v| {
-            if v % 3 == 0 {
-                v + (v + 1)
-            } else if v % 3 == 1 {
-                v * 2
+        .map(|variant_index| {
+            if variant_index % 3 == 0 {
+                variant_index + (variant_index + 1)
+            } else if variant_index % 3 == 1 {
+                variant_index * 2
             } else {
-                v
+                variant_index
             }
         })
         .sum();
@@ -852,23 +886,23 @@ machine tri_c(remaining: u64, acc: u64) -> u64
     )
     .unwrap();
 
-    let mut rem = 25u64;
-    let mut acc = 0u64;
+    let mut remaining_calls = 25u64;
+    let mut accumulator = 0u64;
     let mut phase = 0u8;
     let expected_mutual = loop {
-        if rem == 0 {
+        if remaining_calls == 0 {
             break match phase {
-                0 => acc,
-                1 => acc.wrapping_add(1000),
-                _ => acc.wrapping_add(2000),
+                0 => accumulator,
+                1 => accumulator.wrapping_add(1000),
+                _ => accumulator.wrapping_add(2000),
             };
         }
         match phase {
-            0 => acc = acc.wrapping_add(rem),
-            1 => acc = acc.wrapping_add(rem.wrapping_mul(2)),
-            _ => acc = acc.wrapping_add(rem.wrapping_mul(3)),
+            0 => accumulator = accumulator.wrapping_add(remaining_calls),
+            1 => accumulator = accumulator.wrapping_add(remaining_calls.wrapping_mul(2)),
+            _ => accumulator = accumulator.wrapping_add(remaining_calls.wrapping_mul(3)),
         }
-        rem -= 1;
+        remaining_calls -= 1;
         phase = (phase + 1) % 3;
     };
 
@@ -906,8 +940,8 @@ fn axis3_multi_package_diamond_permutations_audit_and_saved_psi_roundtrip() {
         let left_dir = root.join("left");
         let right_dir = root.join("right");
         let app_dir = root.join("app");
-        for d in [&shared_dir, &left_dir, &right_dir, &app_dir] {
-            std::fs::create_dir_all(d).unwrap();
+        for package_directory in [&shared_dir, &left_dir, &right_dir, &app_dir] {
+            std::fs::create_dir_all(package_directory).unwrap();
         }
 
         std::fs::write(
@@ -1359,14 +1393,20 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
 "#,
     );
 
-    let params: Vec<String> = (0..36usize).map(|i| format!("p{i}: u64")).collect();
-    let body: Vec<String> = (0..36usize).map(|i| format!("p{i}")).collect();
-    let args: Vec<String> = (0..36usize).map(|i| format!("{i}u64")).collect();
+    let parameter_declarations: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("p{parameter_index}: u64"))
+        .collect();
+    let parameter_references: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("p{parameter_index}"))
+        .collect();
+    let call_arguments: Vec<String> = (0..36usize)
+        .map(|parameter_index| format!("{parameter_index}u64"))
+        .collect();
     writeln!(
         source,
         "machine wide_call({}) -> u64 {{ {} }}",
-        params.join(", "),
-        body.join(" +% ")
+        parameter_declarations.join(", "),
+        parameter_references.join(" +% ")
     )
     .unwrap();
     writeln!(
@@ -1381,7 +1421,7 @@ machine main() crashes? Trap {{
     }}
 }}
 "#,
-        args.join(", ")
+        call_arguments.join(", ")
     )
     .unwrap();
 

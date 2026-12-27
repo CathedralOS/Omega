@@ -109,12 +109,13 @@ impl ComponentSuppliers for DeclaredSupplier<'_> {
             )]);
         }
         let refuse = |reason: String| vec![Diagnostic::error(reason)];
-        let bytes = fs::read(self.path).map_err(|e| refuse(e.to_string()))?;
+        let bytes = fs::read(self.path).map_err(|read_error| refuse(read_error.to_string()))?;
         if <[u8; 32]>::from(wire::crypto::blake3::hash(&bytes)) != self.expected_bytes {
             return Err(refuse("different bytes from the declared producer".into()));
         }
         let received = Arc::new(
-            CanonicalTerminalArtifact::from_bytes(&bytes).map_err(|e| refuse(e.to_string()))?,
+            CanonicalTerminalArtifact::from_bytes(&bytes)
+                .map_err(|decode_error| refuse(decode_error.to_string()))?,
         );
         let mut slot = self.publication.borrow_mut();
         let original = slot
@@ -123,12 +124,12 @@ impl ComponentSuppliers for DeclaredSupplier<'_> {
         original
             .authorization
             .require_artifact(&received)
-            .map_err(|e| refuse(e.to_string()))?;
+            .map_err(|artifact_error| refuse(artifact_error.to_string()))?;
         // The host saw this compiler produce these exact bytes. Neither a package
         // declaration nor the decoded manifest supplied the host's pin.
         let trust = HostProducerTrust::accept("host's explicitly exported local compiler product");
         let authorization = authorize_terminal_artifact(received, Some(&trust))
-            .map_err(|e| refuse(e.to_string()))?;
+            .map_err(|authorization_error| refuse(authorization_error.to_string()))?;
         let mut published = slot.take().unwrap();
         published.authorization = authorization;
         Ok(published)

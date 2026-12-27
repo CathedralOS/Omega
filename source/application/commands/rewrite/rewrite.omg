@@ -60,7 +60,8 @@ data RewriteWorkspace {
 machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     |db|::allocate_zeroed::<u8>(initial_length)
 }
 
@@ -70,7 +71,8 @@ machine report_check_refusal(
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match check {
         |project_plan|::SourceCheck::PageAllocationFailed { pages } -> {
             _ = |project|::report_page_allocation(|project|::SourceCommand::Build { verbose: verbose }, display_path, pages);
@@ -89,19 +91,20 @@ machine print_planned_edits_loop(
     reaches |process|::StandardOutput
     requires edit_count <= edits.length
     requires edit_index <= edit_count
-    terminates by edit_count - edit_index {
+    terminates by edit_count - edit_index
+{
     transition edit_index == edit_count {
         true -> {},
         false -> {
             let row: |rw_plan|::PlannedEditRow = edits[edit_index];
-            mutable num_buf: [u8; 24];
+            mutable decimal_buffer: [u8; 24];
             |console|::Console::write(path);
             |console|::Console::write(":");
-            let line_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.line);
-            |console|::Console::write(@num_buf[..line_len]);
+            let line_digit_count: u64 = |src|::append_u64_decimal(@mutable decimal_buffer[..], 0u64, row.line);
+            |console|::Console::write(@decimal_buffer[..line_digit_count]);
             |console|::Console::write(":");
-            let col_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.column);
-            |console|::Console::write(@num_buf[..col_len]);
+            let column_digit_count: u64 = |src|::append_u64_decimal(@mutable decimal_buffer[..], 0u64, row.column);
+            |console|::Console::write(@decimal_buffer[..column_digit_count]);
             |console|::Console::write(": ");
             match |rw_rules|::rewrite_rule_is_valid(row.rule) {
                 true -> {
@@ -120,7 +123,8 @@ machine report_commit_failure(
     path: @[u8],
     status: u8
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write(path);
     match {
         status == |rw_txn|::TXN_ERR_PENDING_JOURNAL -> |err|::ErrorConsole::write_line(": unfinished rewrite recovery journal"),
@@ -142,7 +146,8 @@ machine report_analysis_failure(
     path: @[u8],
     reason: |analysis|::Refusal
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write(path);
     match reason {
         |analysis|::Refusal::Encoding -> |err|::ErrorConsole::write_line(": invalid UTF-8 in rewrite source"),
@@ -169,7 +174,8 @@ machine plan_rewrite(
     edits_buf: @mutable |db|::DynamicBuffer<|rw_plan|::PlannedEditRow>,
     updated: @mutable [u8]
 ) -> RewritePlan
-    reaches |process|::StandardError + |vmem|::OsPageMemory {
+    reaches |process|::StandardError + |vmem|::OsPageMemory
+{
     transition |src|::validate_rewrite_target_path(display_path) == |rw_txn|::TXN_OK {
         false -> {
             |err|::ErrorConsole::write(display_path);
@@ -190,7 +196,8 @@ machine plan_rewrite(
         attempts: u64
     ) -> RewritePlan
         reaches |process|::StandardError + |vmem|::OsPageMemory
-        terminates by attempts {
+        terminates by attempts
+    {
         transition attempts == 0u64 {
             true -> RewritePlan::Finished {
                     exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Planning)
@@ -238,7 +245,8 @@ machine finish(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let status: u8 = match request.check {
         true -> |rw_txn|::TXN_OK,
         false -> blocks? |commit|::commit_file_edit(display_path, root_length, name_start, source_bytes, replacement)
@@ -254,7 +262,8 @@ machine finish(
 
 machine recheck_failed(
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write_line("staged rewrite recheck failed; no files were modified");
     |cmd_policies|::rewrite_compiler_failure_exit(1i32)
 }
@@ -274,7 +283,8 @@ machine rewrite_standalone(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |db|::allocate_zeroed::<|rw_plan|::PlannedEditRow>(REWRITE_EDITS_INITIAL_CAPACITY) {
         |db|::CreateOutcome::Failed -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
         |db|::CreateOutcome::Ok { buffer as edits_raw } -> {
@@ -313,7 +323,8 @@ machine rewrite_standalone_with_edits(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let plan: RewritePlan = plan_rewrite(display_path, source, request, frontend_workspace, @mutable ws.analysis, edits_buf, updated_bytes);
     transition plan {
         RewritePlan::Finished { exit_code } -> exit_code,
@@ -370,7 +381,8 @@ machine execute_rewrite_in_workspace(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition !|rw_rules|::valid_rewrite_selection(request.rule_mask) {
         true -> {
             |err|::ErrorConsole::write_line("omega: source rewrite requires at least one registered rule");
@@ -410,7 +422,8 @@ machine execute_rewrite_in_workspace(
 
 machine unreadable_rewrite_path(
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
     |cmd_policies|::REWRITE_FAILURE_EXIT
 }
@@ -430,7 +443,8 @@ machine rewrite_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable resolved_path: [u8; 8192];
     transition blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
         |source_path|::Result::Refused -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
@@ -478,7 +492,8 @@ machine read_and_rewrite(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition blocks? |pages|::read(display_path) {
         |pages|::Result::Loaded { buffer, length as byte_len } -> {
             let storage: @[u8] = |pages|::as_slice(@buffer);
@@ -537,7 +552,8 @@ machine rewrite_loaded(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
     |bound|::begin(@mutable ws.bound);
     let journal: u8 = match request.check {
@@ -595,7 +611,8 @@ machine run_rewrite_with_workspaces(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? execute_rewrite_in_workspace(inventory, request, ws, workspace, artifact_bytes, original_bytes, updated_bytes)
 }
 
@@ -611,7 +628,8 @@ machine run_rewrite_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
@@ -653,7 +671,8 @@ machine run_rewrite_with_upd_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition allocate_bytes_buffer(UPDATED_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
@@ -678,7 +697,8 @@ machine run_rewrite_with_orig_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition allocate_bytes_buffer(ORIGINAL_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
@@ -702,7 +722,8 @@ machine run_rewrite_with_art_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition allocate_bytes_buffer(ARTIFACT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
@@ -725,7 +746,8 @@ public machine run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |vm_pages|::allocate_zeroed::<RewriteWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<RewriteWorkspace> = move owned;
@@ -752,7 +774,8 @@ machine recheck_product_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> |project_plan|::SourceCheck::PageAllocationFailed { pages: 0u64 },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
@@ -795,7 +818,8 @@ machine build_and_rewrite_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |page_slabs|::allocate_project() {
         |page_slabs|::ProjectAllocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
@@ -845,7 +869,8 @@ machine prepare_product(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? |project|::prepare_application(
         command,
         display_path,
@@ -889,7 +914,8 @@ machine stage_product(
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
 ) -> StagedProduct
-    reaches |process|::StandardError + |vmem|::OsPageMemory {
+    reaches |process|::StandardError + |vmem|::OsPageMemory
+{
     let primary: u64 = ws.bound.primary;
     let file: |custody|::SourceFile = |bound|::captured_file(@ws.bound, primary);
     let body: |custody|::TextSpan = file.source;
@@ -979,7 +1005,8 @@ machine build_and_rewrite_inner(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition blocks? |project|::retain_build(
             command,
             display_path,
@@ -1047,7 +1074,8 @@ machine build_and_rewrite_with_library_bytes(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |project|::allocate_build_buffers() {
         |project|::BuildBuffersOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
@@ -1103,7 +1131,8 @@ machine rewrite_with_build_buffers(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
         plan,
         logical_path,
@@ -1222,7 +1251,8 @@ machine check_and_rewrite_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {

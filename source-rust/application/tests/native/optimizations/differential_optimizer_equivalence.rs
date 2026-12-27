@@ -769,10 +769,10 @@ public machine main() reaches |process_authority|::StandardOutput {{
 fn generate_cse_gvn_aegraph_high_pressure(seed_index: usize) -> String {
     let mut rng = SeededGenerator::new(0x4004, seed_index);
     let rounds = rng.range_u64(14, 28);
-    let k1 = rng.odd_u64(3, 5000);
-    let k2 = rng.odd_u64(5, 5000);
-    let k3 = rng.odd_u64(7, 5000);
-    let k4 = rng.odd_u64(9, 5000);
+    let shared_addend_and_mask = rng.odd_u64(3, 5000);
+    let multiplier_and_addend = rng.odd_u64(5, 5000);
+    let exclusive_or_mask = rng.odd_u64(7, 5000);
+    let live_value_increment = rng.odd_u64(9, 5000);
     let init_a = rng.next_u64() & 0xffff_ffff;
     let init_b = rng.next_u64() & 0xffff_ffff;
 
@@ -833,7 +833,11 @@ public machine main() reaches |process_authority|::StandardOutput {{
         }}
     }}
 }}
-"#
+"#,
+        k1 = shared_addend_and_mask,
+        k2 = multiplier_and_addend,
+        k3 = exclusive_or_mask,
+        k4 = live_value_increment,
     )
 }
 

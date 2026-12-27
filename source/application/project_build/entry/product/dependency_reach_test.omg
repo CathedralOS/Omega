@@ -30,7 +30,8 @@ machine expect(
     valid: bool8
 )
     ensures valid
-    crashes? Trap {
+    crashes? Trap
+{
     transition valid {
         true -> {},
         false -> {
@@ -55,7 +56,8 @@ machine install_leaf(
     graph: @mutable |packages|::Closure,
     buffers: @mutable |packages|::ClosureBuffers
 ) -> |dep_graph|::PackageKeyDigest
-    crashes? Trap {
+    crashes? Trap
+{
     graph.root.bytes[0] = 1;
     mutable leaf: |dep_graph|::PackageKeyDigest;
     leaf.bytes[0] = 2;
@@ -81,7 +83,8 @@ machine install_leaf(
 public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling()
     satisfies DependencyReachTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let hosted: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_LINUX_X64 };
     mutable graph: |packages|::Closure;
     mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
@@ -119,7 +122,8 @@ machine run_reach_test_body(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: |canonical|::CanonicalPublishInput;
     expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable graph_bufs.packages, 2u64));
     expect(|db|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_bufs.locations, 2u64));
@@ -141,15 +145,15 @@ machine run_reach_test_body(
         }
     ));
     let service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "Exit");
-    mutable m0: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
-    m0.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
-    expect(|ir|::set_machines_at(program, 0, m0));
-    mutable m1: |ir|::LoweredMachine = |ir|::machines_at(program, 1);
-    m1.sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
-    expect(|ir|::set_machines_at(program, 1, m1));
-    mutable m2: |ir|::LoweredMachine = |ir|::machines_at(program, 2);
-    m2.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
-    expect(|ir|::set_machines_at(program, 2, m2));
+    mutable start_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
+    start_machine.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
+    expect(|ir|::set_machines_at(program, 0, start_machine));
+    mutable live_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 1);
+    live_machine.sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
+    expect(|ir|::set_machines_at(program, 1, live_machine));
+    mutable pure_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 2);
+    pure_machine.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
+    expect(|ir|::set_machines_at(program, 2, pure_machine));
     program.machine_count = 3;
     expect(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
     expect(|ir|::set_service_row_count(@mutable program.reach, 1, 1));
@@ -219,18 +223,18 @@ machine run_reach_test_body(
     mutable ba_init: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
     ba_init.symbol = member;
     expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba_init));
-    mutable m0b: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
-    m0b.block_count = 1;
-    expect(|ir|::set_machines_at(program, 0, m0b));
+    mutable entry_with_body: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
+    entry_with_body.block_count = 1;
+    expect(|ir|::set_machines_at(program, 0, entry_with_body));
     program.block_count = 1;
-    mutable b0: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
-    b0.inst_count = 1;
-    expect(|ir|::set_blocks_at(program, 0, b0));
+    mutable entry_block: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
+    entry_block.inst_count = 1;
+    expect(|ir|::set_blocks_at(program, 0, entry_block));
     program.inst_count = 1;
-    mutable i0: |ir|::LoweredInst = |ir|::insts_at(program, 0);
-    i0.op = |ir|::OP_BOUNDARY_CALL;
-    i0.arg_a = 1;
-    expect(|ir|::set_insts_at(program, 0, i0));
+    mutable boundary_call: |ir|::LoweredInst = |ir|::insts_at(program, 0);
+    boundary_call.op = |ir|::OP_BOUNDARY_CALL;
+    boundary_call.arg_a = 1;
+    expect(|ir|::set_insts_at(program, 0, boundary_call));
     expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),
@@ -311,7 +315,8 @@ machine run_reach_test_body(
         index: u64,
         identity: |ceilings|::Identity
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let svcs: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(table_bufs);
         expect(index < svcs.length);
         mutable service: |ceilings|::Service = svcs[index];
@@ -323,7 +328,8 @@ machine run_reach_test_body(
 public machine test_deferred_service_uses_the_issuing_import_and_dependency_owner()
     satisfies DependencyReachTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |packages|::Closure;
     mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
         |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
@@ -410,7 +416,8 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
         start: u64,
         end: u64
     ) -> |rel|::SyntaxSourceSpan
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |rel|::SyntaxSourceSpan {
             source_id: 0,
             span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
@@ -421,7 +428,8 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
         start: u64,
         end: u64
     ) -> |ids|::Identifier
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |ids|::ident_source_backed(1, span(start, end))
     }
 }
@@ -432,7 +440,8 @@ machine frozen_declaration(
     kind: u8,
     spelling: @[u8]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = facts_table.symbol_count as u64;
     let name: u32 = |facts|::intern_name(@mutable facts_table.names, spelling);
     transition {

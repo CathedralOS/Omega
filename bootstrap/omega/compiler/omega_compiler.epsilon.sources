@@ -1,5 +1,5 @@
 EpsilonSourceClosureV2
-# packed 2931420 009745c6ce5f7fdeb558c8051cd53c4c64daff9581fefc9e6989bc6705421fac
+# packed 2931860 50eb854d237dfdc2c99ef588ecd269144294f7b948ef1782f4f86f2fd269d240
 member 64926 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -30,7 +30,7 @@ member 31585 packages/build/dependencies.epsilon
 member 9987 parser/file_imports.epsilon
 member 17184 resolution/file_imports.epsilon
 member 7413 resolution/services/service_parents.epsilon
-member 56013 alpha/values/word_operations.epsilon
+member 56453 alpha/values/word_operations.epsilon
 member 14173 checking/arithmetic/integer_carriers.epsilon
 member 36645 alpha/control/activation_frames.epsilon
 member 13866 alpha/values/shared_slices.epsilon

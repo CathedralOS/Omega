@@ -415,25 +415,25 @@ fn assert_addressed_cell_survives_call(program: &Program) {
         .find(|body| {
             body.declaration
                 .as_ref()
-                .and_then(|decl| module.identities.text(decl.callable))
+                .and_then(|declaration| module.identities.text(declaration.callable))
                 .is_some_and(|name| name.contains("inspect"))
         })
         .expect("saved calling machine");
     let mut operations = caller.operations();
     let (address, cell) = operations
-        .find_map(|op| {
-            let OperationKind::StorageAddress { source } = &op.kind else {
+        .find_map(|operation| {
+            let OperationKind::StorageAddress { source } = &operation.kind else {
                 return None;
             };
             let (temporary, _) = caller.producing_operation(source.place)?;
             let OperationKind::EstablishReference { source: cell, .. } = &temporary.kind else {
                 return None;
             };
-            Some((op.result.as_scalar()?.id, cell.place))
+            Some((operation.result.as_scalar()?.id, cell.place))
         })
         .expect("the caller exposes its reference cell");
-    for op in operations {
-        match &op.kind {
+    for operation in operations {
+        match &operation.kind {
             OperationKind::Call { arguments, .. } if arguments.contains(&address) => return,
             OperationKind::ReleaseReference { source, path }
                 if *source == cell && path.is_empty() =>

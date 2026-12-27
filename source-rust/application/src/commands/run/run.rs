@@ -37,7 +37,7 @@ pub(crate) fn run(
     let artifact = if arguments
         .main_path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
     {
         Some(
             crate::saved_program::input::open_run_program(
@@ -116,13 +116,13 @@ fn print_private_entry_ram(private_entry_ram: &[(u32, Vec<u8>)]) {
     }
     let mut stderr = std::io::stderr().lock();
     for (position, contents) in private_entry_ram {
-        let hex = std::fmt::from_fn(|formatter| {
+        let hexadecimal_contents = std::fmt::from_fn(|formatter| {
             for byte in contents {
                 write!(formatter, "{byte:02x}")?;
             }
             Ok(())
         });
-        let _ = writeln!(stderr, "entry RAM {position}: {hex}");
+        let _ = writeln!(stderr, "entry RAM {position}: {hexadecimal_contents}");
     }
 }
 

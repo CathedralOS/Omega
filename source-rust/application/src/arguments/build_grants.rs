@@ -67,7 +67,7 @@ impl Arguments {
         if programs.allow {
             programs.worker = Some(
                 std::env::current_exe()
-                    .map_err(|why| format!("cannot locate the program supervisor: {why}"))?
+                    .map_err(|error| format!("cannot locate the program supervisor: {error}"))?
                     .into(),
             );
         }
