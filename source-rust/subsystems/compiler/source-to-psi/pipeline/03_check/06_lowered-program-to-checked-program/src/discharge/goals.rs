@@ -1267,8 +1267,22 @@ pub(crate) fn decide_indexed_discharged(
         goal,
         unreached,
     } = target;
-    let shared_index = knowledge.shared_handle();
     let concerns = Construct::Obligation(obligation);
+    let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
+    let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
+    if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
+        && seal.assumptions.is_empty()
+        && seal.axioms.is_empty()
+    {
+        knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
+        let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
+        if let Some(discharged) =
+            proofs.verify_candidate(context, id, obligation, &goal, seal, None, seal_mode, cache)
+        {
+            return Ok(discharged);
+        }
+    }
+    let shared_index = knowledge.shared_handle();
     let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
     if matches!(seal_mode, EvidenceMode::None)
         && let Some(verified_goals) = verified_goals
@@ -1283,21 +1297,24 @@ pub(crate) fn decide_indexed_discharged(
             return Ok(Discharged::Verified);
         }
     }
-    let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
     if let Some(proofs) = proofs {
-        let initial = match &available {
-            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-        };
-        let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
-        if let Some(evidence) = proofs.verify(context, id, obligation, &goal, initial, cache) {
-            return Ok(match seal_mode {
-                EvidenceMode::None => Discharged::Verified,
-                EvidenceMode::OperationSafety
-                | EvidenceMode::CollectionRequirement
-                | EvidenceMode::Retained => {
-                    Discharged::ProofEvidence(std::sync::Arc::new(evidence))
-                }
-            });
+        if let Some(seal) = candidate_seal {
+            let initial = match &available {
+                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+            };
+            let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
+            if let Some(discharged) = proofs.verify_candidate(
+                context,
+                id,
+                obligation,
+                &goal,
+                seal,
+                Some(initial),
+                seal_mode,
+                cache,
+            ) {
+                return Ok(discharged);
+            }
         }
         proofs.search();
     }
@@ -1330,7 +1347,68 @@ pub(crate) fn decide_indexed_discharged(
                 }
                 Ok(Discharged::Verified)
             }
-            EvidenceMode::OperationSafety | EvidenceMode::CollectionRequirement => {
+            EvidenceMode::OperationSafety => {
+                let (used_assumptions, used_axioms, accepted_proof) = verify_compacted_only(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    selected,
+                    proof_evidence,
+                )?;
+                let observed =
+                    super::knowledge_index::formed_observation_axioms(&goal, &used_axioms);
+                let encoding_refusal = |error| Refusal {
+                    reason: RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(
+                        id,
+                        Construct::Obligation(obligation),
+                    ),
+                    source_span: None,
+                    detail: format!("evidence encoding {error:?}").into_boxed_str(),
+                    obligation: None,
+                };
+                let seal = match observed {
+                    std::borrow::Cow::Borrowed(_) => {
+                        let seal = terminal_codec::ObligationEvidenceSeal::seal(
+                            id,
+                            obligation,
+                            goal,
+                            used_assumptions,
+                            used_axioms,
+                            accepted_proof,
+                        )
+                        .map_err(encoding_refusal)?;
+                        if let Some(proofs) = proofs {
+                            proofs.record_seal(seal.clone());
+                        }
+                        seal
+                    }
+                    std::borrow::Cow::Owned(observed_axioms) => {
+                        if let Some(proofs) = proofs {
+                            proofs.record(
+                                id,
+                                obligation,
+                                &goal,
+                                &used_assumptions,
+                                &used_axioms,
+                                &accepted_proof,
+                            );
+                        }
+                        terminal_codec::ObligationEvidenceSeal::seal(
+                            id,
+                            obligation,
+                            goal,
+                            used_assumptions,
+                            observed_axioms,
+                            accepted_proof,
+                        )
+                        .map_err(encoding_refusal)?
+                    }
+                };
+                Ok(Discharged::OperationSeal(std::sync::Arc::new(seal)))
+            }
+            EvidenceMode::CollectionRequirement => {
                 let (evidence, assumptions, axioms) =
                     verify_compacted(context, id, obligation, goal, selected, proof_evidence)?;
                 if let Some(proofs) = proofs {

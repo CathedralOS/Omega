@@ -430,6 +430,18 @@ impl KnowledgeIndex {
         )
     }
 
+    pub(in crate::discharge) fn check_bad_rows(
+        &self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        self.shared
+            .check_bad_rows(graph, tables, id, concerns, point)
+    }
+
     pub(in crate::discharge) fn borrowed_cone(
         &mut self,
         graph: &Graph,

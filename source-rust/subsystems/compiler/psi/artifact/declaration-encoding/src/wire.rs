@@ -11,6 +11,7 @@ enum EncodingRole {
     #[default]
     ClosedPublication,
     CheckingIdentity,
+    ProofLedgerDigest,
 }
 
 enum ClosedTypeSink {
@@ -91,6 +92,17 @@ impl Writer {
         }
     }
 
+    /// Proof-ledger digest writer reusing an existing backing buffer while
+    /// masking nominal machine contract commitments to `[1; 32]`.
+    pub fn proof_ledger_digest_with_bytes(mut bytes: Vec<u8>) -> Self {
+        bytes.clear();
+        Self {
+            bytes,
+            role: EncodingRole::ProofLedgerDigest,
+            closed_types: ClosedTypeSink::default(),
+        }
+    }
+
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
@@ -108,7 +120,15 @@ impl Writer {
 
     #[inline]
     pub(crate) fn is_checking_identity(&self) -> bool {
-        matches!(self.role, EncodingRole::CheckingIdentity)
+        matches!(
+            self.role,
+            EncodingRole::CheckingIdentity | EncodingRole::ProofLedgerDigest
+        )
+    }
+
+    #[inline]
+    pub fn masks_declaration_contract(&self) -> bool {
+        matches!(self.role, EncodingRole::ProofLedgerDigest)
     }
 
     /// Local canonical keys keep their real bytes and share the closure

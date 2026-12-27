@@ -2309,12 +2309,20 @@ pub(in super::super) fn compile_product_for_extent_target(
         if !exported_data.is_empty() {
             produced = produced.with_exported_data(exported_data);
         }
-        let sealed = produced.into_portable_publication().map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot seal portable Psi: {error}"
-            ))]
-        })?;
-        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
+        timings.record_result(
+            StageMeta::new(
+                "Product/seal publication",
+                "TerminalProgramProduct",
+                "PublishedPsi",
+            ),
+            || {
+                produced.into_portable_publication().map_err(|error| {
+                    vec![Diagnostic::error(format!(
+                        "cannot seal portable Psi: {error}"
+                    ))]
+                })
+            },
+        )
     };
 
     let (psi, program_arc, published_module) = match Arc::try_unwrap(program_arc) {
@@ -2404,10 +2412,16 @@ pub(in super::super) fn compile_product_for_extent_target(
             admission_time.as_micros(),
         );
     }
+    // Section 6 commits to the sealed publication. Keep the artifact owned
+    // until the ledger has been encoded, then share it with consumers once.
     let mut psi = psi?;
     if let Some(ledger) = proof_session.and_then(crate::ProofSession::take_output) {
-        psi = Arc::new(Arc::unwrap_or_clone(psi).with_proof_ledger(ledger));
+        psi = timings.record_scope(
+            StageMeta::new("Product/encode proof ledger", "ProofLedger", "PublishedPsi"),
+            |_| psi.with_proof_ledger(ledger),
+        );
     }
+    let psi = Arc::new(psi);
     let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
         complete_native_supplies(
             &prepared_product.native_supplies,

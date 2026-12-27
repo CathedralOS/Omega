@@ -57,15 +57,12 @@ fn index(
         let caller = u32::try_from(position).ok()?;
         bytes.clear();
         // The nominal selection commitment includes the enclosing source package
-        // digest. The structural contract below already includes its proof inputs.
-        let mut projected = machine.clone();
-        if let Some(declaration) = &mut projected.declaration {
-            declaration.contract = [1; 32];
-        }
-        terminal_codec::encode_machine_header_for_digest(&projected, &mut bytes).ok()?;
+        // digest. The digest encoder masks it to `[1; 32]` directly; the
+        // structural contract below already includes its proof inputs.
+        terminal_codec::encode_machine_header_for_digest(machine, &mut bytes).ok()?;
         let abi_hash = *blake3::hash(&bytes).as_bytes();
         bytes.clear();
-        terminal_codec::encode_machine_for_digest(&projected, &mut bytes).ok()?;
+        terminal_codec::encode_machine_for_digest(machine, &mut bytes).ok()?;
         machines.push(MachineKey {
             abi_hash,
             content_sha256: Sha256::digest(&bytes),
@@ -245,6 +242,12 @@ impl MachineProofs {
         self.searched.store(true, Ordering::Relaxed);
     }
 
+    pub fn record_seal(&self, seal: ObligationEvidenceSeal) {
+        if let Ok(mut output) = self.output.lock() {
+            output.push(seal);
+        }
+    }
+
     pub fn record(
         &self,
         machine: MachineId,
@@ -261,72 +264,133 @@ impl MachineProofs {
             assumptions.to_vec(),
             axioms.to_vec(),
             proof.clone(),
-        ) && let Ok(mut output) = self.output.lock()
-        {
-            output.push(seal);
+        ) {
+            self.record_seal(seal);
         }
     }
 
-    pub fn verify(
+    pub fn candidate(
         &self,
-        context: &PropositionContext,
         machine: MachineId,
         obligation: ObligationId,
         goal: &Proposition,
-        live: &Hypotheses<&Proposition>,
-        verified: Option<&super::VerifiedGoalTable>,
-    ) -> Option<super::Evidence> {
+    ) -> Option<&ObligationEvidenceSeal> {
         let records = self.prior.as_ref()?.evidence.get(self.position)?;
         let seal = records.get(
             records
                 .binary_search_by_key(&obligation, |seal| seal.obligation)
                 .ok()?,
         )?;
+        (seal.machine == machine && seal.goal == *goal).then_some(seal)
+    }
+
+    pub fn verify_candidate(
+        &self,
+        context: &PropositionContext,
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        live: Option<&Hypotheses<&Proposition>>,
+        seal_mode: super::goals::EvidenceMode,
+        verified: Option<&super::VerifiedGoalTable>,
+    ) -> Option<super::Discharged> {
         if seal.machine != machine || seal.goal != *goal {
             return None;
         }
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
         // Names in a certificate are untrusted. Resolve each premise in its original
         // role at the current program point before invoking the same kernel as search.
-        let assumption_rows = seal
-            .assumptions
-            .iter()
-            .map(|wanted| {
-                let position = live
-                    .assumptions
-                    .iter()
-                    .position(|&present| present == wanted)?;
-                live.assumption_rows.get(position).copied()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let axiom_rows = seal
-            .axioms
-            .iter()
-            .map(|wanted| {
-                let position = live.axioms.iter().position(|present| present == wanted)?;
-                live.axiom_rows.get(position).copied()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let hypotheses = Hypotheses {
-            assumption_rows,
-            axiom_rows,
-            assumptions: seal.assumptions.iter().collect(),
-            axioms: seal.axioms.clone(),
-        };
-        let (evidence, _, _) = super::verification::verify_compacted(
+        let mut assumption_rows = Vec::new();
+        let mut axiom_rows = Vec::new();
+        match live {
+            None => {
+                if !seal.assumptions.is_empty() || !seal.axioms.is_empty() {
+                    return None;
+                }
+            }
+            Some(live) => {
+                if needs_rows {
+                    assumption_rows.reserve(seal.assumptions.len());
+                    axiom_rows.reserve(seal.axioms.len());
+                }
+                for wanted in &seal.assumptions {
+                    let position = live
+                        .assumptions
+                        .iter()
+                        .position(|&present| present == wanted)?;
+                    let row = live.assumption_rows.get(position).copied()?;
+                    if needs_rows {
+                        assumption_rows.push(row);
+                    }
+                }
+                for wanted in &seal.axioms {
+                    let position = live.axioms.iter().position(|present| present == wanted)?;
+                    let row = live.axiom_rows.get(position).copied()?;
+                    if needs_rows {
+                        axiom_rows.push(row);
+                    }
+                }
+            }
+        }
+        let observed_axioms = super::knowledge_index::formed_observation_axioms(goal, &seal.axioms);
+        artifacts::compile_timings::counters::record_kernel_verification();
+        #[cfg(feature = "publication-profile")]
+        let _sample =
+            crate::reports::profile::VERIFY.start(seal.assumptions.len() + observed_axioms.len());
+        let route = proof_admission::verify_proof_evidence_borrowed(
             context,
-            machine,
-            obligation,
-            goal.clone(),
-            hypotheses,
-            seal.proof_evidence.clone(),
+            goal,
+            &seal.assumptions,
+            &observed_axioms,
+            seal.proof_evidence.as_ref(),
         )
         .ok()?;
+        let discharged = match seal_mode {
+            super::goals::EvidenceMode::None => super::Discharged::Verified,
+            super::goals::EvidenceMode::OperationSafety => match observed_axioms {
+                std::borrow::Cow::Borrowed(_) => {
+                    super::Discharged::OperationSeal(Arc::new(seal.clone()))
+                }
+                std::borrow::Cow::Owned(observed) => {
+                    let publication_seal = ObligationEvidenceSeal::seal(
+                        machine,
+                        obligation,
+                        goal.clone(),
+                        seal.assumptions.clone(),
+                        observed,
+                        seal.proof_evidence.clone(),
+                    )
+                    .ok()?;
+                    super::Discharged::OperationSeal(Arc::new(publication_seal))
+                }
+            },
+            super::goals::EvidenceMode::CollectionRequirement
+            | super::goals::EvidenceMode::Retained => {
+                let evidence = super::Evidence {
+                    goal: goal.clone(),
+                    assumptions: Arc::from(assumption_rows),
+                    axioms: Arc::from(axiom_rows),
+                    proof_evidence: seal.proof_evidence.clone(),
+                    fact: proof_admission::AcceptedFact {
+                        obligation,
+                        proposition: goal.clone(),
+                        route,
+                    },
+                };
+                super::Discharged::ProofEvidence(Arc::new(evidence))
+            }
+        };
         if let Some(verified) = verified {
             verified.insert(goal.clone(), seal.assumptions.clone(), seal.axioms.clone());
         }
         self.output.lock().ok()?.push(seal.clone());
         self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(evidence)
+        Some(discharged)
     }
 }
 

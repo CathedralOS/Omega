@@ -1085,6 +1085,9 @@ impl<'a> super::Storage<'a> {
             header_ends,
             flow,
         } = self.formed(references, analyses, tables, borrow_ends, prove_index)?;
+        if formed.is_empty() && self.lowered.result.structural().is_none() {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let addresses =
             terminal_semantics::plain_affine::borrowed_address_liveness(self.lowered, self.types)
                 .map_err(|error| crate::minted::affine_refusal(self.machine, error))?;

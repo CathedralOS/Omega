@@ -157,7 +157,7 @@ pub struct PendingOptimization {
 impl PendingOptimization {
     pub fn new(
         selections: optimization::PsiOptimizationSelections,
-        input: TerminalModule,
+        input: &TerminalModule,
     ) -> Result<Self, CodecError> {
         if selections.is_empty() {
             return Err(CodecError::MalformedStructuralFoundation(
@@ -166,7 +166,7 @@ impl PendingOptimization {
         }
         Ok(Self {
             selections,
-            input: terminal_wire::terminal_psi_identity(&input)?,
+            input: terminal_wire::terminal_psi_identity(input)?,
         })
     }
 }
@@ -585,6 +585,43 @@ impl CanonicalTerminalArtifact {
             }
             bytes
         })
+    }
+
+    /// Decodes only the optional Section 6 proof ledger (`PSIALN\0\0`) from a
+    /// published artifact envelope without unpacking the semantic tables.
+    /// Validates envelope framing, portable `PSITERM\0` header and fingerprint,
+    /// full-file BLAKE3 commitment, aligned rows, CSR graphs, and canonical
+    /// `PSIOEVD\0` seal integrity; returns `None` on any mismatch or damage.
+    /// Decoded certificates carry no execution authority and are always checked
+    /// by the proof kernel against current goals and live dominating premises.
+    pub fn decode_proof_ledger(
+        bytes: &[u8],
+    ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
+        Self::decode_proof_ledger_within(bytes, Default::default())
+    }
+
+    /// [`Self::decode_proof_ledger`] bounded by the receiving host's load limits.
+    pub fn decode_proof_ledger_within(
+        bytes: &[u8],
+        limits: terminal_wire::PsiLoadLimits,
+    ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
+        let mut sections = EncodedPsiSections::parse(bytes, limits).ok()?;
+        let remaining = sections.ledger.len();
+        if remaining == 0 {
+            return None;
+        }
+        sections
+            .account
+            .charge(
+                "decode proof ledger",
+                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            )
+            .ok()?;
+        let prefix = bytes.len() - remaining;
+        let identity =
+            terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
+        let ledger = crate::proof_ledger::ProofLedger::decode(bytes, prefix, identity)?;
+        Some(std::sync::Arc::new(ledger))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CanonicalTerminalArtifactError> {
@@ -1235,7 +1272,7 @@ mod tests {
             optimization::PsiOptimization::ControlFlowCleanup,
         ])
         .unwrap();
-        let pending = PendingOptimization::new(selections, input.module().clone()).unwrap();
+        let pending = PendingOptimization::new(selections, input.module()).unwrap();
         let artifact =
             CanonicalTerminalArtifact::from_checked_output(output.clone(), Some(pending)).unwrap();
         let shared = artifact.clone();
@@ -1880,5 +1917,55 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn decode_proof_ledger_matches_full_decode_and_rejects_tampered_semantic_bytes() {
+        let closed = closed_module(false);
+        let record = optimization_record(&closed);
+        let base = CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
+        let bare_bytes = base.to_bytes();
+        assert!(CanonicalTerminalArtifact::decode_proof_ledger(&bare_bytes).is_none());
+
+        let ledger = crate::proof_ledger::ProofLedger {
+            index: crate::proof_ledger::ProofIndex {
+                compiler_binary_identity: [0x11; 32],
+                declarations_digest: [0x22; 32],
+                machines: vec![crate::proof_ledger::MachineKey {
+                    abi_hash: [0x33; 32],
+                    content_sha256: [0x44; 32],
+                }],
+                abi_rev: vec![Vec::new()],
+                body_rev: vec![Vec::new()],
+            },
+            evidence: vec![Vec::new()],
+        };
+        let with_ledger = base.with_proof_ledger(ledger);
+        let bytes = with_ledger.to_bytes();
+
+        let direct = CanonicalTerminalArtifact::decode_proof_ledger(&bytes)
+            .expect("direct ledger decode succeeds on valid artifact");
+        let full = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+        assert_eq!(direct.index, full.proof_ledger().unwrap().index);
+        assert_eq!(direct.evidence, full.proof_ledger().unwrap().evidence);
+
+        // Flipping a byte inside the semantic section and recomputing the
+        // trailing BLAKE3 commitment must still fail closed because the
+        // semantic fingerprint no longer matches the embedded PSIOEVD\0 binding.
+        let mut tampered_semantic = bytes.clone();
+        let semantic_offset = 43usize;
+        tampered_semantic[semantic_offset] ^= 0x01;
+        let payload_len = tampered_semantic.len() - 32;
+        let commitment = *wire::crypto::blake3::hash(&tampered_semantic[..payload_len]).as_bytes();
+        tampered_semantic[payload_len..].copy_from_slice(&commitment);
+        assert!(CanonicalTerminalArtifact::decode_proof_ledger(&tampered_semantic).is_none());
+
+        // Flipping the trailing commitment or truncating must fail closed.
+        let mut bad_commitment = bytes.clone();
+        *bad_commitment.last_mut().unwrap() ^= 0x01;
+        assert!(CanonicalTerminalArtifact::decode_proof_ledger(&bad_commitment).is_none());
+        assert!(
+            CanonicalTerminalArtifact::decode_proof_ledger(&bytes[..bytes.len() - 1]).is_none()
+        );
     }
 }

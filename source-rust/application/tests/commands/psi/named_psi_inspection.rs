@@ -1423,10 +1423,21 @@ fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
         .windows(8)
         .rposition(|window| window == b"PSIALN\0\0")
         .unwrap();
-    for position in [0, section + 16, section + 48, prior.len() - 1] {
+    let semantic_offset = prior
+        .windows(8)
+        .position(|window| window == b"PSITERM\0")
+        .unwrap();
+    for position in [
+        0,
+        semantic_offset + 12,
+        section + 16,
+        section + 48,
+        prior.len() - 1,
+    ] {
         let mut changed = prior.clone();
         changed[position] ^= 1;
-        if position == section + 16 || position == section + 48 {
+        if position == semantic_offset + 12 || position == section + 16 || position == section + 48
+        {
             let (payload, commitment) = changed.split_at_mut(prior.len() - 32);
             commitment.copy_from_slice(wire::crypto::blake3::hash(payload).as_bytes());
         }

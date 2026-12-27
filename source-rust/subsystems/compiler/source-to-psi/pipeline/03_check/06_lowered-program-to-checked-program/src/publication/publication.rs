@@ -158,7 +158,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         // slabs until the constructor returns, before the first write.
         let optimization = terminal_codec::PendingOptimization::new(
             selections.clone(),
-            closure.elaboration.module.clone(),
+            &closure.elaboration.module,
         )
         .map_err(optimization_publication_failure)
         .map_err(PublicationRejection::non_witness)?;

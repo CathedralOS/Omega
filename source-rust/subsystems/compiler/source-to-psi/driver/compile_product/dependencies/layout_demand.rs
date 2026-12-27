@@ -149,12 +149,6 @@ pub(in super::super) enum LayoutRoots<'a> {
 }
 
 #[inline]
-fn bit_is_set(words: &[u64], index: usize) -> bool {
-    let word = index >> 6;
-    word < words.len() && (words[word] & (1u64 << (index & 63))) != 0
-}
-
-#[inline]
 fn bit_test_and_set(words: &mut [u64], index: usize) -> bool {
     let word = index >> 6;
     if word >= words.len() {
@@ -166,46 +160,42 @@ fn bit_test_and_set(words: &mut [u64], index: usize) -> bool {
     !was_set
 }
 
-#[inline]
-fn expr_has_static_call_args(
-    typed: &TypedSyntaxProgram,
-    handle: syntax_trees::expression::ExpressionHandle,
-) -> bool {
-    use syntax_trees::expression::ExpressionNode;
-    let ExpressionNode::Call(call) = typed.ast.expressions.expression(handle) else {
-        return false;
-    };
+// Only inspect arguments of calls reached by a layout walk. The generic
+// arguments can be written on the call or on its callee name.
+fn static_arguments<'syntax>(
+    typed: &'syntax TypedSyntaxProgram,
+    call: &'syntax syntax_trees::expression::TableCallExpression,
+) -> &'syntax [syntax_trees::expression::StaticMachineArgument] {
     if !call.machine_arguments.is_empty() {
-        return true;
+        return &call.machine_arguments;
     }
-    call.callee.is_valid()
-        && matches!(
-            typed.ast.expressions.expression(call.callee),
-            ExpressionNode::Name {
-                application: Some(app),
-                ..
-            } if !app.arguments.is_empty()
-        )
+    if call.callee.is_valid()
+        && let syntax_trees::expression::ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = typed.ast.expressions.expression(call.callee)
+    {
+        return &application.arguments;
+    }
+    &[]
 }
 
 struct MachineAstSummary {
-    ref_symbols: std::sync::Arc<[u32]>,
-    seed_types: std::sync::Arc<[typed_trees::side_table::TypeId]>,
-    recast_types: std::sync::Arc<[typed_trees::side_table::TypeId]>,
-    const_calls: std::sync::Arc<[syntax_trees::expression::ExpressionHandle]>,
+    ref_symbols: Box<[u32]>,
+    seed_types: Box<[typed_trees::side_table::TypeId]>,
+    recast_types: Box<[typed_trees::side_table::TypeId]>,
+    const_calls: Box<[syntax_trees::expression::ExpressionHandle]>,
 }
 
-/// Read-only declaration, call-graph CSR, and symbol/call/type bitset filters
-/// built once and shared across every target scope and root walk.
+/// The declaration index and call graph are shared across all target scopes.
+/// Only machines reached by a root walk need a body summary.
 pub(in super::super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
-    spec_call_offsets: std::sync::Arc<[usize]>,
-    spec_call_targets: std::sync::Arc<[prepared_source::side_table::PreparedCallTarget]>,
-    layout_storage_symbols_sorted: std::sync::Arc<[u32]>,
-    base_reference_filter: std::sync::Arc<[u64]>,
-    has_const_call_bits: std::sync::Arc<[u64]>,
-    non_trivial_type_bits: std::sync::Arc<[u64]>,
-    machine_summaries: std::sync::Arc<[std::cell::OnceCell<MachineAstSummary>]>,
+    spec_call_offsets: Box<[usize]>,
+    spec_call_targets: Box<[prepared_source::side_table::PreparedCallTarget]>,
+    layout_storage_symbols_sorted: Box<[u32]>,
+    base_reference_filter: Box<[u64]>,
+    machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]>,
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
@@ -216,16 +206,15 @@ impl<'syntax> LayoutDemandShared<'syntax> {
         use prepared_source::side_table::PreparedCallTarget;
         let index = LayoutDemandIndex::new(typed, prepared);
         let spec_count = prepared.specs.len();
-        let mut spec_call_counts = vec![0usize; spec_count];
+        let mut spec_call_offsets = vec![0usize; spec_count + 1];
         for entry in &prepared.closed_calls {
             let slot = entry.caller_spec.raw().saturating_sub(1) as usize;
             if slot < spec_count {
-                spec_call_counts[slot] += 1;
+                spec_call_offsets[slot + 1] += 1;
             }
         }
-        let mut spec_call_offsets = vec![0usize; spec_count + 1];
         for slot in 0..spec_count {
-            spec_call_offsets[slot + 1] = spec_call_offsets[slot] + spec_call_counts[slot];
+            spec_call_offsets[slot + 1] += spec_call_offsets[slot];
         }
         let mut spec_call_targets = vec![PreparedCallTarget::Missing; prepared.closed_calls.len()];
         let mut spec_call_cursors = spec_call_offsets[..spec_count].to_vec();
@@ -257,45 +246,16 @@ impl<'syntax> LayoutDemandShared<'syntax> {
                 *word |= 1u64 << (symbol % 64);
             }
         }
-        use typed_trees::side_table::TypeKind;
-        let expr_len = typed.dense_index.expressions.len();
-        let expr_words = expr_len.div_ceil(64);
-        let mut has_const_call_bits = vec![0u64; expr_words];
-        for slot in 0..expr_len {
-            if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
-                && expr_has_static_call_args(typed, handle)
-            {
-                has_const_call_bits[slot >> 6] |= 1u64 << (slot & 63);
-            }
-        }
-        let type_rows = &typed.typed.type_pool.rows;
-        let mut non_trivial_type_bits = vec![0u64; type_rows.len().div_ceil(64)];
-        for (slot, row) in type_rows.iter().enumerate() {
-            if matches!(
-                row.kind,
-                TypeKind::Reference
-                    | TypeKind::Slice
-                    | TypeKind::Array
-                    | TypeKind::Tuple
-                    | TypeKind::GenericInstance
-                    | TypeKind::Data
-            ) {
-                non_trivial_type_bits[slot >> 6] |= 1u64 << (slot & 63);
-            }
-        }
         let decl_count = index.declarations.len();
-        let machine_summaries: std::sync::Arc<[std::cell::OnceCell<MachineAstSummary>]> = (0
-            ..decl_count)
+        let machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]> = (0..decl_count)
             .map(|_| std::cell::OnceCell::new())
             .collect();
         Self {
             index,
-            spec_call_offsets: spec_call_offsets.into(),
-            spec_call_targets: spec_call_targets.into(),
-            layout_storage_symbols_sorted: layout_storage_symbols_sorted.into(),
-            base_reference_filter: base_reference_filter.into(),
-            has_const_call_bits: has_const_call_bits.into(),
-            non_trivial_type_bits: non_trivial_type_bits.into(),
+            spec_call_offsets: spec_call_offsets.into_boxed_slice(),
+            spec_call_targets: spec_call_targets.into_boxed_slice(),
+            layout_storage_symbols_sorted: layout_storage_symbols_sorted.into_boxed_slice(),
+            base_reference_filter: base_reference_filter.into_boxed_slice(),
             machine_summaries,
         }
     }
@@ -407,8 +367,19 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
-    let has_const_call_bits = shared.has_const_call_bits.as_ref();
-    let non_trivial_type_bits = shared.non_trivial_type_bits.as_ref();
+    let carries_layout = |type_id| {
+        matches!(
+            typed.typed.type_pool.kind(type_id),
+            Some(
+                TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::GenericInstance
+                    | TypeKind::Data
+            )
+        )
+    };
 
     let enqueue_spec = |spec_id: SpecId, visited: &mut [u64], queue: &mut Vec<SpecId>| {
         let slot = spec_id.raw().saturating_sub(1) as usize;
@@ -418,10 +389,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     };
     let enqueue_type = |type_id: TypeId, visited: &mut [u64], queue: &mut Vec<TypeId>| {
         let slot = type_id.raw().saturating_sub(1) as usize;
-        if slot < type_row_count
-            && bit_is_set(non_trivial_type_bits, slot)
-            && bit_test_and_set(visited, slot)
-        {
+        if slot < type_row_count && carries_layout(type_id) && bit_test_and_set(visited, slot) {
             queue.push(type_id);
         }
     };
@@ -582,19 +550,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
 
     let extract_call_const_u64_args =
         |call: &syntax_trees::expression::TableCallExpression| -> Vec<(usize, u64)> {
-            let static_args: &[syntax_trees::expression::StaticMachineArgument] =
-                if !call.machine_arguments.is_empty() {
-                    &call.machine_arguments
-                } else if call.callee.is_valid()
-                    && let ExpressionNode::Name {
-                        application: Some(app),
-                        ..
-                    } = typed.ast.expressions.expression(call.callee)
-                {
-                    &app.arguments
-                } else {
-                    &[]
-                };
+            let static_args = static_arguments(typed, call);
             let mut const_args = Vec::new();
             for (arg_index, arg) in static_args.iter().enumerate() {
                 if let Some(lit) = &arg.const_literal {
@@ -942,11 +898,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                     }
                     match typed.ast.expressions.expression(expr_handle) {
                         ExpressionNode::Call(call) => {
-                            if typed
-                                .dense_index
-                                .expression_slot(expr_handle)
-                                .is_some_and(|slot| bit_is_set(has_const_call_bits, slot as usize))
-                            {
+                            if typed.dense_index.expression_slot(expr_handle).is_some() {
                                 collect_generic_provider_call_layouts(expr_handle, demanded);
                             }
                             if call.callee.is_valid() {
@@ -1111,10 +1063,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                     if let Some(t_slot) =
                                         typed.dense_index.type_reference_slot(param.type_reference)
                                         && let Some(ty) = typed.typed.type_reference_type(t_slot)
-                                        && bit_is_set(
-                                            non_trivial_type_bits,
-                                            ty.raw().saturating_sub(1) as usize,
-                                        )
+                                        && carries_layout(ty)
                                     {
                                         seed_types.push(ty);
                                     }
@@ -1123,10 +1072,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                     && let Some(t_slot) =
                                         typed.dense_index.type_reference_slot(state.return_type)
                                     && let Some(ty) = typed.typed.type_reference_type(t_slot)
-                                    && bit_is_set(
-                                        non_trivial_type_bits,
-                                        ty.raw().saturating_sub(1) as usize,
-                                    )
+                                    && carries_layout(ty)
                                 {
                                     seed_types.push(ty);
                                 }
@@ -1151,10 +1097,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                                 .type_reference_slot(local.type_reference)
                                             && let Some(ty) =
                                                 typed.typed.type_reference_type(t_slot)
-                                            && bit_is_set(
-                                                non_trivial_type_bits,
-                                                ty.raw().saturating_sub(1) as usize,
-                                            )
+                                            && carries_layout(ty)
                                         {
                                             seed_types.push(ty);
                                         }
@@ -1236,10 +1179,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 let expr_slot = typed.dense_index.expression_slot(expr_handle);
                                 if let Some(e_slot) = expr_slot {
                                     if let Some(ty) = typed.typed.expression_type(e_slot)
-                                        && bit_is_set(
-                                            non_trivial_type_bits,
-                                            ty.raw().saturating_sub(1) as usize,
-                                        )
+                                        && carries_layout(ty)
                                     {
                                         seed_types.push(ty);
                                     }
@@ -1252,9 +1192,9 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 }
                                 match typed.ast.expressions.expression(expr_handle) {
                                     ExpressionNode::Call(call) => {
-                                        if expr_slot.is_some_and(|e_slot| {
-                                            bit_is_set(has_const_call_bits, e_slot as usize)
-                                        }) {
+                                        if expr_slot.is_some()
+                                            && !static_arguments(typed, call).is_empty()
+                                        {
                                             const_calls.push(expr_handle);
                                         }
                                         if call.callee.is_valid() {
@@ -1317,10 +1257,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                                     typed.dense_index.expression_slot(endpoint)
                                                     && let Some(ty) =
                                                         typed.typed.expression_type(ep_slot)
-                                                    && bit_is_set(
-                                                        non_trivial_type_bits,
-                                                        ty.raw().saturating_sub(1) as usize,
-                                                    )
+                                                    && carries_layout(ty)
                                                 {
                                                     recast_types.push(ty);
                                                 }
@@ -1332,10 +1269,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                                 .type_reference_slot(cast.target_type)
                                             && let Some(ty) =
                                                 typed.typed.type_reference_type(t_slot)
-                                            && bit_is_set(
-                                                non_trivial_type_bits,
-                                                ty.raw().saturating_sub(1) as usize,
-                                            )
+                                            && carries_layout(ty)
                                         {
                                             seed_types.push(ty);
                                         }
@@ -1382,10 +1316,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                                 typed.dense_index.type_reference_slot(*tref)
                                             && let Some(ty) =
                                                 typed.typed.type_reference_type(t_slot)
-                                            && bit_is_set(
-                                                non_trivial_type_bits,
-                                                ty.raw().saturating_sub(1) as usize,
-                                            )
+                                            && carries_layout(ty)
                                         {
                                             seed_types.push(ty);
                                         }
@@ -1407,10 +1338,10 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                         recast_types.sort_unstable_by_key(|ty| ty.raw());
                         recast_types.dedup();
                         MachineAstSummary {
-                            ref_symbols: ref_symbols.into(),
-                            seed_types: seed_types.into(),
-                            recast_types: recast_types.into(),
-                            const_calls: const_calls.into(),
+                            ref_symbols: ref_symbols.into_boxed_slice(),
+                            seed_types: seed_types.into_boxed_slice(),
+                            recast_types: recast_types.into_boxed_slice(),
+                            const_calls: const_calls.into_boxed_slice(),
                         }
                     });
                     if !recasts_only {
@@ -1556,10 +1487,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                         &mut spec_worklist,
                     );
                 }
-                if bit_is_set(has_const_call_bits, expr_slot as usize)
-                    && let Some(handle) =
-                        typed.dense_index.expressions.handle_at(expr_slot as usize)
-                {
+                if let Some(handle) = typed.dense_index.expressions.handle_at(expr_slot as usize) {
                     collect_generic_provider_call_layouts(handle, &mut demanded);
                 }
             }
