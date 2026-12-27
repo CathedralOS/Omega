@@ -279,3 +279,46 @@ fn published_alias_or_projection_on_either_root_prevents_a_local_move() {
     execution.storage_lifetimes.allocations.remove(&from);
     assert!(!execution.exclusive_move_roots(src, from, dst, to));
 }
+
+#[test]
+fn live_activation_claim_owner_survives_storage_transfer_until_released() {
+    use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::byte_sequences::{ByteSequenceView, storage::ByteSequenceStorage};
+    use semantic_vocabulary::StructuralTypeId;
+
+    let mut execution =
+        TerminalExecution::start_with_program(empty_program(), &[], Default::default(), None, None)
+            .unwrap();
+    let backing_type = StructuralTypeId::new(1).unwrap();
+    let owner = TerminalStructuralValue::minted(
+        execution.local_structural_identities.allocate().unwrap(),
+        backing_type,
+        Vec::new(),
+    );
+    let home = StructuralRuntimePlace::from(&owner);
+    let bytes = ByteSequenceStorage::zeroed(8, None).unwrap();
+    execution
+        .structural_byte_storage
+        .insert(
+            home.clone(),
+            StructuralByteArrayStorage::new(backing_type, ByteSequenceView::new(bytes), None),
+        )
+        .unwrap();
+    execution
+        .activation_storage
+        .owners
+        .insert(home.clone(), owner)
+        .unwrap();
+
+    // Settling storage transfers must keep the backing byte storage alive while
+    // the activation claim remains owned, even when no frame value names `home`.
+    execution.settle_storage_transfers();
+    assert!(execution.structural_byte_storage.contains_key(&home));
+
+    // Once the activation claim releases its owner, transfer releases the allocation.
+    execution.activation_storage.owners.remove(&home);
+    execution.settle_storage_transfers();
+    assert!(!execution.structural_byte_storage.contains_key(&home));
+    assert!(execution.storage_lifetimes.allocations.is_empty());
+}

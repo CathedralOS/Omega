@@ -715,6 +715,7 @@ impl TerminalExecution<'_> {
             .chain(self.component_byte_arrays.keys())
             .chain(self.component_lent_host_atoms.keys())
             .chain(self.provider_storage.descriptors.keys())
+            .chain(self.activation_storage.owners.keys())
         {
             retained.place_ref(place);
         }
