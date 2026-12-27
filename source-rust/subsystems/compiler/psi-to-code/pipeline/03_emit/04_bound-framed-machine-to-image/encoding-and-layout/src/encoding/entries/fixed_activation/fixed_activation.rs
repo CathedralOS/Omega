@@ -42,16 +42,232 @@ struct EncodedFixedTransfer {
     resume: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+struct AbiEncoding {
+    win64: bool,
+    layout: FixedControlLayout,
+}
+
+impl AbiEncoding {
+    fn sysv() -> Self {
+        Self {
+            win64: false,
+            layout: FixedControlLayout {
+                phase: PHASE,
+                caller_context: CALLER_CONTEXT,
+                worker_context: WORKER_CONTEXT,
+                backing_base: physical_recipes::fixed_activation::BACKING_BASE,
+                backing_length: physical_recipes::fixed_activation::BACKING_LENGTH,
+                pending_publication: PENDING_PUBLICATION,
+                reply_destination: REPLY_DESTINATION,
+                reply_type: REPLY_TYPE,
+                reply_size: REPLY_SIZE,
+                lease_payload: LEASE_PAYLOAD,
+                lease_tag: LEASE_TAG,
+                execution_stack_top: EXECUTION_STACK_TOP,
+                control_bytes: 0,
+                fp_control_offset: MXCSR,
+                vector_offset: 0,
+            },
+        }
+    }
+
+    fn for_mode(win64: bool, layout: FixedControlLayout) -> Self {
+        if win64 {
+            Self {
+                win64: true,
+                layout,
+            }
+        } else {
+            Self::sysv()
+        }
+    }
+
+    fn base_reg(self) -> MachineRegister {
+        if self.win64 {
+            MachineRegister::X86Rcx
+        } else {
+            MachineRegister::X86Rdi
+        }
+    }
+
+    fn owner_mov_to_r12(self) -> [u8; 3] {
+        if self.win64 {
+            [0x49, 0x89, 0xcc]
+        } else {
+            [0x49, 0x89, 0xfc]
+        }
+    }
+
+    fn r12_to_base(self) -> [u8; 3] {
+        if self.win64 {
+            [0x4c, 0x89, 0xe1]
+        } else {
+            [0x4c, 0x89, 0xe7]
+        }
+    }
+
+    fn compare_phase(self, bytes: &mut Vec<u8>, phase: Phase) {
+        let modrm = if self.win64 { 0xb9 } else { 0xbf };
+        bytes.extend_from_slice(&[0x80, modrm]);
+        bytes.extend_from_slice(&self.layout.phase.to_le_bytes());
+        bytes.push(phase as u8);
+    }
+
+    fn expect_phase(self, bytes: &mut Vec<u8>, phase: Phase) {
+        self.compare_phase(bytes, phase);
+        // This internal call consumes linear custody of the named phase.
+        bytes.extend_from_slice(&[0x74, 2, 0x0f, 0x0b]); // je +2; ud2
+    }
+
+    fn set_phase(self, bytes: &mut Vec<u8>, phase: Phase) {
+        let modrm = if self.win64 { 0x81 } else { 0x87 };
+        bytes.extend_from_slice(&[0xc6, modrm]);
+        bytes.extend_from_slice(&self.layout.phase.to_le_bytes());
+        bytes.push(phase as u8);
+    }
+
+    fn zero_slots(self, bytes: &mut Vec<u8>, offsets: &[u32]) -> Result<(), AdapterEncodingError> {
+        bytes.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
+        for &offset in offsets {
+            pointer_word(
+                bytes,
+                MachineRegister::X86Rax,
+                self.base_reg(),
+                offset,
+                false,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn context(
+        self,
+        bytes: &mut Vec<u8>,
+        offset: u32,
+        load: bool,
+    ) -> Result<(), AdapterEncodingError> {
+        let regs = if self.win64 {
+            WIN64_SAVED_GPRS.as_slice()
+        } else {
+            SAVED_REGISTERS.as_slice()
+        };
+        let rsp_modrm = if self.win64 { 0xa1 } else { 0xa7 };
+        for (index, register) in regs.iter().copied().enumerate() {
+            let member = offset + 8 * index as u32;
+            if register == MachineRegister::X86Rsp {
+                // The ordinary value encoder excludes RSP. Only this private
+                // context transfer saves or restores the live stack pointer.
+                bytes.extend_from_slice(&[0x48, if load { 0x8b } else { 0x89 }, rsp_modrm]);
+                bytes.extend_from_slice(&member.to_le_bytes());
+            } else {
+                pointer_word(bytes, register, self.base_reg(), member, load)?;
+            }
+        }
+        let mxcsr_op = match (self.win64, load) {
+            (true, true) => 0x91,
+            (true, false) => 0x99,
+            (false, true) => 0x97,
+            (false, false) => 0x9f,
+        };
+        let x87_op = match (self.win64, load) {
+            (true, true) => 0xa9,
+            (true, false) => 0xb9,
+            (false, true) => 0xaf,
+            (false, false) => 0xbf,
+        };
+        let x87_rel = if self.win64 {
+            self.layout.fp_control_offset + 4
+        } else {
+            X87_CONTROL
+        };
+        bytes.extend_from_slice(&[0x0f, 0xae, mxcsr_op]);
+        bytes.extend_from_slice(&(offset + self.layout.fp_control_offset).to_le_bytes());
+        bytes.extend_from_slice(&[0xd9, x87_op]);
+        bytes.extend_from_slice(&(offset + x87_rel).to_le_bytes());
+        if self.win64 {
+            for index in 0..10u32 {
+                let reg = 6 + index as u8;
+                let member = offset + self.layout.vector_offset + 16 * index;
+                if reg >= 8 {
+                    bytes.push(0x44); // REX.R
+                }
+                bytes.extend_from_slice(&[
+                    0x0f,
+                    if load { 0x10 } else { 0x11 },
+                    0x81 | ((reg & 7) << 3),
+                ]);
+                bytes.extend_from_slice(&member.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_worker_step_call(self, bytes: &mut Vec<u8>, stack_top: u32) -> usize {
+        let lea_modrm = if self.win64 { 0xa1 } else { 0xa7 };
+        bytes.extend_from_slice(&self.owner_mov_to_r12());
+        bytes.extend_from_slice(&[0x48, 0x8d, lea_modrm]); // lea stack_top(base), %rsp
+        bytes.extend_from_slice(&stack_top.to_le_bytes());
+        if self.win64 {
+            bytes.extend_from_slice(&[0x48, 0x83, 0xec, 32]); // Win64 shadow space
+        }
+        bytes.push(0xe8);
+        let worker_call = bytes.len();
+        bytes.extend_from_slice(&[0; 4]);
+        worker_call
+    }
+}
+
+fn emit_jcc(bytes: &mut Vec<u8>, condition: u8) -> usize {
+    bytes.extend_from_slice(&[0x0f, condition]);
+    let offset = bytes.len();
+    bytes.extend_from_slice(&[0; 4]);
+    offset
+}
+
+fn emit_align_bounds(
+    bytes: &mut Vec<u8>,
+    prologue: &[u8],
+    add_modrm: u8,
+    and_modrm: u8,
+    sub_modrm: u8,
+    alignment: u32,
+    limit: u32,
+    rejected: &mut [usize; 5],
+) {
+    rejected[0] = emit_jcc(bytes, 0x84);
+    bytes.extend_from_slice(prologue);
+    rejected[1] = emit_jcc(bytes, 0x82);
+    bytes.extend_from_slice(&[0x48, 0x81, add_modrm]);
+    bytes.extend_from_slice(&(alignment - 1).to_le_bytes());
+    rejected[2] = emit_jcc(bytes, 0x82);
+    bytes.extend_from_slice(&[0x48, 0x81, and_modrm]);
+    bytes.extend_from_slice(&alignment.wrapping_neg().to_le_bytes());
+    bytes.extend_from_slice(&[0x48, 0x29, sub_modrm]);
+    rejected[3] = emit_jcc(bytes, 0x82);
+    bytes.extend_from_slice(&[0x48, 0x3d]);
+    bytes.extend_from_slice(&limit.to_le_bytes());
+    rejected[4] = emit_jcc(bytes, 0x82);
+}
+
+fn patch_all(
+    code: &mut [u8],
+    offsets: &[usize],
+    destination: usize,
+) -> Result<(), AdapterEncodingError> {
+    for &offset in offsets {
+        patch_forward(code, offset, destination)?;
+    }
+    Ok(())
+}
+
 fn encode_step_only(
     transfer: &FixedTransfer,
     win64: bool,
     layout: FixedControlLayout,
 ) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
-    let (mut step, mut worker_call) = if win64 {
-        encode_win64_step_core(layout, transfer.stack_top)?
-    } else {
-        encode_sysv_step_core(transfer.stack_top)?
-    };
+    let (mut step, mut worker_call) =
+        encode_step_core(AbiEncoding::for_mode(win64, layout), transfer.stack_top)?;
     // The start path calls this measured adapter on the worker stack. Only
     // the adapter's own call remains to be linked to the published entry.
     let (adapter, adapter_call) = super::adapters::encode_instructions(&transfer.job)?;
@@ -64,112 +280,84 @@ fn encode_step_only(
     Ok((step, worker_call))
 }
 
-fn encode_sysv_step_core(stack_top: u32) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
-    let mut step = Vec::with_capacity(256);
-    // RDI is the exclusively owned job. Its saved worker stack is empty until
-    // park first records a real, unfinished invocation on that stack.
-    expect_phase(&mut step, Phase::Ready);
-    set_phase(&mut step, Phase::Running);
-    context(&mut step, CALLER_CONTEXT, false)?;
-    step.extend_from_slice(&[0x48, 0x83, 0xbf]); // cmpq $0, WORKER_CONTEXT(%rdi)
-    step.extend_from_slice(&WORKER_CONTEXT.to_le_bytes());
-    step.extend_from_slice(&[0, 0x0f, 0x85]); // jne resume
-    let resume_offset = step.len();
-    step.extend_from_slice(&[0; 4]);
-    step.extend_from_slice(&[0x49, 0x89, 0xfc]); // mov %rdi,%r12 (execution owner)
-    step.extend_from_slice(&[0x48, 0x8d, 0xa7]); // lea stack_top(%rdi),%rsp
-    step.extend_from_slice(&stack_top.to_le_bytes());
-    step.push(0xe8);
-    let worker_call = step.len();
-    step.extend_from_slice(&[0; 4]);
-    // The worker adapter wrote its result by ordinary return. Restore the
-    // caller with the Returned discriminator; its cleanup already ran.
-    step.extend_from_slice(&[0x4c, 0x89, 0xe7, 0x31, 0xc0]); // mov %r12,%rdi; xor %eax,%eax
-    set_phase(&mut step, Phase::Finished);
-    context(&mut step, CALLER_CONTEXT, true)?;
+fn encode_step_core(
+    abi: AbiEncoding,
+    stack_top: u32,
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let mut step = Vec::with_capacity(if abi.win64 { 512 } else { 256 });
+    abi.expect_phase(&mut step, Phase::Ready);
+    abi.set_phase(&mut step, Phase::Running);
+    abi.context(&mut step, abi.layout.caller_context, false)?;
+    let cmp_modrm = if abi.win64 { 0xb9 } else { 0xbf };
+    step.extend_from_slice(&[0x48, 0x83, cmp_modrm]); // cmpq $0, WORKER_CONTEXT(base)
+    step.extend_from_slice(&abi.layout.worker_context.to_le_bytes());
+    step.push(0);
+    let resume_offset = emit_jcc(&mut step, 0x85);
+    let worker_call = abi.emit_worker_step_call(&mut step, stack_top);
+    // Worker returned normally: restore caller and return 0 (Returned).
+    step.extend_from_slice(&abi.r12_to_base());
+    step.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
+    abi.set_phase(&mut step, Phase::Finished);
+    abi.context(&mut step, abi.layout.caller_context, true)?;
     step.push(0xc3);
     let resume_entry = step.len();
     patch_forward(&mut step, resume_offset, resume_entry)?;
-    context(&mut step, WORKER_CONTEXT, true)?;
+    abi.context(&mut step, abi.layout.worker_context, true)?;
     step.push(0xc3);
     Ok((step, worker_call))
 }
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 fn encode_stack(stack_top: u32) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let (step, worker_call) = encode_sysv_step_core(stack_top)?;
+    let abi = AbiEncoding::sysv();
+    let (step, worker_call) = encode_step_core(abi, stack_top)?;
     Ok(EncodedFixedTransfer {
         step,
         worker_call,
-        park: encode_park()?,
-        resume: encode_resume()?,
+        park: encode_park(abi)?,
+        resume: encode_resume(abi)?,
     })
 }
 
-fn encode_park() -> Result<Vec<u8>, AdapterEncodingError> {
-    // A park takes the actual publication and the typed result destination.
-    // The latter remains live on this worker's stack until a matching reply.
-    let mut park = Vec::with_capacity(256);
-    // RDI carries the issued publication; use volatile R9 to keep it while
-    // authenticating the running owner before touching the pending record.
-    park.extend_from_slice(&[0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7]); // mov rdi,r9; mov r12,rdi
-    expect_phase(&mut park, Phase::Running);
-    pointer_word(
-        &mut park,
-        MachineRegister::X86R9,
-        MachineRegister::X86R12,
-        PENDING_PUBLICATION,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rsi,
-        MachineRegister::X86R12,
-        REPLY_DESTINATION,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rdx,
-        MachineRegister::X86R12,
-        REPLY_TYPE,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rcx,
-        MachineRegister::X86R12,
-        REPLY_SIZE,
-        false,
-    )?;
+fn encode_park(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
+    use MachineRegister as R;
+    let l = abi.layout;
+    let mut park = Vec::with_capacity(if abi.win64 { 448 } else { 256 });
+    let (prelude, slots): ([u8; 6], [(MachineRegister, u32); 4]) = if abi.win64 {
+        (
+            [0x49, 0x89, 0xca, 0x4c, 0x89, 0xe1], // mov rcx,r10; mov r12,rcx
+            [
+                (R::X86R10, l.pending_publication),
+                (R::X86Rdx, l.reply_destination),
+                (R::X86R8, l.reply_type),
+                (R::X86R9, l.reply_size),
+            ],
+        )
+    } else {
+        (
+            [0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7], // mov rdi,r9; mov r12,rdi
+            [
+                (R::X86R9, l.pending_publication),
+                (R::X86Rsi, l.reply_destination),
+                (R::X86Rdx, l.reply_type),
+                (R::X86Rcx, l.reply_size),
+            ],
+        )
+    };
+    park.extend_from_slice(&prelude);
+    abi.expect_phase(&mut park, Phase::Running);
+    for (reg, offset) in slots {
+        pointer_word(&mut park, reg, R::X86R12, offset, false)?;
+    }
     park.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rax,
-        MachineRegister::X86R12,
-        LEASE_PAYLOAD,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rax,
-        MachineRegister::X86R12,
-        LEASE_TAG,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        MachineRegister::X86Rax,
-        MachineRegister::X86R12,
-        EXECUTION_STACK_TOP,
-        false,
-    )?;
-    set_phase(&mut park, Phase::Parked);
-    context(&mut park, WORKER_CONTEXT, false)?;
+    for offset in [l.lease_payload, l.lease_tag, l.execution_stack_top] {
+        pointer_word(&mut park, R::X86Rax, R::X86R12, offset, false)?;
+    }
+    abi.set_phase(&mut park, Phase::Parked);
+    abi.context(&mut park, l.worker_context, false)?;
     park.extend_from_slice(&[0xb8, 1, 0, 0, 0]); // mov $1,%eax (Parked)
-    context(&mut park, CALLER_CONTEXT, true)?;
+    abi.context(&mut park, l.caller_context, true)?;
     park.push(0xc3);
-
     Ok(park)
 }
 
@@ -189,287 +377,365 @@ fn patch_forward(
 // Arguments are the exclusive backing address, its original length and the job
 // address. Rejected preparation must leave all three untouched.
 fn encode_prepare(
+    abi: AbiEncoding,
     stack_top: u32,
     alignment: u32,
     argument_offset: u32,
     argument_bytes: u32,
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
-    use physical_recipes::fixed_activation::{BACKING_BASE, BACKING_LENGTH};
-    let mut bytes = Vec::with_capacity(200);
+    let l = abi.layout;
+    let mut bytes = Vec::with_capacity(if abi.win64 { 224 } else { 200 });
     let mut rejected = [0usize; 5];
-    let mut rejected_len = 0usize;
-    let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
-        bytes.extend_from_slice(&[0x0f, condition]);
-        rejected[rejected_len] = bytes.len();
-        rejected_len += 1;
-        bytes.extend_from_slice(&[0; 4]);
-    };
-    bytes.extend_from_slice(&[0x48, 0x85, 0xff]); // test %rdi,%rdi
-    refuse(&mut bytes, 0x84);
-    // The public input is a byte view and may begin at any address. Save its
-    // full bounds, then align the private header inside that same view.
-    bytes.extend_from_slice(&[0x49, 0x89, 0xf9]); // mov %rdi,%r9 (original base)
-    bytes.extend_from_slice(&[0x48, 0x89, 0xf8, 0x48, 0x01, 0xf0]); // end = base + length
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x81, 0xc7]); // add alignment-1,%rdi
-    bytes.extend_from_slice(&(alignment - 1).to_le_bytes());
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x81, 0xe7]); // and -alignment,%rdi
-    bytes.extend_from_slice(&alignment.wrapping_neg().to_le_bytes());
-    bytes.extend_from_slice(&[0x48, 0x29, 0xf8]); // remaining = end - aligned base
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x3d]); // cmp stack_top,%rax
-    bytes.extend_from_slice(&stack_top.to_le_bytes());
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x49, 0x89, 0xf8]); // mov %rdi,%r8 (owner)
-    pointer_word(&mut bytes, R::X86R9, R::X86Rdi, BACKING_BASE, false)?;
-    pointer_word(&mut bytes, R::X86Rsi, R::X86Rdi, BACKING_LENGTH, false)?;
-    set_phase(&mut bytes, Phase::Ready);
-    bytes.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
-    for offset in [
-        WORKER_CONTEXT,
-        PENDING_PUBLICATION,
-        REPLY_DESTINATION,
-        REPLY_TYPE,
-        REPLY_SIZE,
-        LEASE_PAYLOAD,
-        LEASE_TAG,
-        EXECUTION_STACK_TOP,
-    ] {
-        pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, offset, false)?;
+    if abi.win64 {
+        bytes.extend_from_slice(&[0x48, 0x85, 0xc9]); // test %rcx, %rcx
+        emit_align_bounds(
+            &mut bytes,
+            &[0x49, 0x89, 0xca, 0x48, 0x89, 0xc8, 0x48, 0x01, 0xd0],
+            0xc1,
+            0xe1,
+            0xc8,
+            alignment,
+            stack_top,
+            &mut rejected,
+        );
+        pointer_word(&mut bytes, R::X86R10, R::X86Rcx, l.backing_base, false)?;
+        pointer_word(&mut bytes, R::X86Rdx, R::X86Rcx, l.backing_length, false)?;
+    } else {
+        bytes.extend_from_slice(&[0x48, 0x85, 0xff]); // test %rdi,%rdi
+        emit_align_bounds(
+            &mut bytes,
+            &[0x49, 0x89, 0xf9, 0x48, 0x89, 0xf8, 0x48, 0x01, 0xf0],
+            0xc7,
+            0xe7,
+            0xf8,
+            alignment,
+            stack_top,
+            &mut rejected,
+        );
+        bytes.extend_from_slice(&[0x49, 0x89, 0xf8]); // mov %rdi,%r8 (owner)
+        pointer_word(&mut bytes, R::X86R9, R::X86Rdi, l.backing_base, false)?;
+        pointer_word(&mut bytes, R::X86Rsi, R::X86Rdi, l.backing_length, false)?;
     }
+    abi.set_phase(&mut bytes, Phase::Ready);
+    abi.zero_slots(
+        &mut bytes,
+        &[
+            l.worker_context,
+            l.pending_publication,
+            l.reply_destination,
+            l.reply_type,
+            l.reply_size,
+            l.lease_payload,
+            l.lease_tag,
+            l.execution_stack_top,
+        ],
+    )?;
     if argument_bytes != 0 {
-        bytes.extend_from_slice(&[0x48, 0x89, 0xd6, 0x48, 0x8d, 0xbf]); // mov %rdx,%rsi; lea argument(%rdi),%rdi
-        bytes.extend_from_slice(&argument_offset.to_le_bytes());
-        bytes.push(0xb9);
-        bytes.extend_from_slice(&argument_bytes.to_le_bytes());
-        bytes.extend_from_slice(&[0xf3, 0xa4]); // rep movsb
+        if abi.win64 {
+            bytes.extend_from_slice(&[0x4c, 0x8d, 0x99]); // lea argument_offset(%rcx), %r11
+            bytes.extend_from_slice(&argument_offset.to_le_bytes());
+            bytes.extend_from_slice(&[0x41, 0xb9]); // mov $argument_bytes, %r9d
+            bytes.extend_from_slice(&argument_bytes.to_le_bytes());
+            win64_copy_bytes_r11_r8_r9(&mut bytes);
+        } else {
+            bytes.extend_from_slice(&[0x48, 0x89, 0xd6, 0x48, 0x8d, 0xbf]); // mov %rdx,%rsi; lea arg(%rdi),%rdi
+            bytes.extend_from_slice(&argument_offset.to_le_bytes());
+            bytes.push(0xb9);
+            bytes.extend_from_slice(&argument_bytes.to_le_bytes());
+            bytes.extend_from_slice(&[0xf3, 0xa4]); // rep movsb
+        }
     }
-    bytes.extend_from_slice(&[0x4c, 0x89, 0xc2, 0xb8, 1, 0, 0, 0, 0xc3]); // Ready, private owner in RDX
+    let owner_to_rdx = if abi.win64 {
+        [0x48, 0x89, 0xca]
+    } else {
+        [0x4c, 0x89, 0xc2]
+    };
+    bytes.extend_from_slice(&owner_to_rdx);
+    bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]); // Ready, private owner in RDX
     let failure = bytes.len();
-    for &offset in &rejected[..rejected_len] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
+    patch_all(&mut bytes, &rejected, failure)?;
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]); // Rejected
     Ok(bytes)
 }
 
-// RDI is the parked owner; RSI the answer's issued anchor; RDX its native
-// value address; RCX the static byte width; R8 the closed reply type in this
-// artifact. The caller materializes either result variant from the return bit.
-fn encode_resume() -> Result<Vec<u8>, AdapterEncodingError> {
+fn encode_resume(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
-    let mut bytes = Vec::with_capacity(144);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xf6, 0x0f, 0x84]); // test %rsi,%rsi; jz mismatch
-    let null = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    compare_phase(&mut bytes, Phase::Parked);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_phase = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0xb7]); // cmp %rsi,pending(%rdi)
-    bytes.extend_from_slice(&PENDING_PUBLICATION.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x87]); // cmp %r8,reply_type(%rdi)
-    bytes.extend_from_slice(&REPLY_TYPE.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x8f]); // cmp %rcx,reply_size(%rdi)
-    bytes.extend_from_slice(&REPLY_SIZE.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_size = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xbf]); // cmpq $0,lease_tag(%rdi)
-    bytes.extend_from_slice(&LEASE_TAG.to_le_bytes());
+    let l = abi.layout;
+    let mut bytes = Vec::with_capacity(if abi.win64 { 160 } else { 144 });
+    let (test_anchor, cmp_anchor, cmp_type, cmp_size, cmp_lease, dst_reg): (
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+        MachineRegister,
+    ) = if abi.win64 {
+        (
+            [0x48, 0x85, 0xd2],
+            [0x48, 0x39, 0x91],
+            [0x4c, 0x39, 0x91],
+            [0x4c, 0x39, 0x89],
+            [0x48, 0x83, 0xb9],
+            R::X86R11,
+        )
+    } else {
+        (
+            [0x48, 0x85, 0xf6],
+            [0x48, 0x39, 0xb7],
+            [0x4c, 0x39, 0x87],
+            [0x48, 0x39, 0x8f],
+            [0x48, 0x83, 0xbf],
+            R::X86R9,
+        )
+    };
+    bytes.extend_from_slice(&test_anchor);
+    let null = emit_jcc(&mut bytes, 0x84);
+    abi.compare_phase(&mut bytes, Phase::Parked);
+    let wrong_phase = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_anchor);
+    bytes.extend_from_slice(&l.pending_publication.to_le_bytes());
+    let wrong_anchor = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_type);
+    bytes.extend_from_slice(&l.reply_type.to_le_bytes());
+    let wrong_type = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_size);
+    bytes.extend_from_slice(&l.reply_size.to_le_bytes());
+    let wrong_size = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_lease);
+    bytes.extend_from_slice(&l.lease_tag.to_le_bytes());
     bytes.push(0);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_lease = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    set_phase(&mut bytes, Phase::Ready);
-    pointer_word(&mut bytes, R::X86R9, R::X86Rdi, REPLY_DESTINATION, true)?;
-    bytes.extend_from_slice(&[0x31, 0xc0]);
-    pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, PENDING_PUBLICATION, false)?;
-    pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, REPLY_DESTINATION, false)?;
-    bytes.extend_from_slice(&[0x4c, 0x89, 0xcf, 0x48, 0x89, 0xd6, 0xf3, 0xa4]); // move reply to its live result home
+    let wrong_lease = emit_jcc(&mut bytes, 0x85);
+    abi.set_phase(&mut bytes, Phase::Ready);
+    pointer_word(
+        &mut bytes,
+        dst_reg,
+        abi.base_reg(),
+        l.reply_destination,
+        true,
+    )?;
+    abi.zero_slots(&mut bytes, &[l.pending_publication, l.reply_destination])?;
+    if abi.win64 {
+        win64_copy_bytes_r11_r8_r9(&mut bytes);
+    } else {
+        bytes.extend_from_slice(&[0x4c, 0x89, 0xcf, 0x48, 0x89, 0xd6, 0xf3, 0xa4]);
+    }
     bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
     let failure = bytes.len();
-    for offset in [
-        null,
-        wrong_phase,
-        wrong_anchor,
-        wrong_type,
-        wrong_size,
-        wrong_lease,
-    ] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
+    patch_all(
+        &mut bytes,
+        &[
+            null,
+            wrong_phase,
+            wrong_anchor,
+            wrong_type,
+            wrong_size,
+            wrong_lease,
+        ],
+        failure,
+    )?;
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
     Ok(bytes)
 }
 
-fn encode_park_lease(lease_tag: u64) -> Result<Vec<u8>, AdapterEncodingError> {
+fn encode_park_lease(abi: AbiEncoding, lease_tag: u64) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
-    // RDI=publication, RSI=reply_dst, RDX=payload_ptr, RCX=reply_type, R8=reply_size; R12=owner.
-    let mut park = Vec::with_capacity(256);
-    park.extend_from_slice(&[0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7]); // mov %rdi,%r9; mov %r12,%rdi
-    expect_phase(&mut park, Phase::Running);
-    pointer_word(&mut park, R::X86R9, R::X86R12, PENDING_PUBLICATION, false)?;
-    pointer_word(&mut park, R::X86Rsi, R::X86R12, REPLY_DESTINATION, false)?;
-    pointer_word(&mut park, R::X86Rdx, R::X86R12, LEASE_PAYLOAD, false)?;
-    pointer_word(&mut park, R::X86Rcx, R::X86R12, REPLY_TYPE, false)?;
-    pointer_word(&mut park, R::X86R8, R::X86R12, REPLY_SIZE, false)?;
-    park.extend_from_slice(&[0x49, 0xbb]); // movabs $lease_tag, %r11
+    let l = abi.layout;
+    let mut park = Vec::with_capacity(if abi.win64 { 448 } else { 256 });
+    let (prelude, slots, tag_mov, tag_reg): (
+        [u8; 6],
+        [(MachineRegister, u32); 5],
+        [u8; 2],
+        MachineRegister,
+    ) = if abi.win64 {
+        (
+            [0x49, 0x89, 0xcb, 0x4c, 0x89, 0xe1], // mov rcx,r11; mov r12,rcx
+            [
+                (R::X86R11, l.pending_publication),
+                (R::X86Rdx, l.reply_destination),
+                (R::X86R8, l.lease_payload),
+                (R::X86R9, l.reply_type),
+                (R::X86R10, l.reply_size),
+            ],
+            [0x48, 0xb8], // movabs $lease_tag, %rax
+            R::X86Rax,
+        )
+    } else {
+        (
+            [0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7], // mov rdi,r9; mov r12,rdi
+            [
+                (R::X86R9, l.pending_publication),
+                (R::X86Rsi, l.reply_destination),
+                (R::X86Rdx, l.lease_payload),
+                (R::X86Rcx, l.reply_type),
+                (R::X86R8, l.reply_size),
+            ],
+            [0x49, 0xbb], // movabs $lease_tag, %r11
+            R::X86R11,
+        )
+    };
+    park.extend_from_slice(&prelude);
+    abi.expect_phase(&mut park, Phase::Running);
+    for (reg, offset) in slots {
+        pointer_word(&mut park, reg, R::X86R12, offset, false)?;
+    }
+    park.extend_from_slice(&tag_mov);
     park.extend_from_slice(&lease_tag.to_le_bytes());
-    pointer_word(&mut park, R::X86R11, R::X86R12, LEASE_TAG, false)?;
+    pointer_word(&mut park, tag_reg, R::X86R12, l.lease_tag, false)?;
     park.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
-    pointer_word(&mut park, R::X86Rax, R::X86R12, EXECUTION_STACK_TOP, false)?;
-    set_phase(&mut park, Phase::Parked);
-    context(&mut park, WORKER_CONTEXT, false)?;
+    pointer_word(
+        &mut park,
+        R::X86Rax,
+        R::X86R12,
+        l.execution_stack_top,
+        false,
+    )?;
+    abi.set_phase(&mut park, Phase::Parked);
+    abi.context(&mut park, l.worker_context, false)?;
     park.extend_from_slice(&[0xb8, 1, 0, 0, 0]); // mov $1,%eax (Parked)
-    context(&mut park, CALLER_CONTEXT, true)?;
+    abi.context(&mut park, l.caller_context, true)?;
     park.push(0xc3);
     Ok(park)
 }
 
-fn encode_open_lease() -> Result<Vec<u8>, AdapterEncodingError> {
-    // RDI=owner, RSI=permit_anchor, RDX=reply_type, RCX=lease_tag.
+fn encode_open_lease(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
+    let l = abi.layout;
     let mut bytes = Vec::with_capacity(96);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xff, 0x0f, 0x84]); // test %rdi,%rdi; jz
-    let null_owner = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xf6, 0x0f, 0x84]); // test %rsi,%rsi; jz
-    let null_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    compare_phase(&mut bytes, Phase::Parked);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_phase = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0xb7]); // cmp %rsi,pending(%rdi)
-    bytes.extend_from_slice(&PENDING_PUBLICATION.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x97]); // cmp %rdx,reply_type(%rdi)
-    bytes.extend_from_slice(&REPLY_TYPE.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x8f]); // cmp %rcx,lease_tag(%rdi)
-    bytes.extend_from_slice(&LEASE_TAG.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_tag = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    set_phase(&mut bytes, Phase::Leased);
+    let (test_owner, test_anchor, cmp_anchor, cmp_type, cmp_tag): (
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+        [u8; 3],
+    ) = if abi.win64 {
+        (
+            [0x48, 0x85, 0xc9],
+            [0x48, 0x85, 0xd2],
+            [0x48, 0x39, 0x91],
+            [0x4c, 0x39, 0x81],
+            [0x4c, 0x39, 0x89],
+        )
+    } else {
+        (
+            [0x48, 0x85, 0xff],
+            [0x48, 0x85, 0xf6],
+            [0x48, 0x39, 0xb7],
+            [0x48, 0x39, 0x97],
+            [0x48, 0x39, 0x8f],
+        )
+    };
+    bytes.extend_from_slice(&test_owner);
+    let null_owner = emit_jcc(&mut bytes, 0x84);
+    bytes.extend_from_slice(&test_anchor);
+    let null_anchor = emit_jcc(&mut bytes, 0x84);
+    abi.compare_phase(&mut bytes, Phase::Parked);
+    let wrong_phase = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_anchor);
+    bytes.extend_from_slice(&l.pending_publication.to_le_bytes());
+    let wrong_anchor = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_type);
+    bytes.extend_from_slice(&l.reply_type.to_le_bytes());
+    let wrong_type = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_tag);
+    bytes.extend_from_slice(&l.lease_tag.to_le_bytes());
+    let wrong_tag = emit_jcc(&mut bytes, 0x85);
+    abi.set_phase(&mut bytes, Phase::Leased);
     bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
     let failure = bytes.len();
-    for offset in [
-        null_owner,
-        null_anchor,
-        wrong_phase,
-        wrong_anchor,
-        wrong_type,
-        wrong_tag,
-    ] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
+    patch_all(
+        &mut bytes,
+        &[
+            null_owner,
+            null_anchor,
+            wrong_phase,
+            wrong_anchor,
+            wrong_type,
+            wrong_tag,
+        ],
+        failure,
+    )?;
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
     Ok(bytes)
 }
 
-fn encode_lease_get() -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RDI = &lease.
+fn encode_lease_get(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
     let mut bytes = Vec::with_capacity(32);
-    bytes.extend_from_slice(&[0x48, 0x8b, 0x3f]); // mov (%rdi), %rdi
-    expect_phase(&mut bytes, Phase::Leased);
-    pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, LEASE_PAYLOAD, true)?;
+    bytes.extend_from_slice(&if abi.win64 {
+        [0x48, 0x8b, 0x09] // mov (%rcx), %rcx
+    } else {
+        [0x48, 0x8b, 0x3f] // mov (%rdi), %rdi
+    });
+    abi.expect_phase(&mut bytes, Phase::Leased);
+    pointer_word(
+        &mut bytes,
+        MachineRegister::X86Rax,
+        abi.base_reg(),
+        abi.layout.lease_payload,
+        true,
+    )?;
     bytes.push(0xc3);
     Ok(bytes)
 }
 
-fn encode_resume_lease() -> Result<Vec<u8>, AdapterEncodingError> {
+fn encode_resume_lease(abi: AbiEncoding) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
-    // RDI=owner, RSI=reply_ptr, RDX=reply_size, RCX=reply_type, R8=lease_tag.
-    let mut bytes = Vec::with_capacity(144);
-    expect_phase(&mut bytes, Phase::Leased);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x8f]); // cmp %rcx,reply_type(%rdi)
-    bytes.extend_from_slice(&REPLY_TYPE.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x97]); // cmp %rdx,reply_size(%rdi)
-    bytes.extend_from_slice(&REPLY_SIZE.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_size = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x87]); // cmp %r8,lease_tag(%rdi)
-    bytes.extend_from_slice(&LEASE_TAG.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_tag = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    set_phase(&mut bytes, Phase::Ready);
-    pointer_word(&mut bytes, R::X86R9, R::X86Rdi, REPLY_DESTINATION, true)?;
-    bytes.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
-    for offset in [
-        PENDING_PUBLICATION,
-        REPLY_DESTINATION,
-        LEASE_PAYLOAD,
-        LEASE_TAG,
-        EXECUTION_STACK_TOP,
-    ] {
-        pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, offset, false)?;
+    let l = abi.layout;
+    let mut bytes = Vec::with_capacity(if abi.win64 { 160 } else { 144 });
+    abi.expect_phase(&mut bytes, Phase::Leased);
+    let (cmp_type, cmp_size, cmp_tag, dst_reg): ([u8; 3], [u8; 3], [u8; 3], MachineRegister) =
+        if abi.win64 {
+            (
+                [0x4c, 0x39, 0x89],
+                [0x4c, 0x39, 0x81],
+                [0x4c, 0x39, 0x91],
+                R::X86R11,
+            )
+        } else {
+            (
+                [0x48, 0x39, 0x8f],
+                [0x48, 0x39, 0x97],
+                [0x4c, 0x39, 0x87],
+                R::X86R9,
+            )
+        };
+    bytes.extend_from_slice(&cmp_type);
+    bytes.extend_from_slice(&l.reply_type.to_le_bytes());
+    let wrong_type = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_size);
+    bytes.extend_from_slice(&l.reply_size.to_le_bytes());
+    let wrong_size = emit_jcc(&mut bytes, 0x85);
+    bytes.extend_from_slice(&cmp_tag);
+    bytes.extend_from_slice(&l.lease_tag.to_le_bytes());
+    let wrong_tag = emit_jcc(&mut bytes, 0x85);
+    abi.set_phase(&mut bytes, Phase::Ready);
+    pointer_word(
+        &mut bytes,
+        dst_reg,
+        abi.base_reg(),
+        l.reply_destination,
+        true,
+    )?;
+    abi.zero_slots(
+        &mut bytes,
+        &[
+            l.pending_publication,
+            l.reply_destination,
+            l.lease_payload,
+            l.lease_tag,
+            l.execution_stack_top,
+        ],
+    )?;
+    if abi.win64 {
+        bytes.extend_from_slice(&[0x4d, 0x89, 0xc1, 0x49, 0x89, 0xd0]); // mov r8,r9; mov rdx,r8
+        win64_copy_bytes_r11_r8_r9(&mut bytes);
+        bytes.push(0xc3);
+    } else {
+        bytes.extend_from_slice(&[0x4c, 0x89, 0xcf, 0x48, 0x89, 0xd1, 0xf3, 0xa4, 0xc3]);
     }
-    // Copy RDX bytes from RSI to R9 using rep movsb (RDI=dst, RSI=src, RCX=count).
-    bytes.extend_from_slice(&[0x4c, 0x89, 0xcf, 0x48, 0x89, 0xd1, 0xf3, 0xa4, 0xc3]);
     let trap = bytes.len();
-    for offset in [wrong_type, wrong_size, wrong_tag] {
-        patch_forward(&mut bytes, offset, trap)?;
-    }
+    patch_all(&mut bytes, &[wrong_type, wrong_size, wrong_tag], trap)?;
     bytes.extend_from_slice(&[0x0f, 0x0b]); // ud2
     Ok(bytes)
-}
-
-fn compare_phase(bytes: &mut Vec<u8>, phase: Phase) {
-    bytes.extend_from_slice(&[0x80, 0xbf]); // cmpb phase, PHASE(%rdi)
-    bytes.extend_from_slice(&PHASE.to_le_bytes());
-    bytes.push(phase as u8);
-}
-
-fn expect_phase(bytes: &mut Vec<u8>, phase: Phase) {
-    compare_phase(bytes, phase);
-    // This internal call consumes linear custody of the named phase.
-    bytes.extend_from_slice(&[0x74, 2, 0x0f, 0x0b]); // je 1f; ud2; 1:
-}
-
-fn set_phase(bytes: &mut Vec<u8>, phase: Phase) {
-    bytes.extend_from_slice(&[0xc6, 0x87]); // movb phase, PHASE(%rdi)
-    bytes.extend_from_slice(&PHASE.to_le_bytes());
-    bytes.push(phase as u8);
-}
-
-fn context(bytes: &mut Vec<u8>, offset: u32, load: bool) -> Result<(), AdapterEncodingError> {
-    for (index, register) in SAVED_REGISTERS.iter().copied().enumerate() {
-        let member = offset + 8 * index as u32;
-        if register == MachineRegister::X86Rsp {
-            // The ordinary value encoder excludes RSP. Only this private
-            // context transfer saves or restores the live stack pointer.
-            bytes.extend_from_slice(&[0x48, if load { 0x8b } else { 0x89 }, 0xa7]);
-            bytes.extend_from_slice(&member.to_le_bytes());
-        } else {
-            pointer_word(bytes, register, MachineRegister::X86Rdi, member, load)?;
-        }
-    }
-    // Save or restore the two callee-preserved FP controls using the same job
-    // base. The incoming FP environment is inherited on the first entry.
-    bytes.extend_from_slice(&[0x0f, 0xae, if load { 0x97 } else { 0x9f }]);
-    bytes.extend_from_slice(&(offset + MXCSR).to_le_bytes());
-    bytes.extend_from_slice(&[0xd9, if load { 0xaf } else { 0xbf }]);
-    bytes.extend_from_slice(&(offset + X87_CONTROL).to_le_bytes());
-    Ok(())
 }
 
 fn pointer_word(
@@ -503,7 +769,7 @@ mod tests {
         // Each worker has a 64 KiB region below its own initial stack pointer.
         const TOP: u32 = 65_536;
         let code = encode_stack(TOP).unwrap();
-        let prepare = encode_prepare(TOP, 16, 256, 4).unwrap();
+        let prepare = encode_prepare(AbiEncoding::sysv(), TOP, 16, 256, 4).unwrap();
         let mut assembly = String::from(".text\n.globl step\nstep:\n");
         let bytes = |out: &mut String, data: &[u8]| {
             for chunk in data.chunks(16) {
@@ -576,66 +842,6 @@ mod tests {
     }
 }
 
-fn encode_win64_context(
-    bytes: &mut Vec<u8>,
-    layout: FixedControlLayout,
-    offset: u32,
-    load: bool,
-) -> Result<(), AdapterEncodingError> {
-    // Base is in RCX (first Win64 argument).
-    for (index, register) in WIN64_SAVED_GPRS.iter().copied().enumerate() {
-        let member = offset + 8 * index as u32;
-        if register == MachineRegister::X86Rsp {
-            // mov [rcx + disp32], rsp  /  mov rsp, [rcx + disp32]
-            bytes.extend_from_slice(&[0x48, if load { 0x8b } else { 0x89 }, 0xa1]);
-            bytes.extend_from_slice(&member.to_le_bytes());
-        } else {
-            pointer_word(bytes, register, MachineRegister::X86Rcx, member, load)?;
-        }
-    }
-    // stmxcsr/ldmxcsr [rcx + disp32] and fnstcw/fldcw [rcx + disp32]
-    bytes.extend_from_slice(&[0x0f, 0xae, if load { 0x91 } else { 0x99 }]);
-    bytes.extend_from_slice(&(offset + layout.fp_control_offset).to_le_bytes());
-    bytes.extend_from_slice(&[0xd9, if load { 0xa9 } else { 0xb9 }]);
-    bytes.extend_from_slice(&(offset + layout.fp_control_offset + 4).to_le_bytes());
-    // movups xmm6..xmm15, [rcx + disp32]  /  movups [rcx + disp32], xmm6..xmm15
-    for index in 0..10u32 {
-        let reg = 6 + index as u8;
-        let member = offset + layout.vector_offset + 16 * index;
-        if reg >= 8 {
-            bytes.push(0x44); // REX.R
-        }
-        bytes.extend_from_slice(&[
-            0x0f,
-            if load { 0x10 } else { 0x11 },
-            0x81 | ((reg & 7) << 3),
-        ]);
-        bytes.extend_from_slice(&member.to_le_bytes());
-    }
-    Ok(())
-}
-
-fn win64_compare_phase(bytes: &mut Vec<u8>, layout: FixedControlLayout, phase: Phase) {
-    bytes.extend_from_slice(&[0x80, 0xb9]); // cmpb phase, PHASE(%rcx)
-    bytes.extend_from_slice(&layout.phase.to_le_bytes());
-    bytes.push(phase as u8);
-}
-
-fn win64_expect_phase(bytes: &mut Vec<u8>, layout: FixedControlLayout, phase: Phase) {
-    win64_compare_phase(bytes, layout, phase);
-    bytes.extend_from_slice(&[0x74, 2, 0x0f, 0x0b]); // je +2; ud2
-}
-
-fn win64_set_phase(bytes: &mut Vec<u8>, layout: FixedControlLayout, phase: Phase) {
-    bytes.extend_from_slice(&[0xc6, 0x81]); // movb phase, PHASE(%rcx)
-    bytes.extend_from_slice(&layout.phase.to_le_bytes());
-    bytes.push(phase as u8);
-}
-
-// Win64 treats RDI and RSI as callee-saved (unlike System V AMD64), so we copy
-// byte-by-byte with volatile registers instead of spilling them for `rep movsb`.
-/// Volatile byte copy on Win64 without touching callee-saved RDI/RSI:
-/// dst in R11, src in R8, count in R9; clobbers AL, R11, R8, R9.
 fn win64_copy_bytes_r11_r8_r9(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0x4d, 0x85, 0xc9]); // test r9, r9
     bytes.extend_from_slice(&[0x74, 17]); // jz +17 (skip loop)
@@ -648,554 +854,94 @@ fn win64_copy_bytes_r11_r8_r9(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0x75, 0xef]); // jnz -17
 }
 
-fn encode_win64_step_core(
-    layout: FixedControlLayout,
-    stack_top: u32,
-) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
-    let mut step = Vec::with_capacity(512);
-    // RCX = owner
-    win64_expect_phase(&mut step, layout, Phase::Ready);
-    win64_set_phase(&mut step, layout, Phase::Running);
-    encode_win64_context(&mut step, layout, layout.caller_context, false)?;
-    step.extend_from_slice(&[0x48, 0x83, 0xb9]); // cmpq $0, WORKER_CONTEXT(%rcx)
-    step.extend_from_slice(&layout.worker_context.to_le_bytes());
-    step.extend_from_slice(&[0, 0x0f, 0x85]); // jne resume
-    let resume_offset = step.len();
-    step.extend_from_slice(&[0; 4]);
-    step.extend_from_slice(&[0x49, 0x89, 0xcc]); // mov %rcx, %r12
-    step.extend_from_slice(&[0x48, 0x8d, 0xa1]); // lea stack_top(%rcx), %rsp
-    step.extend_from_slice(&stack_top.to_le_bytes());
-    step.extend_from_slice(&[0x48, 0x83, 0xec, 32]); // sub $32, %rsp (Win64 shadow space)
-    step.push(0xe8);
-    let worker_call = step.len();
-    step.extend_from_slice(&[0; 4]);
-    // Worker returned normally: restore caller and return 0 (Returned).
-    step.extend_from_slice(&[0x4c, 0x89, 0xe1, 0x31, 0xc0]); // mov %r12,%rcx; xor %eax,%eax
-    win64_set_phase(&mut step, layout, Phase::Finished);
-    encode_win64_context(&mut step, layout, layout.caller_context, true)?;
-    step.push(0xc3);
-    let resume_entry = step.len();
-    patch_forward(&mut step, resume_offset, resume_entry)?;
-    encode_win64_context(&mut step, layout, layout.worker_context, true)?;
-    step.push(0xc3);
-    Ok((step, worker_call))
-}
-
-fn encode_win64_prepare(
-    layout: FixedControlLayout,
-    stack_top: u32,
-    alignment: u32,
-    argument_offset: u32,
-    argument_bytes: u32,
-) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX = base, RDX = len, R8 = job_ptr. Returns EAX=1 & RDX=owner, or EAX=0.
-    let mut bytes = Vec::with_capacity(224);
-    let mut rejected = [0usize; 5];
-    let mut rejected_len = 0usize;
-    let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
-        bytes.extend_from_slice(&[0x0f, condition]);
-        rejected[rejected_len] = bytes.len();
-        rejected_len += 1;
-        bytes.extend_from_slice(&[0; 4]);
-    };
-    bytes.extend_from_slice(&[0x48, 0x85, 0xc9]); // test %rcx, %rcx
-    refuse(&mut bytes, 0x84);
-    bytes.extend_from_slice(&[0x49, 0x89, 0xca]); // mov %rcx, %r10 (original base)
-    bytes.extend_from_slice(&[0x48, 0x89, 0xc8, 0x48, 0x01, 0xd0]); // mov rcx,rax; add rdx,rax
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x81, 0xc1]); // add alignment-1, %rcx
-    bytes.extend_from_slice(&(alignment - 1).to_le_bytes());
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x81, 0xe1]); // and -alignment, %rcx
-    bytes.extend_from_slice(&alignment.wrapping_neg().to_le_bytes());
-    bytes.extend_from_slice(&[0x48, 0x29, 0xc8]); // sub %rcx, %rax
-    refuse(&mut bytes, 0x82);
-    bytes.extend_from_slice(&[0x48, 0x3d]); // cmp stack_top, %rax
-    bytes.extend_from_slice(&stack_top.to_le_bytes());
-    refuse(&mut bytes, 0x82);
-    pointer_word(&mut bytes, R::X86R10, R::X86Rcx, layout.backing_base, false)?;
-    pointer_word(
-        &mut bytes,
-        R::X86Rdx,
-        R::X86Rcx,
-        layout.backing_length,
-        false,
-    )?;
-    win64_set_phase(&mut bytes, layout, Phase::Ready);
-    bytes.extend_from_slice(&[0x31, 0xc0]); // xor %eax, %eax
-    for offset in [
-        layout.worker_context,
-        layout.pending_publication,
-        layout.reply_destination,
-        layout.reply_type,
-        layout.reply_size,
-        layout.lease_payload,
-        layout.lease_tag,
-        layout.execution_stack_top,
-    ] {
-        pointer_word(&mut bytes, R::X86Rax, R::X86Rcx, offset, false)?;
-    }
-    if argument_bytes != 0 {
-        // dst in R11 = rcx + argument_offset, src already in R8, count in R9 = argument_bytes.
-        bytes.extend_from_slice(&[0x4c, 0x8d, 0x99]); // lea argument_offset(%rcx), %r11
-        bytes.extend_from_slice(&argument_offset.to_le_bytes());
-        bytes.extend_from_slice(&[0x41, 0xb9]); // mov $argument_bytes, %r9d
-        bytes.extend_from_slice(&argument_bytes.to_le_bytes());
-        win64_copy_bytes_r11_r8_r9(&mut bytes);
-    }
-    bytes.extend_from_slice(&[0x48, 0x89, 0xca, 0xb8, 1, 0, 0, 0, 0xc3]); // mov rcx,rdx; mov 1,eax; ret
-    let failure = bytes.len();
-    for &offset in &rejected[..rejected_len] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
-    bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
-    Ok(bytes)
-}
-
-fn encode_win64_park(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX=publication, RDX=reply_dst, R8=reply_type, R9=reply_size; R12=owner.
-    let mut park = Vec::with_capacity(448);
-    park.extend_from_slice(&[0x49, 0x89, 0xca, 0x4c, 0x89, 0xe1]); // mov rcx,r10; mov r12,rcx
-    win64_expect_phase(&mut park, layout, Phase::Running);
-    pointer_word(
-        &mut park,
-        R::X86R10,
-        R::X86Rcx,
-        layout.pending_publication,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        R::X86Rdx,
-        R::X86Rcx,
-        layout.reply_destination,
-        false,
-    )?;
-    pointer_word(&mut park, R::X86R8, R::X86Rcx, layout.reply_type, false)?;
-    pointer_word(&mut park, R::X86R9, R::X86Rcx, layout.reply_size, false)?;
-    park.extend_from_slice(&[0x31, 0xc0]); // xor %eax, %eax
-    pointer_word(&mut park, R::X86Rax, R::X86Rcx, layout.lease_payload, false)?;
-    pointer_word(&mut park, R::X86Rax, R::X86Rcx, layout.lease_tag, false)?;
-    pointer_word(
-        &mut park,
-        R::X86Rax,
-        R::X86Rcx,
-        layout.execution_stack_top,
-        false,
-    )?;
-    win64_set_phase(&mut park, layout, Phase::Parked);
-    encode_win64_context(&mut park, layout, layout.worker_context, false)?;
-    park.extend_from_slice(&[0xb8, 1, 0, 0, 0]); // mov $1, %eax
-    encode_win64_context(&mut park, layout, layout.caller_context, true)?;
-    park.push(0xc3);
-    Ok(park)
-}
-
-fn encode_win64_resume(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX=owner, RDX=permit_anchor, R8=reply_ptr, R9=reply_size, R10=reply_type.
-    let mut bytes = Vec::with_capacity(160);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xd2, 0x0f, 0x84]); // test %rdx,%rdx; jz mismatch
-    let null = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    win64_compare_phase(&mut bytes, layout, Phase::Parked);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_phase = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x91]); // cmp %rdx, pending(%rcx)
-    bytes.extend_from_slice(&layout.pending_publication.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x91]); // cmp %r10, reply_type(%rcx)
-    bytes.extend_from_slice(&layout.reply_type.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x89]); // cmp %r9, reply_size(%rcx)
-    bytes.extend_from_slice(&layout.reply_size.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_size = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x83, 0xb9]); // cmpq $0, lease_tag(%rcx)
-    bytes.extend_from_slice(&layout.lease_tag.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_lease = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    win64_set_phase(&mut bytes, layout, Phase::Ready);
-    pointer_word(
-        &mut bytes,
-        R::X86R11,
-        R::X86Rcx,
-        layout.reply_destination,
-        true,
-    )?;
-    bytes.extend_from_slice(&[0x31, 0xc0]);
-    pointer_word(
-        &mut bytes,
-        R::X86Rax,
-        R::X86Rcx,
-        layout.pending_publication,
-        false,
-    )?;
-    pointer_word(
-        &mut bytes,
-        R::X86Rax,
-        R::X86Rcx,
-        layout.reply_destination,
-        false,
-    )?;
-    // dst in R11, src in R8, count in R9:
-    win64_copy_bytes_r11_r8_r9(&mut bytes);
-    bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
-    let failure = bytes.len();
-    for offset in [
-        null,
-        wrong_phase,
-        wrong_anchor,
-        wrong_type,
-        wrong_size,
-        wrong_lease,
-    ] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
-    bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
-    Ok(bytes)
-}
-
-fn encode_win64_park_lease(
-    layout: FixedControlLayout,
-    lease_tag: u64,
-) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX=publication, RDX=reply_dst, R8=payload_ptr, R9=reply_type, R10=reply_size; R12=owner.
-    let mut park = Vec::with_capacity(448);
-    park.extend_from_slice(&[0x49, 0x89, 0xcb, 0x4c, 0x89, 0xe1]); // mov rcx,r11; mov r12,rcx
-    win64_expect_phase(&mut park, layout, Phase::Running);
-    pointer_word(
-        &mut park,
-        R::X86R11,
-        R::X86Rcx,
-        layout.pending_publication,
-        false,
-    )?;
-    pointer_word(
-        &mut park,
-        R::X86Rdx,
-        R::X86Rcx,
-        layout.reply_destination,
-        false,
-    )?;
-    pointer_word(&mut park, R::X86R8, R::X86Rcx, layout.lease_payload, false)?;
-    pointer_word(&mut park, R::X86R9, R::X86Rcx, layout.reply_type, false)?;
-    pointer_word(&mut park, R::X86R10, R::X86Rcx, layout.reply_size, false)?;
-    park.extend_from_slice(&[0x48, 0xb8]); // movabs $lease_tag, %rax
-    park.extend_from_slice(&lease_tag.to_le_bytes());
-    pointer_word(&mut park, R::X86Rax, R::X86Rcx, layout.lease_tag, false)?;
-    park.extend_from_slice(&[0x31, 0xc0]); // xor %eax, %eax
-    pointer_word(
-        &mut park,
-        R::X86Rax,
-        R::X86Rcx,
-        layout.execution_stack_top,
-        false,
-    )?;
-    win64_set_phase(&mut park, layout, Phase::Parked);
-    encode_win64_context(&mut park, layout, layout.worker_context, false)?;
-    park.extend_from_slice(&[0xb8, 1, 0, 0, 0]); // mov $1, %eax (Parked)
-    encode_win64_context(&mut park, layout, layout.caller_context, true)?;
-    park.push(0xc3);
-    Ok(park)
-}
-
-fn encode_win64_open_lease(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
-    // RCX=owner, RDX=permit_anchor, R8=reply_type, R9=lease_tag.
-    let mut bytes = Vec::with_capacity(96);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xc9, 0x0f, 0x84]); // test rcx,rcx; jz
-    let null_owner = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x85, 0xd2, 0x0f, 0x84]); // test rdx,rdx; jz
-    let null_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    win64_compare_phase(&mut bytes, layout, Phase::Parked);
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_phase = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x48, 0x39, 0x91]); // cmp rdx, pending(%rcx)
-    bytes.extend_from_slice(&layout.pending_publication.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_anchor = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x81]); // cmp r8, reply_type(%rcx)
-    bytes.extend_from_slice(&layout.reply_type.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x89]); // cmp r9, lease_tag(%rcx)
-    bytes.extend_from_slice(&layout.lease_tag.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_tag = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    win64_set_phase(&mut bytes, layout, Phase::Leased);
-    bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
-    let failure = bytes.len();
-    for offset in [
-        null_owner,
-        null_anchor,
-        wrong_phase,
-        wrong_anchor,
-        wrong_type,
-        wrong_tag,
-    ] {
-        patch_forward(&mut bytes, offset, failure)?;
-    }
-    bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
-    Ok(bytes)
-}
-
-fn encode_win64_lease_get(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX = &lease.
-    let mut bytes = Vec::with_capacity(32);
-    bytes.extend_from_slice(&[0x48, 0x8b, 0x09]); // mov (%rcx), %rcx
-    win64_expect_phase(&mut bytes, layout, Phase::Leased);
-    pointer_word(&mut bytes, R::X86Rax, R::X86Rcx, layout.lease_payload, true)?;
-    bytes.push(0xc3);
-    Ok(bytes)
-}
-
-fn encode_win64_resume_lease(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
-    use MachineRegister as R;
-    // RCX=owner, RDX=reply_ptr, R8=reply_size, R9=reply_type, R10=lease_tag.
-    let mut bytes = Vec::with_capacity(160);
-    win64_expect_phase(&mut bytes, layout, Phase::Leased);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x89]); // cmp r9, reply_type(%rcx)
-    bytes.extend_from_slice(&layout.reply_type.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_type = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x81]); // cmp r8, reply_size(%rcx)
-    bytes.extend_from_slice(&layout.reply_size.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_size = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0x4c, 0x39, 0x91]); // cmp r10, lease_tag(%rcx)
-    bytes.extend_from_slice(&layout.lease_tag.to_le_bytes());
-    bytes.extend_from_slice(&[0x0f, 0x85]);
-    let wrong_tag = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    win64_set_phase(&mut bytes, layout, Phase::Ready);
-    pointer_word(
-        &mut bytes,
-        R::X86R11,
-        R::X86Rcx,
-        layout.reply_destination,
-        true,
-    )?;
-    bytes.extend_from_slice(&[0x31, 0xc0]); // xor eax, eax
-    for offset in [
-        layout.pending_publication,
-        layout.reply_destination,
-        layout.lease_payload,
-        layout.lease_tag,
-        layout.execution_stack_top,
-    ] {
-        pointer_word(&mut bytes, R::X86Rax, R::X86Rcx, offset, false)?;
-    }
-    // Move count (R8) -> R9, src (RDX) -> R8, dst already in R11.
-    bytes.extend_from_slice(&[0x4d, 0x89, 0xc1, 0x49, 0x89, 0xd0]); // mov r8,r9; mov rdx,r8
-    win64_copy_bytes_r11_r8_r9(&mut bytes);
-    bytes.push(0xc3);
-    let trap = bytes.len();
-    for offset in [wrong_type, wrong_size, wrong_tag] {
-        patch_forward(&mut bytes, offset, trap)?;
-    }
-    bytes.extend_from_slice(&[0x0f, 0x0b]); // ud2
-    Ok(bytes)
-}
-
-fn encode_split_step(transfer: &FixedTransfer) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
-    use MachineRegister as R;
-    // SysV: RDI = owner, RSI = exec_base, RDX = exec_len.
-    // Returns 0 = Returned, 1 = Parked, 2 = Rejected.
-    let mut step = Vec::with_capacity(384);
-    let mut rejected = [0usize; 5];
-    let mut rejected_len = 0usize;
-    let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
-        bytes.extend_from_slice(&[0x0f, condition]);
-        rejected[rejected_len] = bytes.len();
-        rejected_len += 1;
-        bytes.extend_from_slice(&[0; 4]);
-    };
-    if transfer.execution_stack_bytes != 0 {
-        let align = transfer.execution_alignment.max(16);
-        let exec_bytes = transfer.execution_stack_bytes;
-        step.extend_from_slice(&[0x48, 0x85, 0xf6]); // test %rsi, %rsi
-        refuse(&mut step, 0x84);
-        step.extend_from_slice(&[0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0]); // mov %rsi,%rax; add %rdx,%rax
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x81, 0xc6]); // add align-1, %rsi
-        step.extend_from_slice(&(align - 1).to_le_bytes());
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x81, 0xe6]); // and -align, %rsi
-        step.extend_from_slice(&align.wrapping_neg().to_le_bytes());
-        step.extend_from_slice(&[0x48, 0x29, 0xf0]); // sub %rsi, %rax
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x3d]); // cmp exec_bytes, %rax
-        step.extend_from_slice(&exec_bytes.to_le_bytes());
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x4c, 0x8d, 0x96]); // lea exec_bytes(%rsi), %r10
-        step.extend_from_slice(&exec_bytes.to_le_bytes());
-    } else {
-        step.extend_from_slice(&[0x45, 0x31, 0xd2]); // xor %r10d, %r10d
-    }
-    expect_phase(&mut step, Phase::Ready);
-    set_phase(&mut step, Phase::Running);
-    context(&mut step, CALLER_CONTEXT, false)?;
-    let worker_call;
-    if !transfer.root_may_suspend {
-        step.extend_from_slice(&[0x49, 0x89, 0xfc]); // mov %rdi, %r12
-        step.extend_from_slice(&[0x4c, 0x89, 0xd4]); // mov %r10, %rsp
-        step.push(0xe8);
-        worker_call = step.len();
-        step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x4c, 0x89, 0xe7, 0x31, 0xc0]); // mov %r12,%rdi; xor %eax,%eax
-        set_phase(&mut step, Phase::Finished);
-        context(&mut step, CALLER_CONTEXT, true)?;
-        step.push(0xc3);
-    } else {
-        pointer_word(&mut step, R::X86R10, R::X86Rdi, EXECUTION_STACK_TOP, false)?;
-        step.extend_from_slice(&[0x48, 0x83, 0xbf]); // cmpq $0, WORKER_CONTEXT(%rdi)
-        step.extend_from_slice(&WORKER_CONTEXT.to_le_bytes());
-        step.extend_from_slice(&[0, 0x0f, 0x85]); // jne resume
-        let resume_offset = step.len();
-        step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x49, 0x89, 0xfc]); // mov %rdi, %r12
-        step.extend_from_slice(&[0x48, 0x8d, 0xa7]); // lea stack_top(%rdi), %rsp
-        step.extend_from_slice(&transfer.stack_top.to_le_bytes());
-        step.push(0xe8);
-        worker_call = step.len();
-        step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x4c, 0x89, 0xe7, 0x31, 0xc0]); // mov %r12,%rdi; xor %eax,%eax
-        pointer_word(&mut step, R::X86Rax, R::X86Rdi, EXECUTION_STACK_TOP, false)?;
-        set_phase(&mut step, Phase::Finished);
-        context(&mut step, CALLER_CONTEXT, true)?;
-        step.push(0xc3);
-        let resume_entry = step.len();
-        patch_forward(&mut step, resume_offset, resume_entry)?;
-        context(&mut step, WORKER_CONTEXT, true)?;
-        step.push(0xc3);
-    }
-    let reject_entry = step.len();
-    for &offset in &rejected[..rejected_len] {
-        patch_forward(&mut step, offset, reject_entry)?;
-    }
-    step.extend_from_slice(&[0xb8, 2, 0, 0, 0, 0xc3]); // mov $2, %eax; ret
-    let (adapter, adapter_call) = super::adapters::encode_instructions(&transfer.job)?;
-    let adapter_offset = step.len();
-    patch_forward(&mut step, worker_call, adapter_offset)?;
-    let final_call = adapter_offset
-        .checked_add(adapter_call)
-        .ok_or(AdapterEncodingError)?;
-    step.extend_from_slice(&adapter);
-    Ok((step, final_call))
-}
-
-fn encode_win64_split_step(
-    layout: FixedControlLayout,
+fn encode_split_step(
+    abi: AbiEncoding,
     transfer: &FixedTransfer,
 ) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
     use MachineRegister as R;
-    // Win64: RCX = owner, RDX = exec_base, R8 = exec_len.
-    // Returns 0 = Returned, 1 = Parked, 2 = Rejected.
-    let mut step = Vec::with_capacity(640);
+    let l = abi.layout;
+    let mut step = Vec::with_capacity(if abi.win64 { 640 } else { 384 });
     let mut rejected = [0usize; 5];
-    let mut rejected_len = 0usize;
-    let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
-        bytes.extend_from_slice(&[0x0f, condition]);
-        rejected[rejected_len] = bytes.len();
-        rejected_len += 1;
-        bytes.extend_from_slice(&[0; 4]);
-    };
-    if transfer.execution_stack_bytes != 0 {
+    let has_exec = transfer.execution_stack_bytes != 0;
+    if has_exec {
         let align = transfer.execution_alignment.max(16);
         let exec_bytes = transfer.execution_stack_bytes;
-        step.extend_from_slice(&[0x48, 0x85, 0xd2]); // test %rdx, %rdx
-        refuse(&mut step, 0x84);
-        step.extend_from_slice(&[0x48, 0x89, 0xd0, 0x4c, 0x01, 0xc0]); // mov %rdx,%rax; add %r8,%rax
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x81, 0xc2]); // add align-1, %rdx
-        step.extend_from_slice(&(align - 1).to_le_bytes());
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x81, 0xe2]); // and -align, %rdx
-        step.extend_from_slice(&align.wrapping_neg().to_le_bytes());
-        step.extend_from_slice(&[0x48, 0x29, 0xd0]); // sub %rdx, %rax
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x48, 0x3d]); // cmp exec_bytes, %rax
-        step.extend_from_slice(&exec_bytes.to_le_bytes());
-        refuse(&mut step, 0x82);
-        step.extend_from_slice(&[0x4c, 0x8d, 0x92]); // lea exec_bytes(%rdx), %r10
+        if abi.win64 {
+            step.extend_from_slice(&[0x48, 0x85, 0xd2]); // test %rdx, %rdx
+            emit_align_bounds(
+                &mut step,
+                &[0x48, 0x89, 0xd0, 0x4c, 0x01, 0xc0],
+                0xc2,
+                0xe2,
+                0xd0,
+                align,
+                exec_bytes,
+                &mut rejected,
+            );
+            step.extend_from_slice(&[0x4c, 0x8d, 0x92]); // lea exec_bytes(%rdx), %r10
+        } else {
+            step.extend_from_slice(&[0x48, 0x85, 0xf6]); // test %rsi, %rsi
+            emit_align_bounds(
+                &mut step,
+                &[0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0],
+                0xc6,
+                0xe6,
+                0xf0,
+                align,
+                exec_bytes,
+                &mut rejected,
+            );
+            step.extend_from_slice(&[0x4c, 0x8d, 0x96]); // lea exec_bytes(%rsi), %r10
+        }
         step.extend_from_slice(&exec_bytes.to_le_bytes());
     } else {
         step.extend_from_slice(&[0x45, 0x31, 0xd2]); // xor %r10d, %r10d
     }
-    win64_expect_phase(&mut step, layout, Phase::Ready);
-    win64_set_phase(&mut step, layout, Phase::Running);
-    encode_win64_context(&mut step, layout, layout.caller_context, false)?;
+    abi.expect_phase(&mut step, Phase::Ready);
+    abi.set_phase(&mut step, Phase::Running);
+    abi.context(&mut step, l.caller_context, false)?;
     let worker_call;
     if !transfer.root_may_suspend {
-        step.extend_from_slice(&[0x49, 0x89, 0xcc]); // mov %rcx, %r12
+        step.extend_from_slice(&abi.owner_mov_to_r12());
         step.extend_from_slice(&[0x4c, 0x89, 0xd4]); // mov %r10, %rsp
-        step.extend_from_slice(&[0x48, 0x83, 0xec, 32]); // sub $32, %rsp
+        if abi.win64 {
+            step.extend_from_slice(&[0x48, 0x83, 0xec, 32]); // sub $32, %rsp
+        }
         step.push(0xe8);
         worker_call = step.len();
         step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x4c, 0x89, 0xe1, 0x31, 0xc0]); // mov %r12,%rcx; xor %eax,%eax
-        win64_set_phase(&mut step, layout, Phase::Finished);
-        encode_win64_context(&mut step, layout, layout.caller_context, true)?;
+        step.extend_from_slice(&abi.r12_to_base());
+        step.extend_from_slice(&[0x31, 0xc0]); // xor %eax,%eax
+        abi.set_phase(&mut step, Phase::Finished);
+        abi.context(&mut step, l.caller_context, true)?;
         step.push(0xc3);
     } else {
         pointer_word(
             &mut step,
             R::X86R10,
-            R::X86Rcx,
-            layout.execution_stack_top,
+            abi.base_reg(),
+            l.execution_stack_top,
             false,
         )?;
-        step.extend_from_slice(&[0x48, 0x83, 0xb9]); // cmpq $0, WORKER_CONTEXT(%rcx)
-        step.extend_from_slice(&layout.worker_context.to_le_bytes());
-        step.extend_from_slice(&[0, 0x0f, 0x85]); // jne resume
-        let resume_offset = step.len();
-        step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x49, 0x89, 0xcc]); // mov %rcx, %r12
-        step.extend_from_slice(&[0x48, 0x8d, 0xa1]); // lea stack_top(%rcx), %rsp
-        step.extend_from_slice(&transfer.stack_top.to_le_bytes());
-        step.extend_from_slice(&[0x48, 0x83, 0xec, 32]); // sub $32, %rsp
-        step.push(0xe8);
-        worker_call = step.len();
-        step.extend_from_slice(&[0; 4]);
-        step.extend_from_slice(&[0x4c, 0x89, 0xe1, 0x31, 0xc0]); // mov %r12,%rcx; xor %eax,%eax
-        pointer_word(
-            &mut step,
-            R::X86Rax,
-            R::X86Rcx,
-            layout.execution_stack_top,
-            false,
-        )?;
-        win64_set_phase(&mut step, layout, Phase::Finished);
-        encode_win64_context(&mut step, layout, layout.caller_context, true)?;
+        let cmp_modrm = if abi.win64 { 0xb9 } else { 0xbf };
+        step.extend_from_slice(&[0x48, 0x83, cmp_modrm]); // cmpq $0, WORKER_CONTEXT(base)
+        step.extend_from_slice(&l.worker_context.to_le_bytes());
+        step.push(0);
+        let resume_offset = emit_jcc(&mut step, 0x85);
+        worker_call = abi.emit_worker_step_call(&mut step, transfer.stack_top);
+        step.extend_from_slice(&abi.r12_to_base());
+        abi.zero_slots(&mut step, &[l.execution_stack_top])?;
+        abi.set_phase(&mut step, Phase::Finished);
+        abi.context(&mut step, l.caller_context, true)?;
         step.push(0xc3);
         let resume_entry = step.len();
         patch_forward(&mut step, resume_offset, resume_entry)?;
-        encode_win64_context(&mut step, layout, layout.worker_context, true)?;
+        abi.context(&mut step, l.worker_context, true)?;
         step.push(0xc3);
     }
     let reject_entry = step.len();
-    for &offset in &rejected[..rejected_len] {
-        patch_forward(&mut step, offset, reject_entry)?;
+    if has_exec {
+        patch_all(&mut step, &rejected, reject_entry)?;
     }
     step.extend_from_slice(&[0xb8, 2, 0, 0, 0, 0xc3]); // mov $2, %eax; ret
     let (adapter, adapter_call) = super::adapters::encode_instructions(&transfer.job)?;
@@ -1273,6 +1019,25 @@ fn encode_x86_64_split_switch_stub(
     })
 }
 
+fn append_step_and_bridge(
+    code: &mut Vec<u8>,
+    helper: usize,
+    step_bytes: Vec<u8>,
+    step_call: usize,
+    entry_bridge: Option<&post_allocation_machine::adapters::AdapterInstructions>,
+) -> Result<usize, AdapterEncodingError> {
+    let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
+    code.extend(step_bytes);
+    if let Some(instructions) = entry_bridge {
+        let (bridge, callee) = super::adapters::encode_instructions(instructions)?;
+        let at = code.len();
+        patch_forward(code, field, at)?;
+        field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
+        code.extend(bridge);
+    }
+    Ok(field)
+}
+
 /// Emit the call issued by physical planning. Each public entry calls only its
 /// own action and optional, statically selected worker in this text section.
 pub fn encode_call<Origin>(
@@ -1286,6 +1051,7 @@ pub fn encode_call<Origin>(
     }
     let win64 = CallingPolicy::native_for_target(call.target) == CallingPolicy::MicrosoftX64;
     let layout = FixedControlLayout::for_target(call.target);
+    let abi = AbiEncoding::for_mode(win64, layout);
     let fixed = call
         .binding
         .fixed_activation()
@@ -1304,9 +1070,8 @@ pub fn encode_call<Origin>(
     let helper_call = code.len();
     code.extend_from_slice(&[0; 4]);
     if let Some(success) = &call.nonzero {
-        code.extend_from_slice(&[0x85, 0xc0, 0x0f, 0x85]); // test eax,eax; jne nonzero
-        let nonzero = code.len();
-        code.extend_from_slice(&[0; 4]);
+        code.extend_from_slice(&[0x85, 0xc0]); // test eax,eax; jne nonzero
+        let nonzero = emit_jcc(&mut code, 0x85);
         emit(&mut code, &call.zero)?;
         code.push(0xe9);
         let finish_from_zero = code.len();
@@ -1314,9 +1079,8 @@ pub fn encode_call<Origin>(
         let at = code.len();
         patch_forward(&mut code, nonzero, at)?;
         if let Some(rejected) = &call.rejected {
-            code.extend_from_slice(&[0x83, 0xf8, 1, 0x0f, 0x85]); // cmp $1, %eax; jne rejected
-            let rejected_jmp = code.len();
-            code.extend_from_slice(&[0; 4]);
+            code.extend_from_slice(&[0x83, 0xf8, 1]); // cmp $1, %eax; jne rejected
+            let rejected_jmp = emit_jcc(&mut code, 0x85);
             emit(&mut code, success)?;
             code.push(0xe9);
             let finish_from_nonzero = code.len();
@@ -1338,69 +1102,40 @@ pub fn encode_call<Origin>(
     let helper = code.len();
     patch_forward(&mut code, helper_call, helper)?;
     let mut split_switch_stubs = Vec::new();
+    let transfer = || {
+        call.transfer
+            .as_ref()
+            .ok_or(AdapterEncodingError)
+            .map(|entry| entry.transfer())
+    };
+    let entry_bridge = call
+        .entry_bridge
+        .as_ref()
+        .map(|bridge| bridge.instructions());
     let worker_call = match fixed.action {
         Action::Prepare { .. } => {
-            let transfer = call
-                .transfer
-                .as_ref()
-                .ok_or(AdapterEncodingError)?
-                .transfer();
-            code.extend(if win64 {
-                encode_win64_prepare(
-                    layout,
-                    transfer.stack_top,
-                    transfer.alignment,
-                    transfer.argument_offset,
-                    transfer.argument_bytes,
-                )?
-            } else {
-                encode_prepare(
-                    transfer.stack_top,
-                    transfer.alignment,
-                    transfer.argument_offset,
-                    transfer.argument_bytes,
-                )?
-            });
+            let transfer = transfer()?;
+            code.extend(encode_prepare(
+                abi,
+                transfer.stack_top,
+                transfer.alignment,
+                transfer.argument_offset,
+                transfer.argument_bytes,
+            )?);
             None
         }
         Action::Step { worker, .. } => {
-            let transfer = call
-                .transfer
-                .as_ref()
-                .ok_or(AdapterEncodingError)?
-                .transfer();
-            let (step_bytes, step_call) = encode_step_only(transfer, win64, layout)?;
-            let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
-            code.extend(step_bytes);
-            if let Some(bridge) = &call.entry_bridge {
-                let (bridge, callee) = super::adapters::encode_instructions(bridge.instructions())?;
-                let at = code.len();
-                patch_forward(&mut code, field, at)?;
-                field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
-                code.extend(bridge);
-            }
-            Some((field, worker))
+            let (step_bytes, step_call) = encode_step_only(transfer()?, win64, layout)?;
+            Some((
+                append_step_and_bridge(&mut code, helper, step_bytes, step_call, entry_bridge)?,
+                worker,
+            ))
         }
         Action::StepSplit { worker, .. } => {
-            let transfer = call
-                .transfer
-                .as_ref()
-                .ok_or(AdapterEncodingError)?
-                .transfer();
-            let (step_bytes, step_call) = if win64 {
-                encode_win64_split_step(layout, transfer)?
-            } else {
-                encode_split_step(transfer)?
-            };
-            let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
-            code.extend(step_bytes);
-            if let Some(bridge) = &call.entry_bridge {
-                let (bridge, callee) = super::adapters::encode_instructions(bridge.instructions())?;
-                let at = code.len();
-                patch_forward(&mut code, field, at)?;
-                field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
-                code.extend(bridge);
-            }
+            let transfer = transfer()?;
+            let (step_bytes, step_call) = encode_split_step(abi, transfer)?;
+            let field =
+                append_step_and_bridge(&mut code, helper, step_bytes, step_call, entry_bridge)?;
             split_switch_stubs.reserve_exact(transfer.split_switches.len());
             for &site in &transfer.split_switches {
                 split_switch_stubs.push(encode_x86_64_split_switch_stub(layout, win64, site)?);
@@ -1408,54 +1143,30 @@ pub fn encode_call<Origin>(
             Some((field, worker))
         }
         Action::Park { .. } => {
-            code.extend(if win64 {
-                encode_win64_park(layout)?
-            } else {
-                encode_park()?
-            });
+            code.extend(encode_park(abi)?);
             None
         }
         Action::Resume { .. } => {
-            code.extend(if win64 {
-                encode_win64_resume(layout)?
-            } else {
-                encode_resume()?
-            });
+            code.extend(encode_resume(abi)?);
             None
         }
         Action::ParkLease {
             mode, payload_type, ..
         } => {
             let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
-            code.extend(if win64 {
-                encode_win64_park_lease(layout, lease_tag)?
-            } else {
-                encode_park_lease(lease_tag)?
-            });
+            code.extend(encode_park_lease(abi, lease_tag)?);
             None
         }
         Action::OpenLease { .. } => {
-            code.extend(if win64 {
-                encode_win64_open_lease(layout)?
-            } else {
-                encode_open_lease()?
-            });
+            code.extend(encode_open_lease(abi)?);
             None
         }
         Action::LeaseGet { .. } => {
-            code.extend(if win64 {
-                encode_win64_lease_get(layout)?
-            } else {
-                encode_lease_get()?
-            });
+            code.extend(encode_lease_get(abi)?);
             None
         }
         Action::ResumeLease { .. } => {
-            code.extend(if win64 {
-                encode_win64_resume_lease(layout)?
-            } else {
-                encode_resume_lease()?
-            });
+            code.extend(encode_resume_lease(abi)?);
             None
         }
     };
