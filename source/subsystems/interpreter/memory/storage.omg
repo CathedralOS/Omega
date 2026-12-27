@@ -2447,10 +2447,7 @@ machine append_frame_scalar(
         true -> {
             let next_end: u64 = end + 1u64;
             let next_cnt: u64 = count + 1u64;
-            let grow_target: u64 = match next_end <= MAX_U64 - 256u64 {
-                true -> next_end + 256u64,
-                false -> next_end
-            };
+            let grow_target: u64 = next_end + 256u64;
             let ensured: bool8 = match next_end <= slots_len {
                 true -> true,
                 false -> opt_ensure_len_zeroed_in_place::<ScalarSlot>(@mutable vm.scalars, grow_target)
@@ -2800,10 +2797,7 @@ machine append_frame_place_ref(
         true -> {
             let next_end: u64 = end + 1u64;
             let next_cnt: u64 = count + 1u64;
-            let grow_target: u64 = match next_end <= MAX_U64 - 128u64 {
-                true -> next_end + 128u64,
-                false -> next_end
-            };
+            let grow_target: u64 = next_end + 128u64;
             let core_ensured: bool8 = match next_end <= slots_len {
                 true -> true,
                 false -> opt_ensure_len_zeroed_in_place::<PlaceSlot>(@mutable vm.places, grow_target)
@@ -3272,26 +3266,21 @@ public machine cell_set_fresh_root(
                 false -> 0u64
             };
             let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
-            transition count <= cells.length {
-                false -> false,
+            let found: IndexLookupResult = cell_find_loop(cells, root_id, @path, start, count);
+            transition found.found {
                 true -> {
-                    let found: IndexLookupResult = cell_find_loop(cells, root_id, @path, start, count);
-                    transition found.found {
+                    let cells_mut: @mutable [LeafCell] = |dyn|::as_mut_slice::<LeafCell>(@mutable vm.cells);
+                    transition found.index < cells_mut.length && cells_mut[found.index].opaque_identity == 0u64 {
+                        false -> false,
                         true -> {
-                            let cells_mut: @mutable [LeafCell] = |dyn|::as_mut_slice::<LeafCell>(@mutable vm.cells);
-                            transition found.index < cells_mut.length && cells_mut[found.index].opaque_identity == 0u64 {
-                                false -> false,
-                                true -> {
-                                    cells_mut[found.index].val = val;
-                                    true
-                                }
-                            }
-                        },
-                        false -> {
-                            let leaf: LeafCell = LeafCell { root_id: root_id, path: path, val: val, .. };
-                            append_leaf_ref(vm, @leaf)
+                            cells_mut[found.index].val = val;
+                            true
                         }
                     }
+                },
+                false -> {
+                    let leaf: LeafCell = LeafCell { root_id: root_id, path: path, val: val, .. };
+                    append_leaf_ref(vm, @leaf)
                 }
             }
         }
@@ -8509,18 +8498,13 @@ public machine byte_field_remove(
                 true -> {
                     let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
                     let last: u64 = count - 1u64;
-                    transition last < views_mut.length && found.index < views_mut.length {
-                        false -> false,
-                        true -> {
-                            views_mut[found.index] = views_mut[last];
-                            views_mut[last] = ByteFieldCell { root_id: 0u64, path: empty_path(), binding: empty_place() };
-                            vm.byte_field_count = last;
-                            vm.byte_field_index_dirty = true;
-                            vm.root_view_bounds_valid = false;
-                            vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
-                            true
-                        }
-                    }
+                    views_mut[found.index] = views_mut[last];
+                    views_mut[last] = ByteFieldCell { root_id: 0u64, path: empty_path(), binding: empty_place() };
+                    vm.byte_field_count = last;
+                    vm.byte_field_index_dirty = true;
+                    vm.root_view_bounds_valid = false;
+                    vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
+                    true
                 }
             }
         }
