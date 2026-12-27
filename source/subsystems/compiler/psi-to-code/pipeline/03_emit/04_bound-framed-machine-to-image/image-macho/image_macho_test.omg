@@ -18,6 +18,7 @@ use dyld_linking/loader_mapping.omg as mmap;
 use emit_macho.omg as memit;
 use shared_component/shared_component.omg as msc;
 use image_macho.omg as m_ep;
+use {published_object_verification}/containers/obj_verify.omg as ov;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
@@ -3523,5 +3524,182 @@ public machine test_macho_platform_dispatch(
                 }
         };
         outcome
+    }
+}
+
+public machine test_emit_macho_verified_in_place(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
+    let dylib_pool: @[u8] = @runtime.library [..];
+    let dylibs: [|mimp|::TextSpan; 1] = [|mimp|::TextSpan { start: 0u64, len: dylib_pool.length }];
+    let arm_text: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let x64_text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let empty_bytes: [u8; 0] = [];
+
+    // Positive twin 1: ARM64 macOS executable passes obj_verify in-place.
+    let arm_res: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm_text[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.verify-arm64",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(arm_res.status == |memit|::EMIT_OK);
+    let arm_v: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@bufs.arm64_out[0u64..arm_res.bytes_written], arm_res.bytes_written);
+    assert_true(arm_v.ok && arm_v.machine_arch == |ov|::MACHO_CPU_ARM64);
+
+    // Positive twin 2: x86-64 macOS executable passes obj_verify in-place.
+    let x64_res: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @x64_text[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.verify-x64",
+        |misa|::MACHO_ISA_X86_64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(x64_res.status == |memit|::EMIT_OK);
+    let x64_v: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@bufs.emit_out[0u64..x64_res.bytes_written], x64_res.bytes_written);
+    assert_true(x64_v.ok && x64_v.machine_arch == |ov|::MACHO_CPU_X86_64);
+
+    // Negative twins: post-emission tampering fails closed in obj_verify.
+    let text_cmd: u64 = find_cmd_offset(@bufs.arm64_out[0u64..arm_res.bytes_written], 25u32, 1u32);
+    let main_cmd: u64 = find_cmd_offset(@bufs.arm64_out[0u64..arm_res.bytes_written], 2147483688u32, 0u32);
+    let sig_cmd: u64 = find_cmd_offset(@bufs.arm64_out[0u64..arm_res.bytes_written], 29u32, 0u32);
+    assert_true(arm_res.bytes_written >= 64u64 && text_cmd > 0u64 && text_cmd <= arm_res.bytes_written - 64u64 && main_cmd > 0u64 && main_cmd <= arm_res.bytes_written - 16u64
+        && sig_cmd > 0u64 && sig_cmd <= arm_res.bytes_written - 16u64);
+
+    let orig_initprot: u32 = read_u32_le(@bufs.arm64_out[0u64..arm_res.bytes_written], text_cmd + 60u64);
+    assert_true(|cb|::write_u32(@mutable bufs.arm64_out[..], text_cmd + 60u64, 7u32).ok);
+    assert_true(|ov|::verify_macho64_image(@bufs.arm64_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
+    assert_true(|cb|::write_u32(@mutable bufs.arm64_out[..], text_cmd + 60u64, orig_initprot).ok);
+
+    let orig_entry_off: u64 = read_u64_le(@bufs.arm64_out[0u64..arm_res.bytes_written], main_cmd + 8u64);
+    assert_true(|cb|::write_u64(@mutable bufs.arm64_out[..], main_cmd + 8u64, 64u64).ok);
+    assert_true(|ov|::verify_macho64_image(@bufs.arm64_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    assert_true(|cb|::write_u64(@mutable bufs.arm64_out[..], main_cmd + 8u64, orig_entry_off).ok);
+
+    let sig_dataoff: u64 = read_u32_le(@bufs.arm64_out[0u64..arm_res.bytes_written], sig_cmd + 8u64) as u64;
+    assert_true(sig_dataoff <= arm_res.bytes_written - 4u64);
+    let orig_magic0: u8 = bufs.arm64_out[sig_dataoff];
+    bufs.arm64_out[sig_dataoff] = 0u8;
+    assert_true(|ov|::verify_macho64_image(@bufs.arm64_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
+    bufs.arm64_out[sig_dataoff] = orig_magic0;
+
+    machine read_u32_le(
+        bytes: @[u8],
+        offset: u64
+    ) -> u32 {
+        transition bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+            true -> |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64]),
+            false -> 0u32
+        }
+    }
+
+    machine read_u64_le(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64 {
+        transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+            true ->
+                |cb|::u64_from_le_bytes(
+                    bytes[offset],
+                    bytes[offset + 1u64],
+                    bytes[offset + 2u64],
+                    bytes[offset + 3u64],
+                    bytes[offset + 4u64],
+                    bytes[offset + 5u64],
+                    bytes[offset + 6u64],
+                    bytes[offset + 7u64]
+                ),
+            false -> 0u64
+        }
+    }
+
+    machine find_cmd_offset(
+        bytes: @[u8],
+        target_cmd: u32,
+        skip_matches: u32
+    ) -> u64 {
+        let outcome: u64 = match bytes.length < 32u64 {
+            true -> 0u64,
+            false -> {
+                let cmd_count: u32 = read_u32_le(bytes, 16u64);
+                let cmds_size: u64 = read_u32_le(bytes, 20u64) as u64;
+                match cmds_size > bytes.length - 32u64 {
+                    true -> 0u64,
+                    false -> walk_cmds(bytes, cmd_count, 0u32, 32u64, 32u64 + cmds_size, target_cmd, skip_matches)
+                }
+            }
+        };
+        outcome
+
+        machine walk_cmds(
+            bytes: @[u8],
+            cmd_count: u32,
+            index: u32,
+            cursor: u64,
+            limit: u64,
+            target_cmd: u32,
+            skip_remaining: u32
+        ) -> u64
+            requires index <= cmd_count && cursor <= limit && limit <= bytes.length
+            terminates by cmd_count - index
+        {
+            let outcome: u64 = match index >= cmd_count || limit < 8u64 || cursor > limit - 8u64 {
+                true -> 0u64,
+                false -> {
+                    let cmd: u32 = read_u32_le(bytes, cursor);
+                    let size: u64 = read_u32_le(bytes, cursor + 4u64) as u64;
+                    match size < 8u64 || size > limit - cursor {
+                        true -> 0u64,
+                        false ->
+                            match cmd == target_cmd {
+                                true ->
+                                    match skip_remaining == 0u32 {
+                                        true -> cursor,
+                                        false -> walk_cmds(bytes, cmd_count, index + 1u32, cursor + size, limit, target_cmd, skip_remaining - 1u32)
+                                    },
+                                false -> walk_cmds(bytes, cmd_count, index + 1u32, cursor + size, limit, target_cmd, skip_remaining)
+                            }
+                    }
+                }
+            };
+            outcome
+        }
     }
 }

@@ -7,6 +7,7 @@ use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
 use {backend_target}/target_profile.omg as tp;
 use dynamic/relocation.omg as rel;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {published_object_verification}/containers/obj_verify.omg;
 
 public const ELF_HEADER_SIZE: u64 = 64u64;
 public const PROGRAM_HEADER_SIZE: u64 = 56u64;
@@ -53,6 +54,7 @@ public const ELF_ERR_OVERFLOW: u8 = 2u8;
 public const ELF_ERR_BUFFER_TOO_SMALL: u8 = 3u8;
 public const ELF_ERR_INVALID_ALIGNMENT: u8 = 4u8;
 public const ELF_ERR_INVALID_ENTRY: u8 = 5u8;
+public const ELF_ERR_VERIFY_FAILED: u8 = 6u8;
 
 public data ElfSections [copy] {
     ok: bool8;
@@ -523,19 +525,32 @@ public machine emit_static_elf_executable(
                                                         false -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
                                                     };
                                                     match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
-                                                        true ->
-                                                            StaticEmitResult {
-                                                                status: ELF_OK,
-                                                                total_bytes: sections.total_file_size,
-                                                                entry_address: entry_address,
-                                                                sections: sections
-                                                            },
                                                         false ->
                                                             StaticEmitResult {
                                                                 status: ELF_ERR_BUFFER_TOO_SMALL,
                                                                 total_bytes: 0u64,
                                                                 entry_address: 0u64,
                                                                 sections: sections
+                                                            },
+                                                        true ->
+                                                            match |obj_verify|::verify_elf64_image(
+                                                                    @out[0u64..sections.total_file_size],
+                                                                    sections.total_file_size
+                                                                ).ok {
+                                                                true ->
+                                                                    StaticEmitResult {
+                                                                        status: ELF_OK,
+                                                                        total_bytes: sections.total_file_size,
+                                                                        entry_address: entry_address,
+                                                                        sections: sections
+                                                                    },
+                                                                false ->
+                                                                    StaticEmitResult {
+                                                                        status: ELF_ERR_VERIFY_FAILED,
+                                                                        total_bytes: 0u64,
+                                                                        entry_address: 0u64,
+                                                                        sections: sections
+                                                                    }
                                                             }
                                                     }
                                                 }

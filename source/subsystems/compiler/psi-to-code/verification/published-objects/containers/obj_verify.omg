@@ -19,6 +19,7 @@ public const OBJ_FORMAT_MACHO64: u8 = 3u8;
 
 public const ELF_MACHINE_X86_64: u16 = 62u16;
 public const ELF_MACHINE_AARCH64: u16 = 183u16;
+public const ELF_MACHINE_RISCV: u16 = 243u16;
 
 public const PE_MACHINE_X86_64: u16 = 34404u16;
 public const PE_MACHINE_ARM64: u16 = 43620u16;
@@ -166,7 +167,7 @@ machine address_in_range(
     length > 0u64 && address >= start && (address - start) < length
 }
 
-// --- 1. ELF64 Verifier (x86-64 `62` & AArch64 `183`) ---
+// --- 1. ELF64 Verifier (x86-64 `62`, AArch64 `183`, & RISC-V `243`) ---
 
 public machine verify_elf64_image(
     image: @[u8],
@@ -183,7 +184,7 @@ public machine verify_elf64_image(
             let e_type: u16 = read_u16_le(image, image_len, 16u64);
             let type_ok: bool8 = e_type == 2u16 || e_type == 3u16;
             let machine_arch: u16 = read_u16_le(image, image_len, 18u64);
-            let arch_ok: bool8 = machine_arch == ELF_MACHINE_X86_64 || machine_arch == ELF_MACHINE_AARCH64;
+            let arch_ok: bool8 = machine_arch == ELF_MACHINE_X86_64 || machine_arch == ELF_MACHINE_AARCH64 || machine_arch == ELF_MACHINE_RISCV;
             let entry_addr: u64 = read_u64_le(image, image_len, 24u64);
             let phoff: u64 = read_u64_le(image, image_len, 32u64);
             let phentsize: u64 = read_u16_le(image, image_len, 54u64) as u64;

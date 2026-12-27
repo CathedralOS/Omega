@@ -3,7 +3,7 @@
 
 use byte_buffers.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 97u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 98u64;
 
 public machine source_package_dir_at(
     index: u64
@@ -108,6 +108,7 @@ public machine source_package_dir_at(
         94u64 -> "source/foundation/page-slab",
         95u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-riscv64",
         96u64 -> "source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics",
+        97u64 -> "source/subsystems/compiler/psi-to-code/verification/published-objects",
         _ -> ""
     }
 }
@@ -215,6 +216,7 @@ public machine source_package_name_at(
         94u64 -> "omega_page_slab",
         95u64 -> "backend_isa_riscv64",
         96u64 -> "backend_numeric_intrinsics",
+        97u64 -> "published_object_verification",
         _ -> ""
     }
 }

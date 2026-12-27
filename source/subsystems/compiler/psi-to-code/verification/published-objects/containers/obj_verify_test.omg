@@ -377,3 +377,67 @@ public machine test_verify_elf64_and_pe64_entry_precision_twins()
     write_u32_le(@mutable pe[..], 104u64, 4224u32);
     assert_true(|ov|::verify_pe64_image(@pe[..], pe.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
 }
+
+public machine test_verify_elf64_riscv64_positive_and_tamper_twins()
+    satisfies ObjVerifyTests::run
+    crashes? Trap
+{
+    mutable elf: [u8; 4096];
+    elf[0u64] = 127u8;
+    elf[1u64] = 69u8;
+    elf[2u64] = 76u8;
+    elf[3u64] = 70u8;
+    elf[4u64] = 2u8; // ELFCLASS64
+    elf[5u64] = 1u8; // ELFDATA2LSB
+    elf[6u64] = 1u8; // EV_CURRENT
+    write_u16_le(@mutable elf[..], 16u64, 2u16); // ET_EXEC
+    write_u16_le(@mutable elf[..], 18u64, |ov|::ELF_MACHINE_RISCV);
+    write_u64_le(@mutable elf[..], 24u64, 4194560u64); // 0x400100 (file_off = 256)
+    write_u64_le(@mutable elf[..], 32u64, 64u64); // phoff = 64
+    write_u16_le(@mutable elf[..], 54u64, 56u16);
+    write_u16_le(@mutable elf[..], 56u64, 2u16); // 2 PT_LOAD segments
+
+    // Segment 0: PF_R | PF_X, p_offset = 0, p_vaddr = 0x400000, filesz = memsz = 512, align = 4096
+    write_u32_le(@mutable elf[..], 64u64, 1u32);
+    write_u32_le(@mutable elf[..], 68u64, 5u32);
+    write_u64_le(@mutable elf[..], 72u64, 0u64);
+    write_u64_le(@mutable elf[..], 80u64, 4194304u64);
+    write_u64_le(@mutable elf[..], 96u64, 512u64);
+    write_u64_le(@mutable elf[..], 104u64, 512u64);
+    write_u64_le(@mutable elf[..], 112u64, 4096u64);
+
+    // Segment 1: PF_R | PF_W, empty data (filesz = 0, memsz = 64), vaddr = 0x401000, align = 4096
+    write_u32_le(@mutable elf[..], 120u64, 1u32);
+    write_u32_le(@mutable elf[..], 124u64, 6u32);
+    write_u64_le(@mutable elf[..], 128u64, 0u64);
+    write_u64_le(@mutable elf[..], 136u64, 4198400u64);
+    write_u64_le(@mutable elf[..], 152u64, 0u64);
+    write_u64_le(@mutable elf[..], 160u64, 64u64);
+    write_u64_le(@mutable elf[..], 168u64, 4096u64);
+
+    let ok_res: |ov|::ObjVerifyResult = |ov|::verify_binary_image(@elf[..], elf.length);
+    assert_true(ok_res.ok && ok_res.format == |ov|::OBJ_FORMAT_ELF64 && ok_res.machine_arch == 243u32 && ok_res.section_count == 2u32);
+
+    // Negative twin 1: W^X segment
+    write_u32_le(@mutable elf[..], 68u64, 7u32);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
+    write_u32_le(@mutable elf[..], 68u64, 5u32);
+
+    // Negative twin 2: misaligned p_vaddr relative to p_offset (p_align = 4096)
+    write_u64_le(@mutable elf[..], 80u64, 4194560u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ALIGNMENT);
+    write_u64_le(@mutable elf[..], 80u64, 4194304u64);
+
+    // Negative twin 3: overlapping virtual range with segment 0
+    write_u64_le(@mutable elf[..], 136u64, 4194304u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_SECTION_OVERLAP);
+    write_u64_le(@mutable elf[..], 136u64, 4198400u64);
+
+    // Negative twin 4: entry inside header, PHDR table, or outside exec segment
+    write_u64_le(@mutable elf[..], 24u64, 4194304u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable elf[..], 24u64, 4194384u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable elf[..], 24u64, 4198400u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+}
