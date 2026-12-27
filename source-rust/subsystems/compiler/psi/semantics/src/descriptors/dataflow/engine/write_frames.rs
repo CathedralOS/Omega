@@ -680,6 +680,12 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 }
                 Origin::Provider(provider) if provider.is_access_view => {}
+                Origin::Backing(
+                    DescriptorCallOrigin::Invocation { projection, .. }
+                    | DescriptorCallOrigin::AccessFormation { projection, .. },
+                )
+                | Origin::IncomingContents(_, projection)
+                    if projection.is_resident_extent_view() => {}
                 Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
                     if projection.is_resident_extent_view() {
                         continue;
@@ -691,7 +697,22 @@ impl<'a> DescriptorDataflow<'a> {
                         &projection.path,
                         None,
                     )?;
-                    if !self.append_storage_write_targets(machine, before, &resolved, located) {
+                    if self
+                        .type_index
+                        .descriptor_location_type(source_type, &resolved.path)
+                        .is_some_and(|tip| self.is_descriptor(tip))
+                    {
+                        self.parameter(machine, resolved.root)?;
+                        let mut target = resolved;
+                        if target.path.last() != Some(&DescriptorPathSegment::UnknownContents)
+                            && target.path.last() != Some(&DescriptorPathSegment::AnyElement)
+                        {
+                            target.path.push(DescriptorPathSegment::AnyElement);
+                        }
+                        located.push(StorageWriteTarget::Storage(target));
+                    } else if !self
+                        .append_storage_write_targets(machine, before, &resolved, located)
+                    {
                         return None;
                     }
                 }
@@ -733,6 +754,9 @@ impl<'a> DescriptorDataflow<'a> {
         query
             .steps
             .push(DescriptorContentsStep::any_element(element));
+        if self.query_is_access_view_provider(machine, before, &query) {
+            return Some(true);
+        }
         let targets = self.contents_targets(machine, before, &query)?;
         if targets.is_empty() {
             return None;
