@@ -68,7 +68,7 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exi
             .find_map(|line| line.strip_prefix("published native output to "))
             .expect("published executable"),
     );
-    let bytes = fs::read(&executable).unwrap();
+    let bytes = fs::read(executable).unwrap();
     assert_eq!(&bytes[..7], b"\x7fELF\x02\x01\x01");
     assert_eq!(&bytes[16..18], &2u16.to_le_bytes(), "ET_EXEC");
     assert_eq!(&bytes[18..20], &243u16.to_le_bytes(), "EM_RISCV");
@@ -77,12 +77,12 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exi
     {
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(
-            fs::metadata(&executable).unwrap().permissions().mode() & 0o111,
+            fs::metadata(executable).unwrap().permissions().mode() & 0o111,
             0
         );
     }
     #[cfg(target_os = "linux")]
-    if let Some(native) = execute(&executable) {
+    if let Some(native) = execute(executable) {
         assert_eq!(
             native.status.code(),
             Some(expected_exit.unwrap_or(0)),
