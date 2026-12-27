@@ -510,7 +510,8 @@ public machine validate_macho_container_mapping(
         ) -> ScanState
             requires size <= bytes.length
                 && cursor <= bytes.length - size
-                && next_cur == cursor + size
+                && next_cur >= cursor
+                && next_cur - cursor == size
                 && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             reaches none {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);
