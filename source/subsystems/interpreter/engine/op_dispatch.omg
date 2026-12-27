@@ -860,8 +860,10 @@ machine exec_op_payload(
         135u8 -> |proc_ops|::exec_read_task_register(reader, semantic, site),
         136u8 -> |proc_ops|::exec_reload_segment_descriptors(reader, semantic, stypes, vm, site),
         137u8 -> |proc_ops|::exec_read_segment_selector(reader, semantic, site),
-        // 141: StorageAlignment
+        // 123: StorageAddress, 141: StorageAlignment, 150: MachineAddress
+        123u8 -> |align_ops|::exec_storage_address(reader, semantic, stypes, vm, site),
         141u8 -> |align_ops|::exec_storage_alignment(reader, semantic, stypes, vm, site),
+        150u8 -> |align_ops|::exec_machine_address(reader, semantic, summary, catalog_bufs, vm, site),
         // Binary scalar ops (3..8, 10..18, 22..32)
         _ ->
             match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {
