@@ -227,7 +227,7 @@ fn mimalloc_defaults_respect_environment() {
 
     child.env_clear().env(PROBE, "--check");
     if cfg!(target_os = "linux") {
-        check(&mut child, 10, true, false);
+        check(&mut child, 1000, true, true);
     } else {
         check(&mut child, -1, false, false);
     }
