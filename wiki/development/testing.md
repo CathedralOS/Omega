@@ -515,6 +515,45 @@ If tiny crates stall for seconds before parsing, check `target/debug/deps`:
 hundreds of thousands of stale hashed artifacts slow rustc scans, and
 `cargo clean` fixes it.
 
+### Application check memory on Linux
+
+The Rust CLI normally keeps freed pages available for reuse. When RAM is
+tight, scope mimalloc's purge options to a single check. Start with a
+one-second delay. On Linux hosts with transparent huge pages, the allocator
+can then return unused memory in whole huge pages.
+
+```sh
+OMEGA_LIBRARY_ROOT="$PWD/source/library" OMEGA_WORKERS=4 \
+  MIMALLOC_PURGE_DELAY=1000 MIMALLOC_PURGE_DECOMMITS=1 \
+  MIMALLOC_ALLOW_LARGE_OS_PAGES=1 MIMALLOC_ALLOW_THP=2 \
+  ./target/release/omega --check source/application/build.omg
+```
+
+For the lowest peak measured here, use a shorter delay. Reusing discarded
+memory costs more page faults and can significantly slow checking.
+
+```sh
+OMEGA_LIBRARY_ROOT="$PWD/source/library" OMEGA_WORKERS=4 \
+  MIMALLOC_PURGE_DELAY=10 MIMALLOC_PURGE_DECOMMITS=1 \
+  MIMALLOC_ALLOW_LARGE_OS_PAGES=0 MIMALLOC_ALLOW_THP=1 \
+  ./target/release/omega --check source/application/build.omg
+```
+
+[Three release checks](https://github.com/CathedralOS/Omega/pull/29375)
+on the same 2,036-file application tree at `dc60951da99` produced identical
+diagnostics. The runs used four workers on Linux x86-64 with a 32 GiB limit
+and no swap. The experimental binaries set the equivalent allocator options
+in the CLI. Each row is one run.
+
+| Policy | Peak RSS | Elapsed |
+| --- | ---: | ---: |
+| Default | 15.88 GiB | 48m 56s |
+| 1 s delay with huge page alignment | 14.27 GiB | 63m 22s |
+| 10 ms delay | 13.80 GiB | 78m 11s |
+
+These options set no hard memory cap. Leave them unset for normal runs.
+The [shared-host scheduling rule](../../AGENTS.md) still applies.
+
 ## Optional `mbx` alternative
 
 Standard `cargo` works everywhere without extra tooling. For multi-worktree
