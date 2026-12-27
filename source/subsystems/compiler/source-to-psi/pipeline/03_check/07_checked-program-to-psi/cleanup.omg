@@ -18,9 +18,18 @@ public data InheritedLocals [copy] {
     count: u64;
 }
 
+// A consumed parameter is unavailable as a whole. After a field move
+// its siblings still need settlement. A nonzero start names an immutable
+// row of one-based move arguments, indexed by parameter in flow.entries.
+// Only blocks that add a projection need a new row.
+public data ParameterState [copy] {
+    consumed: u64;
+    projection_start: u64;
+}
+
 public data BlockState [copy] {
     inherited: InheritedLocals;
-    consumed: u64;
+    parameters: ParameterState;
     seen: bool8;
     emitted: bool8;
     incoming: u64;
@@ -36,7 +45,6 @@ public data PlaceUse [copy] {
     owned: u64;
     previous: u64;
     array: u64;
-    move_op: u64;
     move_arg: u64;
     join: u64;
 }
@@ -69,7 +77,8 @@ public data ParameterFlowCreateOutcome {
 public machine create(
     block_capacity: u64
 ) -> ParameterFlowCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match |dyn|::allocate_zeroed::<BlockState>(block_capacity) {
         |dyn|::CreateOutcome::Failed -> ParameterFlowCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as blocks } ->
@@ -112,7 +121,8 @@ public machine create(
 public machine release(
     flow: ParameterFlow
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { entries, blocks, places, types, .. } = move flow;
     |dyn|::release::<RetireNode>(move types);
     |dyn|::release::<PlaceUse>(move places);
@@ -127,7 +137,7 @@ public data BlockRoots [copy] {
     // The last argument belongs to the successor. The join reconciles
     // these transfers across its incoming paths after all arms arrive.
     structural_jump: bool8;
-    consumed: u64;
+    parameters: ParameterState;
 }
 
 // Reset machine-local edges only. The argument and structural operation
@@ -137,7 +147,8 @@ public machine reset(
     count: u64,
     first_extension: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     flow.entry_used = 0;
     flow.indexed_extensions = first_extension;
     transition |dyn|::ensure_len_zeroed_in_place::<BlockState>(@mutable flow.blocks, count) {
@@ -149,7 +160,8 @@ public machine reset(
         blocks: @mutable [BlockState],
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         transition {
             left == 0 -> true,
             left > blocks.length -> false,
@@ -168,14 +180,15 @@ public machine enter(
     first_arg: u64
 ) -> BlockRoots
     requires index < flow.
-    blocks.length {
+    blocks.length
+{
     let blocks: @mutable [BlockState] = |dyn|::as_mut_slice::<BlockState>(@mutable flow.blocks);
     blocks[index].seen = true;
     blocks[index].emitted = true;
     BlockRoots {
         first_param: first_param,
         first_arg: first_arg,
-        consumed: blocks[index].consumed,
+        parameters: blocks[index].parameters,
         inherited: blocks[index].inherited,
         ..
     }
@@ -187,7 +200,8 @@ public machine index_transfers(
     input: @|codec|::CanonicalPublishInput,
     flow: @mutable ParameterFlow
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         input.struct_arg_count > input.struct_args.length || input.struct_op_count > input.struct_ops.length -> false,
         flow.indexed_args > input.struct_arg_count || flow.indexed_ops > input.struct_op_count -> false,
@@ -198,7 +212,7 @@ public machine index_transfers(
             let places: @mutable [PlaceUse] = |dyn|::as_mut_slice::<PlaceUse>(@mutable flow.places);
             transition {
                 !arguments(input, places, flow.indexed_args, input.struct_arg_count) -> false,
-                !arrays(input, places, flow.indexed_ops, input.struct_op_count) -> false,
+                !operations(input, places, flow.indexed_ops, input.struct_op_count) -> false,
                 _ -> {
                     flow.indexed_args = input.struct_arg_count;
                     flow.indexed_ops = input.struct_op_count;
@@ -215,7 +229,8 @@ public machine index_transfers(
         end: u64
     ) -> bool8
         requires slot <= end && end <= input.struct_args.length
-        terminates by end - slot {
+        terminates by end - slot
+    {
         transition slot == end {
             true -> true,
             false -> {
@@ -234,29 +249,47 @@ public machine index_transfers(
         }
     }
 
-    machine arrays(
+    machine operations(
         input: @|codec|::CanonicalPublishInput,
         places: @mutable [PlaceUse],
         slot: u64,
         end: u64
     ) -> bool8
         requires slot <= end && end <= input.struct_ops.length
-        terminates by end - slot {
+        terminates by end - slot
+    {
         transition slot == end {
             true -> true,
             false -> {
                 let row: |codec|::PublishedStructOp = input.struct_ops[slot];
                 let result: u64 = row.result_idx as u64;
                 transition {
+                    row.op_tag == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
+                        let at: u64 = row.first_a as u64;
+                        transition {
+                            row.count_a != 1 || at >= input.struct_arg_count || at >= input.struct_args.length -> false,
+                            _ -> {
+                                let arg: |codec|::PublishedStructArg = input.struct_args[at];
+                                transition arg.place_id == 0 || arg.place_id > places.length || arg.access != |tags|::ACCESS_OWNED {
+                                    true -> false,
+                                    false -> {
+                                        places[arg.place_id - 1].move_arg = at + 1;
+                                        operations(input, places, slot + 1, end)
+                                    }
+                                }
+                            }
+                        }
+                    },
                     row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || row.result_kind != |block_wire|::TAG_OP_RESULT_STRUCTURAL ->
-                        arrays(input, places, slot + 1, end),
+                        operations(input, places, slot + 1, end),
                     result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
                     _ -> {
                         let multiplicity: u8 = input.struct_op_results[result].multiplicity;
                         transition {
-                            multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> arrays(input, places, slot + 1, end),
+                            multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR ->
+                                operations(input, places, slot + 1, end),
                             !elements(input, places, slot + 1, row.first_a as u64, row.count_a as u64) -> false,
-                            _ -> arrays(input, places, slot + 1, end)
+                            _ -> operations(input, places, slot + 1, end)
                         }
                     }
                 }
@@ -271,7 +304,8 @@ public machine index_transfers(
         first: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let slot: u64 = (first +| left) -| 1;
         transition {
             left == 0 -> true,
@@ -308,40 +342,121 @@ machine bit(
     }
 }
 
-machine consumed_here(
+machine outgoing(
     input: @|codec|::CanonicalPublishInput,
-    places: @[PlaceUse],
-    first_param: u64,
-    first_arg: u64,
-    consumed_mask: u64,
-    slot: u64
-) -> bool8 {
-    // An owned argument copies an unrestricted parameter. It leaves the
-    // same resident available on paths that did and did not make the call.
+    roots: @BlockRoots,
+    flow: @mutable ParameterFlow,
+    next: @mutable ParameterState
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let end: u64 = input.structural_param_count;
+    next.consumed = roots.parameters.consumed;
+    next.projection_start = roots.parameters.projection_start;
     transition {
-        slot >= input.structural_params.length -> false,
-        input.structural_params[slot].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> false,
-        _ -> (consumed_mask & bit(slot -| first_param)) != 0 || transferred(places, input.structural_params[slot].place_id, first_arg)
+        end < roots.first_param || end > input.structural_params.length || end - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
+        !index_transfers(input, flow) -> false,
+        roots.first_arg == input.struct_arg_count -> true,
+        _ -> advance(input, roots, flow, next, end)
+    }
+
+    machine advance(
+        input: @|codec|::CanonicalPublishInput,
+        roots: @BlockRoots,
+        flow: @mutable ParameterFlow,
+        next: @mutable ParameterState,
+        end: u64
+    ) -> bool8
+        requires end <= input.structural_params.length
+        terminates by end
+    {
+        transition end <= roots.first_param {
+            true -> true,
+            false -> {
+                let param: |codec|::PublishedStructuralParam = input.structural_params[end - 1];
+                let index: u64 = end - 1 - roots.first_param;
+                let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
+                transition {
+                    param.access != |tags|::ACCESS_OWNED || param.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || !transferred(places, param.place_id, roots.first_arg) ->
+                        advance(input, roots, flow, next, end - 1),
+                    param.place_id == 0 || param.place_id > places.length || (next.consumed & bit(index)) != 0 -> false,
+                    _ -> {
+                        let mark: PlaceUse = places[param.place_id - 1];
+                        next.consumed = next.consumed | bit(index);
+                        transition {
+                            mark.previous > roots.first_arg || mark.owned == 0 || mark.owned > input.struct_args.length -> false,
+                            mark.move_arg == mark.owned && input.struct_args[mark.owned - 1].seg_count != 0 && !remember_projection(flow, roots.parameters.projection_start, next, input.structural_param_count -| roots.first_param, index, mark.owned) ->
+                                false,
+                            _ -> advance(input, roots, flow, next, end - 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine outgoing_mask(
-    input: @|codec|::CanonicalPublishInput,
-    places: @[PlaceUse],
-    first_param: u64,
-    first_arg: u64,
-    end: u64,
-    mask: u64
-) -> u64
-    terminates by end {
+machine remember_projection(
+    flow: @mutable ParameterFlow,
+    prior: u64,
+    next: @mutable ParameterState,
+    count: u64,
+    index: u64,
+    argument: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let start: u64 = flow.entry_used;
+    let needed: u64 = start +| count;
+    let fresh: bool8 = next.projection_start == prior;
     transition {
-        end <= first_param || first_arg == input.struct_arg_count -> mask,
+        index >= count || argument == 0 || argument > 4294967295 -> false,
+        fresh && (!|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, needed) || needed -| start != count) -> false,
         _ -> {
-            let next: u64 = match consumed_here(input, places, first_param, first_arg, mask, end - 1) {
-                true -> mask | bit(end - 1 - first_param),
-                false -> mask
-            };
-            outgoing_mask(input, places, first_param, first_arg, end - 1, next)
+            let entries: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+            transition fresh && !copy_prior(entries, prior, start, count) {
+                true -> false,
+                false -> {
+                    match fresh {
+                        true -> {
+                            next.projection_start = start +| 1;
+                            flow.entry_used = needed;
+                        },
+                        false -> {}
+                    };
+                    let slot: u64 = (next.projection_start -| 1) +| index;
+                    transition next.projection_start == 0 || slot >= entries.length || entries[slot] != 0 {
+                        true -> false,
+                        false -> {
+                            entries[slot] = argument as u32;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_prior(
+        entries: @mutable [u32],
+        prior: u64,
+        start: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let dest: u64 = start +| (left -| 1);
+        let source: u64 = (prior -| 1) +| (left -| 1);
+        transition {
+            left == 0 -> true,
+            dest >= entries.length || (prior != 0 && (source >= start || source >= entries.length)) -> false,
+            _ -> {
+                entries[dest] = match prior == 0 {
+                    true -> 0,
+                    false -> entries[source]
+                };
+                copy_prior(entries, prior, start, left - 1)
+            }
         }
     }
 }
@@ -354,12 +469,20 @@ public machine carry(
     flow: @mutable ParameterFlow,
     target: u64
 ) -> bool8 {
-    transition !index_transfers(input, flow) {
+    mutable next: ParameterState;
+    transition !outgoing(input, roots, flow, @mutable next) {
         true -> false,
         false -> {
             let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
             let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
-            intact(entries, places, roots, input.struct_arg_count, roots.inherited.count) && carry_edge(input, roots, flow, target, roots.inherited)
+            intact(entries, places, roots, input.struct_arg_count, roots.inherited.count) && carry_edge(
+                input,
+                next,
+                flow,
+                target,
+                roots.inherited,
+                input.structural_param_count -| roots.first_param
+            )
         }
     }
 
@@ -370,7 +493,8 @@ public machine carry(
         end: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let slot: u64 = (roots.inherited.start +| left) -| 1;
         transition {
             left == 0 -> true,
@@ -402,30 +526,93 @@ public machine carry(
 // block that has already settled its locals.
 machine carry_edge(
     input: @|codec|::CanonicalPublishInput,
-    roots: @BlockRoots,
+    next: ParameterState,
     flow: @mutable ParameterFlow,
     target: u64,
-    pending: InheritedLocals
+    pending: InheritedLocals,
+    count: u64
 ) -> bool8 {
-    let end: u64 = input.structural_param_count;
     let blocks: @mutable [BlockState] = |dyn|::as_mut_slice::<BlockState>(@mutable flow.blocks);
-    transition {
-        target == 0 || target > blocks.length -> false,
-        end < roots.first_param || end > input.structural_params.length || end - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
-        _ -> {
-            let mask: u64 = outgoing_mask(input, |dyn|::as_slice::<PlaceUse>(@flow.places), roots.first_param, roots.first_arg, end, roots.consumed);
+    transition target == 0 || target > blocks.length {
+        true -> false,
+        false -> {
             let prior: BlockState = blocks[target -1];
+            let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
             transition {
                 !prior.seen -> {
                     blocks[target -1].seen = true;
-                    blocks[target -1].consumed = mask;
+                    blocks[target -1].parameters = next;
                     blocks[target -1].inherited = pending;
                     true
                 },
-                prior.consumed != mask || prior.inherited.count != pending.count -> false,
+                prior.parameters.consumed != next.consumed || prior.inherited.count != pending.count -> false,
+                !same_projections(input, entries, prior.parameters.projection_start, next.projection_start, count) -> false,
                 pending.count == 0 -> true,
                 prior.emitted -> false,
-                _ -> same_entries(|dyn|::as_slice::<u32>(@flow.entries), prior.inherited.start, pending.start, pending.count)
+                _ -> same_entries(entries, prior.inherited.start, pending.start, pending.count)
+            }
+        }
+    }
+
+    machine same_projections(
+        input: @|codec|::CanonicalPublishInput,
+        entries: @[u32],
+        first: u64,
+        second: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let a: u64 = (first -| 1) +| (left -| 1);
+        let b: u64 = (second -| 1) +| (left -| 1);
+        transition {
+            first == second || left == 0 -> true,
+            first == 0 || second == 0 || a >= entries.length || b >= entries.length -> false,
+            entries[a] == entries[b] -> same_projections(input, entries, first, second, left - 1),
+            _ -> {
+                let x: u64 = entries[a] as u64;
+                let y: u64 = entries[b] as u64;
+                transition {
+                    x == 0 || y == 0 || x > input.struct_arg_count || y > input.struct_arg_count || x > input.struct_args.length || y > input.struct_args.length ->
+                        false,
+                    _ -> {
+                        let one: |codec|::PublishedStructArg = input.struct_args[x - 1];
+                        let two: |codec|::PublishedStructArg = input.struct_args[y - 1];
+                        transition one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
+                                input,
+                                one.first_seg as u64,
+                                two.first_seg as u64,
+                                one.seg_count as u64
+                            ) {
+                            true -> same_projections(input, entries, first, second, left - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_path(
+        input: @|codec|::CanonicalPublishInput,
+        first: u64,
+        second: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let a: u64 = first +| (left -| 1);
+        let b: u64 = second +| (left -| 1);
+        transition {
+            left == 0 -> true,
+            a >= input.path_seg_count || b >= input.path_seg_count || a >= input.path_segs.length || b >= input.path_segs.length -> false,
+            _ -> {
+                let x: |codec|::PublishedPathSeg = input.path_segs[a];
+                let y: |codec|::PublishedPathSeg = input.path_segs[b];
+                transition x.tag == y.tag && x.field_index == y.field_index && x.u64_a == y.u64_a && x.u64_b == y.u64_b {
+                    true -> same_path(input, first, second, left - 1),
+                    false -> false
+                }
             }
         }
     }
@@ -436,7 +623,8 @@ machine carry_edge(
         second: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let index: u64 = (first +| left) -| 1;
         let other: u64 = (second +| left) -| 1;
         transition {
@@ -466,17 +654,18 @@ public machine branch_discards(
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     mutable pending: InheritedLocals;
+    mutable next: ParameterState;
     let settle_yes: bool8 = terminal(program, base, yes);
     let settle_no: bool8 = terminal(program, base, no);
     transition {
-        first > end || end > input.ops.length || !index_transfers(input, flow) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0)) || !settle_inherited(input, roots, flow, 0) ->
+        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0)) || !settle_inherited(input, roots, flow, 0) ->
             false,
         _ -> {
             let live: bool8 = start != input.cleanup_action_count;
             transition {
                 live && (!settle_yes || !settle_no) && !remember(input, start, flow, @mutable pending) -> false,
-                !inherit(input, roots, program, base, yes, flow, @pending, settle_yes) -> false,
-                !inherit(input, roots, program, base, no, flow, @pending, settle_no) -> false,
+                !inherit(input, next, input.structural_param_count -| roots.first_param, program, base, yes, flow, @pending, settle_yes) -> false,
+                !inherit(input, next, input.structural_param_count -| roots.first_param, program, base, no, flow, @pending, settle_no) -> false,
                 !live -> true,
                 settle_yes || settle_no -> write_discards(input, block_index, start, false, settle_yes, settle_no),
                 _ -> {
@@ -489,7 +678,8 @@ public machine branch_discards(
 
     machine inherit(
         input: @|codec|::CanonicalPublishInput,
-        roots: @BlockRoots,
+        next: ParameterState,
+        count: u64,
         program: @|ir|::LoweredProgram,
         base: u64,
         target: u64,
@@ -499,7 +689,7 @@ public machine branch_discards(
     ) -> bool8 {
         let block: u64 = base +| (target -| 1);
         transition {
-            settle || pending.count == 0 -> carry_edge(input, roots, flow, target, InheritedLocals { .. }),
+            settle || pending.count == 0 -> carry_edge(input, next, flow, target, InheritedLocals { .. }, count),
             target == 0 || block >= program.blocks.length -> false,
             _ -> {
                 let arm: |ir|::LoweredBlock = |ir|::blocks_at(program, block);
@@ -508,10 +698,11 @@ public machine branch_discards(
                 let supplies: bool8 = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
                 (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || supplies) && carry_edge(
                     input,
-                    roots,
+                    next,
                     flow,
                     target,
-                    $pending
+                    $pending,
+                    count
                 )
             }
         }
@@ -545,7 +736,8 @@ public machine branch_discards(
         start: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let index: u64 = (first +| left) -| 1;
         let slot: u64 = (start +| left) -| 1;
         transition {
@@ -594,6 +786,7 @@ public machine return_discards(
 ) -> bool8 {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
+    mutable next: ParameterState;
     let param_count: u64 = input.structural_param_count;
     let last: u64 = input.block_ext_count -| 1;
     let returned: u64 = match structural_result && input.block_ext_count != 0 && last < input.block_exts.length && (input.block_exts[last].block_slot as u64) == block_index {
@@ -603,10 +796,10 @@ public machine return_discards(
     transition {
         structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
-        !index_transfers(input, flow) -> false,
+        !outgoing(input, roots, flow, @mutable next) -> false,
         first_struct < input.struct_op_count && !collect(input, flow, first, end, returned) -> false,
         !settle_inherited(input, roots, flow, returned) -> false,
-        !parameters(input, flow, first, roots, param_count, returned) -> false,
+        !parameters(input, flow, roots.first_param, next, param_count, returned) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, true, false)
     }
@@ -680,7 +873,8 @@ machine settle_inherited_places(
     index: u64
 ) -> bool8
     requires index <= inherited.length
-    terminates by inherited.length - index {
+    terminates by inherited.length - index
+{
     transition index == inherited.length {
         true -> true,
         false -> {
@@ -750,8 +944,8 @@ machine write_discards(
     }
 }
 
-// Record the last move in scalar dispatch order while walking results
-// newest first. Earlier moves cannot replace it in this block.
+// Settle operation results newest first. Transfer indexing is shared
+// by jumps, branches and normal returns.
 machine collect(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable ParameterFlow,
@@ -759,7 +953,8 @@ machine collect(
     end: u64,
     returned: u64
 ) -> bool8
-    terminates by end {
+    terminates by end
+{
     transition {
         end <= first -> true,
         end > input.ops.length -> false,
@@ -768,35 +963,8 @@ machine collect(
             transition {
                 operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> collect(input, flow, first, end - 1, returned),
                 operation.constant >= input.struct_op_count || operation.constant >= input.struct_ops.length -> false,
-                !record_move(input, |dyn|::as_mut_slice::<PlaceUse>(@mutable flow.places), input.struct_ops[operation.constant], end) -> false,
                 !discard_result(input, flow, operation.constant, returned) -> false,
                 _ -> collect(input, flow, first, end - 1, returned)
-            }
-        }
-    }
-
-    machine record_move(
-        input: @|codec|::CanonicalPublishInput,
-        places: @mutable [PlaceUse],
-        row: |codec|::PublishedStructOp,
-        epoch: u64
-    ) -> bool8 {
-        let at: u64 = row.first_a as u64;
-        transition {
-            row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE -> true,
-            at >= input.struct_arg_count || at >= input.struct_args.length || row.count_a != 1 -> false,
-            _ -> {
-                let place: u64 = input.struct_args[at].place_id;
-                let key: u64 = place -| 1;
-                transition {
-                    place == 0 || key >= places.length -> false,
-                    places[key].move_op >= epoch -> true,
-                    _ -> {
-                        places[key].move_op = epoch;
-                        places[key].move_arg = at;
-                        true
-                    }
-                }
             }
         }
     }
@@ -859,7 +1027,8 @@ machine plain_linear_retirable(
         parent: u64,
         budget: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition {
             current == 0 -> true,
             budget == 0 || current > nodes.length || current > input.structural_type_count || current > input.structural_types.length -> false,
@@ -981,54 +1150,34 @@ machine parameters(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable ParameterFlow,
     first: u64,
-    roots: @BlockRoots,
+    state: ParameterState,
     limit: u64,
     returned: u64
 ) -> bool8
-    terminates by limit {
+    terminates by limit
+{
     transition {
         limit > input.structural_params.length -> false,
-        limit <= roots.first_param -> limit == roots.first_param,
-        limit - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
+        limit <= first -> limit == first,
         _ -> {
             let param: |codec|::PublishedStructuralParam = input.structural_params[limit - 1];
-            let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
-            let consumed: bool8 = consumed_here(input, places, roots.first_param, roots.first_arg, roots.consumed, limit - 1);
-            let retained: bool8 = param.place_id != returned && !consumed;
+            let index: u64 = limit - 1 - first;
+            let consumed: bool8 = (state.consumed & bit(index)) != 0;
+            let at: u64 = (state.projection_start -| 1) +| index;
+            let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
+            let argument: u64 = match
+            state.projection_start != 0 && at < entries.length {
+                true -> entries[at] as u64, false -> 0
+            }
+            ;
             transition {
                 consumed && param.place_id == returned -> false,
-                (roots.consumed & bit(limit - 1 -| roots.first_param)) != 0 && transferred(places, param.place_id, roots.first_arg) -> false,
-                param.access == |tags|::ACCESS_OWNED && !settle(input, flow, param, first, retained) -> false,
-                _ -> parameters(input, flow, first, roots, limit - 1, returned)
-            }
-        }
-    }
-}
-
-machine settle(
-    input: @mutable |codec|::CanonicalPublishInput,
-    flow: @mutable ParameterFlow,
-    param: |codec|::PublishedStructuralParam,
-    first: u64,
-    retained: bool8
-) -> bool8 {
-    let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
-    let place: u64 = param.place_id;
-    transition {
-        place == 0 || place > places.length || places[place - 1].move_op <= first ->
-            !retained || discard_root(input, @mutable flow.types, place, param.structural_type, param.multiplicity),
-        _ -> {
-            let at: u64 = places[place - 1].move_arg;
-            transition at >= input.struct_args.length {
-                true -> false,
-                false -> {
-                    let moved: |codec|::PublishedStructArg = input.struct_args[at];
-                    match moved.seg_count == 0 {
-                        true ->
-                            moved.access == |tags|::ACCESS_OWNED && (param.multiplicity == |tags|::MULTIPLICITY_AFFINE || param.multiplicity == |tags|::MULTIPLICITY_LINEAR),
-                        false -> complement(input, param, moved)
-                    }
-                }
+                state.projection_start != 0 && at >= entries.length -> false,
+                argument != 0 && (!consumed || param.access != |tags|::ACCESS_OWNED || argument > input.struct_arg_count || argument > input.struct_args.length || input.struct_args[argument - 1].place_id != param.place_id || !complement(input, param, input.struct_args[argument - 1])) ->
+                    false,
+                param.access == |tags|::ACCESS_OWNED && !consumed && param.place_id != returned && !discard_root(input, @mutable flow.types, param.place_id, param.structural_type, param.multiplicity) ->
+                    false,
+                _ -> parameters(input, flow, first, state, limit - 1, returned)
             }
         }
     }
@@ -1090,7 +1239,8 @@ machine siblings(
     first: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let at: u64 = (first +| remaining) -| 1;
     transition {
         remaining == 0 -> true,
