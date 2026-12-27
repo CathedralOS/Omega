@@ -628,8 +628,7 @@ fn recover_over_unsealed(
                     None,
                 ));
         }
-        let domain =
-            FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
+        let domain = FailedDomain::of(&failure, current_facts.range_functions(), &batch_indices);
         let Some(pressured) = domain.as_ref().map(FailedDomain::function).or({
             if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. } =
                 &failure
@@ -658,7 +657,7 @@ fn recover_over_unsealed(
             "global function={pressured} virtuals={old_vreg_len} failure={failure:?} pending={}",
             pending_pressure.len()
         ));
-        let split = admissible_split_indexed(
+        let split = admissible_split(
             domain.as_ref(),
             RewriteScope::InterferingDomains,
             roster,
@@ -689,7 +688,7 @@ fn recover_over_unsealed(
             None
         };
         let remat = if split.is_none() && before_use.is_none() {
-            admissible_rematerialization_indexed(
+            admissible_rematerialization(
                 domain.as_ref(),
                 RewriteScope::InterferingDomains,
                 roster,
@@ -721,6 +720,7 @@ fn recover_over_unsealed(
                 && let Some(appended) = body.virtual_registers.get(old_vreg_len..)
             {
                 roster.extend(
+                    None,
                     appended
                         .iter()
                         .filter(|register| is_recovery_candidate(body, register))
