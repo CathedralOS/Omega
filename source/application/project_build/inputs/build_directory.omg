@@ -6,6 +6,7 @@ use {backend_target}/target_profile.omg as profile;
 use {cli_options}/compile.omg;
 use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use project_build/inputs/build_lease.omg as lease;
 use {omega_package_manager}/driver/staged_entry.omg as paths_split;
@@ -29,7 +30,9 @@ public data Destination [copy] {
 public data Directory {
     target: u8;
     destination: Destination;
-    // Marker path, explicit Psi path, or preparation diagnostic.
+    // Native rows retain the selected executable leaf after the lease marker.
+    // Other rows hold the explicit Psi path or preparation diagnostic.
+    leaf_length: u64;
     storage: [u8; 16896];
 }
 
@@ -100,6 +103,7 @@ machine prepare_all(
                 false -> ""
             };
             directories.rows[index].target = id;
+            directories.rows[index].leaf_length = 0;
             match {
                 mode in |compile|::ProjectBuildModeKind::Check && requested.length == 0 -> {
                     directories.rows[index].destination = Destination::Check { selected_files: 0 };
@@ -185,6 +189,59 @@ machine release_one(
     };
 }
 
+machine reserved_device(
+    name: @[u8]
+) -> bool8 {
+    let reserved: bool8 = match {
+        name.length == 3 ->
+            |profile|::bytes_eq(name, "con") || |profile|::bytes_eq(name, "prn") || |profile|::bytes_eq(name, "aux") || |profile|::bytes_eq(name, "nul"),
+        name.length == 4 -> name[3] >= 49 && name[3] <= 57 && (|profile|::bytes_eq(@name[..3], "com") || |profile|::bytes_eq(@name[..3], "lpt")),
+        _ -> false
+    };
+    reserved
+}
+
+// Copy out of the final plan before the next target reuses its manifest pool.
+public machine name_application(
+    row: @mutable Directory,
+    name: @[u8]
+) -> bool8 {
+    let windows: bool8 = row.target == |profile|::PROFILE_WINDOWS_X64 || row.target == |profile|::PROFILE_WINDOWS_ARM64;
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let suffix: @[u8] = match {
+        windows -> ".exe",
+        |profile|::profile_is_wasm(row.target) -> ".wasm",
+        _ -> ""
+    };
+    let selected: bool8 = match row.destination {
+        Destination::Native { marker_end,.. } ->
+            match {
+                !|declarations|::project_name_is_valid(name) -> false,
+                (windows || windows_host) && reserved_device(name) -> false,
+                marker_end > row.storage.length -> false,
+                _ -> {
+                    let stem: |wire|::WriteResult = |wire|::write_bytes(@mutable row.storage[..], marker_end, name);
+                    match stem.ok && stem.next_pos <= row.storage.length {
+                        false -> false,
+                        true -> {
+                            let leaf: |wire|::WriteResult = |wire|::write_bytes(@mutable row.storage[..], stem.next_pos, suffix);
+                            match leaf.ok && leaf.next_pos > marker_end && leaf.next_pos <= row.storage.length {
+                                false -> false,
+                                true -> {
+                                    row.leaf_length = leaf.next_pos - marker_end;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        _ -> false
+    };
+    selected
+}
+
 // Stage the image beside its destination while this invocation owns the directory.
 // The final name becomes visible only after the complete file has closed.
 // Writable OS file mapping over `.omega-program.pending` so native image
@@ -218,19 +275,39 @@ public machine mapped_executable_slice<'view>(
 }
 
 // The console and the compile report describe this same installed file.
-public machine native_path(
-    directory: @[u8],
-    target: u8,
-    windows: bool8,
-    destination: @mutable [u8]
-) -> |names|::WriteNameResult {
+public machine native_leaf(
+    row: @Directory
+) -> @[u8] {
+    let target: u8 = row.target;
     let leaf: @[u8] = match {
         target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> "omega-program.tape",
+        row.leaf_length != 0 ->
+            match row.destination {
+                Destination::Native { marker_end,.. } ->
+                    match marker_end <= row.storage.length && row.leaf_length <= row.storage.length - marker_end {
+                        true -> @row.storage[marker_end..marker_end + row.leaf_length],
+                        false -> ""
+                    },
+                _ -> ""
+            },
         |profile|::profile_is_wasm(target) -> "program.wasm",
         target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
         _ -> "omega-program"
     };
-    |output|::build_directory_path("", directory, leaf, windows, destination)
+    leaf
+}
+
+public machine native_path(
+    directory: @[u8],
+    leaf: @[u8],
+    windows: bool8,
+    destination: @mutable [u8]
+) -> |names|::WriteNameResult {
+    let path: |names|::WriteNameResult = match leaf.length > 0 {
+        true -> |output|::build_directory_path("", directory, leaf, windows, destination),
+        false -> |names|::WriteNameResult { ok: false, len: 0 }
+    };
+    path
 }
 
 const PUBLISH_PATH_SMALL: u64 = 512u64;
@@ -543,6 +620,7 @@ machine finalize_mapped_file(
 
 machine install_mapped_in(
     directory: @[u8],
+    leaf: @[u8],
     target: u8,
     output: MappedExecutable,
     length: u64,
@@ -564,7 +642,7 @@ machine install_mapped_in(
     let alpha: bool8 = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
     let module: bool8 = |profile|::profile_is_wasm(target);
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
-    let final_name: |names|::WriteNameResult = native_path(directory, target, windows, destination);
+    let final_name: |names|::WriteNameResult = native_path(directory, leaf, windows, destination);
     let outcome: bool8 = match staging.ok && staging.len > 0 && staging.len <= temporary.length && final_name.ok && final_name.len > 0 && final_name.len <= destination.length {
         false -> {
             let { file as handle, mapped, capacity as _ } = move output;
@@ -615,6 +693,7 @@ machine install_mapped_in(
 
 machine install_mapped_small(
     directory: @[u8],
+    leaf: @[u8],
     target: u8,
     output: MappedExecutable,
     length: u64,
@@ -630,11 +709,12 @@ machine install_mapped_small(
 {
     mutable temporary: [u8; PUBLISH_PATH_SMALL];
     mutable destination: [u8; PUBLISH_PATH_SMALL];
-    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
 machine install_mapped_medium(
     directory: @[u8],
+    leaf: @[u8],
     target: u8,
     output: MappedExecutable,
     length: u64,
@@ -650,11 +730,12 @@ machine install_mapped_medium(
 {
     mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
     mutable destination: [u8; PUBLISH_PATH_MEDIUM];
-    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
 machine install_mapped_large(
     directory: @[u8],
+    leaf: @[u8],
     target: u8,
     output: MappedExecutable,
     length: u64,
@@ -670,7 +751,7 @@ machine install_mapped_large(
 {
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
-    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
 public machine install_mapped_executable(
@@ -696,11 +777,12 @@ public machine install_mapped_executable(
                 },
                 true -> {
                     let directory: @[u8] = @row.storage[..directory_end];
-                    let bound: u64 = directory.length +| 64u64;
+                    let leaf: @[u8] = native_leaf(row);
+                    let bound: u64 = directory.length +| leaf.length +| 64u64;
                     match {
-                        bound <= PUBLISH_PATH_SMALL -> blocks? install_mapped_small(directory, row.target, move output, length, wit_length, from_saved),
-                        bound <= PUBLISH_PATH_MEDIUM -> blocks? install_mapped_medium(directory, row.target, move output, length, wit_length, from_saved),
-                        _ -> blocks? install_mapped_large(directory, row.target, move output, length, wit_length, from_saved)
+                        bound <= PUBLISH_PATH_SMALL -> blocks? install_mapped_small(directory, leaf, row.target, move output, length, wit_length, from_saved),
+                        bound <= PUBLISH_PATH_MEDIUM -> blocks? install_mapped_medium(directory, leaf, row.target, move output, length, wit_length, from_saved),
+                        _ -> blocks? install_mapped_large(directory, leaf, row.target, move output, length, wit_length, from_saved)
                     }
                 }
             },
