@@ -142,7 +142,7 @@ pub(crate) fn argument(
         opened_referent: None,
         place: argument.place,
         access: argument.access,
-        path: argument.path.clone(),
+        path: argument.path.clone().into(),
         root_structural_type,
         structural_type: declaration.structural_type,
         shape: expected_shape,
@@ -154,7 +154,8 @@ pub(crate) fn argument(
             function,
             &super::scalar_sources::ScalarSources::from(live),
             types,
-        )?,
+        )?
+        .into(),
         source,
         destination: destination.placement.clone(),
     })

@@ -277,14 +277,14 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
         psi_operation: operation,
         source_value: result.value,
         source: source.clone(),
-        indices: vec![index.clone()],
+        indices: vec![index.clone()].into(),
         length_byte_offset: 0,
     });
     let element = definition(Expression::ElementViewLength {
         psi_operation: operation,
         source_value: result.value,
         source: source.clone(),
-        indices: vec![index.clone()],
+        indices: vec![index.clone()].into(),
         length_byte_offset: 8,
     });
     let field = TargetUnitOperation::StructuralByteSequenceFieldLength {
@@ -432,7 +432,8 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
             |position: usize, literal, element_byte_offset, path: Vec<StructuralPathSegment>| {
                 let parameter = &target.functions[0].graph.parameters[position];
                 let source = StructuralArgument::whole(parameter.place, source.access);
-                let indices = Vec::new();
+                let indices = std::sync::Arc::from([]);
+                let path: std::sync::Arc<[StructuralPathSegment]> = path.into();
                 let index = target_operations::TargetIntegerOperand::Immediate {
                     source_value: val(1),
                     value: IntegerValue::Unsigned(literal),

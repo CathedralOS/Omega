@@ -9,6 +9,7 @@ use semantic_vocabulary::{
     BlockId, IntegerType, IntegerValue, ObligationId, OperationId, PlaceId, ScalarType,
     StructuralFieldId, StructuralTypeId, ValueId,
 };
+use std::sync::Arc;
 use terminal_psi::StructuralPathSegment;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub struct TargetStructuralParameter {
     pub structural_type: StructuralTypeId,
     pub multiplicity: terminal_psi::StructuralMultiplicity,
     pub access: terminal_psi::StructuralAccess,
-    pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
+    pub projected_qualifications: Arc<[terminal_psi::StructuralPathQualification]>,
     pub shape: ValueShape,
     pub placement: ValuePlacement,
 }
@@ -39,7 +40,7 @@ pub enum StructuralArgumentDerivation {
     InlineLoan,
     /// Load each pointer in order before applying the final source byte offset.
     /// Each slot consumes its own range of selectors. The rest index the leaf.
-    IndirectLoan(std::sync::Arc<[PointerSlot]>),
+    IndirectLoan(Arc<[PointerSlot]>),
     FixedByteView,
     FixedElementView,
     ByteOwnerView,
@@ -63,28 +64,28 @@ pub struct TargetStructuralArgument {
     pub opened_referent: Option<StructuralTypeId>,
     pub place: PlaceId,
     pub access: terminal_psi::StructuralAccess,
-    pub path: Vec<StructuralPathSegment>,
+    pub path: Arc<[StructuralPathSegment]>,
     pub root_structural_type: StructuralTypeId,
     pub structural_type: StructuralTypeId,
     pub shape: ValueShape,
     pub source_byte_offset: u32,
     pub fixed_array_length: Option<u64>,
     pub element_stride: Option<u32>,
-    pub indices: Vec<crate::TargetStructuralRuntimeIndex>,
+    pub indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
     pub source: TargetStructuralArgumentSource,
     pub destination: ValuePlacement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetReferenceResult {
-    pub path: Vec<StructuralPathSegment>,
-    pub origins: Vec<TargetReferenceOrigin>, // Nonempty, strictly ordered alternatives for one permission carrier.
+    pub path: Arc<[StructuralPathSegment]>,
+    pub origins: Arc<[TargetReferenceOrigin]>, // Nonempty, strictly ordered alternatives for one permission carrier.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TargetReferenceOrigin {
     pub base: TargetReferenceOriginBase,
-    pub path: Vec<terminal_psi::ReferenceOriginProjection>,
+    pub path: Arc<[terminal_psi::ReferenceOriginProjection]>,
     pub extent: semantic_vocabulary::ReferenceOriginExtent,
 }
 
@@ -101,7 +102,7 @@ pub enum TargetReferenceOriginBase {
     },
     IncomingContents {
         root: PlaceId,
-        slot: Vec<StructuralPathSegment>,
+        slot: Arc<[StructuralPathSegment]>,
     },
     Invocation {
         root: PlaceId,
@@ -110,10 +111,12 @@ pub enum TargetReferenceOriginBase {
     Provider {
         boundary: semantic_vocabulary::BoundaryMachineId,
         output: u32,
-        invocations: Vec<(
-            semantic_vocabulary::MachineId,
-            terminal_psi::InvocationOwner,
-        )>,
+        invocations: Arc<
+            [(
+                semantic_vocabulary::MachineId,
+                terminal_psi::InvocationOwner,
+            )],
+        >,
         referent: StructuralTypeId,
         access: terminal_psi::StructuralAccess,
     },
@@ -136,7 +139,7 @@ impl TargetReferenceOrigin {
     pub fn storage_envelope(&self) -> Option<(PlaceId, Vec<StructuralPathSegment>, bool, bool)> {
         let root = self.base.root_place()?;
         if let TargetReferenceOriginBase::IncomingContents { slot, .. } = &self.base {
-            return Some((root, slot.clone(), false, true));
+            return Some((root, slot.to_vec(), false, true));
         }
         let path = self
             .path
@@ -169,7 +172,7 @@ impl TargetReferenceOrigin {
             return None;
         }
         let mut exact = Vec::with_capacity(self.path.len());
-        for projection in &self.path {
+        for projection in self.path.iter() {
             if let terminal_psi::ReferenceOriginProjection::Exact(segment) = projection {
                 exact.push(segment.clone());
             }
@@ -181,17 +184,20 @@ impl TargetReferenceOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReferenceRoot {
     Place(PlaceId),
-    Ingress(PlaceId, Vec<StructuralPathSegment>),
-    Alternatives(Vec<TargetReferenceOrigin>),
+    Ingress(PlaceId, Arc<[StructuralPathSegment]>),
+    Alternatives(Arc<[TargetReferenceOrigin]>),
 }
 
 impl ReferenceRoot {
-    pub fn incoming_contents(root: PlaceId, slot: Vec<StructuralPathSegment>) -> Self {
-        Self::Alternatives(vec![TargetReferenceOrigin {
-            base: TargetReferenceOriginBase::IncomingContents { root, slot },
-            path: Vec::new(),
+    pub fn incoming_contents(root: PlaceId, slot: impl Into<Arc<[StructuralPathSegment]>>) -> Self {
+        Self::Alternatives(Arc::from([TargetReferenceOrigin {
+            base: TargetReferenceOriginBase::IncomingContents {
+                root,
+                slot: slot.into(),
+            },
+            path: Arc::from([]),
             extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
-        }])
+        }]))
     }
 
     pub fn projected(&self, suffix: &[StructuralPathSegment]) -> Self {
@@ -199,12 +205,12 @@ impl ReferenceRoot {
             return self.clone();
         }
         match self {
-            Self::Place(root) => Self::Ingress(*root, suffix.to_vec()),
+            Self::Place(root) => Self::Ingress(*root, Arc::from(suffix)),
             Self::Ingress(root, path) => {
                 let mut next = Vec::with_capacity(path.len() + suffix.len());
                 next.extend_from_slice(path);
                 next.extend_from_slice(suffix);
-                Self::Ingress(*root, next)
+                Self::Ingress(*root, Arc::from(next))
             }
             Self::Alternatives(_) => {
                 let projections = suffix
@@ -233,7 +239,12 @@ impl ReferenceRoot {
             // Once an origin is already `WithinRegion`, further projections stay
             // inside that region rather than narrowing its path.
             if origin.extent == semantic_vocabulary::ReferenceOriginExtent::Projected {
-                origin.path.extend_from_slice(suffix);
+                if !suffix.is_empty() {
+                    let mut next_path = Vec::with_capacity(origin.path.len() + suffix.len());
+                    next_path.extend_from_slice(&origin.path);
+                    next_path.extend_from_slice(suffix);
+                    origin.path = Arc::from(next_path);
+                }
                 origin.extent = extent;
             }
         }
@@ -243,7 +254,7 @@ impl ReferenceRoot {
             && let Some(path) = origins[0].exact_path()
             && let Some(root) = origins[0].base.root_place()
         {
-            Self::Ingress(root, path)
+            Self::Ingress(root, Arc::from(path))
         } else {
             if origins.len() > 1 && !origins.windows(2).all(|pair| pair[0] < pair[1]) {
                 if !origins.is_sorted() {
@@ -251,7 +262,7 @@ impl ReferenceRoot {
                 }
                 origins.dedup();
             }
-            Self::Alternatives(origins)
+            Self::Alternatives(Arc::from(origins))
         }
     }
 
@@ -260,7 +271,7 @@ impl ReferenceRoot {
             Self::Place(root) => vec![TargetReferenceOrigin {
                 base: TargetReferenceOriginBase::Storage { root: *root },
                 extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
-                path: Vec::new(),
+                path: Arc::from([]),
             }],
             Self::Ingress(root, path) => vec![TargetReferenceOrigin {
                 base: TargetReferenceOriginBase::Storage { root: *root },
@@ -271,7 +282,7 @@ impl ReferenceRoot {
                     .map(terminal_psi::ReferenceOriginProjection::Exact)
                     .collect(),
             }],
-            Self::Alternatives(origins) => origins.clone(),
+            Self::Alternatives(origins) => origins.to_vec(),
         }
     }
 }
@@ -333,7 +344,7 @@ pub enum TargetByteView {
         psi_operation: OperationId,
         place: PlaceId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         start: TargetIntegerOperand,
         end: TargetIntegerOperand,
         length: ValueId,
@@ -364,7 +375,7 @@ pub enum TargetElementView {
         element: StructuralTypeId,
         root_structural_type: StructuralTypeId,
         source_byte_offset: u32,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         extent: TargetViewExtent,
         region: TargetElementViewRegion,
         element_stride: u32,
@@ -376,7 +387,7 @@ pub enum TargetElementView {
         psi_operation: OperationId,
         place: PlaceId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         start: TargetIntegerOperand,
         end: TargetIntegerOperand,
         length: ValueId,
@@ -431,11 +442,11 @@ pub enum TargetScalarExpression {
         psi_operation: semantic_vocabulary::OperationId,
         source_value: semantic_vocabulary::ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         index: TargetIntegerOperand,
         length: semantic_vocabulary::ValueId,
         obligation: semantic_vocabulary::ObligationId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: Arc<[terminal_psi::StructuralPathSegment]>,
         element_byte_offset: u32,
     },
     Boolean(TargetBooleanExpression),
@@ -579,11 +590,11 @@ pub enum TargetBooleanExpression {
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: Arc<[terminal_psi::StructuralPathSegment]>,
         element_byte_offset: u32,
     },
     StructuralField {
@@ -682,7 +693,7 @@ pub enum TargetIntegerExpression {
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
@@ -691,25 +702,25 @@ pub enum TargetIntegerExpression {
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         length_byte_offset: u32,
     },
     ElementViewRead {
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: Arc<[terminal_psi::StructuralPathSegment]>,
         element_byte_offset: u32,
     },
     ElementViewLength {
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<crate::TargetStructuralRuntimeIndex>,
+        indices: Arc<[crate::TargetStructuralRuntimeIndex]>,
         length_byte_offset: u32,
     },
     Immediate {
@@ -855,7 +866,7 @@ pub enum CoreResidentValueSource {
     },
     Structural {
         source: terminal_psi::StructuralArgument,
-        pointer_offsets: Vec<u32>,
+        pointer_offsets: Arc<[u32]>,
         byte_offset: u32,
         byte_size: u32,
     },
@@ -877,13 +888,13 @@ pub enum CoreResidentAddressSource {
     },
     PinnedField {
         source: terminal_psi::StructuralArgument,
-        pointer_offsets: Vec<u32>,
+        pointer_offsets: Arc<[u32]>,
         addr_offset: u32,
         field_byte_offset: u32,
     },
     PlaceAddress {
         source: terminal_psi::StructuralArgument,
-        pointer_offsets: Vec<u32>,
+        pointer_offsets: Arc<[u32]>,
         byte_offset: u32,
     },
 }
@@ -895,13 +906,13 @@ mod tests {
     #[test]
     fn storage_envelope_marks_within_region_origin_non_exact() {
         let root = PlaceId::new(42).expect("nonzero place id");
-        let path = vec![
+        let path: Arc<[terminal_psi::ReferenceOriginProjection]> = Arc::from([
             terminal_psi::ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(1)),
             terminal_psi::ReferenceOriginProjection::Exact(StructuralPathSegment::Referent),
-        ];
+        ]);
         let projected = TargetReferenceOrigin {
             base: TargetReferenceOriginBase::Storage { root },
-            path: path.clone(),
+            path: Arc::clone(&path),
             extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
         };
         let within_region = TargetReferenceOrigin {

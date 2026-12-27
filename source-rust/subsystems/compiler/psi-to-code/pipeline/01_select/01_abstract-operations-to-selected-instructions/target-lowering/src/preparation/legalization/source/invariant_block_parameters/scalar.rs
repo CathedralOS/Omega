@@ -365,14 +365,14 @@ fn audit_call_unsupported_scalars(
             indices,
         } = arg
         {
-            for seg in semantic.path.iter().chain(&target.path) {
+            for seg in semantic.path.iter().chain(target.path.iter()) {
                 if let StructuralPathSegment::RuntimeIndex { index, .. } = seg
                     && resolved.contains_key(index)
                 {
                     rejected.insert(*index);
                 }
             }
-            for runtime_index in &target.indices {
+            for runtime_index in target.indices.iter() {
                 let value_id = runtime_index.operand.source_value();
                 if resolved.contains_key(&value_id) {
                     rejected.insert(value_id);

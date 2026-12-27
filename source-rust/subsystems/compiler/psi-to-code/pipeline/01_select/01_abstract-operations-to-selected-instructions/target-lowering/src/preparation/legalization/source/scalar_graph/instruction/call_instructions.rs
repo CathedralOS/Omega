@@ -46,7 +46,7 @@ pub(crate) fn project_call<'facts>(
             .into(),
             semantic: terminal_psi::StructuralArgument {
                 place: argument.place,
-                path: argument.path.clone(),
+                path: argument.path.to_vec(),
                 access: argument.access,
             },
             target: argument.clone(),

@@ -455,14 +455,14 @@ mod incoming_calls {
                             opened_referent: None,
                             place: expected.subject.place,
                             access: StructuralAccess::Owned,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             root_structural_type: expected.structural_type,
                             structural_type: expected.structural_type,
                             shape: placement.shape,
                             source_byte_offset: 0,
                             fixed_array_length: None,
                             element_stride: None,
-                            indices: Vec::new(),
+                            indices: Vec::new().into(),
                             source: TargetStructuralArgumentSource::Placement(placement.clone()),
                             destination: placement,
                         };
@@ -902,7 +902,7 @@ mod incoming_calls {
                                 if !matches!(site.target, SourceCallTarget::Machine(source_callee) if source_callee == *callee) {
                                     return Err("no-normal source and target callee disagree");
                                 }
-                                if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments.iter()).any(|(source, target)| source.place != target.place || source.path != target.path || source.access != target.access) {
+                                if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments.iter()).any(|(source, target)| source.place != target.place || *source.path != *target.path || source.access != target.access) {
                                     return Err("no-normal source and target argument transport disagree");
                                 }
                                 entry(source, source_sorted, caller_graph, *callee, site)
@@ -1032,7 +1032,7 @@ mod incoming_calls {
             && arguments.len() == 1
             && arguments.iter().all(|actual| {
                 actual.place == cleanup.subject.place
-                    && actual.path == cleanup.subject.path
+                    && actual.path.as_ref() == cleanup.subject.path.as_slice()
                     && actual.access == cleanup.subject.access
                     && actual.structural_type == cleanup.structural_type
             })

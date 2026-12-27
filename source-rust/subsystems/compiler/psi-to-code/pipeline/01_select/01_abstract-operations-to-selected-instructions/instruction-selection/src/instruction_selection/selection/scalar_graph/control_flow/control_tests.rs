@@ -433,7 +433,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             structural_type: regs_ty,
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            projected_qualifications: vec![],
+            projected_qualifications: vec![].into(),
             shape,
             placement: ValuePlacement {
                 shape,
@@ -768,7 +768,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                 structural_type: frame_ty,
                 access: StructuralAccess::SharedBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                projected_qualifications: vec![],
+                projected_qualifications: vec![].into(),
                 shape: frame_shape,
                 placement: ValuePlacement {
                     shape: frame_shape,
@@ -798,7 +798,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                     structural_type: ack_ty,
                     access: StructuralAccess::Owned,
                     multiplicity: StructuralMultiplicity::Linear,
-                    projected_qualifications: vec![],
+                    projected_qualifications: vec![].into(),
                     shape: ack_shape,
                     placement: ValuePlacement {
                         shape: ack_shape,

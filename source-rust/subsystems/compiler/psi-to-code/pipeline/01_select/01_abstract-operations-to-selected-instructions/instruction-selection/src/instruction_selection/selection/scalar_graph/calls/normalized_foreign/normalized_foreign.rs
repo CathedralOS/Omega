@@ -240,7 +240,7 @@ pub(crate) fn emit_invocation(
     {
         let semantic = terminal_psi::StructuralArgument {
             place: argument.place,
-            path: argument.path.clone(),
+            path: argument.path.to_vec(),
             access: argument.access,
         };
         super::super::call_arguments::structural_argument(

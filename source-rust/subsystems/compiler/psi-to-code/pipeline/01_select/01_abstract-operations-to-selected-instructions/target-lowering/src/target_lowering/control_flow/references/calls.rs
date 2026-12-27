@@ -226,7 +226,10 @@ fn normalized_direct_source(
                         | StructuralTypeShape::TypeParameter => None,
                     })
             }) {
-                Some(()) => Ok(ReferenceRoot::Ingress(source.place, carrier_path.to_vec())),
+                Some(()) => Ok(ReferenceRoot::Ingress(
+                    source.place,
+                    carrier_path.to_vec().into(),
+                )),
                 None => Err(LoweringError::ReferenceCarrierUnavailable {
                     machine: function.machine,
                     source: source.clone(),
@@ -249,7 +252,10 @@ fn normalized_direct_source(
     } else if source.path.is_empty() {
         Ok(ReferenceRoot::Place(source.place))
     } else if storage_projection(function, live, types, source).is_some() {
-        Ok(ReferenceRoot::Ingress(source.place, source.path.clone()))
+        Ok(ReferenceRoot::Ingress(
+            source.place,
+            source.path.clone().into(),
+        ))
     } else {
         Err(LoweringError::unsupported_control_flow(function.machine))
     }
@@ -303,14 +309,17 @@ pub(crate) fn boundary_result_references(
         let referent = referent(types, carrier_type)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let leaf = ReferenceStorage {
-            root: ReferenceRoot::Alternatives(vec![target_operations::TargetReferenceOrigin {
-                base: target_operations::TargetReferenceOriginBase::Invocation {
-                    root: result.place,
-                    carrier_type: referent,
-                },
-                path: Vec::new(),
-                extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
-            }]),
+            root: ReferenceRoot::Alternatives(
+                vec![target_operations::TargetReferenceOrigin {
+                    base: target_operations::TargetReferenceOriginBase::Invocation {
+                        root: result.place,
+                        carrier_type: referent,
+                    },
+                    path: Vec::new().into(),
+                    extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
+                }]
+                .into(),
+            ),
             carrier_type,
             referent,
             placed: None,
@@ -428,16 +437,17 @@ pub(crate) fn call_results(
                     {
                         return Err(LoweringError::unsupported_control_flow(function.machine));
                     }
-                    let root = ReferenceRoot::Alternatives(vec![
-                        target_operations::TargetReferenceOrigin {
+                    let root = ReferenceRoot::Alternatives(
+                        vec![target_operations::TargetReferenceOrigin {
                             base: target_operations::TargetReferenceOriginBase::Invocation {
                                 root: result.place,
                                 carrier_type: *carrier_type,
                             },
-                            path: origin_path.clone(),
+                            path: origin_path.clone().into(),
                             extent: binding.extent,
-                        },
-                    ]);
+                        }]
+                        .into(),
+                    );
                     candidates.push(ReferenceStorage {
                         root,
                         carrier_type: leaf_type(types, result.structural_type, &mapping.path)
@@ -559,8 +569,8 @@ pub(crate) fn call_results(
             leaf.placed = Some(association);
         }
         reference_results.push(target_operations::TargetReferenceResult {
-            path: mapping.path.clone(),
-            origins: leaf.root.origins(),
+            path: mapping.path.clone().into(),
+            origins: leaf.root.origins().into(),
         });
         established.push(((result.place, mapping.path.clone()), leaf));
     }
@@ -610,5 +620,5 @@ pub(super) fn combine_candidate_origins(
         }
         origins.dedup();
     }
-    Ok(ReferenceRoot::Alternatives(origins))
+    Ok(ReferenceRoot::Alternatives(origins.into()))
 }

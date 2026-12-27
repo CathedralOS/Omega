@@ -491,7 +491,7 @@ pub(crate) fn structural_argument(
         indices,
     } = argument;
     if semantic.place != target.place
-        || semantic.path != target.path
+        || *semantic.path != *target.path
         || semantic.access != target.access
     {
         return Err(SelectedInstructionError::custody());

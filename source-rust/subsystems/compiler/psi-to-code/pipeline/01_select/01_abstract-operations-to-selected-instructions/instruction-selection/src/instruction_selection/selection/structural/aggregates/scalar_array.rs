@@ -1706,7 +1706,7 @@ mod tests {
                             structural_type: slice_ty,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             access: StructuralAccess::Owned,
-                            projected_qualifications: Vec::new(),
+                            projected_qualifications: Vec::new().into(),
                             shape: slice_shape,
                             placement: call_plan.parameters[0].clone(),
                         },

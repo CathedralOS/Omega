@@ -5679,7 +5679,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: StructuralAccess::MutableBorrow,
                         qualifications: vec![],
-                        projected_qualifications: vec![],
+                        projected_qualifications: Vec::new(),
                         additional_input_qualifications: vec![],
                     },
                     target: TargetStructuralParameter {
@@ -5687,7 +5687,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                         structural_type: context_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: StructuralAccess::MutableBorrow,
-                        projected_qualifications: vec![],
+                        projected_qualifications: std::sync::Arc::from([]),
                         shape: pointer_shape,
                         placement: ValuePlacement {
                             shape: pointer_shape,

@@ -96,7 +96,7 @@ fn structural_arguments<'facts>(
             Ok(LegalizedScalarArgument::Structural {
                 semantic: terminal_psi::StructuralArgument {
                     place: target.place,
-                    path: target.path.clone(),
+                    path: target.path.to_vec(),
                     access: target.access,
                 },
                 target: target.clone(),

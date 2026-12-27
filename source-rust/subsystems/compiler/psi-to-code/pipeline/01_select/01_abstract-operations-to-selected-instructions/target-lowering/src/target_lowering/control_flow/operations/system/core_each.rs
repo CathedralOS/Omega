@@ -92,7 +92,7 @@ pub(crate) fn lower<'a>(
                     result_home,
                     address_source: CoreResidentAddressSource::PlaceAddress {
                         source: each_arg.clone(),
-                        pointer_offsets,
+                        pointer_offsets: pointer_offsets.into(),
                         byte_offset,
                     },
                     scalar_codec,

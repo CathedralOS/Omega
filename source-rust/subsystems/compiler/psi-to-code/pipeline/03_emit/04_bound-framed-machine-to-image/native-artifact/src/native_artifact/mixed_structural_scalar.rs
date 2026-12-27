@@ -83,7 +83,7 @@ fn matches_function(
                     && declared.structural_type == retained.structural_type
                     && declared.multiplicity == retained.multiplicity
                     && declared.access == retained.access
-                    && declared.projected_qualifications == retained.projected_qualifications
+                    && *declared.projected_qualifications == *retained.projected_qualifications
             })
 }
 

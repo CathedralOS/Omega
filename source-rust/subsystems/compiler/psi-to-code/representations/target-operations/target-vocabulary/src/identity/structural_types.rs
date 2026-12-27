@@ -141,7 +141,7 @@ pub fn encode_target_structural_argument(
         crate::codec_bytes::push_encoded(bytes, stride.to_le_bytes())
     });
     encode_len(bytes, argument.indices.len());
-    for index in &argument.indices {
+    for index in argument.indices.iter() {
         super::normalized_foreign::encode_scalar_source(bytes, index.operand);
         crate::codec_bytes::push_encoded(bytes, index.stride.to_le_bytes());
         wire::codec_bytes::encode_option_u64(bytes, index.extent);

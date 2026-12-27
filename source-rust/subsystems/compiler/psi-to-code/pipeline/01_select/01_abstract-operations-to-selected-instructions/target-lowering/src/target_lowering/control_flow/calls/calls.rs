@@ -958,7 +958,7 @@ pub(crate) fn structural_argument(
         structural_type: formal.structural_type,
         multiplicity: formal.multiplicity,
         access: formal.access,
-        projected_qualifications: Vec::new(),
+        projected_qualifications: Vec::new().into(),
         shape: placement.shape,
         placement: placement.placement.clone(),
     };

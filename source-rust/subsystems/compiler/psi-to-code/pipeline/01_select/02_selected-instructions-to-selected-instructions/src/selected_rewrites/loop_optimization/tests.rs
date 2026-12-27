@@ -60,7 +60,7 @@ fn make_structural_param(
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
-            projected_qualifications: Vec::new(),
+            projected_qualifications: std::sync::Arc::from([]),
             shape,
             placement: calling_conventions::ValuePlacement {
                 shape,

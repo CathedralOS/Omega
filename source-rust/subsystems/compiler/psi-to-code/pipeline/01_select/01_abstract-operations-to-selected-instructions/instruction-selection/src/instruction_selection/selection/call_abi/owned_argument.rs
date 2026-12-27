@@ -36,7 +36,7 @@ pub(crate) fn validate_owned_arguments(
         if target.derivation != target_vocabulary::StructuralArgumentDerivation::Owned
             || target.place != semantic.place
             || target.access != semantic.access
-            || target.path != semantic.path
+            || target.path.as_ref() != semantic.path.as_slice()
             || selected != target.structural_type
             || target.shape != shape
             || target.destination.shape != shape

@@ -39,7 +39,7 @@ pub(crate) fn validate_borrowed_argument(
     if semantic.access == StructuralAccess::Owned
         || target.place != semantic.place
         || target.access != semantic.access
-        || target.path != semantic.path
+        || target.path.as_ref() != semantic.path.as_slice()
         || target.indices.len() != indices.len()
         || target
             .indices

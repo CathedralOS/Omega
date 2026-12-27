@@ -60,7 +60,7 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
                         structural_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: available,
-                        projected_qualifications: Vec::new(),
+                        projected_qualifications: Vec::new().into(),
                         shape,
                         placement: call_plan.parameters[0].clone(),
                     },

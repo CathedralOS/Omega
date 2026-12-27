@@ -205,7 +205,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         structural_type: ty(3),
         multiplicity: param_decl.multiplicity,
         access: param_decl.access,
-        projected_qualifications: Vec::new(),
+        projected_qualifications: Vec::new().into(),
         shape: param_shape,
         placement: call_plan.parameters[0].clone(),
     }]

@@ -19,7 +19,7 @@ pub(crate) fn view_argument_at(
         terminal_psi::reading_borrow_pair_pattern!()
     ) || target.place != semantic.place
         || target.access != semantic.access
-        || target.path != semantic.path
+        || target.path.as_ref() != semantic.path.as_slice()
         // A borrowed byte-sequence descriptor is always a 16-byte, 8-byte-aligned
         // pointer+length pair with no fixed-array length or element stride.
         || target.fixed_array_length.is_some()
