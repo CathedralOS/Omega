@@ -37,6 +37,7 @@ public data Issue [copy] {
     case Duplicate(name: |spans|::SyntaxSpan);
     case SomeOutsideData;
     case MachineBounds;
+    case PropositionBounds;
     case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool8);
     case Relation(name: |spans|::SyntaxSpan, issue: |families|::Issue);
     case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
@@ -408,6 +409,7 @@ machine append(
     let brackets: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET;
     let outcome: Binder = match {
         brackets && (kind in |decl|::TypeParameterKind::Machine || kind in |decl|::TypeParameterKind::InferredMachine) -> refuse(cursor, Issue::MachineBounds),
+        brackets && (kind in |decl|::TypeParameterKind::Proposition) -> refuse(cursor, Issue::PropositionBounds),
         _ -> {
             match |props|::parse_property_brackets(source, stream, cursor) {
                 |props|::PropertyResult::Expected { site, code } -> Binder::Refused { error: expected(code), site: site },

@@ -797,6 +797,8 @@ machine generic_message(
         |generics|::Issue::LateLifetime -> |src|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
         |generics|::Issue::SomeOutsideData -> |src|::append_bytes(out, 0, "a `some` type binder belongs to a data declaration"),
         |generics|::Issue::MachineBounds -> |src|::append_bytes(out, 0, "a static callable parameter takes its contract as its type, not property brackets"),
+        |generics|::Issue::PropositionBounds ->
+            |src|::append_bytes(out, 0, "a relation family takes its signature as its mathematical type, not property brackets"),
         |generics|::Issue::Relation { name, issue as relation } -> {
             let prefix: @[u8] = match relation in |families|::Issue::NoDomain {
                 true -> "`",

@@ -88,6 +88,7 @@ data FactOwner [copy] {
     case Machine(assembly: bool8, allows_outcome_group: bool8);
     case Refinement;
     case Capability;
+    case OutcomeGroup;
 }
 
 machine item_keyword(
@@ -134,31 +135,38 @@ machine boundary_at(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let outcome: bool8 = match {
-        owner in FactOwner::Refinement -> cursor.pos < cursor.end && clause_boundary(source, stream, cursor, true),
-        cursor.pos >= cursor.end -> true,
-        owner in FactOwner::Domain -> domain_boundary(source, stream, cursor, false),
-        owner in FactOwner::DefaultDomain -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-                word,
-                "access"
+    let outcome: bool8 = match owner {
+        FactOwner::Refinement -> cursor.pos < cursor.end && clause_boundary(source, stream, cursor, true),
+        FactOwner::Domain -> cursor.pos >= cursor.end || domain_boundary(source, stream, cursor, false),
+        FactOwner::DefaultDomain ->
+            match cursor.pos >= cursor.end {
+                true -> true,
+                false -> {
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
+                    code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                        word,
+                        "access"
+                    ))
+                }
+            },
+        FactOwner::Capability ->
+            match cursor.pos >= cursor.end {
+                true -> true,
+                false -> {
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
+                    cursor.end <= |tokens|::stream_kinds_len(stream) && |rules|::capability_contract_terminator(
+                        |tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)),
+                        word
+                    )
+                }
+            },
+        FactOwner::OutcomeGroup -> cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_SEMICOLON,
+        FactOwner::Machine { assembly as allowed,.. } ->
+            cursor.pos >= cursor.end || item_keyword(code) || clause_boundary(source, stream, cursor, false) || (allowed && assembly_clause(
+                source,
+                stream,
+                cursor
             ))
-        },
-        owner in FactOwner::Capability -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            cursor.end <= |tokens|::stream_kinds_len(stream) && |rules|::capability_contract_terminator(
-                |tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)),
-                word
-            )
-        },
-        _ -> {
-            let assembly: bool8 = match owner {
-                FactOwner::Machine { assembly as allowed,.. } -> allowed,
-                _ -> false
-            };
-            item_keyword(code) || clause_boundary(source, stream, cursor, false) || (assembly && assembly_clause(source, stream, cursor))
-        }
     };
     outcome
 }
@@ -407,12 +415,20 @@ machine parse_fact_list(
                     let successor: bool8 = semicolon && (
                         next.pos >= next.end || match owner {
                             FactOwner::Domain -> starts_following_item(source, stream, next, generation, table, stack),
-                            _ -> item_keyword(|input|::cursor_code(stream, next))
+                            FactOwner::Machine { .. } -> starts_following_item(source, stream, next, generation, table, stack),
+                            FactOwner::Refinement -> starts_following_item(source, stream, next, generation, table, stack),
+                            FactOwner::DefaultDomain -> false,
+                            FactOwner::Capability -> false,
+                            FactOwner::OutcomeGroup -> false
                         }
                     );
                     let ends: bool8 = match owner {
                         FactOwner::Domain -> domain_boundary(source, stream, next, true),
-                        _ -> boundary_at(owner, source, stream, next)
+                        FactOwner::DefaultDomain -> boundary_at(owner, source, stream, next),
+                        FactOwner::Machine { .. } -> boundary_at(owner, source, stream, next),
+                        FactOwner::Refinement -> boundary_at(owner, source, stream, next),
+                        FactOwner::Capability -> boundary_at(owner, source, stream, next),
+                        FactOwner::OutcomeGroup -> boundary_at(owner, source, stream, next)
                     };
                     match {
                         successor -> parsed,
@@ -422,7 +438,7 @@ machine parse_fact_list(
                 },
                 // Only machine `ensures` clauses with a qualified `Result::Case` path have an outcome-group arrow grammar.
                 owner_allows_outcome_group(owner) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW && is_outcome_case_path(stream, cursor, rest) ->
-                    parse_outcome_group(owner, source, stream, |input|::cursor_advance(stream, rest), generation, index, page, table, stack, remaining - 1),
+                    parse_outcome_group(source, stream, |input|::cursor_advance(stream, rest), generation, index, page, table, stack, remaining - 1),
                 _ -> Result::ExpectedSeparator { site: rest }
             }
         },
@@ -436,7 +452,11 @@ machine owner_allows_outcome_group(
 ) -> bool8 {
     transition owner {
         FactOwner::Machine { allows_outcome_group as allowed,.. } -> allowed,
-        _ -> false
+        FactOwner::Domain -> false,
+        FactOwner::DefaultDomain -> false,
+        FactOwner::Refinement -> false,
+        FactOwner::Capability -> false,
+        FactOwner::OutcomeGroup -> false
     }
 }
 
@@ -614,7 +634,6 @@ machine find_ambiguous_outcome_arrow(
 }
 
 machine parse_outcome_group(
-    owner: FactOwner,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -630,13 +649,12 @@ machine parse_outcome_group(
     page.fact_count = head_index;
     let outcome: Result = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Expected { site: cursor, code: |input|::PUNCT_LEFT_BRACE },
-        true -> parse_outcome_group_rows(owner, source, stream, |input|::cursor_advance(stream, cursor), generation, page, table, stack, false, remaining)
+        true -> parse_outcome_group_rows(source, stream, |input|::cursor_advance(stream, cursor), generation, page, table, stack, false, remaining)
     };
     outcome
 }
 
 machine parse_outcome_group_rows(
-    owner: FactOwner,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -663,7 +681,7 @@ machine parse_outcome_group_rows(
             let label: |input|::OptionalLabel = |input|::take_optional_label(stream, cursor, generation);
             let row_start: |input|::ParserCursor = label.rest;
             let row_index: u32 = page.fact_count;
-            let parsed: Result = parse_fact(owner, source, stream, row_start, generation, page, table, stack);
+            let parsed: Result = parse_fact(FactOwner::OutcomeGroup, source, stream, row_start, generation, page, table, stack);
             match parsed {
                 Result::Parsed { rest } -> {
                     let row_end: u32 = page.fact_count;
@@ -678,18 +696,7 @@ machine parse_outcome_group_rows(
                         row_end - row_index != 1u32 -> Result::ExpectedSeparator { site: row_start },
                         !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
                         after_code == |input|::PUNCT_SEMICOLON ->
-                            parse_outcome_group_rows(
-                                owner,
-                                source,
-                                stream,
-                                |input|::cursor_advance(stream, rest),
-                                generation,
-                                page,
-                                table,
-                                stack,
-                                true,
-                                remaining - 1
-                            ),
+                            parse_outcome_group_rows(source, stream, |input|::cursor_advance(stream, rest), generation, page, table, stack, true, remaining - 1),
                         after_code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
                         _ -> Result::ExpectedSeparator { site: rest }
                     }
