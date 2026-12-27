@@ -1021,3 +1021,301 @@ public machine test_annotation_stack_survives_incomplete_groups_and_new_files()
         };
     }
 }
+
+public machine test_plain_boolean_rejects_only_bare_name()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            // Bare `bool` is refused as PlainBoolean.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let bare_source: @[u8] = "bool";
+                    |tokens|::stream_init(@mutable stream, bare_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    |trees|::clear(@mutable tables);
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    match |refs|::parse_type_reference_handle(bare_source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
+                        |refs|::TypeResult::Refused { error,.. } ->
+                            match error {
+                                |refs|::TypeError::Invalid { issue } -> assert_true(issue in |expr_state|::TypeIssue::PlainBoolean),
+                                _ -> assert_true(false)
+                            },
+                        _ -> assert_true(false)
+                    };
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            // `bool::Inner` has two path segments and parses as Named.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let path_source: @[u8] = "bool::Inner";
+                    |tokens|::stream_init(@mutable stream, path_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    |trees|::clear(@mutable tables);
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    match |refs|::parse_type_reference_handle(path_source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
+                        |refs|::TypeResult::Parsed { handle, rest } -> {
+                            assert_true(rest.pos == 3u32 && handle.arena_index > 0u32);
+                            let index: u64 = handle.arena_index as u64;
+                            match index > 0u64 && index <= tables.type_references.nodes.length {
+                                true ->
+                                    assert_true(|references|::tref_nodes_get(@tables.type_references, index - 1u64) in |references|::TypeReferenceNode::Named),
+                                false -> assert_true(false)
+                            };
+                        },
+                        _ -> assert_true(false)
+                    };
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            // `|m|::bool` is file-qualified and parses as Named.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let qual_source: @[u8] = "|m|::bool";
+                    |tokens|::stream_init(@mutable stream, qual_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 5u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    |trees|::clear(@mutable tables);
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    match |refs|::parse_type_reference_handle(qual_source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
+                        |refs|::TypeResult::Parsed { handle, rest } -> {
+                            assert_true(rest.pos == 5u32 && handle.arena_index > 0u32);
+                            let index: u64 = handle.arena_index as u64;
+                            match index > 0u64 && index <= tables.type_references.nodes.length {
+                                true ->
+                                    assert_true(|references|::tref_nodes_get(@tables.type_references, index - 1u64) in |references|::TypeReferenceNode::Named),
+                                false -> assert_true(false)
+                            };
+                        },
+                        _ -> assert_true(false)
+                    };
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+}
+
+public machine test_simple_type_rollbacks_restore_qualified_count()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    match |references|::type_reference_table_create() {
+        |references|::TypeReferenceTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |references|::TypeReferenceTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |references|::TypeReferenceTable = move table_init;
+            // `[|m|::T;4]` misses closing bracket after qualified element.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let array_source: @[u8] = "[|m|::T;4]";
+                    |tokens|::stream_init(@mutable stream, array_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACKET, 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 7u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::INT_BASE, 8u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACKET, 9u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    table.used = 0u64;
+                    table.count = 0u64;
+                    table.qualified_count = 3u64;
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let missed: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                        array_source,
+                        @stream,
+                        cursor,
+                        5u32,
+                        |refs|::TypePosition::Ordinary,
+                        @mutable table
+                    );
+                    assert_true(!missed.ok && table.used == 0u64 && table.count == 0u64 && table.qualified_count == 3u64);
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            // `[|m|::T] in D` misses due to trailing `in` domain suffix.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let domain_source: @[u8] = "[|m|::T] in D";
+                    |tokens|::stream_init(@mutable stream, domain_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACKET, 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACKET, 7u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 8u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 9u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 11u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 12u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    table.used = 0u64;
+                    table.count = 0u64;
+                    table.qualified_count = 3u64;
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let missed: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                        domain_source,
+                        @stream,
+                        cursor,
+                        5u32,
+                        |refs|::TypePosition::Ordinary,
+                        @mutable table
+                    );
+                    assert_true(!missed.ok && table.used == 0u64 && table.count == 0u64 && table.qualified_count == 3u64);
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            // `[|m|::T]` succeeds normally and increments qualified_count once.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let slice_source: @[u8] = "[|m|::T]";
+                    |tokens|::stream_init(@mutable stream, slice_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACKET, 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACKET, 7u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    table.used = 0u64;
+                    table.count = 0u64;
+                    table.qualified_count = 3u64;
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let parsed: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                        slice_source,
+                        @stream,
+                        cursor,
+                        5u32,
+                        |refs|::TypePosition::Ordinary,
+                        @mutable table
+                    );
+                    assert_true(parsed.ok && table.used == 1u64 && table.count == 2u64 && table.qualified_count == 4u64);
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            // `@[|m|::T]` succeeds through try_parse_simple_type_compact and `@[|m|::T;4]` rolls back cleanly.
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let borrow_source: @[u8] = "@[|m|::T]";
+                    |tokens|::stream_init(@mutable stream, borrow_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("@"), 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACKET, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 5u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACKET, 8u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    table.used = 0u64;
+                    table.count = 0u64;
+                    table.qualified_count = 3u64;
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let parsed_ref: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                        borrow_source,
+                        @stream,
+                        cursor,
+                        5u32,
+                        |refs|::TypePosition::Ordinary,
+                        @mutable table
+                    );
+                    assert_true(parsed_ref.ok && table.used == 1u64 && table.count == 3u64 && table.qualified_count == 4u64);
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                    let borrow_arr_source: @[u8] = "@[|m|::T;4]";
+                    |tokens|::stream_init(@mutable stream, borrow_arr_source.length as u32);
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("@"), 0u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACKET, 1u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 2u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 4u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 5u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 8u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::INT_BASE, 9u32));
+                    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACKET, 10u32));
+                    |tokens|::stream_finish(@mutable stream);
+                    table.used = 0u64;
+                    table.count = 0u64;
+                    table.qualified_count = 3u64;
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let missed_ref: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                        borrow_arr_source,
+                        @stream,
+                        cursor,
+                        5u32,
+                        |refs|::TypePosition::Ordinary,
+                        @mutable table
+                    );
+                    assert_true(!missed_ref.ok && table.used == 0u64 && table.count == 0u64 && table.qualified_count == 3u64);
+                    |tokens|::compact_token_stream_release(move stream);
+                }
+            };
+            |references|::type_reference_table_release(move table);
+        }
+    };
+}
