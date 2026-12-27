@@ -112,11 +112,10 @@ fn affine_cleanup_runs_exactly_once_across_early_returns_and_nested_branches() {
     let source = r#"
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
-use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/types/reflect.omg;
 
 data Counter {
-    value: u64 in |numeric_policy|::Wrapping;
+    value: u64;
 }
 
 data Handle<'view> access HandleAccess {
@@ -135,7 +134,7 @@ HandleAccess satisfies |layout|::AccessPolicy {
 
 machine release_handle<'view>(handle: Handle<'view>) {
     let Handle { counter, weight } = move handle;
-    counter.value = counter.value + weight;
+    counter.value = counter.value +% weight;
 }
 
 machine consume_handle<'view>(handle: Handle<'view>) {
@@ -239,11 +238,10 @@ fn affine_cleanup_and_restoration_windows_across_loop_iterations() {
     let source = r#"
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
-use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/types/reflect.omg;
 
 data Counter {
-    value: u64 in |numeric_policy|::Wrapping;
+    value: u64;
 }
 
 data Handle<'view> access HandleAccess {
@@ -268,7 +266,7 @@ data PairHolder<'a, 'b> {
 
 machine release_handle<'view>(handle: Handle<'view>) {
     let Handle { counter, weight } = move handle;
-    counter.value = counter.value + weight;
+    counter.value = counter.value +% weight;
 }
 
 machine consume_handle<'view>(handle: Handle<'view>) {
@@ -400,11 +398,10 @@ machine main() crashes? Trap {
 fn restoration_windows_with_linear_handles_and_unmatched_sum_transitions() {
     let source = r#"
 use {omega}/language/core/memory/layout.omg;
-use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/types/reflect.omg;
 
 data Counter {
-    value: u64 in |numeric_policy|::Wrapping;
+    value: u64;
 }
 
 data Handle<'view> access |layout|::DroppedBy<|reflect|::callable(release_handle)> {
@@ -414,7 +411,7 @@ data Handle<'view> access |layout|::DroppedBy<|reflect|::callable(release_handle
 
 machine release_handle<'view>(handle: Handle<'view>) {
     let Handle { counter, weight } = move handle;
-    counter.value = counter.value + weight;
+    counter.value = counter.value +% weight;
 }
 
 data LinearSeal [linear] {
