@@ -1402,3 +1402,129 @@ public machine test_goal_lookup_enforces_mutually_exclusive_kinds()
     goals[index].receiving_value = 9;
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 7, 5, 4, @mutable work).start == 0);
 }
+
+machine pack_and_read_publication(
+    data: @[u8],
+    machine_count: u64,
+    slots: @mutable [|prefix|::IdentitySlot],
+    module: |loading|::TerminalPsiIdentity,
+    budget: u64
+) -> |evidence|::Receipt {
+    mutable page: |prefix|::PageScratch;
+    mutable companion_bytes: [u8; 8192];
+    mutable goals: [|evidence|::GoalLink; 0] = [];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: budget };
+    let outcome: |evidence|::Receipt = match data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data[..48]).ok {
+        true -> |evidence|::Receipt::Invalid,
+        false -> {
+            let length: u64 = |packed|::write(
+                @data[48..],
+                @mutable companion_bytes[48..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..]
+            );
+            work.limit = work.limit +| (data.length - 48);
+            match length == 0 || length > companion_bytes.length - 48 {
+                true -> |evidence|::Receipt::Invalid,
+                false -> |evidence|::read_publication_evidence(@companion_bytes[..48 + length], module, machine_count, slots, @mutable goals[..], @mutable work)
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_read_publication_evidence_bounds_and_order()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143,
+        program_fingerprint: |loading|::bytes32_zero()
+    };
+    mutable wrong_fp: [u8; 32] = |loading|::bytes32_zero();
+    wrong_fp[0] = 1u8;
+    let wrong_module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: wrong_fp };
+
+    mutable ordered: [u8; 232];
+    companion(@mutable ordered[..]);
+    mutable slots: [|prefix|::IdentitySlot; 8];
+    mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
+
+    // Valid ordered seals within machine_count == 1 (both indexed and unindexed).
+    require_true(
+        match pack_and_read_publication(@ordered[..], 1u64, @mutable slots[..], module, 100u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+            _ -> false
+        }
+    );
+    require_true(
+        match pack_and_read_publication(@ordered[..], 1u64, @mutable empty_slots[..], module, 100u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+            _ -> false
+        }
+    );
+
+    // Zero seals are intact with machine_count == 0, while nonzero seals fail Invalid.
+    mutable zero_header: [u8; 48];
+    require_true(|bytes|::write_bytes(@mutable zero_header[..], 0, @ordered[..48]).ok);
+    zero_header[44] = 0u8;
+    require_true(
+        match pack_and_read_publication(@zero_header[..], 0u64, @mutable slots[..], module, 100u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 0u64,
+            _ -> false
+        }
+    );
+    require_true(pack_and_read_publication(@ordered[..], 0u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    require_true(pack_and_read_publication(@ordered[..], 0u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+
+    // Unsorted unique seals (1, 4) then (1, 2): accepted when indexed,
+    // ResourceLimit when unindexed (never falsely accepted).
+    mutable reversed: [u8; 232];
+    require_true(|bytes|::write_bytes(@mutable reversed[..], 0, @ordered[..48]).ok);
+    require_true(|bytes|::write_bytes(@mutable reversed[..], 48, @ordered[140..]).ok);
+    require_true(|bytes|::write_bytes(@mutable reversed[..], 140, @ordered[48..140]).ok);
+    require_true(
+        match pack_and_read_publication(@reversed[..], 1u64, @mutable slots[..], module, 100u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+            _ -> false
+        }
+    );
+    require_true(pack_and_read_publication(@reversed[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::ResourceLimit);
+
+    // Duplicate (1, 2), (1, 2) fails Invalid whether indexed or unindexed.
+    mutable duplicate: [u8; 232];
+    require_true(|bytes|::write_bytes(@mutable duplicate[..], 0, @ordered[..48]).ok);
+    require_true(|bytes|::write_bytes(@mutable duplicate[..], 48, @ordered[48..140]).ok);
+    require_true(|bytes|::write_bytes(@mutable duplicate[..], 140, @ordered[48..140]).ok);
+    require_true(pack_and_read_publication(@duplicate[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    require_true(pack_and_read_publication(@duplicate[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+
+    // machine_id == 0 and machine_id > machine_count fail Invalid on both paths.
+    mutable zero_owner: [u8; 232];
+    require_true(|bytes|::write_bytes(@mutable zero_owner[..], 0, @ordered[..48]).ok);
+    write_sealed_record(@mutable zero_owner[..], 48, 0u64, 2u64);
+    require_true(|bytes|::write_bytes(@mutable zero_owner[..], 140, @ordered[140..]).ok);
+    require_true(pack_and_read_publication(@zero_owner[..], 2u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    require_true(pack_and_read_publication(@zero_owner[..], 2u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+
+    mutable cross_machine: [u8; 232];
+    require_true(|bytes|::write_bytes(@mutable cross_machine[..], 0, @ordered[..48]).ok);
+    write_sealed_record(@mutable cross_machine[..], 48, 1u64, 4u64);
+    write_sealed_record(@mutable cross_machine[..], 140, 2u64, 1u64);
+    require_true(
+        match pack_and_read_publication(@cross_machine[..], 2u64, @mutable slots[..], module, 100u64) {
+            |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+            _ -> false
+        }
+    );
+    require_true(pack_and_read_publication(@cross_machine[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+    require_true(pack_and_read_publication(@cross_machine[..], 1u64, @mutable empty_slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+
+    // Wrong TerminalPsiIdentity fingerprint and corrupted seal digest fail Invalid.
+    require_true(pack_and_read_publication(@ordered[..], 1u64, @mutable slots[..], wrong_module, 100u64) in |evidence|::Receipt::Invalid);
+    mutable bad_digest: [u8; 232];
+    require_true(|bytes|::write_bytes(@mutable bad_digest[..], 0, @ordered[..]).ok);
+    bad_digest[108] = bad_digest[108] ^ 1u8;
+    require_true(pack_and_read_publication(@bad_digest[..], 1u64, @mutable slots[..], module, 100u64) in |evidence|::Receipt::Invalid);
+}

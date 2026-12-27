@@ -3,6 +3,7 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/collections/slice.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use publication/closed_module.omg as closed;
@@ -13,9 +14,51 @@ public data Status [copy] {
     case ResourceLimit;
 }
 
+public data PublicationEvidenceSpan [copy] {
+    valid: bool8;
+    start: u64;
+    end: u64;
+}
+
 const BAD_COUNT: u64 = 4294967296;
 const HEADER: u64 = 80;
 const ROW: u64 = 128;
+
+machine derive_semantic_identity(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    semantic: @[u8]
+) -> |loading|::TerminalPsiIdentity {
+    |digest|::dde_init(encoder, "psi-terminal-semantic-fingerprint\0");
+    |digest|::dde_bytes(encoder, semantic);
+    |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |digest|::dde_finish(encoder)
+    }
+}
+
+// Extracts the trailing non-empty `PSIOEVD\0` byte span from a Section 4
+// (`publication`) payload formatted as `u64_le(metadata_len) || metadata || PSIOEVD\0`.
+// Fails closed on truncated length, out-of-bounds `metadata_len`, or empty tail.
+public machine extract_publication_evidence(
+    publication: @[u8]
+) -> PublicationEvidenceSpan {
+    let outcome: PublicationEvidenceSpan = match publication.length < 8u64 {
+        true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
+        false -> {
+            let metadata_len: u64 = |bytes|::load_u64_le(publication, 0u64);
+            let remaining: u64 = publication.length - 8u64;
+            match metadata_len >= remaining {
+                true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
+                false -> PublicationEvidenceSpan {
+                        valid: true,
+                        start: 8u64 + metadata_len,
+                        end: publication.length
+                    }
+            }
+        }
+    };
+    outcome
+}
 
 public machine verify(
     artifact: @[u8],
@@ -44,16 +87,87 @@ public machine verify(
                     // digests in the header are opaque to artifact consumers.
                     let start: u64 = prefix + HEADER;
                     let padding: u64 = (64 - start % 64) % 64;
-                    |digest|::dde_init(@mutable encoder, "psi-terminal-semantic-fingerprint\0");
-                    |digest|::dde_bytes(@mutable encoder, semantic);
-                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
-                        vocabulary_marker: 143,
-                        program_fingerprint: |digest|::dde_finish(@encoder)
-                    };
+                    let module: |loading|::TerminalPsiIdentity = derive_semantic_identity(@mutable encoder, semantic);
                     read_tables(@artifact[start..end], padding, count, module, account)
                 }
             }
         }
+    };
+    outcome
+}
+
+// Verifies Section 4's trailing `PSIOEVD\0` publication evidence against the
+// `TerminalPsiIdentity` derived from `semantic`, checking SHA-256 seal integrity,
+// `1 <= machine_id <= machine_count`, and `(machine, obligation)` uniqueness
+// using caller-supplied `scratch`.
+public machine verify_publication_evidence_with_scratch(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    let span: PublicationEvidenceSpan = extract_publication_evidence(publication);
+    let outcome: Status = match !span.valid || span.start > span.end || span.end > publication.length {
+        true -> Status::Invalid,
+        false ->
+            match |closed|::load_account_charge(account, publication.length) != |closed|::LOAD_OK {
+                true -> Status::ResourceLimit,
+                false -> {
+                    mutable encoder: |digest|::DomainDigestEncoder;
+                    let module: |loading|::TerminalPsiIdentity = derive_semantic_identity(@mutable encoder, semantic);
+                    mutable empty_goals: [|evidence|::GoalLink; 0] = [];
+                    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
+                    let receipt: |evidence|::Receipt = |evidence|::read_publication_evidence(
+                        @publication[span.start..span.end],
+                        module,
+                        machine_count,
+                        scratch,
+                        @mutable empty_goals[..],
+                        @mutable work
+                    );
+                    account.used = work.used;
+                    match receipt {
+                        |evidence|::Receipt::Intact { .. } -> Status::Valid,
+                        |evidence|::Receipt::ResourceLimit -> Status::ResourceLimit,
+                        |evidence|::Receipt::Invalid -> Status::Invalid
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine verify_publication_evidence(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    mutable scratch: [|prefix|::IdentitySlot; 256];
+    verify_publication_evidence_with_scratch(publication, semantic, machine_count, @mutable scratch[..], account)
+}
+
+// Verifies both Section 6 (`PSIALN\0\0`) and Section 4's trailing `PSIOEVD\0`
+// publication evidence fail-closed under the same `TerminalPsiIdentity` and
+// `LoadAccount`. A tampered Section 4 payload is rejected even when Section 6's
+// outer BLAKE3 commitment was recomputed.
+public machine verify_with_publication(
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    publication: @[u8],
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    let ledger_status: Status = verify(artifact, prefix, semantic, account);
+    let outcome: Status = match ledger_status {
+        Status::Valid ->
+            match artifact.length >= 112u64 && prefix <= artifact.length - 112u64 {
+                true -> verify_publication_evidence(publication, semantic, |bytes|::load_u32_le(artifact, prefix + 12u64) as u64, account),
+                false -> Status::Invalid
+            },
+        Status::Invalid -> Status::Invalid,
+        Status::ResourceLimit -> Status::ResourceLimit
     };
     outcome
 }
