@@ -7,6 +7,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use clauses/clauses.omg;
 use clauses/effects.omg;
 use clauses/facts.omg;
 use machines_and_math_bindings.omg as bindings;
@@ -321,4 +322,352 @@ public machine test_outcome_group_restricted_to_ensures_clauses()
         @qualified_kinds[..],
         @qualified_starts[..]
     ) in |facts|::Result::ExpectedSeparator);
+}
+
+public machine test_ambiguous_outcome_ensures_rejected_before_fact_parsing()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap {
+    let paren_kinds: [u8; 7] = [
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_PAREN,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_PAREN,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let paren_starts: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 5u32, 6u32, 7u32];
+    let brace_kinds: [u8; 10] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let brace_starts: [u32; 10] = [0u32, 1u32, 3u32, 5u32, 6u32, 7u32, 8u32, 10u32, 11u32, 12u32];
+    // Semi and stop-word twins: `-> {` in a following clause must not reject the current `ensures`.
+    let semi_kinds: [u8; 11] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let semi_starts: [u32; 11] = [
+        0u32, 1u32, 2u32, 10u32, 11u32, 12u32, 14u32, 16u32, 18u32, 19u32, 20u32
+    ];
+    let stop_kinds: [u8; 11] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let stop_starts: [u32; 11] = [
+        0u32, 1u32, 2u32, 10u32, 11u32, 12u32, 14u32, 16u32, 18u32, 19u32, 20u32
+    ];
+
+    // Negative twins: grouped or struct-literal heads followed by `-> {` fail closed before fact parsing.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "(x)->{y}", @paren_kinds[..], @paren_starts[..]) in |facts|::Result::ExpectedSeparator);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok{a}->{y}", @brace_kinds[..], @brace_starts[..]) in |facts|::Result::ExpectedSeparator);
+    // Positive twins: `;` and clause stop word (`requires`) terminate the ambiguous-arrow lookahead.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "x;requires R::Ok->{y}", @semi_kinds[..], @semi_starts[..]) in |facts|::Result::Parsed);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "x requires R::Ok->{y}", @stop_kinds[..], @stop_starts[..]) in |facts|::Result::Parsed);
+}
+
+public machine test_outcome_group_row_requires_single_fact()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap {
+    let single_domain_kinds: [u8; 12] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let single_domain_starts: [u32; 12] = [
+        0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32, 15u32
+    ];
+    let multi_domain_kinds: [u8; 14] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let multi_domain_starts: [u32; 14] = [
+        0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32
+    ];
+
+    // Positive twin: one membership fact inside an outcome-specific ensures row parses.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A;}", @single_domain_kinds[..], @single_domain_starts[..]) in |facts|::Result::Parsed);
+    // Negative twin: conjunct membership emitting two facts inside one row fails closed.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A&B;}", @multi_domain_kinds[..], @multi_domain_starts[..]) in |facts|::Result::ExpectedSeparator);
+}
+
+machine parse_clauses_probe(
+    source: @[u8],
+    kinds: @[u8],
+    starts: @[u32],
+    owner: |clauses|::Owner,
+    boundary: bool8,
+    bodyless: bool8
+) -> |clauses|::Result
+    requires kinds.length == starts.length && source.length <= 4294967295u64
+    crashes? Trap {
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
+            |tokens|::stream_init(@mutable stream, source.length as u32);
+            push_probe_tokens(@mutable stream, kinds, starts, 0u64);
+            |tokens|::stream_finish(@mutable stream);
+            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            let outcome: |clauses|::Result = run_clauses_with_tables(source, @stream, cursor, owner, boundary, bodyless);
+            |tokens|::compact_token_stream_release(move stream);
+            outcome
+        }
+    }
+
+    machine run_clauses_with_tables(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        owner: |clauses|::Owner,
+        boundary: bool8,
+        bodyless: bool8
+    ) -> |clauses|::Result
+        crashes? Trap {
+        match |trees|::syntax_tree_tables_create() {
+            |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
+                mutable table: |trees|::SyntaxTreeTables = move table_init;
+                let outcome: |clauses|::Result = run_clauses_with_page(source, stream, cursor, owner, boundary, bodyless, @mutable table);
+                |trees|::syntax_tree_tables_release(move table);
+                outcome
+            }
+        }
+    }
+
+    machine run_clauses_with_page(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        owner: |clauses|::Owner,
+        boundary: bool8,
+        bodyless: bool8,
+        table: @mutable |trees|::SyntaxTreeTables
+    ) -> |clauses|::Result
+        crashes? Trap {
+        match |declarations|::clause_page_create() {
+            |declarations|::ClausePageCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |declarations|::ClausePageCreateOutcome::Ok { value as page_init } -> {
+                mutable page: |declarations|::ClausePage = move page_init;
+                let outcome: |clauses|::Result = run_clauses_with_stack(source, stream, cursor, owner, boundary, bodyless, @mutable page, table);
+                |declarations|::clause_page_release(move page);
+                outcome
+            }
+        }
+    }
+
+    machine run_clauses_with_stack(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        owner: |clauses|::Owner,
+        boundary: bool8,
+        bodyless: bool8,
+        page: @mutable |declarations|::ClausePage,
+        table: @mutable |trees|::SyntaxTreeTables
+    ) -> |clauses|::Result
+        crashes? Trap {
+        match |refs|::stack_create() {
+            |refs|::StackCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                mutable stack: |refs|::Stack = move stack_init;
+                mutable item: |declarations|::Machine;
+                item.path.start.generation = 1u32;
+                item.boundary = boundary;
+                item.bodyless = bodyless;
+                let outcome: |clauses|::Result = |clauses|::parse_machine_clauses(source, stream, cursor, item, owner, page, table, @mutable stack);
+                |refs|::stack_release(move stack);
+                outcome
+            }
+        }
+    }
+}
+
+public machine test_clause_validation_named_requires_fact_count_and_selector_scope()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap {
+    let named_req_kinds: [u8; 7] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let named_req_starts: [u32; 7] = [0u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32];
+    let named_multi_kinds: [u8; 10] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COMMA,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let named_multi_starts: [u32; 10] = [
+        0u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32
+    ];
+    let dup_sel_kinds: [u8; 14] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let dup_sel_starts: [u32; 14] = [
+        0u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 20u32, 21u32, 22u32, 23u32, 24u32, 25u32
+    ];
+    let delegate_sel_kinds: [u8; 14] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_QUESTION,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let delegate_sel_starts: [u32; 14] = [
+        0u32, 8u32, 9u32, 10u32, 14u32, 15u32, 17u32, 18u32, 25u32, 26u32, 28u32, 29u32, 30u32, 31u32
+    ];
+
+    // Negative twin: retired named `requires` evidence is rejected.
+    let named_req: |clauses|::Result = parse_clauses_probe(
+        "requires h: x;",
+        @named_req_kinds[..],
+        @named_req_starts[..],
+        |clauses|::Owner::Signature,
+        false,
+        true
+    );
+    assert_true(
+        match named_req {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::NamedRequires,
+            _ -> false
+        }
+    );
+    // Negative twin: named `ensures` with two facts is rejected with NamedFactCount.
+    let named_multi: |clauses|::Result = parse_clauses_probe(
+        "ensures s: x, y;",
+        @named_multi_kinds[..],
+        @named_multi_starts[..],
+        |clauses|::Owner::Signature,
+        false,
+        true
+    );
+    assert_true(
+        match named_multi {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::NamedFactCount,
+            _ -> false
+        }
+    );
+    // Negative twin: duplicate `ensures` selector is rejected with DuplicateSelector.
+    let dup_sel: |clauses|::Result = parse_clauses_probe(
+        "ensures s: x ensures s: y;",
+        @dup_sel_kinds[..],
+        @dup_sel_starts[..],
+        |clauses|::Owner::Signature,
+        false,
+        true
+    );
+    assert_true(
+        match dup_sel {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::DuplicateSelector,
+            _ -> false
+        }
+    );
+    // Positive twin: distinct `ensures` selectors parse cleanly.
+    let distinct_sel: |clauses|::Result = parse_clauses_probe(
+        "ensures s: x ensures t: y;",
+        @dup_sel_kinds[..],
+        @dup_sel_starts[..],
+        |clauses|::Owner::Signature,
+        false,
+        true
+    );
+    assert_true(distinct_sel in |clauses|::Result::Parsed);
+    // Positive twin: a callback delegation binder (`suspends? from cb`) must not collide with `ensures cb: x`.
+    let delegate_sel: |clauses|::Result = parse_clauses_probe(
+        "suspends? from cb ensures cb: x;",
+        @delegate_sel_kinds[..],
+        @delegate_sel_starts[..],
+        |clauses|::Owner::Signature,
+        true,
+        true
+    );
+    assert_true(delegate_sel in |clauses|::Result::Parsed);
 }

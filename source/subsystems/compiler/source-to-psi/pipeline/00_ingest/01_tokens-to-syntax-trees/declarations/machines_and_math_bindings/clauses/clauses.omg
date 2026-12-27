@@ -474,7 +474,7 @@ machine scan_without_services(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                        named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
                                                 issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
@@ -656,7 +656,7 @@ machine scan(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                        named && (kind in |syntax|::ClauseKind::Ensures) && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
                                                 issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
@@ -703,11 +703,10 @@ machine has_selector(
     transition index < end && index < clauses.length {
         false -> false,
         true -> {
-            let span: |spans|::SyntaxSpan = clauses[index].binding.source_span.span;
-            transition span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
-                    @source[(span.start as u64)..(span.end as u64)],
-                    |text|::spelling(source, name)
-                ) {
+            let clause: |syntax|::OperationalClause = clauses[index];
+            let span: |spans|::SyntaxSpan = clause.binding.source_span.span;
+            transition (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end
+                    && span.end <= source.length && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
                 true -> true,
                 false -> has_selector(source, clauses, index + 1, end, name)
             }

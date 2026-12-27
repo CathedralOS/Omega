@@ -286,7 +286,27 @@ public machine parse_machine_facts(
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
         !required && boundary_at(owner, source, stream, cursor) -> Result::Parsed { rest: cursor },
         refinement -> parse_fact_list(FactOwner::Refinement, source, stream, cursor, generation, page, table, stack, capacity),
+        (kind in |syntax|::ClauseKind::Ensures) && !starts_outcome_case_group(stream, cursor) ->
+            parse_plain_ensures_facts(owner, source, stream, cursor, generation, page, table, stack, capacity),
         _ -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
+    }
+}
+
+machine parse_plain_ensures_facts(
+    owner: FactOwner,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    capacity: u64
+) -> Result
+    crashes? Trap {
+    transition find_ambiguous_outcome_arrow(source, stream, cursor) {
+        AmbiguousArrow::Found { site } -> Result::ExpectedSeparator { site: site },
+        AmbiguousArrow::None -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
     }
 }
 
@@ -405,22 +425,32 @@ machine owner_allows_outcome_group(
     }
 }
 
+data OutcomePathScan [copy] {
+    has_member: bool8;
+    rest: |input|::ParserCursor;
+}
+
+data AmbiguousArrow [copy] {
+    case None;
+    case Found(site: |input|::ParserCursor);
+}
+
 // Matches contracts/clauses.rs::outcome_case_path_followed_by_arrow:
 // an outcome-specific `ensures` head must be a qualified `Result::Case` path
 // with at least two identifier members ending directly at `->`.
-machine is_outcome_case_path(
+machine scan_outcome_case_head(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
-    arrow: |input|::ParserCursor
-) -> bool8 {
+    limit: u32
+) -> OutcomePathScan {
     let first_code: u8 = |input|::cursor_code(stream, start);
-    transition start.pos < arrow.pos && |tokens|::compact_is_identifier_for_parser(first_code) {
-        false -> false,
+    transition start.pos < limit && |tokens|::compact_is_identifier_for_parser(first_code) {
+        false -> OutcomePathScan { has_member: false, rest: start },
         true -> {
             let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-            transition after_first.pos > start.pos && after_first.pos <= arrow.pos {
-                false -> false,
-                true -> scan_outcome_case_members(stream, after_first, arrow, false)
+            transition after_first.pos > start.pos && after_first.pos <= limit {
+                false -> OutcomePathScan { has_member: false, rest: start },
+                true -> scan_outcome_case_members(stream, after_first, limit, false)
             }
         }
     }
@@ -428,24 +458,133 @@ machine is_outcome_case_path(
     machine scan_outcome_case_members(
         stream: @|tokens|::CompactTokenStream,
         current: |input|::ParserCursor,
-        arrow: |input|::ParserCursor,
+        limit: u32,
         has_member: bool8
-    ) -> bool8
-        requires current.pos <= arrow.pos
-        terminates by arrow.pos - current.pos {
+    ) -> OutcomePathScan
+        requires current.pos <= limit
+        terminates by limit - current.pos {
         transition {
-            current.pos == arrow.pos -> has_member,
-            !|input|::at_path_member(stream, current) -> false,
+            current.pos == limit -> OutcomePathScan { has_member: has_member, rest: current },
+            !|input|::at_path_member(stream, current) -> OutcomePathScan { has_member: has_member, rest: current },
             _ -> {
                 let member: |input|::ParserCursor = |input|::cursor_advance(stream, current);
                 let member_code: u8 = |input|::cursor_code(stream, member);
-                transition member.pos > current.pos && member.pos < arrow.pos && |tokens|::compact_is_identifier_for_parser(member_code) {
-                    false -> false,
+                transition member.pos > current.pos && member.pos < limit && |tokens|::compact_is_identifier_for_parser(member_code) {
+                    false -> OutcomePathScan { has_member: false, rest: current },
                     true -> {
                         let next: |input|::ParserCursor = |input|::cursor_advance(stream, member);
-                        transition next.pos > current.pos && next.pos <= arrow.pos {
-                            false -> false,
-                            true -> scan_outcome_case_members(stream, next, arrow, true)
+                        transition next.pos > current.pos && next.pos <= limit {
+                            false -> OutcomePathScan { has_member: false, rest: current },
+                            true -> scan_outcome_case_members(stream, next, limit, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_outcome_case_path(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    arrow: |input|::ParserCursor
+) -> bool8 {
+    let scanned: OutcomePathScan = scan_outcome_case_head(stream, start, arrow.pos);
+    scanned.has_member && scanned.rest.pos == arrow.pos
+}
+
+machine starts_outcome_case_group(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor
+) -> bool8 {
+    let scanned: OutcomePathScan = scan_outcome_case_head(stream, start, start.end);
+    scanned.has_member && |input|::cursor_code(stream, scanned.rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW
+}
+
+// Mirrors contracts/clauses.rs::reject_ambiguous_outcome_specific_ensures stop words.
+machine is_ensures_scan_stop_word(
+    word: @[u8]
+) -> bool8 {
+    let classified: u32 = |effects|::classify_machine_clause_word(word);
+    match classified {
+        |effects|::CLAUSE_WORD_REQUIRES -> true,
+        |effects|::CLAUSE_WORD_ENSURES -> true,
+        |effects|::CLAUSE_WORD_CRASHES -> true,
+        |effects|::CLAUSE_WORD_TERMINATES -> true,
+        |effects|::CLAUSE_WORD_RETIRED_DECREASES -> true,
+        |effects|::CLAUSE_WORD_REACHES -> true,
+        |effects|::CLAUSE_WORD_RETIRED_EFFECTS -> true,
+        |effects|::CLAUSE_WORD_INVOKES -> true,
+        |effects|::CLAUSE_WORD_SUSPENDS -> true,
+        |effects|::CLAUSE_WORD_BLOCKS -> true,
+        |effects|::CLAUSE_WORD_SATISFIES -> true,
+        |effects|::CLAUSE_WORD_STACK -> true,
+        |effects|::CLAUSE_WORD_OTHER -> false,
+        |effects|::CLAUSE_WORD_RETIRED_INCREASES -> false,
+        |effects|::CLAUSE_WORD_RETIRED_BOUNDARY -> false,
+        _ -> false
+    }
+}
+
+// Mirrors contracts/clauses.rs::reject_ambiguous_outcome_specific_ensures:
+// reject top-level `-> {` inside a non-outcome-path `ensures` clause before fact parsing.
+machine find_ambiguous_outcome_arrow(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor
+) -> AmbiguousArrow {
+    transition start.pos <= start.end {
+        false -> AmbiguousArrow::None,
+        true -> scan_ambiguous_outcome_arrow(source, stream, start, start.end, 0u64, 0u64, 0u64)
+    }
+
+    machine scan_ambiguous_outcome_arrow(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        current: |input|::ParserCursor,
+        end: u32,
+        paren_depth: u64,
+        bracket_depth: u64,
+        brace_depth: u64
+    ) -> AmbiguousArrow
+        requires current.pos <= end
+        terminates by end - current.pos {
+        transition current.pos >= end {
+            true -> AmbiguousArrow::None,
+            false -> {
+                let code: u8 = |input|::cursor_code(stream, current);
+                let at_top_level: bool8 = paren_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
+                transition {
+                    code == |input|::PUNCT_SEMICOLON -> AmbiguousArrow::None,
+                    code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW && at_top_level -> {
+                        let after_arrow: |input|::ParserCursor = |input|::cursor_advance(stream, current);
+                        transition |input|::cursor_code(stream, after_arrow) == |input|::PUNCT_LEFT_BRACE {
+                            true -> AmbiguousArrow::Found { site: current },
+                            false -> AmbiguousArrow::None
+                        }
+                    },
+                    |tokens|::compact_is_identifier_for_parser(code) && is_ensures_scan_stop_word(|text|::spelling(source, |tokens|::stream_span(stream, current.pos as u64))) ->
+                        AmbiguousArrow::None,
+                    _ -> {
+                        let next_paren: u64 = match code {
+                            |input|::PUNCT_LEFT_PAREN -> paren_depth +| 1u64,
+                            |input|::PUNCT_RIGHT_PAREN -> paren_depth -| 1u64,
+                            _ -> paren_depth
+                        };
+                        let next_bracket: u64 = match code {
+                            |input|::PUNCT_LEFT_BRACKET -> bracket_depth +| 1u64,
+                            |input|::PUNCT_RIGHT_BRACKET -> bracket_depth -| 1u64,
+                            _ -> bracket_depth
+                        };
+                        let next_brace: u64 = match code {
+                            |input|::PUNCT_LEFT_BRACE -> brace_depth +| 1u64,
+                            |input|::PUNCT_RIGHT_BRACE -> brace_depth -| 1u64,
+                            _ -> brace_depth
+                        };
+                        let next: |input|::ParserCursor = |input|::cursor_advance(stream, current);
+                        transition next.pos > current.pos && next.pos <= end {
+                            false -> AmbiguousArrow::None,
+                            true -> scan_ambiguous_outcome_arrow(source, stream, next, end, next_paren, next_bracket, next_brace)
                         }
                     }
                 }
@@ -512,7 +651,9 @@ machine parse_outcome_group_rows(
                     };
                     let after_code: u8 = |input|::cursor_code(stream, rest);
                     transition {
-                        row_end <= row_index || !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
+                        row_end <= row_index -> Result::Incomplete,
+                        row_end - row_index != 1u32 -> Result::ExpectedSeparator { site: row_start },
+                        !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
                         after_code == |input|::PUNCT_SEMICOLON ->
                             parse_outcome_group_rows(
                                 owner,
