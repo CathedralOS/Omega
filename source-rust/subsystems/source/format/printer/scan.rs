@@ -229,6 +229,10 @@ impl<'a> Printer<'a> {
     ) -> usize {
         let mut scan_token_index = name_start_token_index;
         while scan_token_index < declaration_limit_token_index {
+            // Contextual words such as registers can also name a machine.
+            let expects_name = scan_token_index == name_start_token_index
+                || self.tokens[scan_token_index - 1].kind
+                    == TokenKind::Punctuation(PunctuationKind::ColonColon);
             match self.tokens[scan_token_index].kind {
                 TokenKind::Punctuation(
                     PunctuationKind::LeftParen
@@ -246,7 +250,8 @@ impl<'a> Printer<'a> {
                     scan_token_index += 1;
                 }
                 TokenKind::Identifier
-                    if is_machine_clause_keyword(self.tokens[scan_token_index].text) =>
+                    if !expects_name
+                        && is_machine_clause_keyword(self.tokens[scan_token_index].text) =>
                 {
                     break;
                 }

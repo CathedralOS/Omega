@@ -140,8 +140,8 @@ public machine fmt_machine_vertical_params_clauses_hybrid_braces(
     let input: [u8; 262] = "machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool8 requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }\n}\n";
     let expected: [u8; 308] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool8\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64)\n{\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
-    let nested: @[u8] = "data Limit requires true { value: u32; }\nmachine outer() blocks? { machine nested() requires true { } }\n";
-    let aligned: @[u8] = "data Limit\n    requires true\n{\n    value: u32;\n}\n\nmachine outer()\n    blocks?\n{\n    machine nested()\n        requires true\n    {\n    }\n}\n";
+    let nested: @[u8] = "data Limit requires true { value: u32; }\nmachine outer() blocks? { machine registers(x: u64) requires true { } }\n";
+    let aligned: @[u8] = "data Limit\n    requires true\n{\n    value: u32;\n}\n\nmachine outer()\n    blocks?\n{\n    machine registers(\n        x: u64\n    )\n        requires true\n    {\n    }\n}\n";
     require_true(check_format_exact(bufs, nested, aligned));
 }
 

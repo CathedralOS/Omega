@@ -18,7 +18,7 @@ fn temp_dir_path(label: &str) -> PathBuf {
 fn aligns_bodies_with_their_declarations_after_clauses() {
     let input = "\
 data Limit requires true { value: u32; }
-machine outer() blocks? { machine nested() requires true { } }
+machine outer() blocks? { machine registers(x: u64) requires true { } }
 ";
     let expected = "\
 data Limit
@@ -30,7 +30,9 @@ data Limit
 machine outer()
     blocks?
 {
-    machine nested()
+    machine registers(
+        x: u64
+    )
         requires true
     {
     }
