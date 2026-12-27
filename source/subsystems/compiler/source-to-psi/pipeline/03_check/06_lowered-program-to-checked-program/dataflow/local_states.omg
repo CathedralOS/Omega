@@ -400,21 +400,31 @@ machine tighten_immutable_dominator_branches(
                 false -> workspace.branches.length
             };
             let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
-            apply_conditional_ranges(
+            let owner: u64 = (machine_idx as u64) - 1u64;
+            let first_pair: u64 = seed_ranges(
                 program,
                 facts,
-                (machine_idx as u64) - 1u64,
+                owner,
                 |check_workspace|::branches_slice(workspace),
                 @dominators.positive,
                 @dominators.negative,
                 states,
-                0u64
+                0u64,
+                program.result_bool_guard_count
             );
-            passes(program, facts, block_local_slot, limit, 4u64, workspace, states);
+            // A simple chain can cross each parameter once. Keep the existing
+            // branch budget and stop early as soon as no interval changes.
+            let extra: u64 = match first_pair < program.result_bool_guard_count && owner < program.machines.length {
+                true -> |lpir|::machines_at(program, owner).param_count as u64,
+                false -> 0u64
+            };
+            passes(program, facts, machine_idx, first_pair, block_local_slot, limit, 4u64 + extra, workspace, states);
         }
     }
 
-    machine apply_conditional_ranges(
+    // Apply all active constants before following any parameter pairs, even
+    // when the endpoint is the last clause. Skip the pair scan on other paths.
+    machine seed_ranges(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         owner: u64,
@@ -422,14 +432,22 @@ machine tighten_immutable_dominator_branches(
         positive: @|branch_bounds|::BlockSet,
         negative: @|branch_bounds|::BlockSet,
         states: @mutable |check_workspace|::LocalStateTable,
-        slot: u64
-    )
-        terminates by program.result_bool_guard_count -| slot {
+        slot: u64,
+        first_pair: u64
+    ) -> u64
+        terminates by program.result_bool_guard_count -| slot
+    {
         transition slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
-            false -> {},
+            false -> first_pair,
             true -> {
-                match |parameter_order|::active_order(program, owner, slot, true, edges, positive, negative) {
-                    |parameter_order|::ConditionalOrder::Inactive -> {},
+                let constant: bool8 = |lpir|::result_bool_guards_at(program, slot).has_const_bound;
+                let first: u64 = match |parameter_order|::active_order(program, owner, slot, constant, edges, positive, negative) {
+                    |parameter_order|::ConditionalOrder::Inactive -> first_pair,
+                    |parameter_order|::ConditionalOrder::Holds { .. } if !constant ->
+                        match slot < first_pair {
+                            true -> slot,
+                            false -> first_pair
+                        },
                     |parameter_order|::ConditionalOrder::Holds { lower, upper, strict, endpoint } -> {
                         let step: i128 = match strict {
                             true -> 1i128,
@@ -439,10 +457,11 @@ machine tighten_immutable_dominator_branches(
                         match upper.local == 0u32 {
                             true -> apply_constant(program, facts, lower, 0i128, limit - step, states),
                             false -> apply_constant(program, facts, upper, limit + step, 18446744073709551615i128, states)
-                        }
+                        };
+                        first_pair
                     }
                 };
-                apply_conditional_ranges(program, facts, owner, edges, positive, negative, states, slot + 1u64)
+                seed_ranges(program, facts, owner, edges, positive, negative, states, slot + 1u64, first)
             }
         }
     }
@@ -455,41 +474,110 @@ machine tighten_immutable_dominator_branches(
         maximum: i128,
         states: @mutable |check_workspace|::LocalStateTable
     ) {
+        match parameter_carrier(program, facts, subject, states) != |lowered_types|::TYPE_NONE {
+            true -> intersect_local(states, subject.local, minimum, maximum),
+            false -> {}
+        }
+    }
+
+    machine parameter_carrier(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        subject: |lpir|::GuardSubject,
+        states: @|check_workspace|::LocalStateTable
+    ) -> u32 {
         let index: u64 = subject.local as u64;
-        match index > 0u64 && index <= program.locals.length && |check_workspace|::state_slot_in_window(states, index - 1u64) {
+        match index > 0u64 && index <= program.locals.length && |check_workspace|::state_slot_in_window(states, index - 1u64) && |check_workspace|::state_init_at(
+                states,
+                index - 1u64
+            ) {
             true -> {
                 let local: |lpir|::LoweredLocal = |lpir|::locals_at(program, index - 1u64);
                 let carrier: u32 = operand_carrier_type(facts, local, subject.is_length);
                 let width: u32 = |scalar_facts|::int_type_bit_width(facts, carrier);
                 match local.is_param && carrier != |lowered_types|::TYPE_NONE && !|scalar_facts|::int_type_is_signed(facts, carrier) && width > 0u32
                         && width <= 64u32 {
-                    true -> intersect_local(states, subject.local, minimum, maximum),
-                    false -> {}
+                    true -> carrier,
+                    false -> |lowered_types|::TYPE_NONE
                 }
             },
-            false -> {}
+            false -> |lowered_types|::TYPE_NONE
         }
     }
 
     machine passes(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        first_pair: u64,
         block_local_slot: u64,
         limit: u64,
         remaining: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         states: @mutable |check_workspace|::LocalStateTable
     )
-        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
-        terminates by remaining {
+        requires machine_idx != 0u32 && block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+        terminates by remaining
+    {
         transition remaining == 0u64 || limit == 0u64 {
             true -> {},
             false -> {
-                let changed: bool8 = scan(program, facts, block_local_slot, limit, 0u64, false, workspace, states);
-                transition changed {
-                    true -> passes(program, facts, block_local_slot, limit, remaining - 1u64, workspace, states),
+                let branch_changed: bool8 = scan(program, facts, block_local_slot, limit, 0u64, false, workspace, states);
+                let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+                let pair_changed: bool8 = propagate_pairs(
+                    program,
+                    facts,
+                    (machine_idx as u64) - 1u64,
+                    |check_workspace|::branches_slice(workspace),
+                    @dominators.positive,
+                    @dominators.negative,
+                    states,
+                    first_pair,
+                    false
+                );
+                match pair_changed {
+                    true -> tighten_immutable_param_comparisons(program, facts, machine_idx, states),
+                    false -> {}
+                };
+                transition branch_changed || pair_changed {
+                    true -> passes(program, facts, machine_idx, first_pair, block_local_slot, limit, remaining - 1u64, workspace, states),
                     false -> {}
                 }
+            }
+        }
+    }
+
+    machine propagate_pairs(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        edges: @[|branch_bounds|::Branch],
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        states: @mutable |check_workspace|::LocalStateTable,
+        slot: u64,
+        changed: bool8
+    ) -> bool8
+        terminates by program.result_bool_guard_count -| slot
+    {
+        transition slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
+            false -> changed,
+            true -> {
+                let narrowed: bool8 = match |parameter_order|::active_order(program, owner, slot, false, edges, positive, negative) {
+                    |parameter_order|::ConditionalOrder::Inactive -> false,
+                    |parameter_order|::ConditionalOrder::Holds { lower, upper, strict,.. } -> {
+                        let left: u32 = parameter_carrier(program, facts, lower, states);
+                        let right: u32 = parameter_carrier(program, facts, upper, states);
+                        let width: u32 = |scalar_facts|::int_type_bit_width(facts, left);
+                        let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, false);
+                        match left != |lowered_types|::TYPE_NONE && left == right && carrier.known && lower.local != 0u32 && upper.local != 0u32
+                                && lower.local != upper.local {
+                            true -> tighten_order(carrier, (lower.local as u64) - 1u64, (upper.local as u64) - 1u64, strict, false, states),
+                            false -> false
+                        }
+                    }
+                };
+                propagate_pairs(program, facts, owner, edges, positive, negative, states, slot + 1u64, changed || narrowed)
             }
         }
     }
