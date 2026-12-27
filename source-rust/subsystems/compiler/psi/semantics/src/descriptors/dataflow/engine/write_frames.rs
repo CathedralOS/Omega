@@ -417,12 +417,13 @@ impl<'a> DescriptorDataflow<'a> {
     /// Conservative write ceiling for a callee whose narrow per-field frame is
     /// unavailable (for example, a recursive helper state). When the callee
     /// stays in typed memory with no native-write reach (`RawMemoryWrite` /
-    /// `BorrowMutabilityUpgrade`) and none of its owned or writable parameters
-    /// carry nested references, it can only mutate storage passed to its
-    /// writable structural parameters or shared-borrowed parameters with inline
-    /// interior mutability (such as `AtomicCell`); an `AccessView` provider
-    /// argument addresses external/resident memory rather than ordinary Omega
-    /// descriptor storage. Shared borrows with unbounded interior mutation fail
+    /// `BorrowMutabilityUpgrade`), it can only mutate storage passed to its
+    /// writable plain-owned parameters, the resolved backing storage of
+    /// plain-owned `ElementView` or borrowed `ByteSequence` parameters, or
+    /// shared-borrowed parameters with inline interior mutability (such as
+    /// `AtomicCell`); an `AccessView` provider argument addresses
+    /// external/resident memory rather than ordinary Omega descriptor storage.
+    /// Parameters carrying nested references or unbounded shared mutation fail
     /// closed.
     fn append_callee_parameter_write_ceiling(
         &self,
@@ -438,7 +439,9 @@ impl<'a> DescriptorDataflow<'a> {
         {
             return false;
         }
-        let mut append_actual_target = |position: usize| -> bool {
+        let append_actual_target = |position: usize,
+                                    located: &mut Vec<StorageWriteTarget>|
+         -> bool {
             let Some(actual) = self.actual_slot(call, position, &[]) else {
                 return false;
             };
@@ -450,6 +453,30 @@ impl<'a> DescriptorDataflow<'a> {
                 return false;
             }
             true
+        };
+        let append_view_targets = |position: usize,
+                                   structural_type: StructuralTypeId,
+                                   located: &mut Vec<StorageWriteTarget>|
+         -> bool {
+            let Some(declaration) = self.type_index.find(structural_type) else {
+                return false;
+            };
+            let Some(actual) = self.actual_slot(call, position, &[]) else {
+                return false;
+            };
+            match &declaration.shape {
+                StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
+                    self.append_byte_sequence_write_targets(machine, before, &actual, located)
+                        == Some(true)
+                }
+                StructuralTypeShape::ElementView { element, .. }
+                    if plain_owned_shape_indexed(&self.type_index, *element) =>
+                {
+                    self.append_element_view_write_targets(machine, before, &actual, located)
+                        == Some(true)
+                }
+                _ => false,
+            }
         };
         for place in &callee.places {
             let DescriptorDefinition::Parameter {
@@ -465,7 +492,7 @@ impl<'a> DescriptorDataflow<'a> {
                     match crate::shared_mutation_indexed(&self.type_index, structural_type, &[]) {
                         crate::SharedMutation::None => continue,
                         crate::SharedMutation::Inline => {
-                            if !append_actual_target(position) {
+                            if !append_actual_target(position, located) {
                                 return false;
                             }
                         }
@@ -473,18 +500,48 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 }
                 StructuralAccess::Owned => {
-                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
+                    if plain_owned_shape_indexed(&self.type_index, structural_type) {
+                        continue;
+                    }
+                    let Some(declaration) = self.type_index.find(structural_type) else {
                         return false;
+                    };
+                    match &declaration.shape {
+                        StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                            }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                                ..
+                            },
+                        ) => continue,
+                        StructuralTypeShape::ElementView {
+                            element,
+                            access: Some(StructuralAccess::SharedBorrow),
+                        } if crate::shared_mutation_indexed(&self.type_index, *element, &[])
+                            == crate::SharedMutation::None =>
+                        {
+                            continue;
+                        }
+                        _ => {
+                            if !append_view_targets(position, structural_type, located) {
+                                return false;
+                            }
+                        }
                     }
                 }
                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
                     if self.argument_is_access_view_provider(machine, before, call, position) {
                         continue;
                     }
-                    if !plain_owned_shape_indexed(&self.type_index, structural_type) {
-                        return false;
-                    }
-                    if !append_actual_target(position) {
+                    if plain_owned_shape_indexed(&self.type_index, structural_type) {
+                        if !append_actual_target(position, located) {
+                            return false;
+                        }
+                    } else if !append_view_targets(position, structural_type, located)
+                        || !append_actual_target(position, located)
+                    {
                         return false;
                     }
                 }
