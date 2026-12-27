@@ -231,22 +231,29 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Finds a local binding for `name` visible at `offset`: a `let` earlier in an
-// enclosing machine or state body, or a parameter or generic parameter in its
-// header. Searches from the innermost enclosing machine outward. Returns the
-// offset of the binding's name, or -1.
+// Finds a local binding for `name` visible at `offset`: a `let` or `mutable`
+// earlier in an enclosing machine or state body, or a parameter or generic
+// parameter in its header. Searches from the innermost enclosing machine
+// outward. Returns the offset of the binding's name, or -1.
 function findLocalBinding(masked, declarations, name, offset) {
   const quoted = escapeRegExp(name);
-  // The `d` flag reports where the captured name starts.
-  const letPattern = new RegExp(`\\blet\\s+(?:mutable\\s+)?(${quoted})\\b`, 'gd');
+  // The `d` flag reports where the captured name starts. Match both
+  // `let [mutable] name` and statement-leading `mutable name` (without
+  // matching `@mutable name` borrow expressions).
+  const localPattern = new RegExp(
+    `(?:\\blet\\s+(?:mutable\\s+)?|(?:^|[;{}])\\s*mutable\\s+)(${quoted})\\b`,
+    'gdm',
+  );
   const headerPattern = new RegExp(`[(<,]\\s*(?:const\\s+)?(?:mutable\\s+)?(${quoted})\\s*[:,>)]`, 'gd');
   for (const open of enclosingBraces(masked, offset)) {
     const scope = scopeOwning(masked, declarations, open);
     if (!scope) continue;
     let last = -1;
-    letPattern.lastIndex = open;
+    localPattern.lastIndex = open;
     let match;
-    while ((match = letPattern.exec(masked)) !== null && match.index < offset) last = match.indices[1][0];
+    while ((match = localPattern.exec(masked)) !== null && match.indices[1][0] < offset) {
+      last = match.indices[1][0];
+    }
     if (last >= 0) return last;
     headerPattern.lastIndex = scope.offset;
     match = headerPattern.exec(masked);

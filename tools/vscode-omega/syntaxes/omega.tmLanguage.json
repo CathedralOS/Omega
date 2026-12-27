@@ -173,16 +173,34 @@
       ]
     },
     "clause-values": {
-      "comment": "`none` is a value only after the clauses that accept it: `crashes none`, `clobbers none`.",
-      "match": "\\b(crashes|clobbers)\\s+(none)\\b",
-      "captures": {
-        "1": {
-          "name": "keyword.other.contract.omega"
+      "comment": "`none` is a value only after the clauses that accept it: `crashes none`, `clobbers none`; `stack <N> bytes` is a bounded stack clause.",
+      "patterns": [
+        {
+          "match": "\\b(crashes|clobbers)\\s+(none)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.contract.omega"
+            },
+            "2": {
+              "name": "constant.language.none.omega"
+            }
+          }
         },
-        "2": {
-          "name": "constant.language.none.omega"
+        {
+          "match": "\\b(stack)\\s+([0-9][0-9_]*)\\s+(bytes)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.contract.omega"
+            },
+            "2": {
+              "name": "constant.numeric.omega"
+            },
+            "3": {
+              "name": "keyword.other.contract.omega"
+            }
+          }
         }
-      }
+      ]
     },
     "keywords": {
       "comment": "The lexer reserves only a few words; most clause words are contextual, so a word followed by a call `(`, a field `:`, an assignment `=` or a member `.` is a name, not a keyword.",
@@ -225,16 +243,21 @@
         },
         {
           "name": "keyword.control.omega",
-          "match": "\\b(?:if|else|loop|match|return|transition|when|while|suspend|block|crash|invoke)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
+          "match": "\\b(?:if|else|loop|match|move|return|transition|when|while|suspend|block|crash|invoke)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
         },
         {
           "comment": "Contract and effect clauses on machines and machine types.",
           "name": "keyword.other.contract.omega",
-          "match": "\\b(?:requires|ensures|satisfies|crashes|reaches|terminates|decreases|increases|suspends|blocks|invokes|invariant|established|lexicographic|clobbers)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
+          "match": "\\b(?:access|requires|ensures|satisfies|crashes|reaches|terminates|decreases|increases|suspends|blocks|invokes|invariant|established|lexicographic|clobbers|from|registers|same_stack|preserves|outcomes|selectors|where)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
+        },
+        {
+          "comment": "UTF-16 string literal prefix (`utf16 \"...\"`).",
+          "name": "keyword.other.omega",
+          "match": "\\butf16\\b(?=\\s*\")"
         },
         {
           "name": "keyword.other.omega",
-          "match": "\\b(?:as|asm|boundary|by|calling_convention|capability|case|const|contains|foreign|host|in|let|library|operator|owns|platform|retired|some|target|use|via)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
+          "match": "\\b(?:as|asm|boundary|by|callback|calling_convention|capability|case|const|contains|entry|erased|foreign|host|in|let|library|native|operator|owns|platform|reserved|retired|some|target|use|via)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
         }
       ]
     },

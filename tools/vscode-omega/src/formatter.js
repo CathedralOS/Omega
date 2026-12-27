@@ -8,19 +8,19 @@
  */
 
 const INDENT_CONTINUATION_KEYWORDS = new Set([
-  'satisfies', 'requires', 'ensures', 'reaches', 'invokes', 'crashes',
-  'blocks', 'suspends', 'terminates', 'same_stack', 'registers', 'clobbers',
+  'access', 'satisfies', 'requires', 'ensures', 'reaches', 'invokes', 'crashes',
+  'blocks', 'suspends', 'terminates', 'stack', 'same_stack', 'registers', 'clobbers',
   'outcomes', 'selectors', 'invariant', 'preserves', 'where',
 ]);
 
 const CONTROL_PARENTHESIS_KEYWORDS = new Set([
-  'as', 'crashes', 'else', 'ensures', 'if', 'in', 'invariant', 'match',
+  'as', 'crashes', 'else', 'ensures', 'if', 'in', 'invariant', 'match', 'move',
   'preserves', 'reaches', 'requires', 'return', 'terminates', 'transition',
   'when', 'while',
 ]);
 
 const SPACE_BEFORE_BRACKET_KEYWORDS = new Set([
-  'as', 'else', 'ensures', 'if', 'in', 'invariant', 'let', 'machine', 'match', 'mutable',
+  'as', 'else', 'ensures', 'if', 'in', 'invariant', 'let', 'machine', 'match', 'move', 'mutable',
   'preserves', 'reaches', 'requires', 'return', 'satisfies', 'terminates',
   'transition', 'when', 'where', 'while', 'crashes',
 ]);
@@ -34,7 +34,7 @@ const ATTRIBUTE_OWNER_KEYWORDS = new Set(['data', 'struct']);
 
 const UNARY_PRECEDING_KEYWORDS = new Set([
   'as', 'by', 'case', 'crashes', 'else', 'ensures', 'if', 'in', 'invariant',
-  'let', 'match', 'preserves', 'reaches', 'requires', 'return', 'satisfies',
+  'let', 'match', 'move', 'preserves', 'reaches', 'requires', 'return', 'satisfies',
   'terminates', 'transition', 'when', 'where', 'while',
 ]);
 
