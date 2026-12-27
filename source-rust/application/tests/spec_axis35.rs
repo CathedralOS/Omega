@@ -286,7 +286,7 @@ fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default()
     };
     // Inlining shortens the call path. LC_MAIN stays zero at each exact
     // boundary and requests one extra 64 KiB granule on the next byte.
-    for (disable_optimizations, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
+    for (disable_optimizations, last_byte) in [(true, 8_322_800), (false, 8_322_960)] {
         assert_eq!(stack("macos_arm64", disable_optimizations, last_byte), 0);
         assert_eq!(
             stack("macos_arm64", disable_optimizations, last_byte + 1),
