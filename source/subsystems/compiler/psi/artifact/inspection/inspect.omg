@@ -1,0 +1,707 @@
+// Read-only descriptions own their text. Neither the input nor temporary
+// tables need to outlive inspect_component. No guest instance is created.
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {omega}/language/core/collections/slice.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg as reader;
+use {psi_artifact_codec}/inspection/inspection_records.omg as records;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calls;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as surface;
+use {psi_wire_service_schema_wire}/schema/schema.omg;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
+use {psi_declaration_encoding}/error.omg as codec;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public data Inspection {
+    case InvalidArtifact;
+    case ResourceLimit;
+    case StorageUnavailable;
+    case Ready(component: InspectedComponent);
+}
+
+public data InspectedComponent [linear] {
+    identity: [u8; 32];
+    count: u64;
+    exports: |pages|::PageBuffer<ExportRow>;
+    actions: |pages|::PageBuffer<ActionRow>;
+    text: |pages|::PageBuffer<u8>;
+}
+
+public data Text [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data ExportRow [copy] {
+    declaration: Text;
+    application: Text;
+    provider: Text;
+    provider_declaration: Text;
+    first: u64;
+    count: u64;
+}
+
+public data ActionRow [copy] {
+    owner: Text;
+    name: Text;
+    signature: [u8; 32];
+    parameter_count: u32;
+    has_result: bool8;
+}
+
+public data Export<'view> {
+    case Missing;
+    case Ambiguous;
+    case Found(position: u64, declaration: @'view [u8], application: @'view [u8], provider: @'view [u8], provider_declaration: @'view [u8], action_count: u64);
+}
+
+public data ActionIdentity [copy] {
+    artifact: [u8; 32];
+    export_position: u64;
+    action_position: u64;
+    declared_type_signature: [u8; 32];
+}
+
+public data Action<'view> {
+    case Missing;
+    case Found(identity: ActionIdentity, owner: @'view [u8], name: @'view [u8], parameter_count: u32, has_result: bool8);
+}
+
+public machine release(
+    component: InspectedComponent
+)
+    reaches |memory|::OsPageMemory
+{
+    let { identity as _, count as _, exports, actions, text } = move component;
+    |pages|::release_plain::<ExportRow>(move exports);
+    |pages|::release_plain::<ActionRow>(move actions);
+    |pages|::release_plain::<u8>(move text);
+}
+
+public machine export_count(
+    component: @InspectedComponent
+) -> u64 {
+    component.count
+}
+
+machine value<'view>(
+    text: @'view [u8],
+    span: Text
+) -> @'view [u8] {
+    transition span.start < span.end && span.end <= text.length {
+        true -> @text[span.start..span.end],
+        false -> @text[..0]
+    }
+}
+
+public machine export_at<'view>(
+    component: @'view InspectedComponent,
+    position: u64
+) -> Export<'view> {
+    let rows: @[ExportRow] = |pages|::as_slice::<ExportRow>(@component.exports);
+    let selected: Export<'view> = match position < component.count && position < rows.length {
+        false -> Export::Missing,
+        true -> {
+            let row: ExportRow = rows[position];
+            let text: @'view [u8] = |pages|::as_slice::<u8>(@component.text);
+            Export::Found {
+                position: position,
+                declaration: value(text, row.declaration),
+                application: value(text, row.application),
+                provider: value(text, row.provider),
+                provider_declaration: value(text, row.provider_declaration),
+                action_count: row.count
+            }
+        }
+    };
+    selected
+}
+
+public machine unique_export<'view>(
+    component: @'view InspectedComponent,
+    declaration: @[u8],
+    application: @[u8]
+) -> Export<'view> {
+    scan(component, declaration, application, 0, component.count, component.count)
+
+    machine scan<'a>(
+        component: @'a InspectedComponent,
+        declaration: @[u8],
+        application: @[u8],
+        position: u64,
+        count: u64,
+        found: u64
+    ) -> Export<'a>
+        requires position <= count
+        terminates by count - position
+    {
+        let same: bool8 = match export_at(component, position) {
+            Export::Found { declaration as schema_name, application as applied,.. } ->
+                |slice|::bytes_equal(schema_name, declaration) && |slice|::bytes_equal(applied, application),
+            _ -> false
+        };
+        transition {
+            position == count -> export_at(component, found),
+            !same -> scan(component, declaration, application, position + 1, count, found),
+            found < count -> Export::Ambiguous,
+            _ -> scan(component, declaration, application, position + 1, count, position)
+        }
+    }
+}
+
+public machine action_at<'view>(
+    component: @'view InspectedComponent,
+    export_position: u64,
+    action_position: u64
+) -> Action<'view> {
+    let rows: @[ExportRow] = |pages|::as_slice::<ExportRow>(@component.exports);
+    let actions: @[ActionRow] = |pages|::as_slice::<ActionRow>(@component.actions);
+    let selected: Action<'view> = match {
+        export_position >= component.count || export_position >= rows.length -> Action::Missing,
+        _ -> {
+            let row: ExportRow = rows[export_position];
+            match {
+                action_position >= row.count || row.first >= actions.length || action_position >= actions.length - row.first -> Action::Missing,
+                _ -> {
+                    let item: ActionRow = actions[row.first + action_position];
+                    let text: @'view [u8] = |pages|::as_slice::<u8>(@component.text);
+                    Action::Found {
+                        identity: ActionIdentity {
+                            artifact: component.identity,
+                            export_position: export_position,
+                            action_position: action_position,
+                            declared_type_signature: item.signature
+                        },
+                        owner: value(text, item.owner),
+                        name: value(text, item.name),
+                        parameter_count: item.parameter_count,
+                        has_result: item.has_result
+                    }
+                }
+            }
+        }
+    };
+    selected
+}
+
+// Reserve the same catalog capacities as the large module reader. These
+// are temporary zeroed OS pages, never fields on the returned component.
+data Workspace {
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    names: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    boundaries: [|calls|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    signatures: [|calls|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    descriptors: [|contracts|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    envelopes: [|contracts|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    encoder: |digest|::DomainDigestEncoder;
+}
+
+public machine inspect_component(
+    bytes: @[u8],
+    max_input_bytes: u64,
+    work_units: u64
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let limits: |closed|::PsiLoadLimits = |closed|::PsiLoadLimits {
+        has_max_input_bytes: true,
+        max_input_bytes: max_input_bytes,
+        work_units: work_units
+    };
+    transition {
+        bytes.length > max_input_bytes || work_units == 0 -> Inspection::ResourceLimit,
+        bytes.length == 0 -> Inspection::InvalidArtifact,
+        _ -> allocate_scratch(bytes, limits)
+    }
+}
+
+machine allocate_scratch(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let allocated: |pages|::ZeroedAllocation<u8> = |pages|::allocate_zeroed::<u8>(bytes.length);
+    transition allocated {
+        |pages|::ZeroedAllocation::Failed -> Inspection::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage } -> with_scratch(bytes, limits, move storage)
+    }
+}
+
+machine with_scratch(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    owned: |pages|::PageBuffer<u8>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    mutable scratch: |pages|::PageBuffer<u8> = move owned;
+    let result: Inspection = allocate_workspace(bytes, limits, |pages|::as_mut_slice::<u8>(@mutable scratch));
+    |pages|::release_plain::<u8>(move scratch);
+    move result
+}
+
+machine allocate_workspace(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    scratch: @mutable [u8]
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let allocated: |pages|::ZeroedAllocation<Workspace> = |pages|::allocate_zeroed::<Workspace>(1);
+    transition allocated {
+        |pages|::ZeroedAllocation::Failed -> Inspection::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage } -> with_workspace(bytes, limits, scratch, move storage)
+    }
+}
+
+machine with_workspace(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    scratch: @mutable [u8],
+    owned: |pages|::PageBuffer<Workspace>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    mutable page: |pages|::PageBuffer<Workspace> = move owned;
+    let result: Inspection = open(bytes, limits, scratch, |pages|::as_mut_slice::<Workspace>(@mutable page));
+    |pages|::release_plain::<Workspace>(move page);
+    move result
+}
+
+machine open(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    scratch: @mutable [u8],
+    pages: @mutable [Workspace]
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    transition pages.length == 1 {
+        false -> Inspection::StorageUnavailable,
+        true -> read(bytes, limits, scratch, @mutable pages[0])
+    }
+}
+
+machine read(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    scratch: @mutable [u8],
+    work: @mutable Workspace
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let decoded: |reader|::ModuleInspection = |reader|::read(
+        bytes,
+        limits,
+        @mutable work.names[..],
+        scratch,
+        @mutable work.metadata,
+        @mutable work.tables,
+        @mutable work.types[..],
+        @mutable work.boundaries[..],
+        @mutable work.signatures[..],
+        @mutable work.descriptors[..],
+        @mutable work.envelopes[..],
+        @mutable work.machines[..],
+        @mutable work.layouts[..]
+    );
+    transition decoded {
+        |reader|::ModuleInspection::RecordRefusal { reason } if reason in |records|::InspectionRecords::ResourceLimit -> Inspection::ResourceLimit,
+        |reader|::ModuleInspection::InvalidCatalog { status,.. } if status == |reader|::COLLECTION_TOO_LONG_STATUS -> Inspection::ResourceLimit,
+        |reader|::ModuleInspection::Module { summary } -> describe(bytes, @summary, work),
+        _ -> Inspection::InvalidArtifact
+    }
+}
+
+machine describe(
+    bytes: @[u8],
+    summary: @|reader|::ModuleSummary,
+    work: @mutable Workspace
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let count: u64 = summary.counts.provider_export_count;
+    let schemas: u64 = summary.counts.service_schema_count;
+    let names: u64 = summary.identity_count;
+    mutable manifest: |loading|::TerminalArtifactManifest;
+    let valid_seals: bool8 = summary.matched_seal_count == summary.seal_count;
+    let fits: bool8 = count <= work.tables.provider_exports.length && schemas <= work.tables.service_schemas.length && names <= work.names.length;
+    let identified: bool8 = valid_seals && fits && |reader|::derive_manifest(bytes, summary, @mutable work.encoder, @mutable manifest);
+    let semantic: @[u8] = |catalog|::semantic(@work.tables);
+    transition fits && identified {
+        false -> Inspection::InvalidArtifact,
+        true ->
+            project(
+                semantic,
+                @work.names[..names],
+                @work.tables.provider_exports[..count],
+                @work.tables.service_schemas[..schemas],
+                summary.work,
+                manifest.identity
+            )
+    }
+}
+
+// Each member takes a boundary / machine pair. A saturated sum always
+// exceeds the semantic byte length divided by 16.
+machine action_capacity(
+    rows: @[|providers|::ProviderExportRow],
+    total: u64
+) -> u64
+    terminates by rows.length
+{
+    transition rows.length == 0 {
+        true -> total,
+        false -> action_capacity(@rows[1..], total +| rows[0].member_count)
+    }
+}
+
+machine nonzero(
+    count: u64
+) -> u64 {
+    transition count == 0 {
+        true -> 1,
+        false -> count
+    }
+}
+
+data Projection<'view> {
+    bytes: @'view [u8];
+    names: @'view [|prefix|::IdentitySlot];
+    exports: @'view [|providers|::ProviderExportRow];
+    schemas: @'view [|providers|::ServiceSchemaRow];
+    account: |loading|::LoadAccount;
+    identity: [u8; 32];
+}
+
+machine project(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    exports: @[|providers|::ProviderExportRow],
+    schemas: @[|providers|::ServiceSchemaRow],
+    account: |loading|::LoadAccount,
+    identity: [u8; 32]
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let count: u64 = action_capacity(exports, 0);
+    let text: u64 = match exports.length == 0 {
+        true -> 1,
+        false -> bytes.length
+    };
+    let input: Projection = Projection {
+        bytes: bytes,
+        names: names,
+        exports: exports,
+        schemas: schemas,
+        account: account,
+        identity: identity
+    };
+    transition count > bytes.length / 16 {
+        true -> Inspection::InvalidArtifact,
+        false -> reserve_rows(@input, count, text)
+    }
+}
+
+machine reserve_rows(
+    input: @Projection,
+    actions: u64,
+    text: u64
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let storage: |pages|::ZeroedAllocation<ExportRow> = |pages|::allocate_zeroed::<ExportRow>(nonzero(input.exports.length));
+    transition storage {
+        |pages|::ZeroedAllocation::Failed -> Inspection::StorageUnavailable,
+        |pages|::ZeroedAllocation::Ready { storage as rows } -> reserve_actions(input, actions, text, move rows)
+    }
+}
+
+machine reserve_actions(
+    input: @Projection,
+    actions: u64,
+    text: u64,
+    rows: |pages|::PageBuffer<ExportRow>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let storage: |pages|::ZeroedAllocation<ActionRow> = |pages|::allocate_zeroed::<ActionRow>(nonzero(actions));
+    transition storage {
+        |pages|::ZeroedAllocation::Failed -> discard_rows(move rows),
+        |pages|::ZeroedAllocation::Ready { storage as items } -> allocate_text(input, text, move rows, move items)
+    }
+}
+
+machine discard_rows(
+    rows: |pages|::PageBuffer<ExportRow>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    |pages|::release_plain::<ExportRow>(move rows);
+    Inspection::StorageUnavailable
+}
+
+machine allocate_text(
+    input: @Projection,
+    text: u64,
+    rows: |pages|::PageBuffer<ExportRow>,
+    actions: |pages|::PageBuffer<ActionRow>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    let storage: |pages|::ZeroedAllocation<u8> = |pages|::allocate_zeroed::<u8>(text);
+    transition storage {
+        |pages|::ZeroedAllocation::Failed -> discard_actions(move rows, move actions),
+        |pages|::ZeroedAllocation::Ready { storage as bytes } ->
+            fill(
+                input,
+                InspectedComponent {
+                    count: input.exports.length,
+                    identity: input.identity,
+                    exports: move rows,
+                    actions: move actions,
+                    text: move bytes
+                }
+            )
+    }
+}
+
+machine discard_actions(
+    rows: |pages|::PageBuffer<ExportRow>,
+    actions: |pages|::PageBuffer<ActionRow>
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    |pages|::release_plain::<ActionRow>(move actions);
+    discard_rows(move rows)
+}
+
+machine fill(
+    input: @Projection,
+    owned: InspectedComponent
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    mutable component: InspectedComponent = move owned;
+    mutable progress: Progress = Progress { account: input.account, first: 0 };
+    let status: Status = collect(input.bytes, input.names, input.exports, input.schemas, 0, @mutable progress, @mutable component);
+    transition status {
+        Status::Complete -> Inspection::Ready { component: move component },
+        Status::Limit -> refuse(move component, true),
+        Status::Invalid -> refuse(move component, false)
+    }
+}
+
+machine refuse(
+    component: InspectedComponent,
+    limit: bool8
+) -> Inspection
+    reaches |memory|::OsPageMemory
+{
+    release(move component);
+    transition limit {
+        true -> Inspection::ResourceLimit,
+        false -> Inspection::InvalidArtifact
+    }
+}
+
+data Status {
+    case Complete;
+    case Invalid;
+    case Limit;
+}
+
+data Progress {
+    account: |loading|::LoadAccount;
+    first: u64;
+}
+
+// Copy only exposed text at its original offsets. Repeated names share bytes.
+machine copy_name(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    id: u32,
+    text: @mutable [u8]
+) -> Text {
+    let index: u64 = id as u64;
+    let copied: Text = match index != 0 && index < names.length {
+        false -> Text { .. },
+        true -> {
+            let name: |prefix|::IdentitySlot = names[index];
+            match name.end > name.start && |slice|::copy_bytes_range(bytes, text, name.start, name.start, name.end - name.start) {
+                true -> Text { start: name.start, end: name.end },
+                false -> Text { .. }
+            }
+        }
+    };
+    copied
+}
+
+machine copy_span(
+    bytes: @[u8],
+    span: |surface|::ByteSpan,
+    text: @mutable [u8]
+) -> Text {
+    let start: u64 = span.start;
+    let copied: bool8 = |slice|::copy_bytes_range(bytes, text, start, start, span.len);
+    transition {
+        !copied || span.len == 0 || start > bytes.length || span.len > bytes.length - start -> Text { .. },
+        _ -> Text { start: start, end: start + span.len }
+    }
+}
+
+machine collect(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    exports: @[|providers|::ProviderExportRow],
+    schemas: @[|providers|::ServiceSchemaRow],
+    position: u64,
+    progress: @mutable Progress,
+    component: @mutable InspectedComponent
+) -> Status
+    requires position <= exports.length
+    terminates by exports.length - position
+{
+    let status: Status = match position < exports.length {
+        false -> Status::Complete,
+        true -> collect_one(bytes, names, exports[position], schemas, position, progress, component)
+    };
+    transition {
+        position == exports.length || !(status in Status::Complete) -> status,
+        _ -> collect(bytes, names, exports, schemas, position + 1, progress, component)
+    }
+}
+
+machine collect_one(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    item: |providers|::ProviderExportRow,
+    schemas: @[|providers|::ServiceSchemaRow],
+    position: u64,
+    progress: @mutable Progress,
+    component: @mutable InspectedComponent
+) -> Status {
+    let index: u64 = find_surface(schemas, item, 0);
+    let rows: @mutable [ExportRow] = |pages|::as_mut_slice::<ExportRow>(@mutable component.exports);
+    let actions: @mutable [ActionRow] = |pages|::as_mut_slice::<ActionRow>(@mutable component.actions);
+    let text: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable component.text);
+    let first: u64 = progress.first;
+    transition {
+        index >= schemas.length || position >= rows.length -> Status::Invalid,
+        first > actions.length || item.member_count > actions.length - first -> Status::Invalid,
+        _ -> copy_export(bytes, names, item, schemas[index], progress, @mutable rows[position], @mutable actions[first..first + item.member_count], text)
+    }
+}
+
+machine copy_export(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    item: |providers|::ProviderExportRow,
+    target: |providers|::ServiceSchemaRow,
+    progress: @mutable Progress,
+    row: @mutable ExportRow,
+    actions: @mutable [ActionRow],
+    text: @mutable [u8]
+) -> Status {
+    let charge: |loading|::LoadChargeResult = |loading|::load_account_charge(progress.account, target.end -| target.start);
+    let result: Status = match {
+        charge.status != |loading|::LOAD_OK -> Status::Limit,
+        !collect_actions(bytes, target, actions, text) -> Status::Invalid,
+        _ -> {
+            row.declaration = copy_name(bytes, names, item.schema_declaration, text);
+            row.application = copy_name(bytes, names, item.schema_application, text);
+            row.provider = copy_name(bytes, names, item.provider_identity, text);
+            row.provider_declaration = copy_name(bytes, names, item.provider_declaration, text);
+            row.first = progress.first;
+            row.count = actions.length;
+            progress.first = progress.first +| actions.length;
+            progress.account = charge.account;
+            let named: bool8 = row.declaration.end > 0 && row.application.end > 0 && row.provider.end > 0 && row.provider_declaration.end > 0;
+            match named {
+                true -> Status::Complete,
+                false -> Status::Invalid
+            }
+        }
+    };
+    result
+}
+
+machine find_surface(
+    schemas: @[|providers|::ServiceSchemaRow],
+    item: |providers|::ProviderExportRow,
+    index: u64
+) -> u64
+    requires index <= schemas.length
+    terminates by schemas.length - index
+{
+    transition {
+        index == schemas.length -> index,
+        schemas[index].declaration == item.schema_declaration && schemas[index].application == item.schema_application -> index,
+        _ -> find_surface(schemas, item, index + 1)
+    }
+}
+
+// Receipt proved a bijection between the members and methods. Public
+// positions follow declaration order, independent of boundary numbering.
+machine collect_actions(
+    bytes: @[u8],
+    target: |providers|::ServiceSchemaRow,
+    actions: @mutable [ActionRow],
+    text: @mutable [u8]
+) -> bool8 {
+    mutable local: [|surface|::ByteSpan; 512];
+    let decoded: |schema|::Decoded = |schema|::decode(bytes, target.start, @mutable local[..]);
+    transition {
+        decoded.status != |codec|::CODEC_OK || decoded.offset != target.end || target.end > bytes.length -> false,
+        (decoded.method_count as u64) != actions.length -> false,
+        _ -> methods(@bytes[..target.end], decoded.first_method, actions, text)
+    }
+}
+
+machine methods(
+    bytes: @[u8],
+    offset: u64,
+    actions: @mutable [ActionRow],
+    text: @mutable [u8]
+) -> bool8
+    terminates by actions.length
+{
+    let item: |method|::Decoded = match actions.length == 0 {
+        true -> |method|::Decoded { .. },
+        false -> |method|::decode(bytes, offset)
+    };
+    let valid: bool8 = match actions.length > 0 && item.status == |codec|::CODEC_OK {
+        false -> false,
+        true -> {
+            let owner: Text = copy_span(bytes, item.header.requirement_owner, text);
+            let name: Text = copy_span(bytes, item.header.name, text);
+            actions[0] = ActionRow {
+                owner: owner,
+                name: name,
+                signature: item.header.value.declared_type_signature,
+                parameter_count: item.header.value.parameter_count,
+                has_result: item.has_result
+            };
+            owner.end != 0 && name.end != 0
+        }
+    };
+    transition {
+        actions.length == 0 -> offset == bytes.length,
+        !valid -> false,
+        _ -> methods(bytes, item.offset, @mutable actions[1..], text)
+    }
+}
