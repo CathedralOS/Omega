@@ -219,6 +219,7 @@ machine retain_sources(
                 input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
                     toolchain: false,
                     present: true,
+                    service: source.service,
                     execution: source.execution,
                     package_key: source.package_key,
                     path: source.path,
@@ -620,6 +621,28 @@ machine fill(
         _ -> {
             spans[index] = |wire|::ByteSpan { start: starts[index], len: lens[index] };
             fill(starts, lens, spans, index + 1)
+        }
+    }
+}
+
+// A native binding implements the declaration directly. Its callable
+// path and requirement refer to the same qualified name in the pool.
+public machine retain_native_source(
+    input: @mutable |canon|::CanonicalPublishInput,
+    text: @[u8],
+    parameters: @[TextSpan],
+    method_row: Method
+) -> bool8 {
+    let methods: [Method; 1] = [method_row];
+    let slot: u64 = method_row.boundary -| 1;
+    transition method_row.boundary > 0 && slot < input.boundary_machines.length && retain_sources(input, text, parameters, @methods[..], 0) {
+        false -> false,
+        true -> {
+            let path: |wire|::ByteSpan = input.boundary_machines[slot].source.requirement;
+            input.boundary_machines[slot].source.path = path;
+            input.boundary_machines[slot].name_start = path.start;
+            input.boundary_machines[slot].name_len = path.len;
+            true
         }
     }
 }

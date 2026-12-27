@@ -1,0 +1,355 @@
+// ServiceSurface::encode_contract for one closed, non-generic receiver.
+// A declaration includes uncalled siblings. Type signatures are computed
+// from the declared types, independently of physical calling applications.
+// Callers must exclude inheritance, claims, memberships, invocations and
+// conditional termination until those facts are represented here.
+use commitment.omg;
+use service_surface.omg as surface;
+use {wire}/hashes/digest_encoder.omg as dde;
+
+public data Receiver [copy] {
+    owner: |commitment|::TextSpan;
+    application: |commitment|::TextSpan;
+    has_package: bool8;
+    package: [u8; 32];
+}
+
+public data Method [copy] {
+    name: |commitment|::TextSpan;
+    requirement: |commitment|::TextSpan;
+    first_parameter: u64;
+    parameter_count: u64;
+    result: |commitment|::TextSpan;
+    first_reach: u64;
+    reach_count: u64;
+    may_suspend: bool8;
+    may_block: bool8;
+    admitted_same_stack_bytes: u64;
+    terminates_guarantee: bool8;
+    signature: |commitment|::DeclaredTypeSignatureResult;
+}
+
+public machine text(
+    pool: @[u8],
+    span: |commitment|::TextSpan
+) -> @[u8] {
+    transition {
+        span.start > pool.length || span.len > pool.length - span.start -> "",
+        _ -> @pool[span.start..(span.start + span.len)]
+    }
+}
+
+machine write_list(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    spans: @[|commitment|::TextSpan],
+    pool: @[u8],
+    sorted: bool8,
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    transition {
+        index >= spans.length -> true,
+        _ -> {
+            let value: @[u8] = text(pool, spans[index]);
+            transition {
+                value.length == 0 -> false,
+                sorted && index != 0 && compare(pool, spans[index - 1], spans[index]) != |surface|::ORD_LESS -> false,
+                _ -> {
+                    |dde|::dde_bytes(encoder, value);
+                    write_list(encoder, spans, pool, sorted, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine compare(
+    pool: @[u8],
+    a: |commitment|::TextSpan,
+    b: |commitment|::TextSpan
+) -> i8 {
+    transition a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
+        true -> |surface|::cmp_bytes(pool, a.start, a.len, b.start, b.len),
+        false -> |surface|::ORD_EQUAL
+    }
+}
+
+// Collect a set of qualified service paths at the end of the span pool.
+// Parameter order and prior methods are untouched. A length past the end
+// signals an invalid input. The encoder independently checks wire order.
+public machine canonical_reach(
+    pool: @[u8],
+    spans: @mutable [|commitment|::TextSpan],
+    first: u64
+) -> u64 {
+    transition first <= spans.length {
+        true -> order_paths(pool, spans, first, first),
+        false -> spans.length +| 1
+    }
+
+    machine order_paths(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        at: u64
+    ) -> u64
+        requires first <= at && at <= spans.length
+        terminates by spans.length - at
+    {
+        transition {
+            at == spans.length -> unique(pool, spans, first, first, first),
+            text(pool, spans[at]).length == 0 -> spans.length +| 1,
+            _ -> {
+                insert(pool, spans, first, at);
+                order_paths(pool, spans, first, at + 1)
+            }
+        }
+    }
+
+    machine insert(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        pos: u64
+    )
+        requires pos < spans.length
+        terminates by pos
+    {
+        transition pos > first && compare(pool, spans[pos - 1], spans[pos]) == |surface|::ORD_GREATER {
+            false -> {},
+            true -> {
+                let previous: |commitment|::TextSpan = spans[pos - 1];
+                spans[pos - 1] = spans[pos];
+                spans[pos] = previous;
+                insert(pool, spans, first, pos - 1)
+            }
+        }
+    }
+
+    machine unique(
+        pool: @[u8],
+        spans: @mutable [|commitment|::TextSpan],
+        first: u64,
+        end: u64,
+        at: u64
+    ) -> u64
+        requires end <= at && at <= spans.length
+        terminates by spans.length - at
+    {
+        transition {
+            at == spans.length -> end,
+            end > first && compare(pool, spans[end - 1], spans[at]) == |surface|::ORD_EQUAL -> unique(pool, spans, first, end, at + 1),
+            _ -> {
+                spans[end] = spans[at];
+                unique(pool, spans, first, end + 1, at + 1)
+            }
+        }
+    }
+}
+
+// The receiver sorts by requirement identity. The method roster sorts
+// by name, breaking ties by requirement. Reorder the caller's scratch
+// in place, leaving the argument and reach ranges attached to each row.
+machine sort(
+    methods: @mutable [Method],
+    pool: @[u8],
+    by_name: bool8,
+    index: u64
+) -> bool8
+    requires index <= methods.length
+    terminates by methods.length - index
+{
+    transition index == methods.length {
+        true -> true,
+        false -> {
+            let item: Method = methods[index];
+            transition text(pool, item.name).length != 0 && text(pool, item.requirement).length != 0 && insert(methods, pool, by_name, item, index) {
+                false -> false,
+                true -> sort(methods, pool, by_name, index + 1)
+            }
+        }
+    }
+
+    machine insert(
+        methods: @mutable [Method],
+        pool: @[u8],
+        by_name: bool8,
+        item: Method,
+        at: u64
+    ) -> bool8
+        requires at < methods.length
+        terminates by at
+    {
+        transition at == 0 {
+            true -> {
+                methods[at] = item;
+                true
+            },
+            false -> {
+                let before: Method = methods[at - 1];
+                let names: i8 = match by_name {
+                    true -> compare(pool, before.name, item.name),
+                    false -> |surface|::ORD_EQUAL
+                };
+                let order: i8 = match names == |surface|::ORD_EQUAL {
+                    true -> compare(pool, before.requirement, item.requirement),
+                    false -> names
+                };
+                transition order == |surface|::ORD_GREATER {
+                    true -> {
+                        methods[at] = before;
+                        insert(methods, pool, by_name, item, at - 1)
+                    },
+                    false -> {
+                        methods[at] = item;
+                        order == |surface|::ORD_LESS
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declaration_commitment(
+    service: Receiver,
+    methods: @mutable [Method],
+    parameters: @[|commitment|::TextSpan],
+    reaches_list: @[|commitment|::TextSpan],
+    pool: @[u8],
+    encoder: @mutable |dde|::DomainDigestEncoder
+) -> |commitment|::DeclaredTypeSignatureResult {
+    let invalid: |commitment|::DeclaredTypeSignatureResult = |commitment|::DeclaredTypeSignatureResult { .. };
+    let application: @[u8] = text(pool, service.application);
+    transition methods.length != 0 && application.length != 0 && text(pool, service.owner).length != 0 && sort(methods, pool, false, 0) {
+        false -> invalid,
+        true -> {
+            |commitment|::service_schema_v9_init(encoder);
+            owner(encoder, service, pool);
+            |dde|::dde_len(encoder, 1);
+            |dde|::dde_bytes(encoder, application);
+            owner(encoder, service, pool);
+            |dde|::dde_len(encoder, 0); // type arguments
+            |dde|::dde_len(encoder, 0); // lifetime arguments
+            |dde|::dde_len(encoder, methods.length);
+            requirements(encoder, @methods[..], pool, 0);
+            |dde|::dde_len(encoder, methods.length);
+            transition sort(methods, pool, true, 0) && contracts(encoder, service, @methods[..], parameters, reaches_list, pool, 0) {
+                false -> invalid,
+                true -> {
+                    trailer(encoder, @methods[..], 0);
+                    |commitment|::DeclaredTypeSignatureResult { ok: true, digest: |dde|::dde_finish(encoder) }
+                }
+            }
+        }
+    }
+}
+
+machine owner(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    service: Receiver,
+    pool: @[u8]
+) {
+    |dde|::dde_bytes(encoder, text(pool, service.owner));
+    |commitment|::service_contract_write_package_identity(encoder, service.has_package, service.package)
+}
+
+machine requirements(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    methods: @[Method],
+    pool: @[u8],
+    index: u64
+)
+    requires index <= methods.length
+    terminates by methods.length - index
+{
+    transition index < methods.length {
+        true -> {
+            |dde|::dde_bytes(encoder, text(pool, methods[index].requirement));
+            requirements(encoder, methods, pool, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine contracts(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    service: Receiver,
+    methods: @[Method],
+    parameters: @[|commitment|::TextSpan],
+    paths: @[|commitment|::TextSpan],
+    pool: @[u8],
+    index: u64
+) -> bool8
+    requires index <= methods.length
+    terminates by methods.length - index
+{
+    transition index == methods.length {
+        true -> true,
+        false -> {
+            let row: Method = methods[index];
+            let first: u64 = row.first_parameter;
+            let reach: u64 = row.first_reach;
+            let result: @[u8] = text(pool, row.result);
+            let present: bool8 = row.result.len != 0;
+            transition {
+                !row.signature.ok || (present && result.length == 0) -> false,
+                first > parameters.length || row.parameter_count > parameters.length - first -> false,
+                reach > paths.length || row.reach_count > paths.length - reach -> false,
+                _ -> {
+                    |dde|::dde_bytes(encoder, text(pool, row.name));
+                    owner(encoder, service, pool);
+                    |dde|::dde_bytes(encoder, text(pool, row.requirement));
+                    |dde|::dde_len(encoder, row.parameter_count);
+                    transition write_list(encoder, @parameters[first..first + row.parameter_count], pool, false, 0) {
+                        false -> false,
+                        true -> {
+                            |dde|::dde_len(encoder, 0); // entry claims
+                            |dde|::dde_byte(encoder, 0); // normal return
+                            |dde|::dde_bool(encoder, present);
+                            |dde|::dde_bool(encoder, present);
+                            match present {
+                                true -> |dde|::dde_bytes(encoder, result),
+                                false -> {}
+                            };
+                            |dde|::dde_len(encoder, 0); // result claims
+                            |dde|::dde_len(encoder, 0); // domain memberships
+                            |dde|::dde_len(encoder, row.reach_count);
+                            transition write_list(encoder, @paths[reach..reach + row.reach_count], pool, true, 0) {
+                                false -> false,
+                                true -> {
+                                    |dde|::dde_len(encoder, 0); // synchronous invocations
+                                    |dde|::dde_bool(encoder, row.may_suspend);
+                                    |dde|::dde_bool(encoder, row.may_block);
+                                    |dde|::dde_u64(encoder, row.admitted_same_stack_bytes);
+                                    |dde|::dde_bool(encoder, row.terminates_guarantee);
+                                    |dde|::dde_len(encoder, 0); // termination premises
+                                    |dde|::dde_len(encoder, 0); // target-neutral applications
+                                    contracts(encoder, service, methods, parameters, paths, pool, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trailer(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    methods: @[Method],
+    index: u64
+)
+    requires index <= methods.length
+    terminates by methods.length - index
+{
+    transition index < methods.length {
+        true -> {
+            |dde|::dde_raw(encoder, @methods[index].signature.digest[..]);
+            trailer(encoder, methods, index + 1)
+        },
+        false -> {}
+    }
+}

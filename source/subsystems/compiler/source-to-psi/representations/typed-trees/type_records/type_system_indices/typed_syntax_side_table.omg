@@ -649,12 +649,14 @@ public const BOUNDARY_CRASH_GUARANTEED: u8 = 4u8;
 public data DeclaredBoundary [copy] {
     case Absent;
     case Unsupported;
-    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan, terminates_guarantee: bool8);
+    // Parameter spellings are followed by the declared reach paths.
+    // Their original qualifiers matter even after name resolution.
+    case Method(first: u32, count: u32, reach_count: u32, admitted_same_stack_bytes: u64, result: |rel|::SyntaxSpan, terminates_guarantee: bool8);
 }
 
 public data BoundaryTypes [linear] {
     methods: |dyn|::DynamicBuffer<DeclaredBoundary>;
-    parameters: |dyn|::DynamicBuffer<|rel|::SyntaxSpan>;
+    spellings: |dyn|::DynamicBuffer<|rel|::SyntaxSpan>;
     count: u64;
     bytes: |dyn|::DynamicBuffer<u8>;
     used: u64;
@@ -2311,7 +2313,7 @@ public machine boundarytypes_create(
                             BoundaryTypesCreateOutcome::Ok {
                                 value: BoundaryTypes {
                                     methods: move methods,
-                                    parameters: move parameters,
+                                    spellings: move parameters,
                                     bytes: move bytes,
                                     ..
                                 }
@@ -2329,7 +2331,7 @@ public machine boundarytypes_release(
 )
     reaches |vm|::OsPageMemory
 {
-    let { methods, parameters, bytes, .. } = move value;
+    let { methods, spellings as parameters, bytes, .. } = move value;
     |dyn|::release::<u8>(move bytes);
     |dyn|::release::<|rel|::SyntaxSpan>(move parameters);
     |dyn|::release::<DeclaredBoundary>(move methods);
@@ -2387,34 +2389,34 @@ public machine bnd_methods_get(
     }
 }
 
-public machine bnd_parameters_slice(
+public machine bnd_spellings_slice(
     boundary: @BoundaryTypes
 ) -> @[|rel|::SyntaxSpan]
-    ensures result.length == boundary.parameters.length
+    ensures result.length == boundary.spellings.length
     reaches none
 {
-    |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.parameters)
+    |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.spellings)
 }
 
-public machine bnd_parameters_mut_slice(
+public machine bnd_spellings_mut_slice(
     boundary: @mutable BoundaryTypes
 ) -> @mutable [|rel|::SyntaxSpan]
-    ensures result.length == boundary.parameters.length
+    ensures result.length == boundary.spellings.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.parameters)
+    |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.spellings)
 }
 
-public machine bnd_parameters_set(
+public machine bnd_spellings_set(
     boundary: @mutable BoundaryTypes,
     slot: u64,
     value: |rel|::SyntaxSpan
 )
     reaches |vm|::OsPageMemory
 {
-    transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable boundary.parameters, slot + 1u64) {
+    transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable boundary.spellings, slot + 1u64) {
         true -> {
-            let rows: @mutable [|rel|::SyntaxSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.parameters);
+            let rows: @mutable [|rel|::SyntaxSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSpan>(@mutable boundary.spellings);
             match slot < rows.length {
                 true -> {
                     rows[slot] = value;
@@ -2426,13 +2428,13 @@ public machine bnd_parameters_set(
     }
 }
 
-public machine bnd_parameters_get(
+public machine bnd_spellings_get(
     boundary: @BoundaryTypes,
     slot: u64
 ) -> |rel|::SyntaxSpan
     reaches none
 {
-    let rows: @[|rel|::SyntaxSpan] = |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.parameters);
+    let rows: @[|rel|::SyntaxSpan] = |dyn|::as_slice::<|rel|::SyntaxSpan>(@boundary.spellings);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|rel|::SyntaxSpan>()

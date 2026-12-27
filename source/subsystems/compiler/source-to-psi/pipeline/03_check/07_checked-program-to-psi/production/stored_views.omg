@@ -22,11 +22,29 @@ machine shared_element(
     }
 }
 
+public machine byte_view_access(
+    pool: @|types|::TypePool,
+    type_id: u32
+) -> u8 {
+    let slice_type: u32 = |types|::type_data_a(pool, type_id);
+    let ref_access: u32 = |types|::type_data_b(pool, type_id);
+    let octets: bool8 = |types|::type_kind(pool, type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(pool, slice_type) == |types|::TY_KIND_SLICE
+        && |types|::type_data_a(pool, slice_type) == |types|::TYPE_U8;
+    transition octets && (ref_access == |types|::REF_ACCESS_SHARED || ref_access == |types|::REF_ACCESS_MUTABLE) {
+        false -> 0u8,
+        true ->
+            match ref_access == |types|::REF_ACCESS_MUTABLE {
+                true -> |declaration|::ACCESS_MUTABLE_BORROW,
+                false -> |declaration|::ACCESS_SHARED_BORROW
+            }
+    }
+}
+
 public machine shared_bytes(
     pool: @|types|::TypePool,
     ty: u32
 ) -> bool8 {
-    shared_element(pool, ty) == |types|::TYPE_U8
+    byte_view_access(pool, ty) == |declaration|::ACCESS_SHARED_BORROW
 }
 
 public machine shared_byte_list(
@@ -101,7 +119,8 @@ public machine qualified_literal(
     ) -> u64
         requires block_index <= limit && limit <= program.
         blocks.length
-        terminates by limit - block_index {
+        terminates by limit - block_index
+    {
         transition block_index == limit {
             true -> program.insts.length,
             false -> {
@@ -123,7 +142,8 @@ public machine qualified_literal(
         cursor: u64
     ) -> u64
         requires start <= cursor && cursor <= program.insts.length
-        terminates by cursor - start {
+        terminates by cursor - start
+    {
         transition cursor == start {
             true -> 0u64,
             false -> {
@@ -146,7 +166,8 @@ public machine qualified_literal(
         required: |predicates|::ByteSequencePredicateSet,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
             true -> false,
             false -> {
@@ -246,6 +267,21 @@ public machine qualified_literal(
     }
 }
 
+// A mutable slice parameter lends its bytes. The parameter supplies
+// access, so the callee cannot replace the caller's descriptor.
+// A window or a stored value still needs its own affine descriptor.
+public machine parameter(
+    pool: @|types|::TypePool,
+    ty: u32,
+    ids: @mutable [u64],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    transition byte_view_access(pool, ty) == |declaration|::ACCESS_MUTABLE_BORROW {
+        true -> append(input, 0, 0, "slice(named(name(u8)))"),
+        false -> declare(pool, ty, ids, input)
+    }
+}
+
 // A list names its byte descriptor, never a flattened array.
 public machine declare(
     pool: @|types|::TypePool,
@@ -253,32 +289,37 @@ public machine declare(
     ids: @mutable [u64],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    let element: u32 = shared_element(pool, ty);
-    let bytes: u32 = match element == |types|::TYPE_U8 {
+    let bytes: u32 = match byte_view_access(pool, ty) != 0 {
         true -> ty,
-        false -> element
+        false -> shared_element(pool, ty)
     };
+    let access: u8 = byte_view_access(pool, bytes);
+    let exclusive: bool8 = access == |declaration|::ACCESS_MUTABLE_BORROW;
     let key: u64 = (bytes as u64) -| 1;
     transition {
-        bytes == 0 || key >= ids.length || shared_element(pool, bytes) != |types|::TYPE_U8 -> 0,
+        bytes == 0 || key >= ids.length || access == 0 || (exclusive && bytes != ty) -> 0,
         _ -> {
             match ids[key] == 0 {
                 true -> {
-                    ids[key] = append(input, 0, "ref(slice(named(name(u8))))");
+                    let name: @[u8] = match exclusive {
+                        true -> "ref-mut(slice(named(name(u8))))",
+                        false -> "ref(slice(named(name(u8))))"
+                    };
+                    ids[key] = append(input, 0, access, name);
                 },
                 false -> {}
             };
             let id: u64 = ids[key];
             transition {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> 0,
-                input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE -> 0,
+                input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE || input.structural_types[id - 1].target_access != access -> 0,
                 bytes == ty -> id,
                 ty == 0 || (ty as u64) > ids.length -> 0,
                 _ -> {
                     let slot: u64 = (ty as u64) - 1;
                     match ids[slot] == 0 {
                         true -> {
-                            ids[slot] = append(input, id, "ref(slice(ref(slice(named(name(u8))))))");
+                            ids[slot] = append(input, id, access, "ref(slice(ref(slice(named(name(u8))))))");
                         },
                         false -> {}
                     };
@@ -297,10 +338,12 @@ public machine declare(
 machine find_existing(
     input: @|codec|::CanonicalPublishInput,
     element: u64,
+    access: u8,
     index: u64
 ) -> u64
     requires index <= input.structural_type_count && input.structural_type_count <= input.structural_types.length
-    terminates by input.structural_type_count - index {
+    terminates by input.structural_type_count - index
+{
     let wanted_tag: u8 = match element == 0 {
         true -> |wire|::TAG_BYTE_SEQUENCE,
         false -> |wire|::TAG_ELEMENT_VIEW
@@ -309,11 +352,10 @@ machine find_existing(
         true -> 0,
         false -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-            let matches: bool8 = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW
-                && row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED;
+            let matches: bool8 = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access == (access != 0) && row.target_access == access;
             transition matches {
                 true -> row.id,
-                false -> find_existing(input, element, index + 1)
+                false -> find_existing(input, element, access, index + 1)
             }
         }
     }
@@ -322,13 +364,14 @@ machine find_existing(
 machine append(
     input: @mutable |codec|::CanonicalPublishInput,
     element: u64,
+    access: u8,
     name: @[u8]
 ) -> u64 {
     let slot: u64 = input.structural_type_count;
     transition slot <= input.structural_types.length {
         false -> 0,
         true -> {
-            let existing: u64 = find_existing(input, element, 0);
+            let existing: u64 = find_existing(input, element, access, 0);
             transition existing != 0 {
                 true -> existing,
                 false -> {
@@ -348,9 +391,12 @@ machine append(
                                             false -> |wire|::TAG_ELEMENT_VIEW
                                         },
                                         target_type: element,
-                                        target_access: |declaration|::ACCESS_SHARED_BORROW,
-                                        has_target_access: true,
-                                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+                                        target_access: access,
+                                        has_target_access: access != 0,
+                                        multiplicity: match access == |declaration|::ACCESS_MUTABLE_BORROW {
+                                            true -> |declaration|::MULTIPLICITY_AFFINE,
+                                            false -> |declaration|::MULTIPLICITY_UNRESTRICTED
+                                        },
                                         no_code_affine_cleanup: true,
                                         descriptor_cleanup: true,
                                         ..

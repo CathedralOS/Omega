@@ -36,7 +36,8 @@ machine emit_projection(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires slot <= 2147483647u64 {
+    requires slot <= 2147483647u64
+{
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let write: bool8 = inst.op == |lowered_ir|::OP_FIELD_WRITE;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
@@ -266,7 +267,8 @@ machine emit_fixed_byte_window_recast(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires cast_slot <= 2147483647u64 && window_slot < cast_slot {
+    requires cast_slot <= 2147483647u64 && window_slot < cast_slot
+{
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let window: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, window_slot);
     let cast: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cast_slot);
@@ -381,7 +383,8 @@ machine materialize_constructor_references(
         arenas: @mutable |arenas_mod|::Stage07TranslationArenas
     ) -> |block_state|::MachineBlockState
         requires first <= program.args.length && count <= program.args.length - first && offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> state,
             false -> {
@@ -497,7 +500,8 @@ machine emit_place(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires slot <= 2147483647u64 {
+    requires slot <= 2147483647u64
+{
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     mutable empty: |projection|::Projection;
     let transfer: u32 = match {
@@ -855,10 +859,10 @@ machine emit_place(
                     }
             }
         },
-        inst.op == |lowered_ir|::OP_INDEX_READ && left != 0 && left <= slot && (|views|::shared_bytes(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32) || |collection_views|::scalar_slice(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32)) ->
+        inst.op == |lowered_ir|::OP_INDEX_READ && left != 0 && left <= slot && (|views|::byte_view_access(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32) != 0 || |collection_views|::scalar_slice(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32)) ->
             |view_reads|::emit_element_view(typed, verdict, program, slot, state, workspace, arenas, slot, @empty),
-        inst.op == |lowered_ir|::OP_INDEX_WRITE && left != 0 && left <= slot && |collection_views|::scalar_slice(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32) ->
-            |view_writes|::emit_element_view_write(typed, verdict, program, slot, state, workspace, arenas),
+        inst.op == |lowered_ir|::OP_INDEX_WRITE && left != 0 && left <= slot && (|views|::byte_view_access(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32) == |declaration|::ACCESS_MUTABLE_BORROW || |collection_views|::scalar_slice(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32)) ->
+            |view_writes|::emit_scalar_view_write(typed, verdict, program, slot, state, workspace, arenas),
         inst.op == |lowered_ir|::OP_INDEX_WRITE && left != 0 && left <= slot && |collection_views|::declared_element(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32, |arenas_mod|::value_places_at(arenas, left - 1), @arenas.storage_types, @workspace.input) != 0 ->
             |view_writes|::emit_record_view_write(typed, verdict, program, slot, state, workspace, arenas),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> |indexed_access|::emit_array_access(typed, verdict, program, slot, state, workspace, arenas),

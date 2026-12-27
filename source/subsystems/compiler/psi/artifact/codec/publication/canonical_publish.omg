@@ -183,7 +183,13 @@ public data PublishedBoundaryDomainReq [copy] {
 
 // A checked method retains its declaration types independently of its
 // lowered parameter lanes. Accessors and compiler primitives omit it.
+public data ServiceDeclaration [copy] {
+    case Standalone;
+    case Native(commitment: [u8; 32]);
+}
+
 public data PublishedBoundarySource [copy] {
+    service: ServiceDeclaration;
     // The digest authenticates either the package or the exact toolchain file.
     toolchain: bool8;
     present: bool8;
@@ -2347,13 +2353,17 @@ machine is_valid_scalar_wire(
     }
 }
 
-// A byte view carries access directly. Other element views link to a
-// structural type, which can itself be a borrowed byte view.
+// A byte sequence can be the referent of a slice parameter or a
+// descriptor value. Only the descriptor carries its own access.
 machine valid_borrowed_byte_view(
     spec: PublishedStructuralTypeSpec
 ) -> bool8 {
-    spec.has_target_access && spec.target_type == 0u64 && spec.array_length == 0u64 && spec.field_count == 0u64 && spec.case_count == 0u64 && ((spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
-        && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED) || (spec.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && spec.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE))
+    spec.target_type == 0u64 && spec.array_length == 0u64 && spec.field_count == 0u64 && spec.case_count == 0u64 && match spec.target_access {
+        |sfield|::TAG_ACCESS_NONE -> !spec.has_target_access && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        |sfield|::TAG_ACCESS_SHARED_BORROW -> spec.has_target_access && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        |sfield|::TAG_ACCESS_MUTABLE_BORROW -> spec.has_target_access && spec.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE,
+        _ -> false
+    }
 }
 
 public machine borrowed_byte_carrier(
@@ -3322,6 +3332,17 @@ public machine push_parameter_order(
     }
 }
 
+// The formal borrows the referent. The caller keeps any affine descriptor.
+public machine parameter_multiplicity(
+    access: u8,
+    referent: u8
+) -> u8 {
+    match access == |decl_tags|::ACCESS_SHARED_BORROW || access == |decl_tags|::ACCESS_MUTABLE_BORROW {
+        true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        false -> referent
+    }
+}
+
 public machine push_parameter_place(
     input: @mutable CanonicalPublishInput,
     first: u64,
@@ -3339,12 +3360,7 @@ public machine push_parameter_place(
         first > at || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
         _ -> {
             let position: u32 = (at -| first) as u32;
-            // A borrowed parameter carries no ownership. Its referent keeps its
-            // declared multiplicity and remains owned by the caller.
-            let multiplicity: u8 = match access == |decl_tags|::ACCESS_SHARED_BORROW || access == |decl_tags|::ACCESS_MUTABLE_BORROW {
-                true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                false -> input.structural_types[slot].multiplicity
-            };
+            let multiplicity: u8 = parameter_multiplicity(access, input.structural_types[slot].multiplicity);
             input.structural_places[place] = PublishedStructuralPlace {
                 place_id: place + 1,
                 kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: position, .. }
@@ -4128,7 +4144,7 @@ machine matches_view_element(
         element == 0 || element > input.structural_type_count || element > input.structural_types.length || input.structural_types[element - 1].id != element ->
             false,
         view.shape_tag == |stype|::TAG_ELEMENT_VIEW -> view.target_type == element,
-        shared_byte_view(view) && valid_borrowed_byte_view(view) ->
+        view.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(view) ->
             structural_type_is_primitive_scalar(@input.structural_types[element - 1], PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 8 }),
         _ -> false
     }
@@ -4332,7 +4348,7 @@ public machine collection_length_tag(
             transition {
                 row.id != storage -> 0,
                 row.shape_tag == |stype|::TAG_FIXED_ARRAY -> |sop_enc|::OP_FIXED_ARRAY_LENGTH,
-                shared_byte_view(row) -> |sop_enc|::OP_BYTE_SEQUENCE_LENGTH,
+                row.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(row) -> |sop_enc|::OP_BYTE_SEQUENCE_LENGTH,
                 shared_byte_list(input, row) -> |sop_enc|::OP_ELEMENT_VIEW_LENGTH,
                 _ -> 0
             }
