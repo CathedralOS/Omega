@@ -15,6 +15,16 @@ use {xtask_samples}/foundation/json_codec.omg;
 use {xtask_samples}/foundation/page_arena.omg;
 use {xtask_samples}/foundation/process_runner.omg;
 
+machine close_arena_false(
+    arena: |page_arena|::PageArena
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move arena);
+    false
+}
+
 // Deterministic arithmetic bridge qualification generator and verifier.
 // Mirrors `tools/xtask/src/qualification/bridge/arithmetic.rs`:
 // emits 24 64-bit LCG-seeded 8-operator integer fixtures (`build.omg` + `main.omg`),
@@ -398,21 +408,18 @@ public machine generate_arithmetic_package_sources(
         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_build } ->
             match emit_arithmetic_build_omg(move initial_build, true) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    false
+                    close_arena_false(move kept)
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready_build } ->
                     match |page_arena|::open_arena(main_size) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move ready_build);
-                            false
+                            close_arena_false(move ready_build)
                         },
                         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_main } ->
                             match emit_arithmetic_main_omg(seed, move initial_main) {
                                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                                     |page_arena|::arena_close(move ready_build);
-                                    |page_arena|::arena_close(move kept);
-                                    false
+                                    close_arena_false(move kept)
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready_main } -> {
                                     let build_slice: @[u8] = arena_slice(@ready_build);
@@ -485,8 +492,7 @@ public machine ensure_directory_path(
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |page_arena|::arena_push_slice(move arena, dir_path) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    false
+                    close_arena_false(move kept)
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as path_arena } -> {
                     let directory_ready: bool8 = blocks? step_components(arena_slice(@path_arena), 0u64);
@@ -608,8 +614,7 @@ public machine write_rel_file(
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |host_io|::path_join_into(move arena, base_dir, relative_name) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    false
+                    close_arena_false(move kept)
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as path_arena } -> {
                     let file_written: bool8 = blocks? |host_io|::write_file_exact(arena_slice(@path_arena), arena_slice(contents));
@@ -711,8 +716,7 @@ public machine verify_arithmetic_compare_report(
                     let _zero_planned: bool8 = |page_arena|::arena_set_used_bytes(@mutable initial_planned, ARITHMETIC_CASE_COUNT);
                     match |page_arena|::open_arena(ARITHMETIC_CASE_COUNT) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move initial_planned);
-                            false
+                            close_arena_false(move initial_planned)
                         },
                         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_passed } -> {
                             |page_arena|::arena_clear(@mutable initial_passed);
@@ -1046,8 +1050,7 @@ public machine run_arithmetic_qualification(
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, output_directory, label) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
+                        close_arena_false(move kept)
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as variant_dir_arena } -> {
                         let variant_dir: @[u8] = arena_slice(@variant_dir_arena);
@@ -1093,21 +1096,18 @@ public machine run_arithmetic_qualification(
             |page_arena|::ArenaOpenOutcome::Ready { arena as empty_build } ->
                 match emit_arithmetic_build_omg(move empty_build, !disable_optimizations) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
+                        close_arena_false(move kept)
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_build } ->
                         match |page_arena|::open_arena(32768u64) {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move ready_build);
-                                false
+                                close_arena_false(move ready_build)
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as empty_main } ->
                                 match emit_arithmetic_main_omg(seed, move empty_main) {
                                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                                         |page_arena|::arena_close(move ready_build);
-                                        |page_arena|::arena_close(move kept);
-                                        false
+                                        close_arena_false(move kept)
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_main } -> {
                                         let wrote_build: bool8 = blocks? write_rel_file(variant_dir, "build.omg", @ready_build);
@@ -1159,8 +1159,7 @@ public machine run_arithmetic_qualification(
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match push_arena_slice_checked(|host_io|::path_join_into(move arena, output_directory, label), ".txt") {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
+                        close_arena_false(move kept)
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as report_path_arena } -> {
                         let variant_passed: bool8 = blocks? spawn_and_check_variant(
@@ -1326,14 +1325,12 @@ public machine run_arithmetic_qualification(
             |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
                 match push_arena_slice_checked(|page_arena|::arena_push_slice(move name_arena, label), "-passed.json") {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
+                        close_arena_false(move kept)
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_filename } ->
                         match |page_arena|::open_arena(512u64) {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move ready_filename);
-                                false
+                                close_arena_false(move ready_filename)
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
                                 let disabled_literal: @[u8] = match disabled {
@@ -1356,8 +1353,7 @@ public machine run_arithmetic_qualification(
                                 let completed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move with_cases, "]}\n");
                                 let wrote: bool8 = match completed {
                                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        false
+                                        close_arena_false(move kept)
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_body } -> {
                                         let write_succeeded: bool8 = blocks? write_rel_file(output_directory, arena_slice(@ready_filename), @ready_body);
@@ -1439,8 +1435,7 @@ public machine write_labeled_ext(
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, label), extension) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    false
+                    close_arena_false(move kept)
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as file_name } -> {
                     let file_written: bool8 = blocks? write_rel_file(output_directory, arena_slice(@file_name), contents);
@@ -1473,8 +1468,7 @@ machine write_variant_json(
             );
             match json_step {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    false
+                    close_arena_false(move kept)
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as body } -> {
                     let json_written: bool8 = blocks? write_labeled_ext(
@@ -1513,16 +1507,14 @@ machine write_request_receipt(
                 |host_io|::FileReadOutcome::Ready { arena as cli_bytes_arena } ->
                     match |page_arena|::open_arena(64u64) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move cli_bytes_arena);
-                            false
+                            close_arena_false(move cli_bytes_arena)
                         },
                         |page_arena|::ArenaOpenOutcome::Ready { arena as empty_hex } -> {
                             let hex_outcome: |page_arena|::ArenaGrowOutcome = |host_io|::push_sha256_hex(move empty_hex, arena_slice(@cli_bytes_arena));
                             |page_arena|::arena_close(move cli_bytes_arena);
                             match hex_outcome {
                                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                    |page_arena|::arena_close(move kept);
-                                    false
+                                    close_arena_false(move kept)
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as sha256_arena } -> {
                                     let reserve_bytes: u64 = |page_arena|::checked_add_u64(
@@ -1551,8 +1543,7 @@ machine write_request_receipt(
                                             let completed: |page_arena|::ArenaGrowOutcome = push_arena_slice_checked(move with_sha, "}\n");
                                             match completed {
                                                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                                    |page_arena|::arena_close(move kept);
-                                                    false
+                                                    close_arena_false(move kept)
                                                 },
                                                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready_doc } -> {
                                                     let write_succeeded: bool8 = blocks? write_rel_file(output_directory, "arithmetic-request.json", @ready_doc);

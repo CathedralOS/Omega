@@ -19,6 +19,32 @@ use {xtask_samples}/foundation/repository.omg;
 use arithmetic.omg;
 use inventory_audit.omg;
 
+machine finish_arena_grow(
+    outcome: |page_arena|::ArenaGrowOutcome
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            |page_arena|::arena_close(move kept);
+            |page_arena|::ArenaOpenOutcome::Failed
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+    }
+}
+
+machine close_two_arenas(
+    first_arena: |page_arena|::PageArena,
+    second_arena: |page_arena|::PageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move first_arena);
+    |page_arena|::arena_close(move second_arena);
+}
+
 // Source identity, source archive, optimization inventory emission, and
 // pinned producer build + fingerprint authentication (`tools/xtask/src/producer.rs`).
 
@@ -124,14 +150,7 @@ machine push_arena_from_slice(
     };
     transition |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-            match |page_arena|::arena_push_slice(move arena, bytes) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|page_arena|::arena_push_slice(move arena, bytes))
     }
 }
 
@@ -145,14 +164,7 @@ machine join_two_paths(
     let reserve: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(child_name.length, 8u64));
     transition |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-            match |host_io|::path_join_into(move arena, base_dir, child_name) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|host_io|::path_join_into(move arena, base_dir, child_name))
     }
 }
 
@@ -359,8 +371,7 @@ public machine capture_source_identity(
                 |page_arena|::ArenaOpenOutcome::Ready { arena as tree_arena } ->
                     match blocks? run_git_trimmed_arena(repo_root, "status", "--porcelain", "--untracked-files=normal") {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move revision_arena);
-                            |page_arena|::arena_close(move tree_arena);
+                            close_two_arenas(move revision_arena, move tree_arena);
                             SourceIdentityOutcome::Failed
                         },
                         |page_arena|::ArenaOpenOutcome::Ready { arena as tracked_arena } -> {
@@ -369,8 +380,7 @@ public machine capture_source_identity(
                                 true ->
                                     match |page_arena|::open_arena(1u64) {
                                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                                            |page_arena|::arena_close(move revision_arena);
-                                            |page_arena|::arena_close(move tree_arena);
+                                            close_two_arenas(move revision_arena, move tree_arena);
                                             |page_arena|::arena_close(move tracked_arena);
                                             SourceIdentityOutcome::Failed
                                         },
@@ -388,8 +398,7 @@ public machine capture_source_identity(
                                 false ->
                                     match blocks? compute_dirty_inputs_digest(repo_root) {
                                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                                            |page_arena|::arena_close(move revision_arena);
-                                            |page_arena|::arena_close(move tree_arena);
+                                            close_two_arenas(move revision_arena, move tree_arena);
                                             |page_arena|::arena_close(move tracked_arena);
                                             SourceIdentityOutcome::Failed
                                         },
@@ -771,16 +780,12 @@ machine step_dirty_frame_once(
     let top_meta_used: u64 = |page_arena|::arena_used_bytes(@stack.meta_arena);
     transition top_meta_used < 64u64 {
         true -> {
-            close_dirty_stack(move stack);
-            |page_arena|::arena_close(move current_accum);
-            DirtyStepOutcome::Failed
+            fail_dirty_step(move stack, move current_accum)
         },
         false ->
             match read_top_dirty_frame_meta(@stack.meta_arena) {
                 DirtyFrameMetaOutcome::Missing -> {
-                    close_dirty_stack(move stack);
-                    |page_arena|::arena_close(move current_accum);
-                    DirtyStepOutcome::Failed
+                    fail_dirty_step(move stack, move current_accum)
                 },
                 DirtyFrameMetaOutcome::Ready { meta as current_frame } ->
                     match current_frame.entry_offset >= current_frame.entries_length {
@@ -788,6 +793,18 @@ machine step_dirty_frame_once(
                         false -> blocks? advance_current_frame(move stack, move current_accum, current_frame)
                     }
             }
+    }
+
+    machine fail_dirty_step(
+        stack: DirtyRepoStack,
+        scratch: |page_arena|::PageArena
+    ) -> DirtyStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        close_dirty_stack(move stack);
+        |page_arena|::arena_close(move scratch);
+        DirtyStepOutcome::Failed
     }
 
     machine finish_current_frame(
@@ -809,9 +826,7 @@ machine step_dirty_frame_once(
                 let meta_used: u64 = |page_arena|::arena_used_bytes(@stack.meta_arena);
                 match meta_used < 64u64 {
                     true -> {
-                        close_dirty_stack(move stack);
-                        |page_arena|::arena_close(move hex_arena);
-                        DirtyStepOutcome::Failed
+                        fail_dirty_step(move stack, move hex_arena)
                     },
                     false -> {
                         mutable next_meta: |page_arena|::PageArena = move stack.meta_arena;
@@ -819,8 +834,7 @@ machine step_dirty_frame_once(
                         let popped_meta: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_meta, meta_used - 64u64);
                         match !popped_meta {
                             true -> {
-                                |page_arena|::arena_close(move next_meta);
-                                |page_arena|::arena_close(move next_bytes);
+                                close_two_arenas(move next_meta, move next_bytes);
                                 |page_arena|::arena_close(move hex_arena);
                                 DirtyStepOutcome::Failed
                             },
@@ -828,8 +842,7 @@ machine step_dirty_frame_once(
                                 let popped_bytes: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_bytes, current_frame.frame_bytes_base);
                                 match !popped_bytes {
                                     true -> {
-                                        |page_arena|::arena_close(move next_meta);
-                                        |page_arena|::arena_close(move next_bytes);
+                                        close_two_arenas(move next_meta, move next_bytes);
                                         |page_arena|::arena_close(move hex_arena);
                                         DirtyStepOutcome::Failed
                                     },
@@ -837,15 +850,13 @@ machine step_dirty_frame_once(
                                         let remaining_meta: u64 = |page_arena|::arena_used_bytes(@next_meta);
                                         match remaining_meta == 0u64 {
                                             true -> {
-                                                |page_arena|::arena_close(move next_meta);
-                                                |page_arena|::arena_close(move next_bytes);
+                                                close_two_arenas(move next_meta, move next_bytes);
                                                 DirtyStepOutcome::Finished { hex_arena: move hex_arena }
                                             },
                                             false ->
                                                 match read_top_dirty_frame_meta(@next_meta) {
                                                     DirtyFrameMetaOutcome::Missing -> {
-                                                        |page_arena|::arena_close(move hex_arena);
-                                                        |page_arena|::arena_close(move next_meta);
+                                                        close_two_arenas(move hex_arena, move next_meta);
                                                         |page_arena|::arena_close(move next_bytes);
                                                         DirtyStepOutcome::Failed
                                                     },
@@ -858,15 +869,13 @@ machine step_dirty_frame_once(
                                                         |page_arena|::arena_close(move hex_arena);
                                                         match restored_parent_outcome {
                                                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                                |page_arena|::arena_close(move next_meta);
-                                                                |page_arena|::arena_close(move next_bytes);
+                                                                close_two_arenas(move next_meta, move next_bytes);
                                                                 DirtyStepOutcome::Failed
                                                             },
                                                             |page_arena|::ArenaOpenOutcome::Ready { arena as ready_parent_accum } ->
                                                                 match !|page_arena|::arena_set_used_bytes(@mutable next_bytes, parent_frame.saved_accum_start) {
                                                                     true -> {
-                                                                        |page_arena|::arena_close(move ready_parent_accum);
-                                                                        |page_arena|::arena_close(move next_meta);
+                                                                        close_two_arenas(move ready_parent_accum, move next_meta);
                                                                         |page_arena|::arena_close(move next_bytes);
                                                                         DirtyStepOutcome::Failed
                                                                     },
@@ -897,14 +906,7 @@ machine step_dirty_frame_once(
             crashes? Abort {
             transition |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-                |page_arena|::ArenaOpenOutcome::Ready { arena as hex_buf } ->
-                    match |host_io|::push_sha256_hex(move hex_buf, input_bytes) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            |page_arena|::ArenaOpenOutcome::Failed
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready_hex } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_hex }
-                    }
+                |page_arena|::ArenaOpenOutcome::Ready { arena as hex_buf } -> finish_arena_grow(|host_io|::push_sha256_hex(move hex_buf, input_bytes))
             }
         }
     }
@@ -923,13 +925,10 @@ machine step_dirty_frame_once(
         transition |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as base_accum } ->
-                match |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move base_accum, saved_parent_bytes), arena_slice(hex_arena)) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_accum } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_accum }
-                }
+                finish_arena_grow(|arithmetic|::push_arena_slice_checked(
+                    |page_arena|::arena_push_slice(move base_accum, saved_parent_bytes),
+                    arena_slice(hex_arena)
+                ))
         }
     }
 
@@ -946,9 +945,7 @@ machine step_dirty_frame_once(
         let copy_outcome: |page_arena|::ArenaOpenOutcome = extract_packed_frame_entry(@stack.bytes_arena, current_frame);
         transition copy_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
-                close_dirty_stack(move stack);
-                |page_arena|::arena_close(move current_accum);
-                DirtyStepOutcome::Failed
+                fail_dirty_step(move stack, move current_accum)
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as packed_arena } -> {
                 let packed_bytes: @[u8] = arena_slice(@packed_arena);
@@ -958,9 +955,7 @@ machine step_dirty_frame_once(
                         match packed_bytes.length < 8u64 {
                             true -> {
                                 |page_arena|::arena_close(move packed_arena);
-                                close_dirty_stack(move stack);
-                                |page_arena|::arena_close(move current_accum);
-                                DirtyStepOutcome::Failed
+                                fail_dirty_step(move stack, move current_accum)
                             },
                             false -> {
                                 let next_offset: u64 = read_u64_le_at(packed_bytes, 0u64, 0u64, 0u64);
@@ -977,9 +972,7 @@ machine step_dirty_frame_once(
                                 };
                                 match replace_top_dirty_frame_meta(move stack, advanced_meta) {
                                     DirtyFramePushOutcome::Failed { stack as kept_stack } -> {
-                                        close_dirty_stack(move kept_stack);
-                                        |page_arena|::arena_close(move current_accum);
-                                        DirtyStepOutcome::Failed
+                                        fail_dirty_step(move kept_stack, move current_accum)
                                     },
                                     DirtyFramePushOutcome::Ready { stack as next_stack } ->
                                         DirtyStepOutcome::Continue { stack: move next_stack, current_accum: move current_accum }
@@ -1091,13 +1084,7 @@ machine step_dirty_frame_once(
                     let with_entry_len: |page_arena|::ArenaGrowOutcome = push_u64_le_into(move with_next_offset, entry_slice.length, 0u64);
                     let with_entry_bytes: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_entry_len, entry_slice);
                     let with_full_path: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_entry_bytes, full_path);
-                    match with_full_path {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            |page_arena|::ArenaOpenOutcome::Failed
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready_pack } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_pack }
-                    }
+                    finish_arena_grow(with_full_path)
                 }
             }
         }
@@ -1229,9 +1216,7 @@ machine step_dirty_frame_once(
                 };
                 match replace_top_dirty_frame_meta(move stack, advanced_meta) {
                     DirtyFramePushOutcome::Failed { stack as kept_stack } -> {
-                        close_dirty_stack(move kept_stack);
-                        |page_arena|::arena_close(move updated_accum);
-                        DirtyStepOutcome::Failed
+                        fail_dirty_step(move kept_stack, move updated_accum)
                     },
                     DirtyFramePushOutcome::Ready { stack as next_stack } ->
                         DirtyStepOutcome::Continue { stack: move next_stack, current_accum: move updated_accum }
@@ -1397,8 +1382,7 @@ machine step_dirty_frame_once(
                         );
                         match with_repo_header {
                             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move packed_arena);
-                                |page_arena|::arena_close(move kept);
+                                close_two_arenas(move packed_arena, move kept);
                                 close_dirty_stack(move stack);
                                 DirtyStepOutcome::Failed
                             },
@@ -1413,8 +1397,7 @@ machine step_dirty_frame_once(
                                 );
                                 match copy_capture_stdout_arena(move capture, false) {
                                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move packed_arena);
-                                        |page_arena|::arena_close(move ready_parent_accum);
+                                        close_two_arenas(move packed_arena, move ready_parent_accum);
                                         close_dirty_stack(move stack);
                                         DirtyStepOutcome::Failed
                                     },
@@ -1428,8 +1411,7 @@ machine step_dirty_frame_once(
                                         |page_arena|::arena_close(move ready_parent_accum);
                                         match bytes_with_saved {
                                             |page_arena|::ArenaGrowOutcome::Failed { arena as kept_bytes } -> {
-                                                |page_arena|::arena_close(move child_entries_arena);
-                                                |page_arena|::arena_close(move packed_arena);
+                                                close_two_arenas(move child_entries_arena, move packed_arena);
                                                 |page_arena|::arena_close(move kept_bytes);
                                                 |page_arena|::arena_close(move stack.meta_arena);
                                                 DirtyStepOutcome::Failed
@@ -1455,8 +1437,7 @@ machine step_dirty_frame_once(
                                                 );
                                                 match parent_updated {
                                                     DirtyFramePushOutcome::Failed { stack as kept_stack } -> {
-                                                        |page_arena|::arena_close(move child_entries_arena);
-                                                        |page_arena|::arena_close(move packed_arena);
+                                                        close_two_arenas(move child_entries_arena, move packed_arena);
                                                         close_dirty_stack(move kept_stack);
                                                         DirtyStepOutcome::Failed
                                                     },
@@ -1467,8 +1448,7 @@ machine step_dirty_frame_once(
                                                             child_repo_path,
                                                             arena_slice(@child_entries_arena)
                                                         );
-                                                        |page_arena|::arena_close(move child_entries_arena);
-                                                        |page_arena|::arena_close(move packed_arena);
+                                                        close_two_arenas(move child_entries_arena, move packed_arena);
                                                         match pushed_child {
                                                             DirtyFramePushOutcome::Failed { stack as kept_stack } -> {
                                                                 close_dirty_stack(move kept_stack);
@@ -1606,16 +1586,14 @@ public machine audit_and_emit_inventory_file(
                 |page_arena|::ArenaOpenOutcome::Ready { arena as catalog_p } ->
                     match rust_path {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move rules_p);
-                            |page_arena|::arena_close(move catalog_p);
+                            close_two_arenas(move rules_p, move catalog_p);
                             false
                         },
                         |page_arena|::ArenaOpenOutcome::Ready { arena as rust_p } -> {
                             let rules_read: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@rules_p));
                             let catalog_read: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@catalog_p));
                             let rust_read: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@rust_p));
-                            |page_arena|::arena_close(move rules_p);
-                            |page_arena|::arena_close(move catalog_p);
+                            close_two_arenas(move rules_p, move catalog_p);
                             |page_arena|::arena_close(move rust_p);
                             let emitted: bool8 = blocks? emit_from_reads(output_directory, move rules_read, move catalog_read, move rust_read);
                             emitted
@@ -1675,8 +1653,7 @@ public machine audit_and_emit_inventory_file(
                     |host_io|::FileReadOutcome::Ready { arena as catalog_bytes } ->
                         match move rust_read {
                             |host_io|::FileReadOutcome::Failed { kind as _unused } -> {
-                                |page_arena|::arena_close(move rules_bytes);
-                                |page_arena|::arena_close(move catalog_bytes);
+                                close_two_arenas(move rules_bytes, move catalog_bytes);
                                 false
                             },
                             |host_io|::FileReadOutcome::Ready { arena as rust_bytes } -> {
@@ -1685,8 +1662,7 @@ public machine audit_and_emit_inventory_file(
                                     arena_slice(@catalog_bytes),
                                     arena_slice(@rust_bytes)
                                 );
-                                |page_arena|::arena_close(move rules_bytes);
-                                |page_arena|::arena_close(move catalog_bytes);
+                                close_two_arenas(move rules_bytes, move catalog_bytes);
                                 |page_arena|::arena_close(move rust_bytes);
                                 match json_out {
                                     |page_arena|::ArenaOpenOutcome::Failed -> false,
@@ -2113,8 +2089,7 @@ public machine build_and_retain_fixture_host(
                             sha256_hex: move sha256_hex
                         },
                     false -> {
-                        |page_arena|::arena_close(move retained_path);
-                        |page_arena|::arena_close(move sha256_hex);
+                        close_two_arenas(move retained_path, move sha256_hex);
                         |foreign_fixture|::PreparedLibraryOutcome::Failed
                     }
                 }
@@ -2480,10 +2455,8 @@ machine close_artifact_match(
     transition move item {
         ArtifactMatch::Missing -> {},
         ArtifactMatch::Found { artifact_json, artifact_file, target_name, opt_level, is_binary as _unused_binary } -> {
-            |page_arena|::arena_close(move artifact_json);
-            |page_arena|::arena_close(move artifact_file);
-            |page_arena|::arena_close(move target_name);
-            |page_arena|::arena_close(move opt_level);
+            close_two_arenas(move artifact_json, move artifact_file);
+            close_two_arenas(move target_name, move opt_level);
         }
     }
 }
@@ -2507,8 +2480,7 @@ machine close_retained_receipt(
     transition move receipt {
         RetainedArtifactReceipt::Invalid -> {},
         RetainedArtifactReceipt::Ready { retained_path, sha256_hex, receipt_json } -> {
-            |page_arena|::arena_close(move retained_path);
-            |page_arena|::arena_close(move sha256_hex);
+            close_two_arenas(move retained_path, move sha256_hex);
             |page_arena|::arena_close(move receipt_json);
         }
     }
@@ -2556,20 +2528,16 @@ machine process_build_ndjson(
                         RetainedArtifactReceipt::Ready { retained_path as omega_retained_path, sha256_hex as omega_sha256_hex, receipt_json as omega_receipt_json } ->
                             match move retained_compiler {
                                 RetainedArtifactReceipt::Invalid -> {
-                                    |page_arena|::arena_close(move omega_retained_path);
-                                    |page_arena|::arena_close(move omega_sha256_hex);
+                                    close_two_arenas(move omega_retained_path, move omega_sha256_hex);
                                     |page_arena|::arena_close(move omega_receipt_json);
                                     PreparedProducerOutcome::Failed
                                 },
                                 RetainedArtifactReceipt::Ready { retained_path as compiler_retained_path, sha256_hex as compiler_sha256_hex, receipt_json as compiler_receipt_json } ->
                                     match blocks? capture_source_identity(repo_root) {
                                         SourceIdentityOutcome::Failed -> {
-                                            |page_arena|::arena_close(move omega_retained_path);
-                                            |page_arena|::arena_close(move omega_sha256_hex);
-                                            |page_arena|::arena_close(move omega_receipt_json);
-                                            |page_arena|::arena_close(move compiler_retained_path);
-                                            |page_arena|::arena_close(move compiler_sha256_hex);
-                                            |page_arena|::arena_close(move compiler_receipt_json);
+                                            close_two_arenas(move omega_retained_path, move omega_sha256_hex);
+                                            close_two_arenas(move omega_receipt_json, move compiler_retained_path);
+                                            close_two_arenas(move compiler_sha256_hex, move compiler_receipt_json);
                                             PreparedProducerOutcome::Failed
                                         },
                                         SourceIdentityOutcome::Ready { identity as after_source } -> {
@@ -2587,14 +2555,11 @@ machine process_build_ndjson(
                                                         arena_slice(@compiler_receipt_json)
                                                     )
                                             };
-                                            |page_arena|::arena_close(move omega_receipt_json);
-                                            |page_arena|::arena_close(move compiler_receipt_json);
+                                            close_two_arenas(move omega_receipt_json, move compiler_receipt_json);
                                             match !wrote_producer_json {
                                                 true -> {
-                                                    |page_arena|::arena_close(move omega_retained_path);
-                                                    |page_arena|::arena_close(move omega_sha256_hex);
-                                                    |page_arena|::arena_close(move compiler_retained_path);
-                                                    |page_arena|::arena_close(move compiler_sha256_hex);
+                                                    close_two_arenas(move omega_retained_path, move omega_sha256_hex);
+                                                    close_two_arenas(move compiler_retained_path, move compiler_sha256_hex);
                                                     PreparedProducerOutcome::Failed
                                                 },
                                                 false -> {
@@ -2754,15 +2719,13 @@ machine extract_artifact_details(
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as opt_arena } ->
                                     match push_arena_from_slice(line) {
                                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                                            |page_arena|::arena_close(move file_arena);
-                                            |page_arena|::arena_close(move opt_arena);
+                                            close_two_arenas(move file_arena, move opt_arena);
                                             ArtifactMatch::Missing
                                         },
                                         |page_arena|::ArenaOpenOutcome::Ready { arena as json_line_arena } ->
                                             match normalize_target_name_arena(wanted_target) {
                                                 |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                    |page_arena|::arena_close(move file_arena);
-                                                    |page_arena|::arena_close(move opt_arena);
+                                                    close_two_arenas(move file_arena, move opt_arena);
                                                     |page_arena|::arena_close(move json_line_arena);
                                                     ArtifactMatch::Missing
                                                 },
@@ -2811,14 +2774,7 @@ machine extract_json_string_arena(
     crashes? Abort {
     transition |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-            match |json_codec|::json_node_push_text(document, node_id, move arena) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|json_codec|::json_node_push_text(document, node_id, move arena))
     }
 }
 
@@ -2973,8 +2929,7 @@ machine retain_and_authenticate_artifact(
                                     let sha_grow: |page_arena|::ArenaGrowOutcome = |host_io|::push_sha256_hex(move empty_hex, arena_slice(@source_bytes));
                                     match sha_grow {
                                         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                            |page_arena|::arena_close(move kept);
-                                            |page_arena|::arena_close(move source_bytes);
+                                            close_two_arenas(move kept, move source_bytes);
                                             RetainedArtifactReceipt::Invalid
                                         },
                                         |page_arena|::ArenaGrowOutcome::Ready { arena as sha_arena } -> {
@@ -2986,8 +2941,7 @@ machine retain_and_authenticate_artifact(
                                             );
                                             match fp_path_outcome {
                                                 |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                    |page_arena|::arena_close(move sha_arena);
-                                                    |page_arena|::arena_close(move source_bytes);
+                                                    close_two_arenas(move sha_arena, move source_bytes);
                                                     RetainedArtifactReceipt::Invalid
                                                 },
                                                 |page_arena|::ArenaOpenOutcome::Ready { arena as fp_path_arena } -> {
@@ -3001,8 +2955,7 @@ machine retain_and_authenticate_artifact(
                                                         arena_slice(found_opt),
                                                         arena_slice(found_json)
                                                     );
-                                                    |page_arena|::arena_close(move fp_path_arena);
-                                                    |page_arena|::arena_close(move sha_arena);
+                                                    close_two_arenas(move fp_path_arena, move sha_arena);
                                                     |page_arena|::arena_close(move source_bytes);
                                                     fp_ok_and_receipt
                                                 }
@@ -3102,8 +3055,7 @@ machine verify_fingerprint_and_copy(
                                 fp_slice,
                                 cargo_artifact_json
                             );
-                            |page_arena|::arena_close(move fp_sha_arena);
-                            |page_arena|::arena_close(move fp_bytes_arena);
+                            close_two_arenas(move fp_sha_arena, move fp_bytes_arena);
                             retained_outcome
                         }
                     }
@@ -3163,8 +3115,7 @@ machine retain_copy_and_build_receipt(
                             );
                             match receipt_outcome {
                                 |page_arena|::ArenaOpenOutcome::Failed -> {
-                                    |page_arena|::arena_close(move dest_path_arena);
-                                    |page_arena|::arena_close(move sha_copy_arena);
+                                    close_two_arenas(move dest_path_arena, move sha_copy_arena);
                                     RetainedArtifactReceipt::Invalid
                                 },
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as ready_receipt } ->
@@ -3229,8 +3180,7 @@ machine verify_written_digest(
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as actual_hex } -> {
                     let matched: bool8 = |byte_text|::bytes_equal(arena_slice(@actual_hex), expected_hex);
-                    |page_arena|::arena_close(move actual_hex);
-                    |page_arena|::arena_close(move bytes);
+                    close_two_arenas(move actual_hex, move bytes);
                     matched
                 }
             }
@@ -3245,14 +3195,7 @@ machine compute_hex_sha256_arena(
     crashes? Abort {
     transition |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-            match |host_io|::push_sha256_hex(move arena, bytes) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|host_io|::push_sha256_hex(move arena, bytes))
     }
 }
 
@@ -3299,13 +3242,7 @@ machine build_artifact_receipt_json(
                 |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_slice_checked(move with_fp_contents, ",\"rustflags\":"), rustflags_slice),
                 "}]}"
             );
-            match with_fp_rustflags {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
+            finish_arena_grow(with_fp_rustflags)
         }
     }
 }
@@ -3964,13 +3901,7 @@ public machine format_candidate_digest_path(
         transition |page_arena|::open_arena(path_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_open } ->
-                match |host_io|::path_join_into(move path_open, deps_dir, filename_slice) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_path } -> {
-                        |page_arena|::arena_close(move kept_path);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_path }
-                }
+                finish_arena_grow(|host_io|::path_join_into(move path_open, deps_dir, filename_slice))
         }
     }
 }

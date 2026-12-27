@@ -10,6 +10,21 @@ use optimizer.omg;
 use producer_pin.omg;
 use qualify.omg;
 
+machine finish_arena_grow(
+    outcome: |page_arena|::ArenaGrowOutcome
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            |page_arena|::arena_close(move kept);
+            |page_arena|::ArenaOpenOutcome::Failed
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+    }
+}
+
 // Native + Psi unit tests for `xtask_qualify`:
 // covers strict decimal seed parsing, 64-bit LCG arithmetic corpus + `--report-file`
 // policy/roster verification, all 15 bridge suites + mutation twins, inventory audit
@@ -174,13 +189,7 @@ machine replace_first_bytes(
                         push_slice(|page_arena|::arena_push_slice(move arena, @source[0..match_offset]), replacement),
                         @source[tail_start..source.length]
                     );
-                    match built {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            |page_arena|::ArenaOpenOutcome::Failed
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                    }
+                    finish_arena_grow(built)
                 }
             }
     }
@@ -199,36 +208,18 @@ machine test_seed_parsing_strict_decimal()
         |arithmetic|::SeedParseOutcome::Invalid -> false,
         |arithmetic|::SeedParseOutcome::Ready { seed_value } -> seed_value == 18446744073709551615u64
     };
-    let overflow_rejected: bool8 = match |arithmetic|::parse_seed_decimal("18446744073709551616") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let plus_rejected: bool8 = match |arithmetic|::parse_seed_decimal("+1") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let leading_whitespace_rejected: bool8 = match |arithmetic|::parse_seed_decimal(" 42") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let trailing_whitespace_rejected: bool8 = match |arithmetic|::parse_seed_decimal("42 ") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let hex_rejected: bool8 = match |arithmetic|::parse_seed_decimal("0x10") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let negative_rejected: bool8 = match |arithmetic|::parse_seed_decimal("-1") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    let empty_rejected: bool8 = match |arithmetic|::parse_seed_decimal("") {
-        |arithmetic|::SeedParseOutcome::Invalid -> true,
-        |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
-    };
-    expect_true(default_ok && u64_max_ok && overflow_rejected && plus_rejected && leading_whitespace_rejected && trailing_whitespace_rejected
-        && hex_rejected && negative_rejected && empty_rejected);
+    expect_true(default_ok && u64_max_ok && rejects_seed("18446744073709551616") && rejects_seed("+1") && rejects_seed(" 42") && rejects_seed("42 ")
+        && rejects_seed("0x10") && rejects_seed("-1") && rejects_seed(""));
+
+    machine rejects_seed(
+        text: @[u8]
+    ) -> bool8
+        reaches none {
+        transition |arithmetic|::parse_seed_decimal(text) {
+            |arithmetic|::SeedParseOutcome::Invalid -> true,
+            |arithmetic|::SeedParseOutcome::Ready { seed_value as _unused_seed } -> false
+        }
+    }
 }
 
 machine test_arithmetic_lcg_generation_stats_and_roster()
@@ -311,13 +302,7 @@ machine test_arithmetic_lcg_generation_stats_and_roster()
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let with_header: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(|page_arena|::arena_push_slice(move arena, "target: "), host), "\n");
                 let built: |page_arena|::ArenaGrowOutcome = append_cases(move with_header, host, 0u64, case_count);
-                match built {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(built)
             }
         }
 
@@ -510,13 +495,7 @@ machine test_bridge_roster_all_suites_and_twins()
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let header: |page_arena|::ArenaGrowOutcome = push_slice(push_slice(|page_arena|::arena_push_slice(move arena, "target: "), host), "\n");
                 let filled: |page_arena|::ArenaGrowOutcome = append_suite_items(move header, suite_index, host, 0u64, count);
-                match filled {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(filled)
             }
         }
 
@@ -677,13 +656,7 @@ machine verify_synthetic_77_rule_inventory(
                     "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |\n| --- | --- | --- | --- | --- | --- |\n"
                 );
                 let filled: |page_arena|::ArenaGrowOutcome = append_rows(move table_header, 0u64);
-                match filled {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(filled)
             }
         }
 
@@ -784,13 +757,7 @@ machine verify_synthetic_77_rule_inventory(
                 );
                 let opt_bit_body: |page_arena|::ArenaGrowOutcome = append_opt_bit_arms(move opt_bit_header, 1u64);
                 let opt_bit_closed: |page_arena|::ArenaGrowOutcome = push_slice(move opt_bit_body, "        _ -> 0u128\n    }\n}\n");
-                match opt_bit_closed {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(opt_bit_closed)
             }
         }
 
@@ -946,13 +913,7 @@ machine verify_synthetic_77_rule_inventory(
                 let vocab_header_step: |page_arena|::ArenaGrowOutcome = push_slice(move defaults_step, "];\noptimization_vocabulary! {\n    77;\n");
                 let vocab_body_step: |page_arena|::ArenaGrowOutcome = append_vocab(move vocab_header_step, 0u64);
                 let vocab_closed_step: |page_arena|::ArenaGrowOutcome = push_slice(move vocab_body_step, "}\n");
-                match vocab_closed_step {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(vocab_closed_step)
             }
         }
 

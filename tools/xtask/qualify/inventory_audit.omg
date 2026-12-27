@@ -1491,9 +1491,15 @@ machine run_inventory_audit(
         crashes? Trap
         crashes? Abort {
         let phases_slice: @[u8] = arena_slice(rule_phases);
-        let starts_ok: bool8 = check_name_start_table(stripped, rule_names);
-        let lengths_ok: bool8 = check_name_length_table(stripped, rule_names);
-        let phase_table_ok: bool8 = check_phase_table(stripped, phases_slice);
+        let starts_ok: bool8 = build_indexed_table(0u64, extract_array_body(stripped, "OPT_NAME_START", "[u16; 78] = ["), 2048u64, rule_names, "");
+        let lengths_ok: bool8 = build_indexed_table(1u64, extract_array_body(stripped, "OPT_NAME_LEN", "[u16; 78] = ["), 2048u64, rule_names, "");
+        let phase_table_ok: bool8 = build_indexed_table(
+            2u64,
+            extract_array_body(stripped, "OPT_PHASE_TABLE", "[u8; 78] = ["),
+            1024u64,
+            rule_names,
+            phases_slice
+        );
         let psi_table_ok: bool8 = check_psi_tables(stripped, phases_slice);
         let opt_bit_ok: bool8 = check_opt_bit_machine(stripped);
         starts_ok && lengths_ok && phase_table_ok && psi_table_ok && opt_bit_ok
@@ -1513,35 +1519,47 @@ machine run_inventory_audit(
         }
     }
 
-    machine check_name_start_table(
-        stripped: @[u8],
-        rule_names: @|page_arena|::TextList
+    machine compare_built_array(
+        body: @[u8],
+        built: |page_arena|::ArenaGrowOutcome
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let body: @[u8] = extract_array_body(stripped, "OPT_NAME_START", "[u16; 78] = [");
-        transition |page_arena|::open_arena(2048u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let built: |page_arena|::ArenaGrowOutcome = build_starts_body(move arena, rule_names, 0u64, 0u64);
-                match built {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
-                        |page_arena|::arena_close(move ready);
-                        table_matches
-                    }
-                }
+        transition built {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                |page_arena|::arena_close(move kept);
+                false
+            },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
+                |page_arena|::arena_close(move ready);
+                table_matches
             }
         }
+    }
 
-        machine build_starts_body(
+    machine build_indexed_table(
+        table_kind: u64,
+        body: @[u8],
+        capacity: u64,
+        rule_names: @|page_arena|::TextList,
+        phases_slice: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(capacity) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                compare_built_array(body, build_body(move arena, table_kind, rule_names, phases_slice, 0u64, 0u64))
+        }
+
+        machine build_body(
             arena: |page_arena|::PageArena,
+            table_kind: u64,
             rule_names: @|page_arena|::TextList,
+            phases_slice: @[u8],
             index: u64,
             running_offset: u64
         ) -> |page_arena|::ArenaGrowOutcome
@@ -1554,121 +1572,34 @@ machine run_inventory_audit(
                 true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
                 false -> {
                     let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
-                    let entry_done: |page_arena|::ArenaGrowOutcome = push_u64_suffix(move prefix_done, running_offset, "u16");
-                    let next_offset: u64 = match index == 0u64 {
-                        true -> 0u64,
-                        false -> running_offset +% list_item(rule_names, index - 1u64).length
+                    let suffix: @[u8] = match table_kind == 2u64 {
+                        true -> "u8",
+                        false -> "u16"
                     };
-                    match entry_done {
+                    let value: u64 = match table_kind == 0u64 {
+                        true -> running_offset,
+                        false ->
+                            match table_kind == 1u64 {
+                                true ->
+                                    match index == 0u64 {
+                                        true -> 0u64,
+                                        false -> list_item(rule_names, index - 1u64).length
+                                    },
+                                false ->
+                                    match index == 0u64 || index - 1u64 >= phases_slice.length {
+                                        true -> 0u64,
+                                        false -> phases_slice[index - 1u64] as u64
+                                    }
+                            }
+                    };
+                    let next_offset: u64 = match table_kind == 0u64 && index > 0u64 {
+                        true -> running_offset +% list_item(rule_names, index - 1u64).length,
+                        false -> running_offset
+                    };
+                    match push_u64_suffix(move prefix_done, value, suffix) {
                         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } ->
-                            build_starts_body(move next_arena, rule_names, index + 1u64, next_offset)
-                    }
-                }
-            }
-        }
-    }
-
-    machine check_name_length_table(
-        stripped: @[u8],
-        rule_names: @|page_arena|::TextList
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let body: @[u8] = extract_array_body(stripped, "OPT_NAME_LEN", "[u16; 78] = [");
-        transition |page_arena|::open_arena(2048u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let built: |page_arena|::ArenaGrowOutcome = build_lengths_body(move arena, rule_names, 0u64);
-                match built {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
-                        |page_arena|::arena_close(move ready);
-                        table_matches
-                    }
-                }
-            }
-        }
-
-        machine build_lengths_body(
-            arena: |page_arena|::PageArena,
-            rule_names: @|page_arena|::TextList,
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 78u64
-            terminates by 78u64 - index
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition index >= 78u64 {
-                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-                false -> {
-                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
-                    let item_length: u64 = match index == 0u64 {
-                        true -> 0u64,
-                        false -> list_item(rule_names, index - 1u64).length
-                    };
-                    match push_u64_suffix(move prefix_done, item_length, "u16") {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> build_lengths_body(move next_arena, rule_names, index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine check_phase_table(
-        stripped: @[u8],
-        phases_slice: @[u8]
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let body: @[u8] = extract_array_body(stripped, "OPT_PHASE_TABLE", "[u8; 78] = [");
-        transition |page_arena|::open_arena(1024u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let built: |page_arena|::ArenaGrowOutcome = build_phase_body(move arena, phases_slice, 0u64);
-                match built {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
-                        |page_arena|::arena_close(move ready);
-                        table_matches
-                    }
-                }
-            }
-        }
-
-        machine build_phase_body(
-            arena: |page_arena|::PageArena,
-            phases_slice: @[u8],
-            index: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires index <= 78u64
-            terminates by 78u64 - index
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition index >= 78u64 {
-                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-                false -> {
-                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
-                    let phase_byte_value: u64 = match index == 0u64 || index - 1u64 >= phases_slice.length {
-                        true -> 0u64,
-                        false -> phases_slice[index - 1u64] as u64
-                    };
-                    match push_u64_suffix(move prefix_done, phase_byte_value, "u8") {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> build_phase_body(move next_arena, phases_slice, index + 1u64)
+                            build_body(move next_arena, table_kind, rule_names, phases_slice, index + 1u64, next_offset)
                     }
                 }
             }
