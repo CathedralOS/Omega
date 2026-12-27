@@ -308,3 +308,31 @@ public machine test_record_across_argument_bank()
     );
     expect_exit(move buffers, 42u32);
 }
+
+public machine test_shared_bool8_slice()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine score(flags:@[bool8])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[2] {true->42,false->7}} machine main()->u8 {let flags:[bool8;3]=[true,false,true];score(@flags[..])}"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_mutable_bool8_field_slice()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Cache { valid:[bool8;3]; } machine update(flags:@mutable [bool8]) { match flags.length==3 { true->{ flags[0]=true; flags[1]=false; },false->{} } } machine main()->u8 { mutable cache:Cache=Cache{valid:[false,true,true]}; update(@mutable cache.valid[..]); transition cache.valid[0] && !cache.valid[1] && cache.valid[2] {true->42,false->7} }"
+    );
+    expect_exit(move buffers, 42u32);
+}
