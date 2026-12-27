@@ -1726,65 +1726,32 @@ machine emit_hosted_image_impl(
                     |dyn|::CreateOutcome::Ok { buffer as raw_ends } -> {
                         mutable ends_buf: |dyn|::DynamicBuffer<u64> = move raw_ends;
                         let ends_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable ends_buf);
-                        let use_ends: bool8 = ends_slice.length == ilen;
-                        let raw_after: |text|::EncodeCursor = match use_ends {
-                            true ->
-                                encode_block_insts(
-                                    text_store,
-                                    events,
-                                    scratch,
-                                    flags_dead_at_end,
-                                    |flags|::FlagsLivenessCursor { .. },
-                                    @mutable ends_slice[..ilen],
-                                    prog,
-                                    bf_functions,
-                                    bf_parameter_moves,
-                                    bf_blocks,
-                                    bf_instructions,
-                                    bf_terminators,
-                                    bf_trapping,
-                                    bf_arg_rows,
-                                    spill_slot_count,
-                                    istart,
-                                    0u64,
-                                    ilen,
-                                    text_len,
-                                    encoded_count,
-                                    ws,
-                                    slot_calls,
-                                    call_patch_offsets,
-                                    calls
-                                ),
-                            false -> {
-                                mutable empty_ends: [u64; 0u64];
-                                encode_block_insts(
-                                    text_store,
-                                    events,
-                                    scratch,
-                                    flags_dead_at_end,
-                                    |flags|::FlagsLivenessCursor { .. },
-                                    @mutable empty_ends[..],
-                                    prog,
-                                    bf_functions,
-                                    bf_parameter_moves,
-                                    bf_blocks,
-                                    bf_instructions,
-                                    bf_terminators,
-                                    bf_trapping,
-                                    bf_arg_rows,
-                                    spill_slot_count,
-                                    istart,
-                                    0u64,
-                                    ilen,
-                                    text_len,
-                                    encoded_count,
-                                    ws,
-                                    slot_calls,
-                                    call_patch_offsets,
-                                    calls
-                                )
-                            }
-                        };
+                        let raw_after: |text|::EncodeCursor = encode_block_insts(
+                            text_store,
+                            events,
+                            scratch,
+                            flags_dead_at_end,
+                            |flags|::FlagsLivenessCursor { .. },
+                            @mutable ends_slice[..ilen],
+                            prog,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            text_len,
+                            encoded_count,
+                            ws,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls
+                        );
                         let done: |text|::EncodeCursor = finish_block_post_alloc_opt(
                             text_store,
                             prog,
@@ -1795,7 +1762,7 @@ machine emit_hosted_image_impl(
                             raw_after,
                             call_patches_before,
                             ws,
-                            use_ends,
+                            true,
                             flags_dead_at_end,
                             |dyn|::as_slice::<u64>(@ends_buf)
                         );
