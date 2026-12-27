@@ -12,14 +12,16 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // authority.
 
 public data Extent [linear]
-    requires |region|::no_wrap(self.base, self.length) {
+    requires |region|::no_wrap(self.base, self.length)
+{
     base: address;
     length: u64;
     region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public data ZeroedExtent [linear]
-    requires |region|::no_wrap(self.base, self.length) {
+    requires |region|::no_wrap(self.base, self.length)
+{
     base: address;
     length: u64;
     region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
@@ -34,7 +36,8 @@ public machine forget_zeroed(
     extent: ZeroedExtent
 ) -> Extent
     ensures result.base == extent.base, result.length == extent.length
-    reaches none {
+    reaches none
+{
     let { base, length, region as zeroed } = move extent;
     let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
     Extent { base: base, length: length, region: move unknown }
@@ -48,7 +51,8 @@ public machine split_zeroed_extent(
     ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64
         || result.rest.base == whole.base, result.rest.length == 0u64
         || embed(result.rest.base) == embed(whole.base) + embed(requested)
-    reaches none {
+    reaches none
+{
     let { base, length, region as whole_region } = move whole;
     let rest_length: u64 = length - requested;
     match requested == length {
@@ -93,7 +97,8 @@ public machine merge_extents(
     ensures embed(result.length) == embed(left.length) + embed(right.length), left.length == 0u64
         || result.base == left.base, left.length != 0u64
         || result.base == right.base
-    reaches none {
+    reaches none
+{
     let {
         base as left_base,
         length as left_length,
@@ -122,7 +127,8 @@ public machine merge_extents(
 
 // The run holds live elements. Its page also owns any unused bytes at the end of the mapping.
 public data Run<T> [linear]
-    requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), |region|::no_wrap(self.base, self.byte_length), embed(self.base) + embed(self.count) * embed(size_of::<T>()) <= address::Bound, embed(self.base) % embed(align_of::<T>()) == 0 {
+    requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), |region|::no_wrap(self.base, self.byte_length), embed(self.base) + embed(self.count) * embed(size_of::<T>()) <= address::Bound, embed(self.base) % embed(align_of::<T>()) == 0
+{
     base: address;
     count: u64;
     stride: u64;
@@ -138,7 +144,8 @@ public data RunParts<T> [linear] {
 public data PageRun<T> [linear]
     requires embed(self.run.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.run.count != 0u64
         || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<T>()) {
+        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<T>())
+{
     run: Run<T>;
     tail_slack: Extent;
 }
@@ -151,7 +158,8 @@ machine lemma_no_wrap_eq(
 )
     requires |region|::no_wrap(base, length), embed(count) * embed(stride) <= embed(length)
     ensures embed(base) + embed(count) * embed(stride) <= address::Bound
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_no_wrap_from_mul(
@@ -162,7 +170,8 @@ machine lemma_no_wrap_from_mul(
 )
     requires embed(base) + embed(count) * embed(stride) <= address::Bound, embed(length) <= embed(count) * embed(stride)
     ensures |region|::no_wrap(base, length)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_no_wrap_lt(
@@ -172,7 +181,8 @@ machine lemma_no_wrap_lt(
 )
     requires |region|::no_wrap(base, large), small < large
     ensures embed(base) + embed(small) < address::Bound
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_succ(
@@ -182,7 +192,8 @@ machine lemma_mul_succ(
 )
     requires embed(second_arg) == embed(left) + 1
     ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_lt(
@@ -194,7 +205,8 @@ machine lemma_mul_lt(
 )
     requires cut < count, stride > 0u64, embed(left_bytes) == embed(cut) * embed(stride), embed(total_bytes) == embed(count) * embed(stride)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     let cut_plus_one: u64 = cut + 1u64;
     lemma_mul_succ(cut, cut_plus_one, stride);
     lemma_mul_mono_le(cut_plus_one, count, stride);
@@ -211,7 +223,8 @@ machine lemma_mul_lt_finish(
 )
     requires stride > 0u64, embed(left_bytes) == embed(cut) * embed(stride), embed(cut_plus_one) * embed(stride) == embed(cut) * embed(stride) + embed(stride), embed(cut_plus_one) * embed(stride) <= embed(count) * embed(stride), embed(total_bytes) == embed(count) * embed(stride)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     lemma_mul_sum_le(cut, cut_plus_one, count, stride);
     lemma_eq_le(left_bytes, stride, total_bytes, cut, count, stride);
 }
@@ -224,7 +237,8 @@ machine lemma_mul_sum_le(
 )
     requires embed(cut_plus_one) * embed(stride) == embed(cut) * embed(stride) + embed(stride), embed(cut_plus_one) * embed(stride) <= embed(count) * embed(stride)
     ensures embed(cut) * embed(stride) + embed(stride) <= embed(count) * embed(stride)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_eq_le(
@@ -237,7 +251,8 @@ machine lemma_eq_le(
 )
     requires stride > 0u64, stride == slice, embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     lemma_eq_sum_le(left_bytes, stride, total_bytes, cut, count, slice);
     lemma_add_pos_lt(left_bytes, stride, total_bytes);
 }
@@ -249,7 +264,8 @@ machine lemma_add_pos_lt(
 )
     requires delta >= 1u64, embed(left) + embed(delta) <= embed(right)
     ensures left < right
-    reaches none {
+    reaches none
+{
     let sum: u64 = left + delta;
     match sum <= right {
         true -> {},
@@ -267,7 +283,8 @@ machine lemma_eq_sum_le(
 )
     requires embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures embed(left_bytes) + embed(stride) <= embed(total_bytes)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_mono_le(
@@ -277,7 +294,8 @@ machine lemma_mul_mono_le(
 )
     requires left <= right
     ensures embed(left) * embed(slice) <= embed(right) * embed(slice)
-    reaches none {
+    reaches none
+{
 }
 
 public machine empty_at_address<T>(
@@ -285,7 +303,8 @@ public machine empty_at_address<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(base) % embed(align_of::<T>()) == 0
     ensures result.base == base, result.count == 0u64
-    reaches none {
+    reaches none
+{
     let element_stride: u64 = size_of::<T>();
     let empty_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64>();
     Run {
@@ -301,7 +320,8 @@ public machine retire_empty<T>(
     run: Run<T>
 )
     requires run.count == 0u64
-    reaches none {
+    reaches none
+{
     let { base, count, stride, live } = move run;
     |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count>(move live);
 }
@@ -310,7 +330,8 @@ public machine as_slice<'backing, T>(
     run: @'backing Run<T>
 ) -> @'backing [T]
     ensures result.length == run.count
-    reaches none {
+    reaches none
+{
     let base: address = run.base;
     let count: u64 = run.count;
     let stride: u64 = run.stride;
@@ -321,7 +342,8 @@ public machine as_mut_slice<'backing, T>(
     run: @'backing mutable Run<T>
 ) -> @'backing mutable [T]
     ensures result.length == run.count
-    reaches none {
+    reaches none
+{
     let base: address = run.base;
     let count: u64 = run.count;
     let stride: u64 = run.stride;
@@ -334,7 +356,8 @@ public machine adopt_zeroed<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == count
-    reaches none {
+    reaches none
+{
     let { base, length, region as zeroed } = move storage;
     let element_stride: u64 = size_of::<T>();
     lemma_no_wrap_eq(base, length, count, element_stride);
@@ -352,7 +375,8 @@ public machine retire_plain<T>(
     run: Run<T>
 ) -> Extent
     ensures result.base == run.base, embed(result.length) == embed(run.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base, count, stride, live } = move run;
     let byte_length: u64 = count * size_of::<T>();
     let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
@@ -366,7 +390,8 @@ public machine split<T>(
     requires cut <= run.count
     ensures result.left.base == run.base, result.left.count == cut, result.right.count == run.count - cut, result.right.count == 0u64
         || embed(result.right.base) == embed(run.base) + embed(cut) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base, count, stride, live } = move run;
     let total_bytes: u64 = count * size_of::<T>();
     let left_bytes: u64 = cut * size_of::<T>();
@@ -427,7 +452,8 @@ public machine adopt_zeroed_page<T>(
 ) -> PageRun<T>
     requires embed(size_of::<T>()) > 0, embed(count) * embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<T>()) + embed(result.tail_slack.length) == embed(storage.length)
-    reaches none {
+    reaches none
+{
     transition count == 0u64 {
         true -> {
             let empty_run: Run<T> = empty_at_address::<T>(storage.base);
@@ -449,7 +475,8 @@ public machine retire_plain_page<T>(
     page_run: PageRun<T>
 ) -> Extent
     ensures result.base == page_run.run.base, embed(result.length) == embed(page_run.run.count) * embed(size_of::<T>()) + embed(page_run.tail_slack.length)
-    reaches none {
+    reaches none
+{
     let { run, tail_slack } = move page_run;
     transition run.count == 0u64 {
         true -> {
@@ -467,13 +494,15 @@ public machine as_page_mut_slice<'backing, T>(
     page_run: @'backing mutable PageRun<T>
 ) -> @'backing mutable [T]
     ensures result.length == page_run.run.count
-    reaches none {
+    reaches none
+{
     as_mut_slice::<T>(@mutable page_run.run)
 }
 
 // Binary splits keep each proof local. Retirement joins the exact adjacent extents in reverse order.
 public data Split2<T> [linear]
-    requires self.left.base == self.base, self.left.count > 0u64, self.right.count > 0u64, embed(self.right.base) == embed(self.left.base) + embed(self.left.count) * embed(size_of::<T>()), embed(self.left.count) + embed(self.right.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
+    requires self.left.base == self.base, self.left.count > 0u64, self.right.count > 0u64, embed(self.right.base) == embed(self.left.base) + embed(self.left.count) * embed(size_of::<T>()), embed(self.left.count) + embed(self.right.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615
+{
     base: address;
     count: u64;
     left: Run<T>;
@@ -486,7 +515,8 @@ public machine split2<T>(
 ) -> Split2<T>
     requires first_count > 0u64, first_count < whole.count
     ensures result.base == whole.base, result.count == whole.count, result.left.count == first_count, result.right.count == whole.count - first_count
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, first_count);
@@ -498,7 +528,8 @@ public machine retire_split2<T>(
     pair: Split2<T>
 ) -> Extent
     ensures result.base == pair.base, embed(result.length) == embed(pair.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let Split2 { base as _, count as _, left, right } = move pair;
     let e_left: Extent = retire_plain::<T>(move left);
     let e_right: Extent = retire_plain::<T>(move right);
@@ -506,7 +537,8 @@ public machine retire_split2<T>(
 }
 
 public data Split3<T> [linear]
-    requires self.ab.base == self.base, self.ab.count > 0u64, self.c.count > 0u64, embed(self.c.base) == embed(self.ab.base) + embed(self.ab.count) * embed(size_of::<T>()), embed(self.ab.count) + embed(self.c.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
+    requires self.ab.base == self.base, self.ab.count > 0u64, self.c.count > 0u64, embed(self.c.base) == embed(self.ab.base) + embed(self.ab.count) * embed(size_of::<T>()), embed(self.ab.count) + embed(self.c.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615
+{
     base: address;
     count: u64;
     ab: Split2<T>;
@@ -520,7 +552,8 @@ public machine split3<T>(
 ) -> Split3<T>
     requires lo_count > 0u64, lo_count < whole.count, first_count > 0u64, first_count < lo_count
     ensures result.base == whole.base, result.count == whole.count, result.ab.left.count == first_count, result.ab.right.count == lo_count - first_count, result.c.count == whole.count - lo_count
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
@@ -533,7 +566,8 @@ public machine retire_split3<T>(
     triple: Split3<T>
 ) -> Extent
     ensures result.base == triple.base, embed(result.length) == embed(triple.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let Split3 { base as _, count as _, ab, c } = move triple;
     let e_ab: Extent = retire_split2::<T>(move ab);
     let e_c: Extent = retire_plain::<T>(move c);
@@ -541,7 +575,8 @@ public machine retire_split3<T>(
 }
 
 public data Split4<T> [linear]
-    requires self.ab.base == self.base, self.ab.count > 0u64, self.cd.count > 0u64, embed(self.cd.base) == embed(self.ab.base) + embed(self.ab.count) * embed(size_of::<T>()), embed(self.ab.count) + embed(self.cd.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
+    requires self.ab.base == self.base, self.ab.count > 0u64, self.cd.count > 0u64, embed(self.cd.base) == embed(self.ab.base) + embed(self.ab.count) * embed(size_of::<T>()), embed(self.ab.count) + embed(self.cd.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615
+{
     base: address;
     count: u64;
     ab: Split2<T>;
@@ -556,7 +591,8 @@ public machine split4<T>(
 ) -> Split4<T>
     requires lo_count > 0u64, lo_count < whole.count, first_count > 0u64, first_count < lo_count, third_count > 0u64, third_count < whole.count - lo_count
     ensures result.base == whole.base, result.count == whole.count, result.ab.left.count == first_count, result.ab.right.count == lo_count - first_count, result.cd.left.count == third_count, result.cd.right.count == whole.count - lo_count - third_count
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
@@ -570,7 +606,8 @@ public machine retire_split4<T>(
     quad: Split4<T>
 ) -> Extent
     ensures result.base == quad.base, embed(result.length) == embed(quad.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let Split4 { base as _, count as _, ab, cd } = move quad;
     let e_ab: Extent = retire_split2::<T>(move ab);
     let e_cd: Extent = retire_split2::<T>(move cd);
@@ -578,7 +615,8 @@ public machine retire_split4<T>(
 }
 
 public data Split8<T> [linear]
-    requires self.lo.base == self.base, self.lo.count > 0u64, self.hi.count > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.count) * embed(size_of::<T>()), embed(self.lo.count) + embed(self.hi.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
+    requires self.lo.base == self.base, self.lo.count > 0u64, self.hi.count > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.count) * embed(size_of::<T>()), embed(self.lo.count) + embed(self.hi.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615
+{
     base: address;
     count: u64;
     lo: Split4<T>;
@@ -597,7 +635,8 @@ public machine split8<T>(
 ) -> Split8<T>
     requires lo_count > 0u64, lo_count < whole.count, lo_lo > 0u64, lo_lo < lo_count, c0 > 0u64, c0 < lo_lo, c2 > 0u64, c2 < lo_count - lo_lo, hi_lo > 0u64, hi_lo < whole.count - lo_count, c4 > 0u64, c4 < hi_lo, c6 > 0u64, c6 < whole.count - lo_count - hi_lo
     ensures result.base == whole.base, result.count == whole.count, result.lo.ab.left.count == c0, result.lo.ab.right.count == lo_lo - c0, result.lo.cd.left.count == c2, result.lo.cd.right.count == lo_count - lo_lo - c2, result.hi.ab.left.count == c4, result.hi.ab.right.count == hi_lo - c4, result.hi.cd.left.count == c6, result.hi.cd.right.count == whole.count - lo_count - hi_lo - c6
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
@@ -611,7 +650,8 @@ public machine retire_split8<T>(
     oct: Split8<T>
 ) -> Extent
     ensures result.base == oct.base, embed(result.length) == embed(oct.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let Split8 { base as _, count as _, lo, hi } = move oct;
     let e_lo: Extent = retire_split4::<T>(move lo);
     let e_hi: Extent = retire_split4::<T>(move hi);
@@ -619,7 +659,8 @@ public machine retire_split8<T>(
 }
 
 public data Split16<T> [linear]
-    requires self.lo.base == self.base, self.lo.count > 0u64, self.hi.count > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.count) * embed(size_of::<T>()), embed(self.lo.count) + embed(self.hi.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615 {
+    requires self.lo.base == self.base, self.lo.count > 0u64, self.hi.count > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.count) * embed(size_of::<T>()), embed(self.lo.count) + embed(self.hi.count) == embed(self.count), embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615
+{
     base: address;
     count: u64;
     lo: Split8<T>;
@@ -646,7 +687,8 @@ public machine split16<T>(
 ) -> Split16<T>
     requires lo_count > 0u64, lo_count < whole.count, l_lo > 0u64, l_lo < lo_count, l_ll > 0u64, l_ll < l_lo, c0 > 0u64, c0 < l_ll, c2 > 0u64, c2 < l_lo - l_ll, l_hl > 0u64, l_hl < lo_count - l_lo, c4 > 0u64, c4 < l_hl, c6 > 0u64, c6 < lo_count - l_lo - l_hl, h_lo > 0u64, h_lo < whole.count - lo_count, h_ll > 0u64, h_ll < h_lo, c8 > 0u64, c8 < h_ll, c10 > 0u64, c10 < h_lo - h_ll, h_hl > 0u64, h_hl < whole.count - lo_count - h_lo, c12 > 0u64, c12 < h_hl, c14 > 0u64, c14 < whole.count - lo_count - h_lo - h_hl
     ensures result.base == whole.base, result.count == whole.count, result.lo.lo.ab.left.count == c0, result.lo.lo.ab.right.count == l_ll - c0, result.lo.lo.cd.left.count == c2, result.lo.lo.cd.right.count == l_lo - l_ll - c2, result.lo.hi.ab.left.count == c4, result.lo.hi.ab.right.count == l_hl - c4, result.lo.hi.cd.left.count == c6, result.lo.hi.cd.right.count == lo_count - l_lo - l_hl - c6, result.hi.lo.ab.left.count == c8, result.hi.lo.ab.right.count == h_ll - c8, result.hi.lo.cd.left.count == c10, result.hi.lo.cd.right.count == h_lo - h_ll - c10, result.hi.hi.ab.left.count == c12, result.hi.hi.ab.right.count == h_hl - c12, result.hi.hi.cd.left.count == c14, result.hi.hi.cd.right.count == whole.count - lo_count - h_lo - h_hl - c14
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
@@ -660,7 +702,8 @@ public machine retire_split16<T>(
     hex: Split16<T>
 ) -> Extent
     ensures result.base == hex.base, embed(result.length) == embed(hex.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let Split16 { base as _, count as _, lo, hi } = move hex;
     let e_lo: Extent = retire_split8::<T>(move lo);
     let e_hi: Extent = retire_split8::<T>(move hi);
@@ -673,7 +716,8 @@ public machine align_up_16(
 ) -> u64
     requires bytes > 0u64, bytes <= 1073741824u64
     ensures result >= bytes, result > 0u64, result <= 1073741840u64, embed(result) % 16 == 0
-    reaches none {
+    reaches none
+{
     let aligned_block_count: u64 = (bytes + 15u64) / 16u64;
     let aligned_byte_count: u64 = aligned_block_count * 16u64;
     match aligned_byte_count >= bytes {
@@ -688,7 +732,8 @@ public machine lemma_align16_divides(
 )
     requires embed(base) % 16 == 0, align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
     ensures embed(base) % embed(align) == 0
-    reaches none {
+    reaches none
+{
     match {
         align == 1u64 -> {},
         align == 2u64 -> {},
@@ -705,7 +750,8 @@ public machine lemma_align16_add(
 )
     requires embed(base) % 16 == 0, embed(offset) % 16 == 0, embed(next_base) == embed(base) + embed(offset)
     ensures embed(next_base) % 16 == 0
-    reaches none {
+    reaches none
+{
 }
 
 public machine lemma_align16_sub(
@@ -715,7 +761,8 @@ public machine lemma_align16_sub(
 )
     requires embed(total) % 16 == 0, embed(left) % 16 == 0, left < total, right == total - left
     ensures embed(right) % 16 == 0, right > 0u64
-    reaches none {
+    reaches none
+{
 }
 
 public machine chunk_bytes<T>(
@@ -723,13 +770,15 @@ public machine chunk_bytes<T>(
 ) -> u64
     requires count > 0u64, embed(size_of::<T>()) > 0, embed(count) * embed(size_of::<T>()) <= 1073741824
     ensures embed(result) >= embed(count) * embed(size_of::<T>()), result > 0u64, result <= 1073741840u64, embed(result) % 16 == 0
-    reaches none {
+    reaches none
+{
     let raw: u64 = count * size_of::<T>();
     align_up_16(raw)
 }
 
 public data SlabChunk<T> [linear]
-    requires self.page_run.run.base == self.base, embed(self.page_run.run.count) * embed(size_of::<T>()) + embed(self.page_run.tail_slack.length) == embed(self.byte_length), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+    requires self.page_run.run.base == self.base, embed(self.page_run.run.count) * embed(size_of::<T>()) + embed(self.page_run.tail_slack.length) == embed(self.byte_length), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     page_run: PageRun<T>;
@@ -745,7 +794,8 @@ public machine adopt_chunk<T>(
         || align_of::<T>() == 8u64
         || align_of::<T>() == 16u64, embed(storage.base) % 16 == 0, storage.length > 0u64, embed(storage.length) % 16 == 0, embed(count) * embed(size_of::<T>()) <= embed(storage.length)
     ensures result.base == storage.base, result.byte_length == storage.length, result.page_run.run.count == count
-    reaches none {
+    reaches none
+{
     let base: address = storage.base;
     let byte_length: u64 = storage.length;
     lemma_align16_divides(base, align_of::<T>());
@@ -761,7 +811,8 @@ public machine retire_chunk<T>(
     chunk: SlabChunk<T>
 ) -> Extent
     ensures result.base == chunk.base, result.length == chunk.byte_length
-    reaches none {
+    reaches none
+{
     let SlabChunk { base as _, byte_length as _, page_run } = move chunk;
     retire_plain_page::<T>(move page_run)
 }
@@ -770,12 +821,14 @@ public machine as_chunk_mut_slice<'backing, T>(
     chunk: @'backing mutable SlabChunk<T>
 ) -> @'backing mutable [T]
     ensures result.length == chunk.page_run.run.count
-    reaches none {
+    reaches none
+{
     as_page_mut_slice::<T>(@mutable chunk.page_run)
 }
 
 public data Chunk2<A, B> [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     a: SlabChunk<A>;
@@ -798,7 +851,8 @@ public machine split_chunk2<A, B>(
         || align_of::<B>() == 8u64
         || align_of::<B>() == 16u64, embed(ca) * embed(size_of::<A>()) <= embed(ba), embed(cb) * embed(size_of::<B>()) <= embed(storage.length - ba)
     ensures result.base == storage.base, result.byte_length == storage.length, result.a.page_run.run.count == ca, result.b.page_run.run.count == cb
-    reaches none {
+    reaches none
+{
     let base: address = storage.base;
     let total: u64 = storage.length;
     let parts: ZeroedExtentParts = split_zeroed_extent(move storage, ba);
@@ -819,7 +873,8 @@ public machine retire_chunk2<A, B>(
     pair: Chunk2<A, B>
 ) -> Extent
     ensures result.base == pair.base, result.length == pair.byte_length
-    reaches none {
+    reaches none
+{
     let Chunk2 { base as _, byte_length as _, a, b } = move pair;
     let ea: Extent = retire_chunk::<A>(move a);
     let eb: Extent = retire_chunk::<B>(move b);
@@ -827,7 +882,8 @@ public machine retire_chunk2<A, B>(
 }
 
 public data Chunk4<A, B, C, D> [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: Chunk2<A, B>;
@@ -862,7 +918,8 @@ public machine split_chunk4<A, B, C, D>(
         || align_of::<D>() == 8u64
         || align_of::<D>() == 16u64, embed(ca) * embed(size_of::<A>()) <= embed(ba), embed(cb) * embed(size_of::<B>()) <= embed(b_lo - ba), embed(cc) * embed(size_of::<C>()) <= embed(bc), embed(cd) * embed(size_of::<D>()) <= embed(storage.length - b_lo - bc)
     ensures result.base == storage.base, result.byte_length == storage.length, result.lo.a.page_run.run.count == ca, result.lo.b.page_run.run.count == cb, result.hi.a.page_run.run.count == cc, result.hi.b.page_run.run.count == cd
-    reaches none {
+    reaches none
+{
     let base: address = storage.base;
     let total: u64 = storage.length;
     let parts: ZeroedExtentParts = split_zeroed_extent(move storage, b_lo);
@@ -878,7 +935,8 @@ public machine retire_chunk4<A, B, C, D>(
     quad: Chunk4<A, B, C, D>
 ) -> Extent
     ensures result.base == quad.base, result.length == quad.byte_length
-    reaches none {
+    reaches none
+{
     let Chunk4 { base as _, byte_length as _, lo, hi } = move quad;
     let elo: Extent = retire_chunk2::<A, B>(move lo);
     let ehi: Extent = retire_chunk2::<C, D>(move hi);
@@ -886,7 +944,8 @@ public machine retire_chunk4<A, B, C, D>(
 }
 
 public data Chunk8<A, B, C, D, E, F, G, H> [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: Chunk4<A, B, C, D>;
@@ -945,7 +1004,8 @@ public machine split_chunk8<A, B, C, D, E, F, G, H>(
         || align_of::<H>() == 8u64
         || align_of::<H>() == 16u64, embed(ca) * embed(size_of::<A>()) <= embed(ba), embed(cb) * embed(size_of::<B>()) <= embed(l_lo - ba), embed(cc) * embed(size_of::<C>()) <= embed(bc), embed(cd) * embed(size_of::<D>()) <= embed(b_lo - l_lo - bc), embed(ce) * embed(size_of::<E>()) <= embed(be), embed(cf) * embed(size_of::<F>()) <= embed(h_lo - be), embed(cg) * embed(size_of::<G>()) <= embed(bg), embed(ch) * embed(size_of::<H>()) <= embed(storage.length - b_lo - h_lo - bg)
     ensures result.base == storage.base, result.byte_length == storage.length, result.lo.lo.a.page_run.run.count == ca, result.lo.lo.b.page_run.run.count == cb, result.lo.hi.a.page_run.run.count == cc, result.lo.hi.b.page_run.run.count == cd, result.hi.lo.a.page_run.run.count == ce, result.hi.lo.b.page_run.run.count == cf, result.hi.hi.a.page_run.run.count == cg, result.hi.hi.b.page_run.run.count == ch
-    reaches none {
+    reaches none
+{
     let base: address = storage.base;
     let total: u64 = storage.length;
     let parts: ZeroedExtentParts = split_zeroed_extent(move storage, b_lo);
@@ -961,7 +1021,8 @@ public machine retire_chunk8<A, B, C, D, E, F, G, H>(
     oct: Chunk8<A, B, C, D, E, F, G, H>
 ) -> Extent
     ensures result.base == oct.base, result.length == oct.byte_length
-    reaches none {
+    reaches none
+{
     let Chunk8 { base as _, byte_length as _, lo, hi } = move oct;
     let elo: Extent = retire_chunk4::<A, B, C, D>(move lo);
     let ehi: Extent = retire_chunk4::<E, F, G, H>(move hi);
@@ -970,7 +1031,8 @@ public machine retire_chunk8<A, B, C, D, E, F, G, H>(
 
 public data PageHetero2<A, B> [linear]
     requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length) {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length)
+{
     ticket: |vm|::OsPageTicket;
     tail_slack: Extent;
     tree: Chunk2<A, B>;
@@ -978,7 +1040,8 @@ public data PageHetero2<A, B> [linear]
 
 public data PageHetero8<A, B, C, D, E, F, G, H> [linear]
     requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length) {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length)
+{
     ticket: |vm|::OsPageTicket;
     tail_slack: Extent;
     tree: Chunk8<A, B, C, D, E, F, G, H>;
@@ -1032,7 +1095,8 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
         || align_of::<H>() == 4u64
         || align_of::<H>() == 8u64
         || align_of::<H>() == 16u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ba: u64 = chunk_bytes::<A>(ca);
     let bb: u64 = chunk_bytes::<B>(cb);
     let bc: u64 = chunk_bytes::<C>(cc);
@@ -1098,7 +1162,8 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
 public machine release_hetero8<A, B, C, D, E, F, G, H>(
     slab: PageHetero8<A, B, C, D, E, F, G, H>
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let PageHetero8 { ticket, tail_slack, tree } = move slab;
     let prefix: Extent = retire_chunk8::<A, B, C, D, E, F, G, H>(move tree);
     let whole: Extent = merge_extents(move prefix, move tail_slack);
@@ -1114,7 +1179,8 @@ public machine release_hetero8<A, B, C, D, E, F, G, H>(
 // Subdivide a chunk without losing the padding needed when returning its parent mapping.
 public data ChunkSplit2<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     tail_slack: Extent;
@@ -1127,7 +1193,8 @@ public machine chunk_to_split2<T>(
 ) -> ChunkSplit2<T>
     requires c0 > 0u64, c0 < chunk.page_run.run.count
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length, result.tree.left.count == c0, result.tree.right.count == chunk.page_run.run.count - c0
-    reaches none {
+    reaches none
+{
     let SlabChunk { base, byte_length, page_run } = move chunk;
     let PageRun { run, tail_slack } = move page_run;
     let tree: Split2<T> = split2::<T>(move run, c0);
@@ -1143,7 +1210,8 @@ public machine retire_chunk_split2<T>(
     cs: ChunkSplit2<T>
 ) -> Extent
     ensures result.base == cs.base, result.length == cs.byte_length
-    reaches none {
+    reaches none
+{
     let ChunkSplit2 { base as _, byte_length as _, tail_slack, tree } = move cs;
     let prefix: Extent = retire_split2::<T>(move tree);
     merge_extents(move prefix, move tail_slack)
@@ -1151,7 +1219,8 @@ public machine retire_chunk_split2<T>(
 
 public data ChunkSplit3<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     tail_slack: Extent;
@@ -1165,7 +1234,8 @@ public machine chunk_to_split3<T>(
 ) -> ChunkSplit3<T>
     requires ab_count > 0u64, ab_count < chunk.page_run.run.count, c0 > 0u64, c0 < ab_count
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length, result.tree.ab.left.count == c0, result.tree.ab.right.count == ab_count - c0, result.tree.c.count == chunk.page_run.run.count - ab_count
-    reaches none {
+    reaches none
+{
     let SlabChunk { base, byte_length, page_run } = move chunk;
     let PageRun { run, tail_slack } = move page_run;
     let tree: Split3<T> = split3::<T>(move run, ab_count, c0);
@@ -1181,7 +1251,8 @@ public machine retire_chunk_split3<T>(
     cs: ChunkSplit3<T>
 ) -> Extent
     ensures result.base == cs.base, result.length == cs.byte_length
-    reaches none {
+    reaches none
+{
     let ChunkSplit3 { base as _, byte_length as _, tail_slack, tree } = move cs;
     let prefix: Extent = retire_split3::<T>(move tree);
     merge_extents(move prefix, move tail_slack)
@@ -1189,7 +1260,8 @@ public machine retire_chunk_split3<T>(
 
 public data ChunkSplit4<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     tail_slack: Extent;
@@ -1204,7 +1276,8 @@ public machine chunk_to_split4<T>(
 ) -> ChunkSplit4<T>
     requires lo_count > 0u64, lo_count < chunk.page_run.run.count, c0 > 0u64, c0 < lo_count, c2 > 0u64, c2 < chunk.page_run.run.count - lo_count
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length, result.tree.ab.left.count == c0, result.tree.ab.right.count == lo_count - c0, result.tree.cd.left.count == c2, result.tree.cd.right.count == chunk.page_run.run.count - lo_count - c2
-    reaches none {
+    reaches none
+{
     let SlabChunk { base, byte_length, page_run } = move chunk;
     let PageRun { run, tail_slack } = move page_run;
     let tree: Split4<T> = split4::<T>(move run, lo_count, c0, c2);
@@ -1220,7 +1293,8 @@ public machine retire_chunk_split4<T>(
     cs: ChunkSplit4<T>
 ) -> Extent
     ensures result.base == cs.base, result.length == cs.byte_length
-    reaches none {
+    reaches none
+{
     let ChunkSplit4 { base as _, byte_length as _, tail_slack, tree } = move cs;
     let prefix: Extent = retire_split4::<T>(move tree);
     merge_extents(move prefix, move tail_slack)
@@ -1228,7 +1302,8 @@ public machine retire_chunk_split4<T>(
 
 public data ChunkSplit8<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     tail_slack: Extent;
@@ -1247,7 +1322,8 @@ public machine chunk_to_split8<T>(
 ) -> ChunkSplit8<T>
     requires lo_count > 0u64, lo_count < chunk.page_run.run.count, lo_lo > 0u64, lo_lo < lo_count, c0 > 0u64, c0 < lo_lo, c2 > 0u64, c2 < lo_count - lo_lo, hi_lo > 0u64, hi_lo < chunk.page_run.run.count - lo_count, c4 > 0u64, c4 < hi_lo, c6 > 0u64, c6 < chunk.page_run.run.count - lo_count - hi_lo
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length, result.tree.lo.ab.left.count == c0, result.tree.lo.ab.right.count == lo_lo - c0, result.tree.lo.cd.left.count == c2, result.tree.lo.cd.right.count == lo_count - lo_lo - c2, result.tree.hi.ab.left.count == c4, result.tree.hi.ab.right.count == hi_lo - c4, result.tree.hi.cd.left.count == c6, result.tree.hi.cd.right.count == chunk.page_run.run.count - lo_count - hi_lo - c6
-    reaches none {
+    reaches none
+{
     let SlabChunk { base, byte_length, page_run } = move chunk;
     let PageRun { run, tail_slack } = move page_run;
     let tree: Split8<T> = split8::<T>(move run, lo_count, lo_lo, c0, c2, hi_lo, c4, c6);
@@ -1263,7 +1339,8 @@ public machine retire_chunk_split8<T>(
     cs: ChunkSplit8<T>
 ) -> Extent
     ensures result.base == cs.base, result.length == cs.byte_length
-    reaches none {
+    reaches none
+{
     let ChunkSplit8 { base as _, byte_length as _, tail_slack, tree } = move cs;
     let prefix: Extent = retire_split8::<T>(move tree);
     merge_extents(move prefix, move tail_slack)
@@ -1271,7 +1348,8 @@ public machine retire_chunk_split8<T>(
 
 public data ChunkSplit16<T> [linear]
     requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0 {
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * embed(size_of::<T>()), self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
     base: address;
     byte_length: u64;
     tail_slack: Extent;
@@ -1298,7 +1376,8 @@ public machine chunk_to_split16<T>(
 ) -> ChunkSplit16<T>
     requires lo_count > 0u64, lo_count < chunk.page_run.run.count, l_lo > 0u64, l_lo < lo_count, l_ll > 0u64, l_ll < l_lo, c0 > 0u64, c0 < l_ll, c2 > 0u64, c2 < l_lo - l_ll, l_hl > 0u64, l_hl < lo_count - l_lo, c4 > 0u64, c4 < l_hl, c6 > 0u64, c6 < lo_count - l_lo - l_hl, h_lo > 0u64, h_lo < chunk.page_run.run.count - lo_count, h_ll > 0u64, h_ll < h_lo, c8 > 0u64, c8 < h_ll, c10 > 0u64, c10 < h_lo - h_ll, h_hl > 0u64, h_hl < chunk.page_run.run.count - lo_count - h_lo, c12 > 0u64, c12 < h_hl, c14 > 0u64, c14 < chunk.page_run.run.count - lo_count - h_lo - h_hl
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length, result.tree.lo.lo.ab.left.count == c0, result.tree.lo.lo.ab.right.count == l_ll - c0, result.tree.lo.lo.cd.left.count == c2, result.tree.lo.lo.cd.right.count == l_lo - l_ll - c2, result.tree.lo.hi.ab.left.count == c4, result.tree.lo.hi.ab.right.count == l_hl - c4, result.tree.lo.hi.cd.left.count == c6, result.tree.lo.hi.cd.right.count == lo_count - l_lo - l_hl - c6, result.tree.hi.lo.ab.left.count == c8, result.tree.hi.lo.ab.right.count == h_ll - c8, result.tree.hi.lo.cd.left.count == c10, result.tree.hi.lo.cd.right.count == h_lo - h_ll - c10, result.tree.hi.hi.ab.left.count == c12, result.tree.hi.hi.ab.right.count == h_hl - c12, result.tree.hi.hi.cd.left.count == c14, result.tree.hi.hi.cd.right.count == chunk.page_run.run.count - lo_count - h_lo - h_hl - c14
-    reaches none {
+    reaches none
+{
     let SlabChunk { base, byte_length, page_run } = move chunk;
     let PageRun { run, tail_slack } = move page_run;
     let tree: Split16<T> = split16::<T>(move run, lo_count, l_lo, l_ll, c0, c2, l_hl, c4, c6, h_lo, h_ll, c8, c10, h_hl, c12, c14);
@@ -1314,7 +1393,8 @@ public machine retire_chunk_split16<T>(
     cs: ChunkSplit16<T>
 ) -> Extent
     ensures result.base == cs.base, result.length == cs.byte_length
-    reaches none {
+    reaches none
+{
     let ChunkSplit16 { base as _, byte_length as _, tail_slack, tree } = move cs;
     let prefix: Extent = retire_split16::<T>(move tree);
     merge_extents(move prefix, move tail_slack)
@@ -1324,7 +1404,8 @@ public machine deallocate_extent(
     ticket: |vm|::OsPageTicket,
     whole: Extent
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { base, length, region as raw_r } = move whole;
     |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> {
         base: base,
@@ -1337,7 +1418,8 @@ public machine deallocate_extent(
 // Drivers can split one mapping into separately typed workspaces and return it with the original ticket.
 public data ZeroedSlab [linear]
     requires self.storage.length > 0u64, embed(self.storage.base) % 16 == 0, embed(self.storage.length) % 16 == 0, embed(self.storage.length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.storage.base) + embed(self.storage.length) {
+        || embed(self.tail_slack.base) == embed(self.storage.base) + embed(self.storage.length)
+{
     ticket: |vm|::OsPageTicket;
     tail_slack: Extent;
     storage: ZeroedExtent;
@@ -1352,7 +1434,8 @@ public machine alloc_zeroed_slab(
     total_bytes: u64
 ) -> ZeroedSlabOutcome
     requires total_bytes > 0u64, embed(total_bytes) % 16 == 0, total_bytes <= 1073741824u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
     transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
         |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedSlabOutcome::Failed,
@@ -1384,7 +1467,8 @@ public machine alloc_zeroed_slab(
 public machine release_zeroed_slab(
     slab: ZeroedSlab
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ZeroedSlab { ticket, tail_slack, storage } = move slab;
     let prefix: Extent = forget_zeroed(move storage);
     let whole: Extent = merge_extents(move prefix, move tail_slack);
@@ -1398,7 +1482,8 @@ public machine split_zeroed_pair(
 ) -> ZeroedExtentParts
     requires left_bytes > 0u64, right_bytes > 0u64, left_bytes < whole.length, embed(left_bytes) % 16 == 0, embed(right_bytes) % 16 == 0, embed(whole.base) % 16 == 0, embed(whole.length) == embed(left_bytes) + embed(right_bytes)
     ensures result.taken.base == whole.base, result.taken.length == left_bytes, embed(result.taken.base) % 16 == 0, embed(result.taken.length) % 16 == 0, embed(result.rest.base) == embed(whole.base) + embed(left_bytes), result.rest.length == right_bytes, embed(result.rest.base) % 16 == 0, embed(result.rest.length) % 16 == 0
-    reaches none {
+    reaches none
+{
     let base: address = whole.base;
     let total: u64 = whole.length;
     let parts: ZeroedExtentParts = split_zeroed_extent(move whole, left_bytes);

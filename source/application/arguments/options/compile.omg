@@ -72,7 +72,8 @@ machine combine_batch_outcomes_loop(
     requires index <=
     outcomes.length
     terminates by
-    outcomes.length - index {
+    outcomes.length - index
+{
     match index < outcomes.length {
         false -> accumulator,
         true -> {
@@ -492,7 +493,8 @@ public machine add_target(
         index: u64
     ) -> bool8
         requires index <= names.ranges.length
-        terminates by names.ranges.length - index {
+        terminates by names.ranges.length - index
+    {
         transition {
             index >= names.count || index >= names.ranges.length -> false,
             _ -> {

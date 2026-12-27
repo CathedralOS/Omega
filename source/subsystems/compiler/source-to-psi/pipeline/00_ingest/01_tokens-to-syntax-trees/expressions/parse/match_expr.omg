@@ -92,7 +92,8 @@ public machine match_arms(
     frame: |arms|::Frame,
     cursor: |input|::ParserCursor
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let kinds: @[u8] = |tokens|::stream_kinds(stream);
     let starts: @[u32] = |tokens|::stream_starts(stream);
     let cur_pos: u64 = cursor.pos as u64;
@@ -310,7 +311,8 @@ machine positional_pattern(
     opening: |input|::ParserCursor,
     offset: u32
 ) -> |parser_state|::Step
-    terminates by 4294967295u64 - (offset as u64) {
+    terminates by 4294967295u64 - (offset as u64)
+{
     let slot: u64 = (frame.row_start as u64) + (offset as u64);
     mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
     let result: |parser_state|::ExpressionResult = read_positional_pattern(source, stream, table, opening, frame.subjects.start.generation, @mutable pattern);
@@ -346,7 +348,8 @@ machine tuple_components(
     rest: |input|::ParserCursor,
     offset: u32
 ) -> |parser_state|::Step
-    terminates by 4294967295u64 - (offset as u64) {
+    terminates by 4294967295u64 - (offset as u64)
+{
     let count: u32 = frame.subjects.count;
     let first: u64 = frame.row_start as u64;
     let slot: u64 = first + (offset as u64);
@@ -424,7 +427,8 @@ public machine named_pattern(
     first: u64,
     after_field: bool8
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     transition !|parser_state|::ensure_match_slot(stack, depth) {
         true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         false -> {
@@ -495,7 +499,8 @@ machine finish_named_pattern(
     frame: |arms|::Frame,
     rest: |input|::ParserCursor
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable next: |arms|::Frame = frame;
     transition frame.phase {
         |arms|::Phase::TuplePattern { offset, start_token } -> {
@@ -536,7 +541,8 @@ public machine resume_proof_selectors(
     depth: u64,
     first: u64
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let is_match: bool8 = match depth < |dynamic_buffer|::len::<|parser_state|::Frame>(@stack.frames) {
         false -> false,
         true -> |dynamic_buffer|::as_slice::<|parser_state|::Frame>(@stack.frames)[depth] in |parser_state|::Frame::Match
@@ -587,7 +593,8 @@ machine match_after_pattern(
     frame: |arms|::Frame,
     rest: |input|::ParserCursor
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable boundary: |input|::ParserCursor = rest;
     boundary.end = |input|::bounded_pos(frame.input_end);
     let code: u8 = |input|::cursor_code(stream, boundary);
@@ -644,7 +651,8 @@ public machine match_value(
     value: |relocation|::PageHandle,
     rest: |input|::ParserCursor
 ) -> |parser_state|::Step
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let code: u8 = |input|::cursor_code(stream, rest);
     mutable next: |arms|::Frame = frame;
     transition frame.phase {

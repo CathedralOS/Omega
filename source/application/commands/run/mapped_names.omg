@@ -27,7 +27,8 @@ public machine resolve(
     guest: @mutable [u8]
 ) -> Entry
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable spelling: [u8; 4096];
     let size: u64 = |filesystem_io|::path_bytes(artifact, state, index, @mutable spelling[..]);
     transition {
@@ -47,7 +48,8 @@ machine select(
     guest: @mutable [u8]
 ) -> Entry
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let too_long: Entry = Entry { size: -36, .. };
     transition {
         spelling.length == 0 || spelling.length >= 4096 || guest.length < 4096 -> too_long,
@@ -94,7 +96,8 @@ machine child(
     guest: @mutable [u8]
 ) -> Entry
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let base: u64 = match parent_path_byte_count == 1 {
         true -> 0u64,
         false -> parent_path_byte_count
@@ -123,7 +126,8 @@ machine authorize_child(
     start: u64
 ) -> Entry
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable path: |mounts|::ResolveResult = |roots|::locate(mounted, guest);
     let mount: u64 = path.backing_id;
     let prior: |mounts|::ResolveResult = |roots|::locate(mounted, parent);
@@ -160,7 +164,8 @@ public machine metadata(
     record: @mutable [u8; 144]
 ) -> i32
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     transition {
         path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 -> (-13),
         path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> (-22),
@@ -174,7 +179,8 @@ machine component(
     end: u64
 ) -> u64
     requires end <= relative.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end == 0 || relative[end - 1] == 47 -> end,
         _ -> component(relative, end - 1)
@@ -193,7 +199,8 @@ machine pin(
     name: @mutable [u8]
 ) -> Parent
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let path: |mounts|::ResolveResult = entry.location;
     let denied: Parent = Parent { fd: -13, .. };
     transition {
@@ -233,7 +240,8 @@ public machine change(
     state: @|interpreter_storage|::InterpreterState
 ) -> i32
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable name: [u8; 4096];
     let parent: Parent = blocks? pin(entry, guest, @mutable name[..]);
     transition parent.fd < 0 {
@@ -265,7 +273,8 @@ machine rename(
     state: @|interpreter_storage|::InterpreterState
 ) -> i32
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable guest: [u8; 4096];
     let entry: Entry = blocks? resolve(mounted, table, artifact, state, directory, 1, @mutable guest[..]);
     let size: i32 = entry.size;

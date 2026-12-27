@@ -40,7 +40,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         false -> {
@@ -54,7 +55,8 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
 )
     satisfies BundledLeafTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     buffers.host.receiver_type = 8;
     buffers.host.registrations.owner.activation_id = 7;
     check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1u64));
@@ -556,7 +558,8 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
 )
     satisfies BundledLeafTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roots: |planner|::EntryDeclarations;
     check(!|leaf|::separate(roots));
     roots.free_build_machine_count = 1;

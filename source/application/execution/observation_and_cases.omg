@@ -56,7 +56,8 @@ machine write_byte(
     position: u64,
     byte: u8
 ) -> FormatResult
-    requires position <= output.length {
+    requires position <= output.length
+{
     match position < output.length {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
@@ -73,7 +74,8 @@ machine copy_bytes_loop(
     byte_index: u64
 )
     requires destination_start <= output.length && source.length <= output.length - destination_start && byte_index <= source.length
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     transition byte_index < source.length {
         false -> {},
         true -> {
@@ -88,7 +90,8 @@ machine write_slice(
     position: u64,
     source: @[u8]
 ) -> FormatResult
-    requires position <= output.length {
+    requires position <= output.length
+{
     match source.length <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
@@ -105,7 +108,8 @@ machine write_sanitized_loop(
     byte_index: u64
 )
     requires destination_start <= output.length && source.length <= output.length - destination_start && byte_index <= source.length
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     transition byte_index < source.length {
         false -> {},
         true -> {
@@ -120,7 +124,8 @@ machine write_sanitized_slice(
     position: u64,
     source: @[u8]
 ) -> FormatResult
-    requires position <= output.length {
+    requires position <= output.length
+{
     match source.length <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
@@ -135,7 +140,8 @@ machine count_u64_digits_loop(
     digits: u64
 ) -> u64
     requires digits <= 20u64
-    terminates by value {
+    terminates by value
+{
     match value < 10u64 {
         true ->
             match digits < 20u64 {
@@ -156,7 +162,8 @@ machine write_decimal_digits_backwards(
     value: u64
 )
     requires remaining_digits <= output.length
-    terminates by remaining_digits {
+    terminates by remaining_digits
+{
     transition remaining_digits > 0u64 {
         false -> {},
         true -> {
@@ -173,7 +180,8 @@ public machine write_u64_decimal(
     position: u64,
     value: u64
 ) -> FormatResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let digit_count: u64 = count_u64_digits_loop(value, 0u64);
     match digit_count <= out.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
@@ -189,7 +197,8 @@ public machine write_i32_decimal(
     position: u64,
     value: i32
 ) -> FormatResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     match value >= 0i32 {
         true -> write_u64_decimal(out, position, value as u64),
         false -> {
@@ -211,7 +220,8 @@ public machine write_i32_decimal(
 machine hex_nibble(
     count: u8
 ) -> u8
-    requires count < 16u8 {
+    requires count < 16u8
+{
     match count < 10u8 {
         true -> 48u8 + count,
         false -> 87u8 + count
@@ -224,7 +234,8 @@ machine write_digest_hex_loop(
     index: u64
 )
     requires output.length == 64u64 && index <= 32u64
-    terminates by 32u64 - index {
+    terminates by 32u64 - index
+{
     transition index < 32u64 {
         false -> {},
         true -> {
@@ -244,7 +255,8 @@ machine write_digest_hex(
     position: u64,
     digest: @[u8; 32]
 ) -> FormatResult
-    requires position <= output.length {
+    requires position <= output.length
+{
     match 64u64 <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
@@ -263,7 +275,8 @@ machine write_termination_kind_label(
     position: u64,
     kind: |policy|::PsiTerminationKind
 ) -> FormatResult
-    requires position <= output.length {
+    requires position <= output.length
+{
     match kind {
         |policy|::PsiTerminationKind::Returned -> {
             let label: [u8; 6] = "return";
@@ -392,7 +405,8 @@ machine append_branch_rows_loop(
     branch_index: u64
 ) -> FormatResult
     requires position <= output.length && branch_index <= branches.length
-    terminates by branches.length - branch_index {
+    terminates by branches.length - branch_index
+{
     transition branch_index < branches.length {
         false -> FormatResult { status: FMT_OK, len: position },
         true -> {
@@ -536,7 +550,8 @@ public machine append_results_tsv_row(
     exit_code: i32,
     detail: @[u8]
 ) -> FormatResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let after_case_name: FormatResult = write_slice(out, position, case_name);
     match after_case_name.status != FMT_OK || after_case_name.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
@@ -583,7 +598,8 @@ machine find_last_separator_loop(
     last_separator_index: u64
 ) -> CaseSearchResult
     requires index <= path.length
-    terminates by path.length - index {
+    terminates by path.length - index
+{
     transition index < path.length {
         false -> CaseSearchResult { found: found, position: last_separator_index },
         true -> {
@@ -604,7 +620,8 @@ machine find_last_dot_loop(
     last_dot: u64
 ) -> CaseSearchResult
     requires filename_start <= index && index <= path.length
-    terminates by path.length - index {
+    terminates by path.length - index
+{
     transition index < path.length {
         false -> CaseSearchResult { found: found, position: last_dot },
         true ->
@@ -656,7 +673,8 @@ machine compare_bytes_loop(
     shorter_length: u64
 ) -> u8
     requires shorter_length <= left_slice.length && shorter_length <= right_slice.length && index <= shorter_length
-    terminates by shorter_length - index {
+    terminates by shorter_length - index
+{
     transition index < shorter_length {
         false ->
             match left_slice.length < right_slice.length {
@@ -709,7 +727,8 @@ machine binary_search_seen_cases(
     end_exclusive: u64
 ) -> CaseSearchResult
     requires start_index <= end_exclusive && end_exclusive <= seen_indices.length
-    terminates by end_exclusive - start_index {
+    terminates by end_exclusive - start_index
+{
     match start_index >= end_exclusive {
         true -> CaseSearchResult { found: false, position: start_index },
         false -> {
@@ -747,7 +766,8 @@ public machine search_seen_case_name(
     pool: @[u8],
     needle: TextSpan
 ) -> CaseSearchResult
-    requires seen_count <= seen_indices.length {
+    requires seen_count <= seen_indices.length
+{
     match seen_count == 0u64 {
         true -> CaseSearchResult { found: false, position: 0u64 },
         false -> {
@@ -797,7 +817,8 @@ machine shift_right_u64_loop(
     insert_at: u64
 )
     requires insert_at <= position && position < buffer.length
-    terminates by position - insert_at {
+    terminates by position - insert_at
+{
     transition position > insert_at {
         false -> {},
         true -> {
@@ -814,7 +835,8 @@ machine validate_case_names_loop(
     index: u64
 ) -> u8
     requires spans.length <= seen_indices.length && index <= spans.length
-    terminates by spans.length - index {
+    terminates by spans.length - index
+{
     transition index < spans.length {
         false -> CASE_OK,
         true -> {
@@ -873,7 +895,8 @@ machine all_cases_retainable_loop(
     index: u64
 ) -> bool8
     requires index <= terminations.length
-    terminates by terminations.length - index {
+    terminates by terminations.length - index
+{
     transition {
         index >= terminations.length -> true,
         !permits_artifact_retention(terminations[index]) -> false,
@@ -947,7 +970,8 @@ machine write_hex_slice_loop(
 ) -> FormatResult
     requires output_position <= output.length && byte_index <= contents.length
     ensures result.len <= output.length
-    terminates by contents.length - byte_index {
+    terminates by contents.length - byte_index
+{
     transition byte_index < contents.length {
         false -> FormatResult { status: FMT_OK, len: output_position },
         true ->

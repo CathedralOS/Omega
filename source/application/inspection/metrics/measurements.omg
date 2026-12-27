@@ -113,7 +113,8 @@ machine fail_comparison(
     failure: MeasurementErrorKind,
     line_number: u64
 ) -> MeasurementCompareResult
-    ensures result.written == 0u64 {
+    ensures result.written == 0u64
+{
     MeasurementCompareResult {
         ok: false,
         error: failure,
@@ -150,7 +151,8 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
+    terminates by left_slice.length - index
+{
     transition {
         left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
             match |byte_observation|::load_u64_le(left_slice, index) == |byte_observation|::load_u64_le(bytes, index) && |byte_observation|::load_u64_le(
@@ -204,7 +206,8 @@ machine find_byte_loop(
 ) -> u64
     requires index <= buffer.length
     ensures result >= index
-    ensures result <= buffer.length {
+    ensures result <= buffer.length
+{
     let spread: u64 = (target as u64) *% 0x0101_0101_0101_0101u64;
     scan_words(buffer, target, spread, index)
 
@@ -217,7 +220,8 @@ machine find_byte_loop(
         requires position <= buffer.length
         ensures result >= position
         ensures result <= buffer.length
-        terminates by buffer.length - position {
+        terminates by buffer.length - position
+    {
         transition {
             buffer.length >= 8u64 && position <= buffer.length - 8u64 -> {
                 let word: u64 = |byte_observation|::load_u64_le(buffer, position);
@@ -242,7 +246,8 @@ machine find_byte_loop(
         requires limit <= buffer.length && position <= limit
         ensures result >= position
         ensures result <= limit
-        terminates by limit - position {
+        terminates by limit - position
+    {
         transition position < limit {
             false -> limit,
             true ->
@@ -262,7 +267,8 @@ machine next_line(
     ensures result.line_start <= result.line_end
     ensures result.line_end <= text.length
     ensures result.next_offset <= text.length
-    ensures !result.has_line || result.next_offset > offset {
+    ensures !result.has_line || result.next_offset > offset
+{
     match offset < text.length {
         false -> LineCursor {
                 has_line: false,
@@ -299,7 +305,8 @@ machine next_tab_field(
     requires offset <= line.length
     ensures result.field_start <= result.field_end
     ensures result.field_end <= line.length
-    ensures result.next_offset <= line.length {
+    ensures result.next_offset <= line.length
+{
     match offset < line.length {
         true -> {
             let tab: u64 = find_byte_loop(line, 9u8, offset);
@@ -336,7 +343,8 @@ machine field_had_tab(
     line: @[u8],
     field_cursor: FieldCursor
 ) -> bool8
-    requires field_cursor.field_end <= line.length {
+    requires field_cursor.field_end <= line.length
+{
     field_cursor.field_end < line.length && line[field_cursor.field_end] == 9u8
 }
 
@@ -351,7 +359,8 @@ machine valid_utf8_character_width(
     index: u64
 ) -> u64
     requires index < bytes.length
-    ensures result <= bytes.length - index {
+    ensures result <= bytes.length - index
+{
     let tail: @[u8] = @bytes[index..bytes.length];
     let leading_byte: u8 = tail[0u64];
     match {
@@ -406,7 +415,8 @@ machine has_invalid_utf8_or_control_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> false,
         true -> {
@@ -424,7 +434,8 @@ machine all_whitespace_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> true,
         true ->
@@ -441,7 +452,8 @@ machine check_hex_digest_loop(
     all_zero: bool8
 ) -> u64
     requires index <= digest.length
-    terminates by digest.length - index {
+    terminates by digest.length - index
+{
     // Returns: 0 = valid non-zero, 1 = invalid hex, 2 = all zero.
     match index < digest.length {
         false ->
@@ -592,7 +604,8 @@ machine parse_u64_loop(
     accumulator: u64
 ) -> ParsedU64
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> ParsedU64 { ok: true, value: accumulator },
         true -> {
@@ -642,7 +655,8 @@ machine parse_decimal_scaled_loop(
     requires index <= bytes.length
     requires int_part <= 1000000000000u64
     requires frac_part < DECIMAL_SCALE
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false ->
             match seen_digit {
@@ -721,7 +735,8 @@ machine parse_measurement_values_loop(
     requires measurements.length >= 10u64
     requires slot <= 10u64
     ensures result.next_offset <= line.length
-    terminates by 10u64 - slot {
+    terminates by 10u64 - slot
+{
     match slot < 10u64 {
         false -> FieldCursor {
                 has_field: !had_tab && offset == line.length,
@@ -764,7 +779,8 @@ machine has_zero_measurement_loop(
 ) -> bool8
     requires values.length >= 10u64
     requires index <= 10u64
-    terminates by 10u64 - index {
+    terminates by 10u64 - index
+{
     match index < 10u64 {
         false -> false,
         true ->
@@ -782,7 +798,8 @@ machine ratio_to_percent_hundredths(
 ) -> PercentResult
     requires denominator > 0u128
     requires numerator <= 100000000000000000000000000000000u128
-    requires denominator <= 100000000000000000000000000000000u128 {
+    requires denominator <= 100000000000000000000000000000000u128
+{
     let negative: bool8 = numerator < denominator;
     let delta: u128 = match negative {
         true -> denominator - numerator,
@@ -809,7 +826,8 @@ machine copy_bytes_loop(
 )
     requires output.length == source.length
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
             |byte_observation|::store_u64_le(output, index, |byte_observation|::load_u64_le(source, index));
@@ -837,7 +855,8 @@ machine append_bytes_raw(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match source.length <= output.length - position {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
@@ -857,7 +876,8 @@ machine append_byte_raw(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match position < output.length {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
@@ -880,7 +900,8 @@ machine count_u64_digits_dry_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by 20u64 - digits {
+    terminates by 20u64 - digits
+{
     match value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_u64_digits_dry_loop(value / 10u64, digits + 1u64)
@@ -894,7 +915,8 @@ machine then_bytes(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match previous_write.ok {
         false -> previous_write,
         true -> append_bytes_raw(output, previous_write.written, source, write_output)
@@ -908,7 +930,8 @@ machine then_byte(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match previous_write.ok {
         false -> previous_write,
         true -> append_byte_raw(output, previous_write.written, byte, write_output)
@@ -922,7 +945,8 @@ machine then_u64(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match previous_write.ok {
         false -> previous_write,
         true ->
@@ -946,7 +970,8 @@ machine then_signed_percent_hundredths(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let sign_byte: u8 = match percent_change.negative {
         true -> 45u8,
         false -> 43u8
@@ -972,7 +997,8 @@ machine seen_case_duplicate_loop(
 ) -> bool8
     requires seen_count <= seen.length
     requires index <= seen_count
-    terminates by seen_count - index {
+    terminates by seen_count - index
+{
     match index < seen_count {
         false -> false,
         true -> {
@@ -993,7 +1019,8 @@ machine ratio_at_least_105_percent(
     denominator: u128
 ) -> bool8
     requires numerator <= 100000000000000000000000000000000u128
-    requires denominator <= 100000000000000000000000000000000u128 {
+    requires denominator <= 100000000000000000000000000000000u128
+{
     numerator * 20u128 >= denominator * 21u128
 }
 
@@ -1002,7 +1029,8 @@ machine ratio_at_most_95_percent(
     denominator: u128
 ) -> bool8
     requires numerator <= 100000000000000000000000000000000u128
-    requires denominator <= 100000000000000000000000000000000u128 {
+    requires denominator <= 100000000000000000000000000000000u128
+{
     numerator * 20u128 <= denominator * 19u128
 }
 
@@ -1011,7 +1039,8 @@ machine multiply_wall_time_by_reference(
     reference_time: u128
 ) -> u128
     requires wall_time_sum <= 2000000000000000u128
-    requires reference_time <= 1000000000000000u128 {
+    requires reference_time <= 1000000000000000u128
+{
     wall_time_sum * reference_time
 }
 
@@ -1027,7 +1056,8 @@ machine fail_row(
     error: MeasurementErrorKind,
     written: u64
 ) -> NonZeroRowOutcome
-    ensures result.written == written {
+    ensures result.written == written
+{
     NonZeroRowOutcome {
         ok: false,
         error: error,
@@ -1050,7 +1080,8 @@ machine write_nonzero_measurement_row(
     write_output: bool8
 ) -> NonZeroRowOutcome
     requires written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let after_indentation: |summary|::SummaryWriteResult = append_bytes_raw(output, written, "  ", write_output);
     let after_case_name: |summary|::SummaryWriteResult = then_bytes(output, after_indentation, case_name, write_output);
     let after_sample_count_label: |summary|::SummaryWriteResult = then_bytes(output, after_case_name, " n=", write_output);
@@ -1103,7 +1134,8 @@ machine format_nonzero_measurement_row(
 ) -> NonZeroRowOutcome
     requires written <= output.length
     requires values.length >= 10u64
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let first_baseline_time: u64 = values[0u64];
     let first_candidate_time: u64 = values[1u64];
     let second_candidate_time: u64 = values[2u64];
@@ -1185,7 +1217,8 @@ machine format_zero_measurement_row(
     write_output: bool8
 ) -> NonZeroRowOutcome
     requires written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let after_indentation: |summary|::SummaryWriteResult = append_bytes_raw(output, written, "  ", write_output);
     let after_case_name: |summary|::SummaryWriteResult = then_bytes(output, after_indentation, case_name, write_output);
     let after_sample_count_label: |summary|::SummaryWriteResult = then_bytes(output, after_case_name, " n=", write_output);
@@ -1217,7 +1250,8 @@ machine process_one_measurement_row(
     requires line_end <= text.length
     requires written <= output.length
     requires case_count <= seen_cases.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let line: @[u8] = @text[offset..line_end];
     let case_field: FieldCursor = next_tab_field(line, 0u64, true);
     let case_name: @[u8] = @line[case_field.field_start..case_field.field_end];
@@ -1268,7 +1302,8 @@ machine hash_case_bytes_loop(
     running_hash: u64
 ) -> u64
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> running_hash,
         true -> {
@@ -1297,7 +1332,8 @@ machine probe_case_seen_loop(
     requires seen_count <= seen.length
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
-    terminates by steps_left {
+    terminates by steps_left
+{
     match steps_left == 0u64 {
         true -> seen_case_duplicate_loop(text, seen, seen_count, case_bytes, 0u64),
         false -> {
@@ -1335,7 +1371,8 @@ machine insert_case_slot_loop(
 )
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
-    terminates by steps_left {
+    terminates by steps_left
+{
     match steps_left == 0u64 {
         true -> {},
         false -> {
@@ -1363,7 +1400,8 @@ machine reindex_cases_loop(
     requires seen_count <= 2048u64
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
-    terminates by seen_count - index {
+    terminates by seen_count - index
+{
     match index < seen_count {
         false -> {},
         true -> {
@@ -1399,7 +1437,8 @@ machine process_one_measurement_row_indexed(
     requires case_count < 2048u64
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let line: @[u8] = @text[offset..line_end];
     let case_field: FieldCursor = next_tab_field(line, 0u64, true);
     let case_name: @[u8] = @line[case_field.field_start..case_field.field_end];
@@ -1464,7 +1503,8 @@ machine finalize_measurement_report(
     write_output: bool8
 ) -> MeasurementCompareResult
     requires written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match case_count == 0u64 {
         true -> fail_comparison(MeasurementErrorKind::DuplicateOrEmptyCases, 0u64),
         false -> {
@@ -1505,7 +1545,8 @@ machine process_measurement_rows_loop(
     requires written <= output.length
     requires case_count <= seen_cases.length
     ensures result.written <= output.length
-    terminates by seen_cases.length - case_count {
+    terminates by seen_cases.length - case_count
+{
     match offset < text.length {
         false -> finalize_measurement_report(output, written, case_count, review, inconclusive, write_output),
         true -> {
@@ -1591,7 +1632,8 @@ machine process_measurement_rows_indexed_step(
     ensures result.next_written <= output.length
     ensures result.next_case_count <= seen_cases.length
     ensures result.next_case_count <= indexed_case_limit
-    terminates by seen_cases.length - case_count {
+    terminates by seen_cases.length - case_count
+{
     match offset < text.length {
         false ->
             RowsRunState {
@@ -1711,7 +1753,8 @@ machine process_measurement_rows_wide(
     requires written <= output.length
     requires case_count <= seen_cases.length
     requires case_count <= 2048u64
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match enter == 0u8 {
         false -> fail_comparison(MeasurementErrorKind::ScratchOverflow, 10u64),
         true -> {
@@ -1763,7 +1806,8 @@ machine render_measurement_report(
     write_output: bool8
 ) -> MeasurementCompareResult
     requires rows_offset <= text.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let after_report_title: |summary|::SummaryWriteResult = append_bytes_raw(
         output,
         0u64,
@@ -1841,7 +1885,8 @@ machine header_error(
     error: MeasurementErrorKind,
     line: u64
 ) -> HeaderCursorResult
-    ensures result.next_offset == 0u64 {
+    ensures result.next_offset == 0u64
+{
     HeaderCursorResult { ok: false, error: error, error_line: line, next_offset: 0u64 }
 }
 
@@ -1850,7 +1895,8 @@ machine validate_measurement_identity_headers(
     identity_pool: @[u8],
     expected: MeasurementIdentity
 ) -> HeaderCursorResult
-    ensures result.next_offset <= text.length {
+    ensures result.next_offset <= text.length
+{
     let format_line: LineCursor = next_line(text, 0u64);
     let format_header: @[u8] = @text[format_line.line_start..format_line.line_end];
     match {
@@ -1937,7 +1983,8 @@ machine validate_measurement_metadata_and_render(
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
     requires metadata_offset <= text.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let hardware_cursor: LineCursor = next_line(text, metadata_offset);
     match hardware_cursor.has_line {
         false -> fail_comparison(MeasurementErrorKind::InvalidDeclaredHardware, 8u64),
@@ -1988,7 +2035,8 @@ machine finish_measurement_columns_and_render(
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
     requires column_header_offset <= text.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let columns_line: LineCursor = next_line(text, column_header_offset);
     let hardware_separator: u64 = find_byte_loop(hardware_line, 9u8, 0u64);
     let environment_separator: u64 = find_byte_loop(environment_line, 9u8, 0u64);
@@ -2038,7 +2086,8 @@ public machine compare_measurements(
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     match text.length > MAX_MEASUREMENT_BYTES {
         true -> fail_comparison(MeasurementErrorKind::FileTooLarge, 0u64),
         false -> {

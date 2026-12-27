@@ -28,7 +28,8 @@ machine check(
     ok: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -58,7 +59,8 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     satisfies ServiceRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 1, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
@@ -203,7 +205,8 @@ machine describe_issued_ticket(
     vm: @mutable |storage|::InterpreterState
 ) -> u64
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     vm.next_root_id = 3;
     vm.waiting.serial = 1;
     vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
@@ -253,7 +256,8 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     satisfies ServiceRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 1, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
@@ -364,7 +368,8 @@ machine extend_issued_service(
     marker: u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     vm.frame_depth = 1;
     |fixtures|::set_frame_places(vm, 0, 0, 0);
     vm.next_root_id = 3;
@@ -428,7 +433,8 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     satisfies ServiceRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 2, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };

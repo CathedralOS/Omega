@@ -69,7 +69,8 @@ machine u64_wrap_shl(
     value: u64,
     shift: u64
 ) -> u64
-    requires shift < 64u64 {
+    requires shift < 64u64
+{
     let val_wrap: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
     let shifted_wrap: u64 in |numeric_policy|::Wrapping = val_wrap << (shift as u8);
     shifted_wrap as - |numeric_policy|::Wrapping
@@ -172,7 +173,8 @@ public machine spill_pool_migrate(
         limb_count: u64
     )
         requires limb_count <= source.length && limb_count <= destination.length && limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 destination[limb_index] = source[limb_index];
@@ -262,7 +264,8 @@ machine zero_slice_range(
 )
     requires start_offset <= storage.length && limb_count <= storage.length - start_offset
     requires limb_index <= limb_count
-    terminates by limb_count - limb_index {
+    terminates by limb_count - limb_index
+{
     transition limb_index < limb_count {
         true -> {
             storage_write(storage, start_offset, limb_index, 0u64);
@@ -516,7 +519,8 @@ machine finalize_window(
     raw_len: u64,
     negative: bool8
 ) -> |bn|::BigInt
-    requires start_offset <= storage.length && raw_len <= storage.length - start_offset {
+    requires start_offset <= storage.length && raw_len <= storage.length - start_offset
+{
     let trimmed_len: u64 = trim_window(storage, start_offset, raw_len);
     transition trimmed_len == 0u64 {
         true -> {
@@ -555,7 +559,8 @@ machine finalize_window(
         remaining: u64
     ) -> u64
         ensures result <= remaining
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> 0u64,
             _ ->
@@ -574,7 +579,8 @@ machine finalize_window(
         out_val: @mutable |bn|::BigInt
     )
         requires limb_count <= 16u64 && limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 out_val.limbs[limb_index] = storage_read(storage, start_offset, limb_index);
@@ -664,7 +670,8 @@ public machine bi_spill_from_canonical_words(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
-        requires words.length > 16u64 {
+        requires words.length > 16u64
+    {
         let top_idx: u64 = words.length - 1u64;
         transition words[top_idx] == 0u64 {
             true -> |bn|::bi_overflow(),
@@ -695,7 +702,8 @@ public machine bi_spill_from_canonical_words(
     )
         requires start_offset <= storage.length && words.length <= storage.length - start_offset
         requires limb_index <= words.length
-        terminates by words.length - limb_index {
+        terminates by words.length - limb_index
+    {
         transition limb_index < words.length {
             true -> {
                 storage[start_offset + limb_index] = words[limb_index];
@@ -742,7 +750,8 @@ public machine bi_spill_cmp_mag(
         storage: @[u64],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> |bn|::CMP_EQ,
             _ -> {
@@ -796,7 +805,8 @@ machine bi_spill_cmp_mag_mut(
         storage: @mutable [u64],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> |bn|::CMP_EQ,
             _ -> {
@@ -946,7 +956,8 @@ machine spill_add_mag(
     ) -> u64
         requires start_offset <= storage.length && limit <= storage.length - start_offset
         requires limb_index <= limit
-        terminates by limit - limb_index {
+        terminates by limit - limb_index
+    {
         transition limb_index < limit {
             true -> {
                 let left_limb: u64 = bi_get_limb_mut(left, storage, limb_index);
@@ -998,7 +1009,8 @@ machine spill_sub_mag(
     )
         requires start_offset <= storage.length && limit <= storage.length - start_offset
         requires limb_index <= limit
-        terminates by limit - limb_index {
+        terminates by limit - limb_index
+    {
         transition limb_index < limit {
             true -> {
                 let larger_limb: u64 = bi_get_limb_mut(larger, storage, limb_index);
@@ -1152,7 +1164,8 @@ public machine bi_spill_mul(
     )
         requires left_index <= left_len && right_len <= prod_len && left_len == prod_len - right_len
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by left_len - left_index {
+        terminates by left_len - left_index
+    {
         transition left_index < left_len {
             true -> {
                 let left_limb: u64 = bi_get_limb_mut(left, storage, left_index);
@@ -1187,7 +1200,8 @@ public machine bi_spill_mul(
     ) -> u64
         requires right_index <= right_len && right_len <= prod_len && left_index <= prod_len - right_len
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by right_len - right_index {
+        terminates by right_len - right_index
+    {
         transition right_index < right_len {
             true -> {
                 let right_limb: u64 = bi_get_limb_mut(right, storage, right_index);
@@ -1221,7 +1235,8 @@ public machine bi_spill_mul(
     )
         requires position <= prod_len
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by prod_len - position {
+        terminates by prod_len - position
+    {
         transition carry != 0u64 && position < prod_len {
             true -> {
                 let current: u64 = storage[start_offset + position];
@@ -1300,7 +1315,8 @@ public machine bi_spill_square(
     )
         requires index <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by limb_len - index {
+        terminates by limb_len - index
+    {
         transition index < limb_len {
             false -> {},
             true -> {
@@ -1336,7 +1352,8 @@ public machine bi_spill_square(
     ) -> u64
         requires index < limb_len && inner_index <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by limb_len - inner_index {
+        terminates by limb_len - inner_index
+    {
         transition inner_index < limb_len {
             false -> carry,
             true -> {
@@ -1370,7 +1387,8 @@ public machine bi_spill_square(
     )
         requires position <= prod_len
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by prod_len - position {
+        terminates by prod_len - position
+    {
         transition carry != 0u64 && position < prod_len {
             false -> {},
             true -> {
@@ -1394,7 +1412,8 @@ public machine bi_spill_square(
     )
         requires key <= prod_len
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by prod_len - key {
+        terminates by prod_len - key
+    {
         transition key < prod_len {
             false -> {},
             true -> {
@@ -1416,7 +1435,8 @@ public machine bi_spill_square(
     )
         requires index <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
         requires start_offset <= storage.length && prod_len <= storage.length - start_offset
-        terminates by limb_len - index {
+        terminates by limb_len - index
+    {
         transition index < limb_len {
             false -> {},
             true -> {
@@ -1527,7 +1547,8 @@ public machine bi_spill_shl_bits(
     ) -> u64
         requires limb_index <= source_len && raw_len >= 1u64 && word_shift <= raw_len - 1u64 && source_len == (raw_len - 1u64) - word_shift && bit_shift < 64u64
         requires start_offset <= storage.length && raw_len <= storage.length - start_offset
-        terminates by source_len - limb_index {
+        terminates by source_len - limb_index
+    {
         transition limb_index < source_len {
             true -> {
                 let limb: u64 = bi_get_limb_mut(value, storage, limb_index);
@@ -1605,7 +1626,8 @@ public machine bi_spill_shr_bits_mag(
     )
         requires limb_index <= out_len && word_shift <= source_len && out_len == source_len - word_shift && bit_shift < 64u64
         requires start_offset <= storage.length && out_len <= storage.length - start_offset
-        terminates by out_len - limb_index {
+        terminates by out_len - limb_index
+    {
         transition limb_index < out_len {
             true -> {
                 let src_idx: u64 = word_shift + limb_index;
@@ -1699,7 +1721,8 @@ public machine bi_spill_shr_bits(
         word_shift: u64
     ) -> bool8
         requires limb_index <= word_shift
-        terminates by word_shift - limb_index {
+        terminates by word_shift - limb_index
+    {
         transition limb_index < word_shift {
             true ->
                 match bi_get_limb_mut(value, storage, limb_index) != 0u64 {
@@ -1716,7 +1739,8 @@ public machine bi_spill_shr_bits(
         word_shift: u64,
         bit_shift: u64
     ) -> bool8
-        requires bit_shift < 64u64 {
+        requires bit_shift < 64u64
+    {
         match bit_shift != 0u64 {
             true -> {
                 let mask: u64 = (1u64 << (bit_shift as u8)) - 1u64;
@@ -1793,7 +1817,8 @@ public machine bi_spill_mul_add_u64(
     ) -> u64
         requires limb_index <= source_len
         requires start_offset <= storage.length && source_len <= storage.length - start_offset
-        terminates by source_len - limb_index {
+        terminates by source_len - limb_index
+    {
         transition limb_index < source_len {
             true -> {
                 let prod: Mul64Pair = u64_mul_wide(bi_get_limb_mut(value, storage, limb_index), factor);
@@ -1837,7 +1862,8 @@ public machine bi_spill_pow10(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
-        terminates by remaining_exp {
+        terminates by remaining_exp
+    {
         transition remaining_exp == 0u64 || !bi_is_valid(result) || !bi_is_valid(base) {
             true ->
                 match !bi_is_valid(result) || !bi_is_valid(base) {
@@ -1872,7 +1898,8 @@ public machine bi_spill_pow10(
 machine spill_word_trailing_bits(
     word: u64
 ) -> u64
-    ensures result <= 64u64 {
+    ensures result <= 64u64
+{
     let lowest: u64 = word & u64_wrap_sub(0u64, word);
     64u64 - |bn|::clz64(u64_wrap_sub(lowest, 1u64))
 }
@@ -1894,7 +1921,8 @@ machine spill_trailing_bits(
         limb_count: u64
     ) -> u64
         requires limb_count <= MAX_BITLEN_LIMBS && limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 let word: u64 = bi_get_limb_mut(value, storage, limb_index);
@@ -1931,7 +1959,8 @@ machine spill_is_power_of_two(
         limit: u64
     ) -> bool8
         requires limb_index <= limit
-        terminates by limit - limb_index {
+        terminates by limit - limb_index
+    {
         transition limb_index < limit {
             true -> {
                 transition bi_get_limb_mut(value, storage, limb_index) == 0u64 {
@@ -1962,7 +1991,8 @@ machine read_u32_word(
     offset: u64,
     word_index: u64
 ) -> u64
-    ensures result <= 4294967295u64 {
+    ensures result <= 4294967295u64
+{
     let limb: u64 = storage_read(storage, offset, word_index >> 1u8);
     match (word_index & 1u64) == 0u64 {
         true -> limb & 4294967295u64,
@@ -2127,7 +2157,8 @@ public machine bi_spill_div_rem(
         limb_count: u64
     )
         requires limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 let word: u64 = bi_get_limb_mut(value, storage, limb_index);
@@ -2144,7 +2175,8 @@ public machine bi_spill_div_rem(
         word_len: u64
     ) -> u64
         ensures result <= word_len
-        terminates by word_len {
+        terminates by word_len
+    {
         transition word_len == 0u64 {
             true -> 0u64,
             _ -> {
@@ -2163,7 +2195,8 @@ public machine bi_spill_div_rem(
         shift: u64
     ) -> u64
         requires shift > 0u64 && shift < 32u64
-        ensures result <= 4294967295u64 {
+        ensures result <= 4294967295u64
+    {
         shl_loop(storage, offset, word_len, shift, 0u64, 0u64)
 
         machine shl_loop(
@@ -2176,7 +2209,8 @@ public machine bi_spill_div_rem(
         ) -> u64
             requires shift > 0u64 && shift < 32u64 && index <= word_len && carry <= 4294967295u64
             ensures result <= 4294967295u64
-            terminates by word_len - index {
+            terminates by word_len - index
+        {
             transition index < word_len {
                 true -> {
                     let word: u64 = read_u32_word(storage, offset, index);
@@ -2195,7 +2229,8 @@ public machine bi_spill_div_rem(
         word_len: u64,
         shift: u64
     )
-        requires shift > 0u64 && shift < 32u64 {
+        requires shift > 0u64 && shift < 32u64
+    {
         shr_loop(storage, offset, word_len, shift, 0u64);
 
         machine shr_loop(
@@ -2206,7 +2241,8 @@ public machine bi_spill_div_rem(
             index: u64
         )
             requires shift > 0u64 && shift < 32u64 && index <= word_len
-            terminates by word_len - index {
+            terminates by word_len - index
+        {
             transition index < word_len {
                 true -> {
                     let lo: u64 = read_u32_word(storage, offset, index) >>(shift as u8);
@@ -2230,7 +2266,8 @@ public machine bi_spill_div_rem(
         remaining: u64
     ) -> u64
         requires divisor_word > 0u64 && divisor_word <= 4294967295u64 && remaining < divisor_word
-        terminates by index {
+        terminates by index
+    {
         transition index == 0u64 {
             true -> remaining,
             _ -> {
@@ -2249,7 +2286,8 @@ public machine bi_spill_div_rem(
         v_second: u64,
         u_lo: u64
     )
-        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64 {
+        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64
+    {
         transition $r_hat < 4294967296u64 && $q_hat > 0u64 && $q_hat <= 4294967295u64 {
             true -> {
                 let lhs: u64 = $q_hat * v_second;
@@ -2274,7 +2312,8 @@ public machine bi_spill_div_rem(
         v_len: u64,
         q_hat: u64
     ) -> bool8
-        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && q_hat <= 4294967295u64 {
+        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && q_hat <= 4294967295u64
+    {
         sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, 0u64, 0u64, 0u64)
 
         machine sub_loop(
@@ -2295,7 +2334,8 @@ public machine bi_spill_div_rem(
                 && index <= v_len
                 && prod_carry <= 4294967295u64
                 && sub_borrow <= 1u64
-            terminates by v_len - index {
+            terminates by v_len - index
+        {
             transition index < v_len {
                 true -> {
                     let v_word: u64 = read_u32_word(storage, v_offset, index);
@@ -2340,7 +2380,8 @@ public machine bi_spill_div_rem(
         word_offset: u64,
         v_len: u64
     )
-        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 {
+        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64
+    {
         add_loop(storage, u_offset, v_offset, word_offset, v_len, 0u64, 0u64);
 
         machine add_loop(
@@ -2353,7 +2394,8 @@ public machine bi_spill_div_rem(
             carry: u64
         )
             requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && index <= v_len && carry <= 1u64
-            terminates by v_len - index {
+            terminates by v_len - index
+        {
             transition index < v_len {
                 true -> {
                     let sum: u64 = read_u32_word(storage, u_offset, word_offset + index) + read_u32_word(storage, v_offset, index) + carry;
@@ -2383,7 +2425,8 @@ public machine bi_spill_div_rem(
             && v_hi > 0u64
             && v_hi <= 4294967295u64
             && v_second <= 4294967295u64
-        terminates by step_plus_one {
+        terminates by step_plus_one
+    {
         transition step_plus_one == 0u64 {
             true -> {},
             _ -> {
@@ -2428,7 +2471,8 @@ public machine bi_spill_div_rem(
         index: u64
     )
         requires src_word_offset <= MAX_BITLEN_LIMBS * 2u64 && word_count <= MAX_BITLEN_LIMBS * 2u64 && index <= word_count
-        terminates by word_count - index {
+        terminates by word_count - index
+    {
         transition index < word_count {
             true -> {
                 let word: u64 = read_u32_word(storage, offset, src_word_offset + index);
@@ -2447,7 +2491,8 @@ public machine bi_spill_div_rem(
         limb_count: u64
     )
         requires limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 let word: u64 = storage_read(storage, src_offset, limb_index);
@@ -2537,7 +2582,8 @@ public machine bi_spill_div_rem(
         requires u_offset <= storage.length && u_cap <= storage.length - u_offset
         requires u_offset <= v_offset && u_cap == v_offset - u_offset
         requires v_offset <= storage.length && divisor_len <= storage.length - v_offset && divisor_len <= MAX_BITLEN_LIMBS
-        requires v_len >= 2u64 && v_len <= u_len && u_len <= MAX_BITLEN_LIMBS * 2u64 && v_len <= divisor_len * 2u64 {
+        requires v_len >= 2u64 && v_len <= u_len && u_len <= MAX_BITLEN_LIMBS * 2u64 && v_len <= divisor_len * 2u64
+    {
         let v_top: u64 = read_u32_word(storage, v_offset, v_len - 1u64);
         let clz: u64 = |bn|::clz64(v_top);
         transition clz < 32u64 || clz >= 64u64 {
@@ -2616,7 +2662,8 @@ public machine bi_spill_div_rem(
         rem_neg: bool8
     ) -> |bn|::BigDivRem
         requires quot_offset <= storage.length && quot_raw_len <= storage.length - quot_offset
-        requires quot_offset <= rem_offset && quot_raw_len == rem_offset - quot_offset {
+        requires quot_offset <= rem_offset && quot_raw_len == rem_offset - quot_offset
+    {
         let quot_val: |bn|::BigInt = finalize_window(storage, pool, quot_offset, quot_raw_len, quot_neg);
         let compact_rem_offset: u64 = pool.used_limbs;
         transition compact_rem_offset <= rem_offset && rem_offset <= storage.length && rem_len <= storage.length - rem_offset && compact_rem_offset <= storage.length
@@ -2649,7 +2696,8 @@ public machine bi_spill_div_rem(
         requires src_offset <= storage.length && limb_count <= storage.length - src_offset
         requires dst_offset <= storage.length && limb_count <= storage.length - dst_offset
         requires limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 storage[dst_offset + limb_index] = storage[src_offset + limb_index];
@@ -2744,7 +2792,8 @@ public machine bi_spill_gcd(
         pool: @mutable BigIntSpillPool,
         remaining_steps: u64
     ) -> |bn|::BigInt
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         transition bi_spill_is_zero(current_b) {
             true -> current_a,
             _ -> {
@@ -2787,7 +2836,8 @@ machine parse_decimal_range_spill(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigInt
-    requires start <= text.length && length <= text.length - start {
+    requires start <= text.length && length <= text.length - start
+{
     step(text, start, start + length, accumulator, storage, pool)
 
     machine step(
@@ -2799,7 +2849,8 @@ machine parse_decimal_range_spill(
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
         requires position <= end_pos && end_pos <= text.length
-        terminates by end_pos - position {
+        terminates by end_pos - position
+    {
         transition !bi_is_valid(accumulator) {
             true -> |bn|::bi_overflow(),
             _ -> {
@@ -2842,7 +2893,8 @@ machine parse_decimal_range_spill(
         requires position <= chunk_end && chunk_end <= text.length
         requires value < 1000000000000000000u64
         requires scale <= 1000000000000000000u64
-        terminates by chunk_end - position {
+        terminates by chunk_end - position
+    {
         transition position < chunk_end {
             true -> {
                 let byte_val: u8 = text[position];
@@ -2877,7 +2929,8 @@ public machine bi_spill_from_decimal(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
-        requires text.length >= 1u64 {
+        requires text.length >= 1u64
+    {
         let negative: bool8 = text[0u64] == 45u8;
         let start: u64 = match negative {
             true -> 1u64,
@@ -2917,7 +2970,8 @@ public machine bi_spill_from_decimal(
     ) -> u64
         requires position <= text.length
         ensures result >= position && result <= text.length
-        terminates by text.length - position {
+        terminates by text.length - position
+    {
         transition position < text.length {
             true ->
                 match text[position] == 48u8 {
@@ -3719,7 +3773,8 @@ machine spill_floor_log2(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> SpillFloorLog2
-    requires rough_exponent >= -2048i64 && rough_exponent <= 2048i64 {
+    requires rough_exponent >= -2048i64 && rough_exponent <= 2048i64
+{
     let saved_used: u64 = pool.used_limbs;
     let lhs: |bn|::BigInt = match rough_exponent < 0i64 {
         true -> bi_spill_shl_bits(number, (0i64 - rough_exponent) as u64, storage, pool),
@@ -3833,7 +3888,8 @@ public machine br_spill_to_f64_bits(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> u64
-        requires rough_exponent >= -1075i64 && rough_exponent <= 1024i64 {
+        requires rough_exponent >= -1075i64 && rough_exponent <= 1024i64
+    {
         let floor_res: SpillFloorLog2 = spill_floor_log2(abs_num, den, rough_exponent, storage, pool);
         transition !floor_res.ok {
             true -> 9221120237041090560u64,
@@ -4014,7 +4070,8 @@ public machine bi_spill_bitwise(
         right_carry: bool8
     )
         requires dest_offset <= storage.length && word_count <= storage.length - dest_offset && limb_index <= word_count
-        terminates by word_count - limb_index {
+        terminates by word_count - limb_index
+    {
         transition limb_index < word_count {
             true -> {
                 mutable next_left_carry: bool8 = false;
@@ -4041,7 +4098,8 @@ public machine bi_spill_bitwise(
         carry: bool8
     ) -> bool8
         requires dest_offset <= storage.length && word_count <= storage.length - dest_offset && limb_index <= word_count
-        terminates by word_count - limb_index {
+        terminates by word_count - limb_index
+    {
         transition limb_index < word_count {
             true -> {
                 let inverted: u64 = storage[dest_offset + limb_index] ^ 18446744073709551615u64;
@@ -4087,7 +4145,8 @@ public machine bi_spill_from_str_radix(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
-        requires text.length >= 1u64 && base >= 2u32 && base <= 36u32 {
+        requires text.length >= 1u64 && base >= 2u32 && base <= 36u32
+    {
         let negative: bool8 = text[0u64] == 45u8;
         let start: u64 = match negative {
             true -> 1u64,
@@ -4130,7 +4189,8 @@ public machine bi_spill_from_str_radix(
         accumulator: u64
     ) -> SpillHexLimbRes
         requires byte_pos <= end_pos && end_pos <= text.length
-        terminates by end_pos - byte_pos {
+        terminates by end_pos - byte_pos
+    {
         transition byte_pos < end_pos {
             true -> {
                 let digit: u32 = |bt|::digit_in_radix(text[byte_pos], 16u32);
@@ -4150,7 +4210,8 @@ public machine bi_spill_from_str_radix(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
-        requires first_nz < text.length {
+        requires first_nz < text.length
+    {
         let sig_len: u64 = text.length - first_nz;
         transition sig_len <= 256u64 {
             true -> |bt|::bi_from_str_radix(text, 16u32),
@@ -4187,7 +4248,8 @@ public machine bi_spill_from_str_radix(
     ) -> bool8
         requires first_nz <= text.length && remaining <= text.length - first_nz
         requires dest_offset <= storage.length && limb_count <= storage.length - dest_offset && limb_index <= limb_count
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
             false -> true,
             true -> {
@@ -4234,7 +4296,8 @@ public machine bi_spill_from_str_radix(
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigInt
         requires byte_index <= text.length && base >= 2u32 && base <= 36u32 && base_u64 >= 2u64 && base_u64 <= 36u64
-        terminates by text.length - byte_index {
+        terminates by text.length - byte_index
+    {
         transition !bi_is_valid(accumulator) {
             true -> |bn|::bi_overflow(),
             _ ->
@@ -4292,7 +4355,8 @@ public machine bi_spill_write_decimal(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bt|::BignumWriteResult
-    requires write_pos <= out.length {
+    requires write_pos <= out.length
+{
     transition !bi_is_valid_in_storage_mut(value, storage) {
         true -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
         _ ->
@@ -4309,7 +4373,8 @@ public machine bi_spill_write_decimal(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> |bt|::BignumWriteResult
-        requires write_pos <= out.length {
+        requires write_pos <= out.length
+    {
         let source_len: u64 = bi_limb_count(value);
         let sign_len: u64 = match bi_spill_is_neg(value) {
             true -> 1u64,
@@ -4365,7 +4430,8 @@ public machine bi_spill_write_decimal(
         limb_count: u64
     )
         requires work_offset <= storage.length && limb_count <= storage.length - work_offset && limb_index <= limb_count
-        terminates by limb_count - limb_index {
+        terminates by limb_count - limb_index
+    {
         transition limb_index < limb_count {
             true -> {
                 let limb_word: u64 = bi_get_limb_mut(value, storage, limb_index);
@@ -4384,7 +4450,8 @@ public machine bi_spill_write_decimal(
     ) -> u64
         requires work_offset <= storage.length && limbs_remaining <= storage.length - work_offset && remainder < 1000000000u64
         ensures result < 1000000000u64
-        terminates by limbs_remaining {
+        terminates by limbs_remaining
+    {
         transition limbs_remaining > 0u64 {
             true -> {
                 let limb_index: u64 = limbs_remaining - 1u64;
@@ -4411,7 +4478,8 @@ public machine bi_spill_write_decimal(
     ) -> u64
         requires work_offset <= storage.length && remaining <= storage.length - work_offset
         ensures result <= remaining
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> 0u64,
             _ ->
@@ -4432,7 +4500,8 @@ public machine bi_spill_write_decimal(
     ) -> SpillChunksOutcome
         requires work_offset <= storage.length && active_limb_count <= storage.length - work_offset
         requires chunks_offset <= storage.length && chunk_capacity <= storage.length - chunks_offset && chunk_count <= chunk_capacity
-        terminates by chunk_capacity - chunk_count {
+        terminates by chunk_capacity - chunk_count
+    {
         transition active_limb_count == 0u64 {
             true -> SpillChunksOutcome { ok: true, count: chunk_count },
             _ -> {
@@ -4455,7 +4524,8 @@ public machine bi_spill_write_decimal(
     machine count_u32_digits(
         val: u32
     ) -> u64
-        ensures result >= 1u64 && result <= 10u64 {
+        ensures result >= 1u64 && result <= 10u64
+    {
         step(val, 1u64)
 
         machine step(
@@ -4464,7 +4534,8 @@ public machine bi_spill_write_decimal(
         ) -> u64
             requires digits >= 1u64 && digits <= 10u64
             ensures result >= 1u64 && result <= 10u64
-            terminates by 10u64 - digits {
+            terminates by 10u64 - digits
+        {
             transition remaining >= 10u32 && digits < 10u64 {
                 true -> step(remaining / 10u32, digits + 1u64),
                 _ -> digits
@@ -4482,7 +4553,8 @@ public machine bi_spill_write_decimal(
         digits_avail: u64
     ) -> |bt|::BignumWriteResult
         requires chunks_offset <= storage.length && chunk_count >= 1u64 && chunk_count <= storage.length - chunks_offset
-        requires sign_len <= 1u64 && write_pos <= out.length && digits_avail <= out.length - write_pos && sign_len <= out.length - write_pos - digits_avail {
+        requires sign_len <= 1u64 && write_pos <= out.length && digits_avail <= out.length - write_pos && sign_len <= out.length - write_pos - digits_avail
+    {
         let top_word: u64 = storage_read(storage, chunks_offset, chunk_count - 1u64);
         let lower_count: u64 = chunk_count - 1u64;
         transition top_word < 1000000000u64 {
@@ -4524,7 +4596,8 @@ public machine bi_spill_write_decimal(
         write_pos: u64
     ) -> |bt|::BignumWriteResult
         requires chunks_offset <= storage.length && remaining <= storage.length - chunks_offset && write_pos <= out.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
             false -> |bt|::BignumWriteResult { ok: true, out_len: write_pos },
             true -> {
@@ -4567,7 +4640,8 @@ public machine br_spill_from_decimal(
         zero_count: u64
     ) -> u64
         requires start <= text.length && range_len <= text.length - start && zero_count <= range_len
-        terminates by range_len - zero_count {
+        terminates by range_len - zero_count
+    {
         transition zero_count < range_len && zero_count < limit {
             true -> {
                 let byte_index: u64 = start + ((range_len - 1u64) - zero_count);
@@ -4591,7 +4665,8 @@ public machine br_spill_from_decimal(
         pool: @mutable BigIntSpillPool
     ) -> |bn|::BigRational
         requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
-        requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start {
+        requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start
+    {
         let cancel_frac: u64 = match parts.fractional_scale && parts.places > 0u64 {
             true -> count_trailing_zeros(text, parts.frac_start, parts.frac_len, parts.places, 0u64),
             _ -> 0u64
@@ -4827,7 +4902,8 @@ public machine br_spill_to_f32_bits(
         storage: @mutable [u64],
         pool: @mutable BigIntSpillPool
     ) -> u32
-        requires rough_exponent >= -150i64 && rough_exponent <= 128i64 {
+        requires rough_exponent >= -150i64 && rough_exponent <= 128i64
+    {
         let floor_res: SpillFloorLog2 = spill_floor_log2(abs_num, den, rough_exponent, storage, pool);
         transition !floor_res.ok {
             true -> 2143289344u32,

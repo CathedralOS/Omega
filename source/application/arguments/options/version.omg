@@ -38,7 +38,8 @@ machine copy_slice(
     requires start <= destination.length
     requires source.length <= destination.length - start
     requires byte_index <= source.length
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     match byte_index < source.length {
         false -> {},
         true -> {
@@ -54,7 +55,8 @@ machine append_literal(
     text: @[u8]
 ) -> VersionWriteResult
     requires position <= out.length
-    ensures result.len <= out.length {
+    ensures result.len <= out.length
+{
     match text.length <= out.length - position && position <= U64_MAX - text.length {
         false -> VersionWriteResult { ok: false, len: position },
         true -> {
@@ -70,7 +72,8 @@ machine append_if_ok(
     text: @[u8]
 ) -> VersionWriteResult
     requires prior.len <= out.length
-    ensures result.len <= out.length {
+    ensures result.len <= out.length
+{
     match prior.ok {
         false -> prior,
         true -> append_literal(out, prior.len, text)

@@ -63,7 +63,8 @@ machine failed_diagnostic_write(
     written: u64,
     groups: u64
 ) -> DiagnosticWriteResult
-    ensures result.written == written {
+    ensures result.written == written
+{
     DiagnosticWriteResult { ok: false, written: written, group_count: groups }
 }
 
@@ -74,7 +75,8 @@ machine append_byte_raw(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match position < output.length {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
@@ -96,7 +98,8 @@ machine copy_bytes_loop(
 )
     requires output.length == source.length
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
             |byte_observation|::store_u64_le(output, index, |byte_observation|::load_u64_le(source, index));
@@ -124,7 +127,8 @@ machine append_bytes_raw(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match source.length <= output.length - position {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
@@ -145,7 +149,8 @@ machine count_u64_digits_dry_loop(
     requires inside_number <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by 20u64 - inside_number {
+    terminates by 20u64 - inside_number
+{
     match value >= 10u64 && inside_number < 20u64 {
         false -> inside_number,
         true -> count_u64_digits_dry_loop(value / 10u64, inside_number + 1u64)
@@ -159,7 +164,8 @@ machine then_bytes(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match previous_write.ok {
         false -> previous_write,
         true -> append_bytes_raw(output, previous_write.written, source, write_output)
@@ -173,7 +179,8 @@ machine then_u64(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires previous_write.written <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match previous_write.ok {
         false -> previous_write,
         true ->
@@ -204,7 +211,8 @@ machine write_cause_of_loop(
     requires index <= limit
     requires written <= output.length
     ensures result.written <= output.length
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index < limit {
         false -> |summary|::SummaryWriteResult { ok: true, written: written },
         true -> {
@@ -266,7 +274,8 @@ public machine write_cause_of(
     message: @[u8],
     out: @mutable [u8]
 ) -> |summary|::SummaryWriteResult
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     let end: u64 = |diagnostics|::find_cause_cutoff(message);
     let preflight: |summary|::SummaryWriteResult = write_cause_of_loop(message, end, 0u64, false, false, out, 0u64, false);
     match preflight.ok {
@@ -288,7 +297,8 @@ machine fnv1a_bytes_loop(
     index: u64
 ) -> u64
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> hash,
         true -> fnv1a_bytes_loop(fnv1a_step(hash, bytes[index]), bytes, index + 1u64)
@@ -313,7 +323,8 @@ machine append_hex_byte(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match write_output {
         true -> |summary|::append_hex_u8_2(output, position, byte),
         false ->
@@ -334,7 +345,8 @@ machine write_escaped_literal_bytes_loop(
     requires position <= output.length
     requires index <= bytes.length
     ensures result.written <= output.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     match index < bytes.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
@@ -392,7 +404,8 @@ machine write_diagnostic_row_inner(
     write_output: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
@@ -452,7 +465,8 @@ public machine write_diagnostic_row(
     verbose: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= out.length
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     let preflight: |summary|::SummaryWriteResult = write_diagnostic_row_inner(out, position, messages_pool, row, verbose, false);
     match preflight.ok {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
@@ -472,7 +486,8 @@ machine write_ordered_loop(
     requires position <= output.length
     requires index <= rows.length
     ensures result.written <= output.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     match index < rows.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
@@ -498,7 +513,8 @@ public machine write_ordered_diagnostics(
     rows: @[DiagnosticRow],
     verbose: bool8
 ) -> DiagnosticWriteResult
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     let preflight: |summary|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose, false);
     match preflight.ok {
         false -> failed_diagnostic_write(0u64, 0u64),
@@ -521,7 +537,8 @@ machine all_running_registered_tests_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     match index < rows.length {
         false -> true,
         true ->
@@ -539,7 +556,8 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
+    terminates by left_slice.length - index
+{
     transition {
         left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
             match |byte_observation|::load_u64_le(left_slice, index) == |byte_observation|::load_u64_le(bytes, index) && |byte_observation|::load_u64_le(
@@ -597,7 +615,8 @@ machine find_cause_linear_loop(
     requires cause_count <= causes.length
     requires index <= cause_count
     ensures result <= cause_count
-    terminates by cause_count - index {
+    terminates by cause_count - index
+{
     match index < cause_count {
         false -> cause_count,
         true ->
@@ -620,7 +639,8 @@ machine fill_u32_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
@@ -649,7 +669,8 @@ machine find_cause_slot_loop(
     requires slot < slot_count
     requires probes <= slot_count
     ensures result <= cause_count
-    terminates by slot_count - probes {
+    terminates by slot_count - probes
+{
     match probes < slot_count {
         false -> cause_count,
         true -> {
@@ -695,7 +716,8 @@ machine insert_cause_slot_loop(
     requires slot_count <= slots.length
     requires slot < slot_count
     requires probes <= slot_count
-    terminates by slot_count - probes {
+    terminates by slot_count - probes
+{
     match probes < slot_count {
         false -> false,
         true ->
@@ -725,7 +747,8 @@ machine rehash_insert_all_loop(
     requires cause_count <= causes.length
     requires cause_count <= 4294967294u64
     requires index <= cause_count
-    terminates by cause_count - index {
+    terminates by cause_count - index
+{
     match index < cause_count {
         false -> true,
         true -> {
@@ -746,7 +769,8 @@ machine next_power_of_two_slot_count_loop(
     maximum_slots: u64
 ) -> u64
     requires current >= 16u64 && current <= needed
-    terminates by needed - current {
+    terminates by needed - current
+{
     match current >= needed || current > maximum_slots / 2u64 || current > 4611686018427387904u64 {
         true -> current,
         false -> {
@@ -798,7 +822,8 @@ machine build_cause_groups_loop(
     requires !every || next_member.length >= rows.length
     requires position <= rows.length
     ensures result.cause_count <= causes.length
-    terminates by rows.length - position {
+    terminates by rows.length - position
+{
     match position < rows.length {
         false -> GroupBuildResult { ok: true, cause_count: cause_count },
         true -> {
@@ -1081,7 +1106,8 @@ machine insert_group_by_descending_count(
     position: u64
 )
     requires position < causes.length
-    terminates by position {
+    terminates by position
+{
     match position == 0u64 {
         true -> {
             causes[0u64] = group_to_insert;
@@ -1108,7 +1134,8 @@ machine sort_causes_by_descending_count(
 )
     requires count <= causes.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -1131,7 +1158,8 @@ machine write_attached_notes_loop(
     requires position <= output.length
     requires note_index <= rows.length
     ensures result.written <= output.length
-    terminates by rows.length - note_index {
+    terminates by rows.length - note_index
+{
     match note_index < rows.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
@@ -1161,7 +1189,8 @@ machine write_primary_with_notes(
 ) -> |summary|::SummaryWriteResult
     requires position <= output.length
     requires row_index < rows.length
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let after_primary: |summary|::SummaryWriteResult = write_diagnostic_row_inner(output, position, messages_pool, rows[row_index], every, write_output);
     match after_primary.ok {
         false -> after_primary,
@@ -1182,7 +1211,8 @@ machine write_verbose_chain_loop(
     requires position <= output.length
     requires next_member.length >= rows.length
     ensures result.written <= output.length
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> |summary|::SummaryWriteResult { ok: true, written: position },
         false ->
@@ -1248,7 +1278,8 @@ machine write_sorted_groups_loop(
     requires index <= cause_count
     requires !every || next_member.length >= rows.length
     ensures result.written <= output.length
-    terminates by cause_count - index {
+    terminates by cause_count - index
+{
     match index < cause_count {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
@@ -1324,7 +1355,8 @@ public machine write_grouped_diagnostics(
     cause_slots_scratch: @mutable [u32],
     next_member_scratch: @mutable [u32]
 ) -> DiagnosticWriteResult
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     let all_rows_from_tests: bool8 = all_running_registered_tests_loop(rows, 0u64);
     match |diagnostics|::should_bypass_diagnostic_grouping(rows.length, all_rows_from_tests) {
         true -> write_ordered_diagnostics(out, messages_pool, rows, every),

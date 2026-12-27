@@ -26,7 +26,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -38,7 +39,8 @@ machine check(
 machine stage(
     vm: @mutable |storage|::InterpreterState
 ) -> |providers|::Binding
-    crashes? Trap {
+    crashes? Trap
+{
     vm.next_root_id = 5;
     vm.case_count = 0;
     vm.waiting.serial = 3;
@@ -68,7 +70,8 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let row: |providers|::Binding = stage(@mutable buffers.vm);
     let invalid: bool8 = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
     check(invalid);
@@ -124,7 +127,8 @@ public machine test_provider_target_and_mode_use_distinct_argument_shapes(
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 47));
     row.option.target = false;
@@ -156,7 +160,8 @@ public machine test_group_option_requires_a_whole_mutable_settings_loan(
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     row.option.target = false;
     row.option.storage = 0;
@@ -201,7 +206,8 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     buffers.companion.refused = false;
     |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
@@ -338,7 +344,8 @@ machine choose(
     args: |tickets|::Arguments
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start, boundary_id: 3 };
     let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start +| 1, boundary_id: 4 };
     check(|tickets|::dispatch(host, act_bufs, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
@@ -351,7 +358,8 @@ machine linux(
     output: @mutable |returned|::Targeted,
     out_bufs: @mutable |returned|::ExecutedBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |returned|::for_target(
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
@@ -376,7 +384,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     satisfies ProviderRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     buffers.companion.refused = false;
     buffers.companion.fingerprint[0] = 17;
@@ -573,7 +582,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         bufs: @|returned|::ExecutedBuffers,
         index: u64
     ) -> |returned|::Selection
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @[|returned|::Selection] = |returned|::rows_slice(bufs);
         check(index < rows.length);
         rows[index]
@@ -584,7 +594,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         index: u64,
         value: |returned|::Selection
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|returned|::Selection] = |returned|::rows_mut_slice(bufs);
         check(index < rows.length);
         rows[index] = value;
@@ -595,7 +606,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         index: u64,
         scope: |tickets|::ProviderScope
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|returned|::Selection] = |returned|::rows_mut_slice(bufs);
         check(index < rows.length);
         rows[index].scope = scope;

@@ -96,7 +96,8 @@ public data RetainedOutcome {
 
 public machine retained_create(
 ) -> RetainedOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |db|::allocate::<ChildProvider>(0u64) {
         |db|::CreateOutcome::<ChildProvider>::Failed -> RetainedOutcome::Failed,
         |db|::CreateOutcome::<ChildProvider>::Ok { buffer as providers } ->
@@ -149,7 +150,8 @@ public machine retained_create(
 public machine retained_release(
     retained: Retained
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { providers, natives, type_args, packages, text } = move retained;
     |db|::release::<u8>(move text);
     |db|::release::<|provenance|::PackageKeyIdentity>(move packages);
@@ -181,7 +183,8 @@ machine store_text(
     retained: @mutable Retained,
     slice: @[u8]
 ) -> |views|::FieldSpan
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = retained.text.length;
     transition {
         slice.length == 0u64 -> |views|::FieldSpan { offset: start, length: 0u64 },
@@ -201,7 +204,8 @@ machine span_bytes<'view>(
     retained: @'view Retained,
     span: |views|::FieldSpan
 ) -> @'view [u8]
-    reaches none {
+    reaches none
+{
     let bytes: @'view [u8] = |db|::as_slice::<u8>(@retained.text);
     let end: u64 = span.offset +| span.length;
     transition span.offset <= end && end <= bytes.length {
@@ -224,7 +228,8 @@ machine resolve_operand_path_with_additional(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         source_id == 0u64 -> resolve_operand_in_roots(inputs, inputs_pool, root_parsed, source_id, operand, names, retained, output),
@@ -243,7 +248,8 @@ machine resolve_operand_in_roots(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         _ -> {
@@ -362,7 +368,8 @@ machine retain_file(
     retained: @mutable Retained,
     output: @mutable File
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition selected_header.package_count == 1 {
         true -> {
             transition selected_packages.length == 0 {
@@ -414,7 +421,8 @@ machine retain_operand(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let saved: |views|::FieldSpan = store_text(retained, member);
     let application: |views|::FieldSpan = store_text(retained, arguments);
     mutable file: File;
@@ -446,7 +454,8 @@ machine trim_start(
 ) -> u64
     requires index <= text.length
     ensures result <= text.length
-    terminates by text.length - index {
+    terminates by text.length - index
+{
     transition {
         index == text.length -> index,
         is_ascii_space(text[index]) -> trim_start(text, index + 1u64),
@@ -460,7 +469,8 @@ machine trim_end(
 ) -> u64
     requires end <= text.length
     ensures result <= text.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end == 0u64 -> 0u64,
         is_ascii_space(text[end - 1u64]) -> trim_end(text, end - 1u64),
@@ -474,7 +484,8 @@ machine find_angle_open(
 ) -> u64
     requires index <= text.length
     ensures result <= text.length
-    terminates by text.length - index {
+    terminates by text.length - index
+{
     transition {
         index == text.length -> text.length,
         text[index] == 60u8 -> index,
@@ -488,7 +499,8 @@ machine count_type_arguments(
     nesting: u64,
     count: u64
 ) -> u64
-    terminates by inner.length -| index {
+    terminates by inner.length -| index
+{
     transition {
         index >= inner.length ->
             match nesting == 0u64 {
@@ -512,7 +524,8 @@ machine find_next_comma(
     nesting: u64
 ) -> u64
     ensures result <= inner.length
-    terminates by inner.length -| index {
+    terminates by inner.length -| index
+{
     transition {
         index >= inner.length -> inner.length,
         inner[index] == 60u8 -> find_next_comma(inner, index + 1u64, nesting +| 1u64),
@@ -548,7 +561,8 @@ machine capture_type_argument_list(
     first_out: @mutable u32,
     count_out: @mutable u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable q_slot: [u64; 32];
     mutable q_start: [u64; 32];
     mutable q_end: [u64; 32];
@@ -591,7 +605,8 @@ machine capture_type_argument_list(
         remaining: u64
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             head_idx == tail_idx -> true,
             remaining == 0u64 || head_idx >= q_slot.length || head_idx >= q_start.length || head_idx >= q_end.length -> false,
@@ -709,7 +724,8 @@ machine capture_type_argument_list(
         tail_idx: u64
     ) -> u64
         reaches |vm|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         let fail_tail: u64 = q_slot.length +| 1u64;
         transition {
             remaining == 0u64 -> tail_idx,
@@ -902,7 +918,8 @@ machine find_double_colon(
     cursor: u64
 ) -> u64
     requires cursor <= text.length
-    terminates by text.length - cursor {
+    terminates by text.length - cursor
+{
     transition {
         text.length < 2u64 || cursor >= text.length - 1u64 -> text.length,
         text[cursor] == 58u8 && text[cursor + 1u64] == 58u8 -> cursor,
@@ -926,7 +943,8 @@ public machine capture(
     executed_native_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     let provider_rows: @[|providers|::Selection] = |providers|::rows_slice(executed_provider_bufs);
     let native_rows: @[|native|::Binding] = |native|::rows_slice(executed_native_bufs);
@@ -948,7 +966,8 @@ public machine capture(
         index: u64
     ) -> bool8
         requires index <= packages.length
-        terminates by packages.length - index {
+        terminates by packages.length - index
+    {
         transition {
             index == packages.length -> false,
             |provenance|::package_key_eq(packages[index], key) -> true,
@@ -973,7 +992,8 @@ machine capture_providers(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires row_index <= executed.count
-    terminates by executed.count - row_index {
+    terminates by executed.count - row_index
+{
     transition {
         row_index == executed.count -> true,
         row_index >= executed_rows.length -> false,
@@ -1077,7 +1097,8 @@ public machine capture_root_natives(
     executed_bufs: @|native|::ExecutedBuffers,
     retained: @mutable Retained
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     let native_rows: @[|native|::Binding] = |native|::rows_slice(executed_bufs);
     transition {
@@ -1119,7 +1140,8 @@ machine capture_natives(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires row_index <= executed.count
-    terminates by executed.count - row_index {
+    terminates by executed.count - row_index
+{
     transition {
         row_index == executed.count -> true,
         row_index >= executed_rows.length -> false,
@@ -1280,7 +1302,8 @@ machine copy_locator_part(
     length: u64,
     retained: @mutable Retained
 ) -> |views|::FieldSpan
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         length == 0u64 -> |views|::FieldSpan { offset: retained.text.length, length: 0u64 },
         offset > pool_bytes.length || length > pool_bytes.length - offset -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 },
@@ -1362,7 +1385,8 @@ machine find_loaded_page(
     page_index: u64
 ) -> u64
     requires page_index <= limit
-    terminates by limit - page_index {
+    terminates by limit - page_index
+{
     transition {
         page_index == limit -> limit,
         page_index >= files.length -> limit,
@@ -1444,7 +1468,8 @@ machine uses_requirement(
     member: u32,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -1465,7 +1490,8 @@ public machine collect_missing_providers(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
     let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     transition {
@@ -1488,7 +1514,8 @@ public machine collect_missing_providers(
     ) -> bool8
         reaches |vm|::OsPageMemory
         requires row_index <= provider_rows.length
-        terminates by provider_rows.length - row_index {
+        terminates by provider_rows.length - row_index
+    {
         let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
         transition {
             row_index == provider_rows.length -> true,
@@ -1588,7 +1615,8 @@ public machine request_providers(
         row_index: u64
     ) -> bool8
         requires row_index <= provider_rows.length
-        terminates by provider_rows.length - row_index {
+        terminates by provider_rows.length - row_index
+    {
         transition {
             row_index == provider_rows.length -> true,
             _ -> {
@@ -1624,7 +1652,8 @@ public machine request_providers(
         member: u32,
         remaining: u32
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (member as u64) -| 1u64;
         transition {
             member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
@@ -1708,7 +1737,8 @@ machine bind_providers(
     row_index: u64
 ) -> u8
     requires row_index <= provider_rows.length
-    terminates by provider_rows.length - row_index {
+    terminates by provider_rows.length - row_index
+{
     transition {
         row_index == provider_rows.length -> BIND_OK,
         _ -> {
@@ -1829,7 +1859,8 @@ machine bind_natives(
     row_index: u64
 ) -> u8
     requires row_index <= native_rows.length
-    terminates by native_rows.length - row_index {
+    terminates by native_rows.length - row_index
+{
     transition {
         row_index == native_rows.length -> BIND_OK,
         _ -> {
@@ -1940,7 +1971,8 @@ machine push_captured_pairs(
     actual_pos: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0u64 -> top,
         top >= cap_stack.length || top >= act_stack.length -> cap_stack.length +| 1u64,
@@ -2002,7 +2034,8 @@ machine matches_captured_args(
         top: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             top == 0u64 -> true,
             remaining == 0u64 || top > cap_stack.length || top > act_stack.length -> false,

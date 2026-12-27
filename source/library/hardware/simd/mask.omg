@@ -228,7 +228,8 @@ public machine test_u8x16(
     mask: @Mask<u8, 16>,
     index: u64
 ) -> bool8
-    requires index < 16u64 {
+    requires index < 16u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -503,7 +504,8 @@ public machine test_u16x8(
     mask: @Mask<u16, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] & 32768u16) != 0u16
 }
 
@@ -765,7 +767,8 @@ public machine test_u32x4(
     mask: @Mask<u32, 4>,
     index: u64
 ) -> bool8
-    requires index < 4u64 {
+    requires index < 4u64
+{
     (mask.lanes[index] & 2147483648u32) != 0u32
 }
 
@@ -1092,7 +1095,8 @@ public machine test_u64x2(
     mask: @Mask<u64, 2>,
     index: u64
 ) -> bool8
-    requires index < 2u64 {
+    requires index < 2u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -1256,7 +1260,8 @@ public machine to_bitmask_u8x32(
 public machine to_bitmask_u8x32_wide(
     mask: @Mask<u8, 32>
 ) -> u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable bits: [u32; 1];
     vpmovmskb_u8x32(@write bits, mask);
     bits[0] as u64
@@ -1266,7 +1271,8 @@ asm machine vpmovmskb_u8x32(
     destination: @write [u32; 1],
     source: @Mask<u8, 32>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     vpmovmskb_u8x32 $destination, source.lanes;
     ret;
 }
@@ -1295,7 +1301,8 @@ public machine test_u8x32(
     mask: @Mask<u8, 32>,
     index: u64
 ) -> bool8
-    requires index < 32u64 {
+    requires index < 32u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -1672,7 +1679,8 @@ public machine test_u8x64(
     mask: @Mask<u8, 64>,
     index: u64
 ) -> bool8
-    requires index < 64u64 {
+    requires index < 64u64
+{
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -2015,7 +2023,8 @@ public machine test_u32x8(
     mask: @Mask<u32, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2277,7 +2286,8 @@ public machine test_u32x16(
     mask: @Mask<u32, 16>,
     index: u64
 ) -> bool8
-    requires index < 16u64 {
+    requires index < 16u64
+{
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2555,7 +2565,8 @@ public machine test_u64x4(
     mask: @Mask<u64, 4>,
     index: u64
 ) -> bool8
-    requires index < 4u64 {
+    requires index < 4u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -2717,7 +2728,8 @@ public machine test_u64x8(
     mask: @Mask<u64, 8>,
     index: u64
 ) -> bool8
-    requires index < 8u64 {
+    requires index < 8u64
+{
     (mask.lanes[index] >> 63u64) != 0u64
 }
 

@@ -9,7 +9,8 @@ public trait TerminalSummaryTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
+    terminates by left_slice.length - index
+{
     match index < left_slice.length {
         false -> true,
         true ->
@@ -40,7 +42,8 @@ machine assert_bytes_eq(
     actual: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(actual.length == expected.length);
     match actual.length == expected.length {
         false -> {
@@ -55,7 +58,8 @@ machine assert_shape_eq(
     shape: |summary|::StructuralTypeShapeRow,
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 96];
     let outcome: |summary|::SummaryWriteResult = |summary|::format_type_shape(@mutable buffer[..], 0u64, text_pool, shape);
     assert_true(outcome.ok);
@@ -64,7 +68,8 @@ machine assert_shape_eq(
 
 public machine test_format_type_shape_all_variants_and_overflow()
     satisfies TerminalSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 10] = "U64CellU32";
     let span_u64: |summary|::TextSpan = |summary|::TextSpan { offset: 0u64, length: 3u64 };
     let span_cell: |summary|::TextSpan = |summary|::TextSpan { offset: 3u64, length: 7u64 };
@@ -295,7 +300,8 @@ public machine test_format_type_shape_all_variants_and_overflow()
 
 public machine test_format_terminal_summary_full_module_and_fail_closed()
     satisfies TerminalSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Identity table:
     // 0: "app::State" (0..10)
     // 1: "app::Valid" (10..20)
@@ -556,7 +562,8 @@ machine fill_byte_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
@@ -572,7 +579,8 @@ machine all_byte_loop(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> true,
         true ->
@@ -585,7 +593,8 @@ machine all_byte_loop(
 
 public machine test_summary_atomicity_and_corrupt_identity_spans()
     satisfies TerminalSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 3] = "U64";
     let span_u64: |summary|::TextSpan = |summary|::TextSpan { offset: 0u64, length: 3u64 };
     let bad_span: |summary|::TextSpan = |summary|::TextSpan { offset: 2u64, length: 4u64 };

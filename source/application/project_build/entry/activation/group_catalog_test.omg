@@ -15,7 +15,8 @@ machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine check(
 public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -74,7 +76,8 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -114,7 +117,8 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
 public machine test_selection_preserves_ordinals_and_validates_before_writing()
     satisfies GroupCatalogTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = "A::runB::runfastslowmissing";
     let groups: [|selection|::Group; 2] = [
         |selection|::Group {
