@@ -6555,11 +6555,13 @@ public machine test_emit_macho_external_imports_and_refusals(
     require_ok(bytes_contain_at(img, lib, 0u64));
     require_ok(bytes_contain_at(img, sym_write, 0u64));
     require_ok(bytes_contain_at(img, sym_exit, 0u64));
-    // Verify LC_DATA (__DATA) vmaddr and LC_DYLD_INFO_ONLY (0x80000022) presence.
+    // Verify LC_DATA (__DATA) vmaddr and LC_DYLD_INFO_ONLY (0x80000022) presence and 8-byte bind_size.
     let ncmds: u32 = read_le_u32_test(img, 16u64);
     let data_vmaddr: u64 = find_segment_vmaddr(img, 32u64, ncmds, "__DATA");
     require_ok(data_vmaddr > 0x100000000u64 && data_vmaddr <= 0x200000000u64);
     require_ok(has_load_cmd(img, 32u64, ncmds, 0x80000022u32));
+    let x64_bind_size: u32 = find_dyld_info_bind_size(img, 32u64, ncmds);
+    require_ok(x64_bind_size > 0u32 && (x64_bind_size & 7u32) == 0u32);
     // Verify both `FF 15 <disp32>` call sites target `data_vmaddr + 0` and `data_vmaddr + 8`.
     let text_va: u64 = 0x100000000u64 + emitted.text_file_offset;
     let text_end: u64 = emitted.text_file_offset + emitted.text_byte_length;
@@ -6601,6 +6603,8 @@ public machine test_emit_macho_external_imports_and_refusals(
     let commands: u32 = read_le_u32_test(image, 16);
     let data: u64 = find_segment_vmaddr(image, 32, commands, "__DATA");
     require_ok(data > 0x100000000u64 && data <= 0x200000000u64 && has_load_cmd(image, 32, commands, 0x80000022u32));
+    let arm_bind_size: u32 = find_dyld_info_bind_size(image, 32u64, commands);
+    require_ok(arm_bind_size > 0u32 && (arm_bind_size & 7u32) == 0u32);
     require_ok(bytes_contain_at(image, sym_write, 0) && bytes_contain_at(image, sym_exit, 0));
     require_ok(bufs.workspace.state.slot_call_count == 2);
     check_arm_slot(
@@ -6679,6 +6683,31 @@ public machine test_emit_macho_external_imports_and_refusals(
                         match cmdsize < 8u64 || cmdsize > bytes.length - position {
                             true -> false,
                             false -> has_load_cmd(bytes, position + cmdsize, remaining - 1u32, wanted)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_dyld_info_bind_size(
+        bytes: @[u8],
+        position: u64,
+        remaining: u32
+    ) -> u32
+        terminates by remaining as u64
+    {
+        let outcome: u32 = match remaining == 0u32 || bytes.length < 24u64 || position > bytes.length - 24u64 {
+            true -> 0u32,
+            false -> {
+                let cmd: u32 = read_le_u32_test(bytes, position);
+                let cmdsize: u64 = read_le_u32_test(bytes, position + 4u64) as u64;
+                match cmd == 0x80000022u32 && cmdsize >= 24u64 {
+                    true -> read_le_u32_test(bytes, position + 20u64),
+                    false ->
+                        match cmdsize < 8u64 || cmdsize > bytes.length - position {
+                            true -> 0u32,
+                            false -> find_dyld_info_bind_size(bytes, position + cmdsize, remaining - 1u32)
                         }
                 }
             }
@@ -8726,4 +8755,196 @@ public machine test_live_emit_a64_sub_cmp_fold_across_elided(
     mutable words_bad: [u32; 3] = [0xcb02_0021u32, 0u32, 0xeb02_003fu32];
     require_ok(!|hosted|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64));
     require_ok(words_bad[0u64] == 0xcb02_0021u32 && words_bad[2u64] == 0xeb02_003fu32);
+}
+
+// End-to-end live Rule C load folding unlocked by backward GPR liveness in
+// `hosted_image.omg::run_x86_peephole_passes` under `OPT_POST_ALLOC_PEEPHOLE`.
+public machine test_live_emit_x86_rule_c_folds_with_live_gpr_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+
+    // 1a. Positive twin: `mov rax, [rsp+8]; test rax, rax; mov rax, 9`
+    //     folds to `cmp qword ptr [rsp+8], 0; mov rax, 9` (saves 2 bytes).
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LOAD_MEM,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 4u8,
+        memory_width_bytes: 8u8,
+        memory_offset: 8u32,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        immediate_value: 9u64,
+        ..
+    };
+    let base_test: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_test: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_test.admitted && opt_test.admitted && base_test.text_byte_length >= 2u64 && opt_test.text_byte_length == base_test.text_byte_length - 2u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x48u8 && bufs.workspace.text_bytes[5u64] == 0x83u8 && bufs.workspace.text_bytes[6u64] == 0x7cu8
+        && bufs.workspace.text_bytes[7u64] == 0x24u8 && bufs.workspace.text_bytes[8u64] == 0x08u8 && bufs.workspace.text_bytes[9u64] == 0x00u8);
+
+    // 1b. Negative twin: `mov rbx, rax` keeps `rax` live after `test rax, rax` -> untouched.
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 3u8,
+        source_left_preg: 0u8,
+        ..
+    };
+    let live_test: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    let base_live_test: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    require_ok(live_test.admitted && live_test.text_byte_length == base_live_test.text_byte_length);
+
+    // 2a. Positive twin: `mov rax, [rsp+8]; add rcx, rax; mov rax, 9`
+    //     folds to `add rcx, [rsp+8]; mov rax, 9` (saves 3 bytes).
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ADD_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        source_left_preg: 1u8,
+        source_right_preg: 0u8,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        immediate_value: 9u64,
+        ..
+    };
+    let base_add: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_add: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_add.admitted && opt_add.admitted && base_add.text_byte_length >= 3u64 && opt_add.text_byte_length == base_add.text_byte_length - 3u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x48u8 && bufs.workspace.text_bytes[5u64] == 0x03u8 && bufs.workspace.text_bytes[6u64] == 0x4cu8
+        && bufs.workspace.text_bytes[7u64] == 0x24u8 && bufs.workspace.text_bytes[8u64] == 0x08u8);
+
+    // 2b. Negative twin: `mov rbx, rax` keeps `rax` live after `add rcx, rax` -> untouched.
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 3u8,
+        source_left_preg: 0u8,
+        ..
+    };
+    let base_live_add: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let live_add: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(live_add.admitted && live_add.text_byte_length == base_live_add.text_byte_length);
+}
+
+// End-to-end live stack load-modify-store folding (`memory_folds.omg`) unlocked by
+// exact single-instruction `OP_ADD_RI`/`OP_SUB_RI` rows and backward GPR liveness.
+public machine test_live_emit_x86_stack_update_folds_with_live_gpr_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bound.instruction_count = 4u64;
+    bufs.bf_blocks[0].instructions_len = 4u64;
+    bufs.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+
+    // 1. Positive twin: `mov rax, [rsp+8]; add rax, 5; mov [rsp+8], rax; mov rax, 9`
+    //    folds to `add qword ptr [rsp+8], 5; mov rax, 9` (saves 8 bytes).
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LOAD_MEM,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 4u8,
+        memory_width_bytes: 8u8,
+        memory_offset: 8u32,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ADD_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 5u64,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_STORE_MEM,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 4u8,
+        source_right_preg: 0u8,
+        memory_width_bytes: 8u8,
+        memory_offset: 8u32,
+        ..
+    };
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        immediate_value: 9u64,
+        ..
+    };
+    let base_imm8: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_imm8: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_imm8.admitted && opt_imm8.admitted && base_imm8.text_byte_length >= 8u64 && opt_imm8.text_byte_length == base_imm8.text_byte_length - 8u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x48u8 && bufs.workspace.text_bytes[5u64] == 0x83u8 && bufs.workspace.text_bytes[6u64] == 0x44u8
+        && bufs.workspace.text_bytes[7u64] == 0x24u8 && bufs.workspace.text_bytes[8u64] == 0x08u8 && bufs.workspace.text_bytes[9u64] == 0x05u8);
+
+    // 2. Positive twin (RAX imm32 short form): `add rax, 0x1000` (6B) folds to `add qword ptr [rsp+8], 0x1000` (9B, saves 7 bytes).
+    bufs.bf_instructions[1].immediate_value = 4096u64;
+    let base_imm32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_imm32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_imm32.admitted && opt_imm32.admitted && base_imm32.text_byte_length >= 7u64 && opt_imm32.text_byte_length == base_imm32.text_byte_length - 7u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x48u8 && bufs.workspace.text_bytes[5u64] == 0x81u8 && bufs.workspace.text_bytes[6u64] == 0x44u8
+        && bufs.workspace.text_bytes[7u64] == 0x24u8 && bufs.workspace.text_bytes[8u64] == 0x08u8 && bufs.workspace.text_bytes[9u64] == 0x00u8
+        && bufs.workspace.text_bytes[10u64] == 0x10u8 && bufs.workspace.text_bytes[11u64] == 0x00u8 && bufs.workspace.text_bytes[12u64] == 0x00u8);
+
+    // 3. Negative twin: `mov rbx, rax` keeps `rax` live after `mov [rsp+8], rax` -> untouched.
+    bufs.bf_instructions[1].immediate_value = 5u64;
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 3u8,
+        source_left_preg: 0u8,
+        ..
+    };
+    let base_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(opt_live.admitted && opt_live.text_byte_length == base_live.text_byte_length);
 }

@@ -2952,6 +2952,41 @@ machine push_x86_mov_imm64_rows(
     outcome
 }
 
+machine is_x86_add_sub_imm_row(
+    is_sub: bool8,
+    destination_preg: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let want_ext: u8 = match is_sub {
+        true -> 5u8,
+        false -> 0u8
+    };
+    let want_rax_op: u8 = match is_sub {
+        true -> 0x2du8,
+        false -> 0x05u8
+    };
+    let outcome: bool8 = match {
+        row_len == 4u64 || row_len == 7u64 -> {
+            let b0: u8 = byte_at_u8(source, start, 0u64);
+            let b1: u8 = byte_at_u8(source, start, 1u64);
+            let b2: u8 = byte_at_u8(source, start, 2u64);
+            let want_op: u8 = match row_len == 4u64 {
+                true -> 0x83u8,
+                false -> 0x81u8
+            };
+            let reg_rm: u8 = (b2 & 7u8) | ((b0 & 1u8) <<% 3u8);
+            (b0 & 0xfeu8) == 0x48u8 && b1 == want_op && (b2 >> 6u8) == 3u8 && ((b2 >> 3u8) & 7u8) == want_ext && reg_rm == destination_preg
+        },
+        row_len == 6u64 && destination_preg == 0u8 -> byte_at_u8(source, start, 0u64) == 0x48u8 && byte_at_u8(source, start, 1u64) == want_rax_op,
+        _ -> false
+    };
+    outcome
+}
+
 machine push_x86_inst_rows(
     inst: @|bound_ir|::BoundInstructionEntry,
     source: @[u8],
@@ -2974,6 +3009,14 @@ machine push_x86_inst_rows(
     let rhs_bit: u16 = x86_carry_bit(inst.source_right_preg);
     let is_logic_rr: bool8 = operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR;
     let is_add_sub_rr: bool8 = (operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+    let is_add_sub_ri: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
+        && inst.destination_preg == inst.source_left_preg && is_x86_add_sub_imm_row(
+        operation == |machine_forms|::OP_SUB_RI,
+        inst.destination_preg,
+        source,
+        start,
+        row_len
+    );
     let is_logic_ri: bool8 = operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI;
     let is_cmp_test_rr: bool8 = operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_TEST_RR;
     let is_cmp_test_imm: bool8 = operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_TEST_RI;
@@ -3002,6 +3045,18 @@ machine push_x86_inst_rows(
         operation == |machine_forms|::OP_MAT_BOOL ->
             push_x86_mat_bool_rows(inst.destination_preg, source, start, row_len, rows, row_events, carry_live, row_count),
         is_logic_rr || is_add_sub_rr -> push_x86_alu_rr_rows(inst, is_logic_rr, source, start, row_len, rows, row_events, carry_live, row_count),
+        is_add_sub_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
         is_logic_ri && (row_len == 4u64 || row_len == 7u64) ->
             push_x86_row(
                 rows,
@@ -3133,6 +3188,30 @@ machine fill_all_live_gpr(
     };
 }
 
+machine compute_x86_live_gpr_after(
+    carry_live: @[|x86_carry|::CarryRowLiveness],
+    live: @mutable [u16],
+    remaining: u64,
+    cur_live: u16
+)
+    requires remaining <= carry_live.length && remaining <= live.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            live[idx] = cur_live;
+            let info: |x86_carry|::CarryRowLiveness = carry_live[idx];
+            let next_live: u16 = match info.is_barrier {
+                true -> 0xffffu16,
+                false -> (cur_live & (info.writes_gpr ^ 0xffffu16)) | info.reads_gpr
+            };
+            compute_x86_live_gpr_after(carry_live, live, idx, next_live)
+        }
+    };
+}
+
 machine measure_x86_rows(
     rows: @[|x86_codec|::PeepholeSpanRow],
     count: u64,
@@ -3241,14 +3320,15 @@ machine run_x86_peephole_passes(
     // Run carry fusion while rows and carry_live are still 1:1 with the
     // original instructions (before Rule C / stack folding can move rows).
     let carry_changed: bool8 = |x86_carry|::fuse_carry_window(@mutable rows[..row_count], @carry_live[..row_count], flags_dead_at_end, 0xffffu16);
-    let _refreshed: u8 = match carry_changed {
+    match carry_changed {
         true -> {
             mark_carry_flag_readers(@rows[..], row_events, row_count, 0u64);
-            1u8
+            fill_all_live_gpr(live_gpr, row_count, 0u64);
         },
-        false -> 0u8
+        false -> {
+            compute_x86_live_gpr_after(carry_live, live_gpr, row_count, 0xffffu16);
+        }
     };
-    fill_all_live_gpr(live_gpr, row_count, 0u64);
     let core_changed: bool8 = |flags|::optimize_x86_64_region_core(
         @mutable rows[..row_count],
         @row_events[..row_count],
@@ -3300,9 +3380,10 @@ machine optimize_x86_64_block_with_buffers(
 
 // Run `post_alloc_opt/x86_peephole/carry.omg::fuse_carry_window` and
 // `post_alloc_opt/x86_peephole::optimize_x86_64_region_core` over one
-// emitted x86-64 basic block when `OPT_POST_ALLOC_PEEPHOLE` is enabled, keeping
-// all GPRs conservatively live (`0xffff`) and failing closed on any spill, call,
-// multi-instruction op not explicitly split, or length mismatch.
+// emitted x86-64 basic block when `OPT_POST_ALLOC_PEEPHOLE` is enabled,
+// computing backward GPR liveness when carry fusion did not rewrite rows
+// (and keeping all GPRs conservatively live otherwise), failing closed on any
+// spill, call, multi-instruction op not explicitly split, or length mismatch.
 machine optimize_x86_64_block_text(
     text_store: @mutable [u8],
     start_len: u64,
