@@ -51,7 +51,13 @@ mod allocation_stats;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+unsafe extern "C" {
+    fn omega_set_mimalloc_defaults();
+}
+
 fn main() -> ExitCode {
+    // SAFETY: Configure process-wide options once, before starting any workers.
+    unsafe { omega_set_mimalloc_defaults() };
     build_program_launch::run_worker_if_requested();
     terminal_runtime::run_native_provider_worker_if_requested();
     let (invocation, output) = match arguments::parse(std::env::args_os().skip(1)) {
@@ -150,4 +156,56 @@ fn run_on_execution_budget(
         std::process::exit(0);
     });
     unreachable!("command execution exits directly after flushing outputs")
+}
+
+#[test]
+fn mimalloc_defaults_respect_environment() {
+    use std::process::Command;
+
+    // mimalloc's verbose startup dump precedes main. Print the effective
+    // options after applying our defaults in a fresh process instead.
+    const PROBE: &str = "OMEGA_TEST_MIMALLOC_DEFAULTS";
+    if std::env::var_os(PROBE).is_some() {
+        unsafe extern "C" {
+            fn mi_options_print();
+        }
+        // SAFETY: Only this test runs in the child, before any compiler workers.
+        unsafe {
+            omega_set_mimalloc_defaults();
+            mi_options_print();
+        }
+        return;
+    }
+
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "mimalloc_defaults_respect_environment",
+            "--test-threads=1",
+        ])
+        .env_clear()
+        .env(PROBE, "1");
+    let check = |command: &mut Command, delay: i32, decommits: bool, large_pages: bool| {
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let settings = String::from_utf8_lossy(&output.stderr);
+        for (name, value) in [
+            ("purge_delay", delay),
+            ("purge_decommits", i32::from(decommits)),
+            ("allow_large_os_pages", i32::from(large_pages)),
+        ] {
+            let expected = format!("option '{name}': {value}");
+            assert!(
+                settings.lines().any(|line| line.trim_end() == expected),
+                "{expected} missing from {settings}"
+            );
+        }
+    };
+    check(&mut child, -1, false, cfg!(target_os = "linux"));
+    child
+        .env("MIMALLOC_PURGE_DELAY", "37")
+        .env("MIMALLOC_PURGE_DECOMMITS", "1")
+        .env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "0");
+    check(&mut child, 37, true, false);
 }
