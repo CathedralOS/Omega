@@ -7,6 +7,7 @@ use results/postcondition_proofs_test.omg as postcond_tests;
 use engine/arith_div_crash_proofs_test.omg as arith_div_crash_tests;
 use bounds/precond_embed_proofs_test.omg as precond_embed_tests;
 use bounds/window_and_guarded_length_test.omg as window_guarded_tests;
+use bounds/alpha_entry_and_line_span_test.omg as alpha_entry_line_span_tests;
 use result_proofs_test.omg as result_tests;
 use arithmetic_safety_test.omg as safety_tests;
 use program_capacity_test.omg as capacity_tests;
@@ -63,6 +64,7 @@ machine build(
     _ = builder.tests.group::<|postcond_tests|::PostconditionProofTests::run>();
     _ = builder.tests.group::<|arith_div_crash_tests|::ArithDivCrashProofTests::run>();
     _ = builder.tests.group::<|precond_embed_tests|::PrecondEmbedProofTests::run>();
+    _ = builder.tests.group::<|alpha_entry_line_span_tests|::AlphaEntryAndLineSpanTests::run>();
     _ = builder.tests.group::<|result_tests|::ResultProofTests::run>();
     _ = builder.tests.group::<|result_tests|::SliceLengthUpperBoundTests::run>();
     _ = builder.tests.group::<|result_tests|::WindowLengthLocalTests::run>();

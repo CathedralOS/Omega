@@ -2361,8 +2361,19 @@ public machine window(
                 positive,
                 negative
             )) || branch_start_at_most_stop(program, facts, history, start_unwrapped, col_prefix_end, branches, positive, negative, 0u64));
-            let start_le_length: bool8 = start_le_prefix || (stop_length && stop.local == length.local && stop.delta == 0 && start_unwrapped != 0u32
-                && (fits_window(program, machine_idx, start, length.local, 0) || result_order(program, facts, machine_idx, 0u32, start_unwrapped, length.local).bounded
+            let start_bounded_by_length: bool8 = start_unwrapped != 0u32 && (ordered(order(
+                program,
+                facts,
+                verdict,
+                machine_idx,
+                start,
+                start_length,
+                length,
+                true,
+                branches,
+                positive,
+                negative
+            )) || fits_window(program, machine_idx, start, length.local, 0) || result_order(program, facts, machine_idx, 0u32, start_unwrapped, length.local).bounded
                 || scalar_result_bounded(program, facts, machine_idx, start_unwrapped, length.local) || join_result_bounded(
                 program,
                 facts,
@@ -2395,7 +2406,8 @@ public machine window(
                 positive,
                 negative,
                 0u64
-            ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, instruction.arg_a, length.local, extent)));
+            ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, instruction.arg_a, length.local, extent));
+            let start_le_length: bool8 = start_le_prefix || (stop_length && stop.local == length.local && stop.delta == 0 && start_bounded_by_length);
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
                 || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
                 || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
@@ -2416,6 +2428,17 @@ public machine window(
                 stop_unwrapped as u32,
                 instruction.arg_b,
                 false
+            ) || scalar_join_start_at_most_stop(
+                program,
+                facts,
+                history,
+                machine_idx,
+                start_unwrapped,
+                stop_unwrapped as u32,
+                instruction.arg_a,
+                length.local,
+                start_bounded_by_length,
+                branches
             );
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
@@ -3908,6 +3931,411 @@ public machine window_field_bound_sum(
     }
 }
 
+machine is_same_collection_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    value_id: u32,
+    collection_value: u32,
+    collection_local: u32
+) -> bool8 {
+    let peeled: u32 = |bounds|::unique_immutable_init(program, value_id);
+    let peeled_slot: u64 = peeled as u64;
+    peeled_slot > 0u64 && peeled_slot <= program.insts.length && |ir|::insts_at(program, peeled_slot - 1u64).op == |ir|::OP_COLLECTION_LENGTH
+        && (|bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, peeled_slot - 1u64).arg_a) == collection_local || same_window_endpoint(
+        program,
+        facts,
+        history,
+        |ir|::insts_at(program, peeled_slot - 1u64).arg_a,
+        collection_value,
+        8u64
+    ))
+}
+
+// Returns `branch_slot + 1` when `target_block_id` is not the machine entry block
+// and has a strictly unique predecessor block ending in `TERM_BRANCH`. Fails closed
+// returning `0` on entry blocks, multi-predecessor blocks, or jump predecessors.
+machine unique_predecessor_branch_slot(
+    program: @|ir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64,
+    target_block_id: u32,
+    offset: u64,
+    found_slot: u64,
+    found_any: bool8
+) -> u64
+    terminates by block_count -| offset
+{
+    let outcome: u64 = match (target_block_id as u64) == block_start +| 1u64 {
+        true -> 0u64,
+        false ->
+            match offset >= block_count || block_start +| offset >= program.blocks.length {
+                true ->
+                    match found_any {
+                        true -> found_slot +| 1u64,
+                        false -> 0u64
+                    },
+                false -> {
+                    let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start +| offset);
+                    let targets_block: bool8 = (block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == target_block_id || block.term_target_false == target_block_id))
+                        || (block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == target_block_id);
+                    match targets_block {
+                        false -> unique_predecessor_branch_slot(program, block_start, block_count, target_block_id, offset + 1u64, found_slot, found_any),
+                        true ->
+                            match found_any || block.terminator_kind != |ir|::TERM_BRANCH {
+                                true -> 0u64,
+                                false -> unique_predecessor_branch_slot(program, block_start, block_count, target_block_id, offset + 1u64, offset, true)
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine branch_chain_proves_le_collection(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    block_start: u64,
+    block_count: u64,
+    current_block_id: u32,
+    incoming_value: u32,
+    collection_value: u32,
+    collection_local: u32,
+    branches: @[|bounds|::Branch],
+    remaining_hops: u64
+) -> bool8
+    terminates by remaining_hops
+{
+    let outcome: bool8 = match remaining_hops == 0u64 || current_block_id == 0u32 {
+        true -> false,
+        false -> {
+            let branch_slot_plus: u64 = unique_predecessor_branch_slot(program, block_start, block_count, current_block_id, 0u64, 0u64, false);
+            match branch_slot_plus == 0u64 || (branch_slot_plus - 1u64) >= branches.length {
+                true -> false,
+                false -> {
+                    let branch_slot: u64 = branch_slot_plus - 1u64;
+                    let branch_edge: |bounds|::Branch = branches[branch_slot];
+                    let current_local: u64 = (current_block_id as u64) -| block_start;
+                    let edge_positive: bool8 = branch_edge.positive == current_local;
+                    let edge_negative: bool8 = branch_edge.negative == current_local;
+                    let proved_here: bool8 = match edge_positive == edge_negative {
+                        true -> false,
+                        false ->
+                            match (edge_positive && branch_edge.op == |ir|::OP_LOG_AND) || (!edge_positive && branch_edge.op == |ir|::OP_LOG_OR) {
+                                true -> {
+                                    mutable pending_ids: [u32; 16];
+                                    pending_ids[0] = branch_edge.left_value;
+                                    pending_ids[1] = branch_edge.right_value;
+                                    worklist_le_collection(
+                                        program,
+                                        facts,
+                                        history,
+                                        @mutable pending_ids,
+                                        edge_positive,
+                                        2u64,
+                                        incoming_value,
+                                        collection_value,
+                                        collection_local,
+                                        32u64
+                                    )
+                                },
+                                false ->
+                                    atom_le_collection(
+                                        program,
+                                        facts,
+                                        history,
+                                        branch_edge.op,
+                                        branch_edge.left_value,
+                                        branch_edge.right_value,
+                                        edge_positive,
+                                        incoming_value,
+                                        collection_value,
+                                        collection_local
+                                    )
+                            }
+                    };
+                    match proved_here {
+                        true -> true,
+                        false -> {
+                            let parent_block_id: u64 = block_start +| branch_slot +| 1u64;
+                            match parent_block_id <= 4294967295u64 {
+                                false -> false,
+                                true ->
+                                    branch_chain_proves_le_collection(
+                                        program,
+                                        facts,
+                                        history,
+                                        block_start,
+                                        block_count,
+                                        parent_block_id as u32,
+                                        incoming_value,
+                                        collection_value,
+                                        collection_local,
+                                        branches,
+                                        remaining_hops - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine atom_le_collection(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        operation: u8,
+        left_value: u32,
+        right_value: u32,
+        edge_positive: bool8,
+        incoming_value: u32,
+        collection_value: u32,
+        collection_local: u32
+    ) -> bool8 {
+        let forward_order: |bounds|::Order = |bounds|::order(operation, edge_positive, true);
+        let reverse_order: |bounds|::Order = |bounds|::order(operation, edge_positive, false);
+        (!forward_order.greater && (forward_order.less || forward_order.equal) && same_window_expr(program, facts, history, left_value, incoming_value)
+            && is_same_collection_length(program, facts, history, right_value, collection_value, collection_local)) || (!reverse_order.greater
+            && (reverse_order.less || reverse_order.equal) && same_window_expr(program, facts, history, right_value, incoming_value) && is_same_collection_length(
+            program,
+            facts,
+            history,
+            left_value,
+            collection_value,
+            collection_local
+        ))
+    }
+
+    machine worklist_le_collection(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        pending_ids: @mutable [u32; 16],
+        edge_positive: bool8,
+        count: u64,
+        incoming_value: u32,
+        collection_value: u32,
+        collection_local: u32,
+        remaining: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by remaining
+    {
+        let outcome: bool8 = match count == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let unwrapped_id: u32 = |bounds|::unique_immutable_init(program, pending_ids[next_count]);
+                let unwrapped_slot: u64 = unwrapped_id as u64;
+                match unwrapped_slot == 0u64 || unwrapped_slot > program.insts.length {
+                    true ->
+                        worklist_le_collection(
+                            program,
+                            facts,
+                            history,
+                            pending_ids,
+                            edge_positive,
+                            next_count,
+                            incoming_value,
+                            collection_value,
+                            collection_local,
+                            remaining - 1u64
+                        ),
+                    false -> {
+                        let node: |ir|::LoweredInst = |ir|::insts_at(program, unwrapped_slot - 1u64);
+                        match {
+                            atom_le_collection(program, facts, history, node.op, node.arg_a, node.arg_b, edge_positive, incoming_value, collection_value, collection_local) ->
+                                true,
+                            ((edge_positive && node.op == |ir|::OP_LOG_AND) || (!edge_positive && node.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                pending_ids[next_count] = node.arg_a;
+                                pending_ids[next_count + 1u64] = node.arg_b;
+                                worklist_le_collection(
+                                    program,
+                                    facts,
+                                    history,
+                                    pending_ids,
+                                    edge_positive,
+                                    next_count + 2u64,
+                                    incoming_value,
+                                    collection_value,
+                                    collection_local,
+                                    remaining - 1u64
+                                )
+                            },
+                            _ ->
+                                worklist_le_collection(
+                                    program,
+                                    facts,
+                                    history,
+                                    pending_ids,
+                                    edge_positive,
+                                    next_count,
+                                    incoming_value,
+                                    collection_value,
+                                    collection_local,
+                                    remaining - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine branch_chain_proves_value_le(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    block_start: u64,
+    block_count: u64,
+    current_block_id: u32,
+    lower_value: u32,
+    upper_value: u32,
+    branches: @[|bounds|::Branch],
+    remaining_hops: u64
+) -> bool8
+    terminates by remaining_hops
+{
+    let outcome: bool8 = match remaining_hops == 0u64 || current_block_id == 0u32 {
+        true -> false,
+        false -> {
+            let branch_slot_plus: u64 = unique_predecessor_branch_slot(program, block_start, block_count, current_block_id, 0u64, 0u64, false);
+            match branch_slot_plus == 0u64 || (branch_slot_plus - 1u64) >= branches.length {
+                true -> false,
+                false -> {
+                    let branch_slot: u64 = branch_slot_plus - 1u64;
+                    let branch_edge: |bounds|::Branch = branches[branch_slot];
+                    let current_local: u64 = (current_block_id as u64) -| block_start;
+                    let edge_positive: bool8 = branch_edge.positive == current_local;
+                    let edge_negative: bool8 = branch_edge.negative == current_local;
+                    let proved_here: bool8 = match edge_positive == edge_negative {
+                        true -> false,
+                        false ->
+                            match (edge_positive && branch_edge.op == |ir|::OP_LOG_AND) || (!edge_positive && branch_edge.op == |ir|::OP_LOG_OR) {
+                                true -> {
+                                    mutable pending_ids: [u32; 16];
+                                    pending_ids[0] = branch_edge.left_value;
+                                    pending_ids[1] = branch_edge.right_value;
+                                    worklist_value_le(program, facts, history, @mutable pending_ids, edge_positive, 2u64, lower_value, upper_value, 32u64)
+                                },
+                                false ->
+                                    atom_value_le(
+                                        program,
+                                        facts,
+                                        history,
+                                        branch_edge.op,
+                                        branch_edge.left_value,
+                                        branch_edge.right_value,
+                                        edge_positive,
+                                        lower_value,
+                                        upper_value
+                                    )
+                            }
+                    };
+                    match proved_here {
+                        true -> true,
+                        false -> {
+                            let parent_block_id: u64 = block_start +| branch_slot +| 1u64;
+                            match parent_block_id <= 4294967295u64 {
+                                false -> false,
+                                true ->
+                                    branch_chain_proves_value_le(
+                                        program,
+                                        facts,
+                                        history,
+                                        block_start,
+                                        block_count,
+                                        parent_block_id as u32,
+                                        lower_value,
+                                        upper_value,
+                                        branches,
+                                        remaining_hops - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine atom_value_le(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        operation: u8,
+        left_value: u32,
+        right_value: u32,
+        edge_positive: bool8,
+        lower_value: u32,
+        upper_value: u32
+    ) -> bool8 {
+        let forward_order: |bounds|::Order = |bounds|::order(operation, edge_positive, true);
+        let reverse_order: |bounds|::Order = |bounds|::order(operation, edge_positive, false);
+        (!forward_order.greater && (forward_order.less || forward_order.equal) && same_window_expr(program, facts, history, left_value, lower_value)
+            && same_window_expr(program, facts, history, right_value, upper_value)) || (!reverse_order.greater && (reverse_order.less || reverse_order.equal)
+            && same_window_expr(program, facts, history, right_value, lower_value) && same_window_expr(program, facts, history, left_value, upper_value))
+    }
+
+    machine worklist_value_le(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        pending_ids: @mutable [u32; 16],
+        edge_positive: bool8,
+        count: u64,
+        lower_value: u32,
+        upper_value: u32,
+        remaining: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by remaining
+    {
+        let outcome: bool8 = match count == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let unwrapped_id: u32 = |bounds|::unique_immutable_init(program, pending_ids[next_count]);
+                let unwrapped_slot: u64 = unwrapped_id as u64;
+                match unwrapped_slot == 0u64 || unwrapped_slot > program.insts.length {
+                    true -> worklist_value_le(program, facts, history, pending_ids, edge_positive, next_count, lower_value, upper_value, remaining - 1u64),
+                    false -> {
+                        let node: |ir|::LoweredInst = |ir|::insts_at(program, unwrapped_slot - 1u64);
+                        match {
+                            atom_value_le(program, facts, history, node.op, node.arg_a, node.arg_b, edge_positive, lower_value, upper_value) -> true,
+                            ((edge_positive && node.op == |ir|::OP_LOG_AND) || (!edge_positive && node.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                pending_ids[next_count] = node.arg_a;
+                                pending_ids[next_count + 1u64] = node.arg_b;
+                                worklist_value_le(
+                                    program,
+                                    facts,
+                                    history,
+                                    pending_ids,
+                                    edge_positive,
+                                    next_count + 2u64,
+                                    lower_value,
+                                    upper_value,
+                                    remaining - 1u64
+                                )
+                            },
+                            _ -> worklist_value_le(program, facts, history, pending_ids, edge_positive, next_count, lower_value, upper_value, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine scalar_join_stop_bounded(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -3939,100 +4367,6 @@ machine scalar_join_stop_bounded(
     };
     outcome
 
-    machine is_this_collection_len(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projection|::History,
-        value: u32,
-        collection_val: u32,
-        collection_local: u32
-    ) -> bool8 {
-        let peeled: u32 = |bounds|::unique_immutable_init(program, value);
-        let pid: u64 = peeled as u64;
-        pid > 0u64 && pid <= program.insts.length && |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_COLLECTION_LENGTH && (|bounds|::stable_collection_local(
-            program,
-            facts,
-            |ir|::insts_at(program, pid - 1u64).arg_a
-        ) == collection_local || same_window_endpoint(program, facts, history, |ir|::insts_at(program, pid - 1u64).arg_a, collection_val, 8u64))
-    }
-
-    machine find_unique_pred_branch(
-        program: @|ir|::LoweredProgram,
-        b_start: u64,
-        b_count: u64,
-        target_id: u32,
-        offset: u64,
-        found_slot: u64,
-        found_any: bool8
-    ) -> u64
-        terminates by b_count -| offset
-    {
-        let outcome: u64 = match offset >= b_count || b_start +| offset >= program.blocks.length {
-            true ->
-                match found_any {
-                    true -> found_slot +| 1u64,
-                    false -> 0u64
-                },
-            false -> {
-                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start +| offset);
-                let hit: bool8 = (block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == target_id || block.term_target_false == target_id))
-                    || (block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == target_id);
-                match hit {
-                    false -> find_unique_pred_branch(program, b_start, b_count, target_id, offset + 1u64, found_slot, found_any),
-                    true ->
-                        match found_any || block.terminator_kind != |ir|::TERM_BRANCH {
-                            true -> 0u64,
-                            false -> find_unique_pred_branch(program, b_start, b_count, target_id, offset + 1u64, offset, true)
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine arm_le_collection(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projection|::History,
-        b_start: u64,
-        b_count: u64,
-        pred_id: u32,
-        incoming: u32,
-        collection_val: u32,
-        collection_local: u32,
-        branches: @[|bounds|::Branch]
-    ) -> bool8 {
-        let direct: bool8 = is_this_collection_len(program, facts, history, incoming, collection_val, collection_local);
-        let outcome: bool8 = match direct {
-            true -> true,
-            false -> {
-                let bslot_plus: u64 = find_unique_pred_branch(program, b_start, b_count, pred_id, 0u64, 0u64, false);
-                match bslot_plus == 0u64 || (bslot_plus - 1u64) >= branches.length {
-                    true -> false,
-                    false -> {
-                        let edge: |bounds|::Branch = branches[bslot_plus - 1u64];
-                        let pred_local: u64 = (pred_id as u64) -| b_start;
-                        let edge_yes: bool8 = edge.positive == pred_local;
-                        let edge_no: bool8 = edge.negative == pred_local;
-                        let fwd: |bounds|::Order = |bounds|::order(edge.op, edge_yes, true);
-                        let rev: |bounds|::Order = |bounds|::order(edge.op, edge_yes, false);
-                        edge_yes != edge_no && ((!fwd.greater && (fwd.less || fwd.equal) && same_window_expr(program, facts, history, edge.left_value, incoming)
-                            && is_this_collection_len(program, facts, history, edge.right_value, collection_val, collection_local)) || (!rev.greater
-                            && (rev.less || rev.equal) && same_window_expr(program, facts, history, edge.right_value, incoming) && is_this_collection_len(
-                            program,
-                            facts,
-                            history,
-                            edge.left_value,
-                            collection_val,
-                            collection_local
-                        )))
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
     machine scan_scalar_join_preds(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -4056,18 +4390,27 @@ machine scalar_join_stop_bounded(
                 match {
                     block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_block || block.term_target_false == join_block) -> false,
                     block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_block -> {
-                        match block.term_val_a != 0u32 && pred_id <= 4294967295u64 && arm_le_collection(
-                                program,
-                                facts,
-                                history,
-                                b_start,
-                                b_count,
-                                pred_id as u32,
-                                block.term_val_a,
-                                collection_val,
-                                collection_local,
-                                branches
-                            ) {
+                        let arm_proved: bool8 = block.term_val_a != 0u32 && pred_id <= 4294967295u64 && (is_same_collection_length(
+                            program,
+                            facts,
+                            history,
+                            block.term_val_a,
+                            collection_val,
+                            collection_local
+                        ) || branch_chain_proves_le_collection(
+                            program,
+                            facts,
+                            history,
+                            b_start,
+                            b_count,
+                            pred_id as u32,
+                            block.term_val_a,
+                            collection_val,
+                            collection_local,
+                            branches,
+                            4u64
+                        ));
+                        match arm_proved {
                             false -> false,
                             true ->
                                 scan_scalar_join_preds(
@@ -4098,6 +4441,145 @@ machine scalar_join_stop_bounded(
                             branches,
                             offset + 1u64,
                             seen
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine scalar_join_start_at_most_stop(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    machine_idx: u32,
+    start_value: u32,
+    stop_value: u32,
+    collection_value: u32,
+    collection_local: u32,
+    start_le_collection: bool8,
+    branches: @[|bounds|::Branch]
+) -> bool8 {
+    let stop_slot: u64 = stop_value as u64;
+    let machine_slot: u64 = machine_idx as u64;
+    let outcome: bool8 = match start_value == 0u32 || stop_slot == 0u64 || stop_slot > program.insts.length || stop_slot >(program.inst_count as u64)
+            || |ir|::insts_at(program, stop_slot - 1u64).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(program, stop_slot - 1u64).type_id != |types|::TYPE_U64
+            || machine_slot == 0u64 || machine_slot >(program.machine_count as u64) || machine_slot > program.machines.length {
+        true -> false,
+        false -> {
+            let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_slot - 1u64);
+            let block_start: u64 = machine_row.block_start as u64;
+            let block_count: u64 = machine_row.block_count as u64;
+            let join_block: u32 = find_record_join_block(program, block_start, block_count, stop_value, 0u64);
+            match join_block == 0u32 {
+                true -> false,
+                false ->
+                    scan_start_join_preds(
+                        program,
+                        facts,
+                        history,
+                        block_start,
+                        block_count,
+                        join_block,
+                        start_value,
+                        collection_value,
+                        collection_local,
+                        start_le_collection,
+                        branches,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine scan_start_join_preds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        block_start: u64,
+        block_count: u64,
+        join_block: u32,
+        start_value: u32,
+        collection_value: u32,
+        collection_local: u32,
+        start_le_collection: bool8,
+        branches: @[|bounds|::Branch],
+        offset: u64,
+        seen_arms: u64
+    ) -> bool8
+        terminates by block_count -| offset
+    {
+        let outcome: bool8 = match offset >= block_count || block_start +| offset >= program.blocks.length {
+            true -> seen_arms > 0u64,
+            false -> {
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start +| offset);
+                let pred_block_id: u64 = block_start +| offset +| 1u64;
+                match {
+                    block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_block || block.term_target_false == join_block) -> false,
+                    block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_block -> {
+                        let arm_proved: bool8 = block.term_val_a != 0u32 && pred_block_id <= 4294967295u64 && (same_window_expr(
+                            program,
+                            facts,
+                            history,
+                            start_value,
+                            block.term_val_a
+                        ) || (start_le_collection && collection_local != 0u32 && is_same_collection_length(
+                            program,
+                            facts,
+                            history,
+                            block.term_val_a,
+                            collection_value,
+                            collection_local
+                        )) || branch_chain_proves_value_le(
+                            program,
+                            facts,
+                            history,
+                            block_start,
+                            block_count,
+                            pred_block_id as u32,
+                            start_value,
+                            block.term_val_a,
+                            branches,
+                            4u64
+                        ));
+                        match arm_proved {
+                            false -> false,
+                            true ->
+                                scan_start_join_preds(
+                                    program,
+                                    facts,
+                                    history,
+                                    block_start,
+                                    block_count,
+                                    join_block,
+                                    start_value,
+                                    collection_value,
+                                    collection_local,
+                                    start_le_collection,
+                                    branches,
+                                    offset + 1u64,
+                                    seen_arms +| 1u64
+                                )
+                        }
+                    },
+                    _ ->
+                        scan_start_join_preds(
+                            program,
+                            facts,
+                            history,
+                            block_start,
+                            block_count,
+                            join_block,
+                            start_value,
+                            collection_value,
+                            collection_local,
+                            start_le_collection,
+                            branches,
+                            offset + 1u64,
+                            seen_arms
                         )
                 }
             }

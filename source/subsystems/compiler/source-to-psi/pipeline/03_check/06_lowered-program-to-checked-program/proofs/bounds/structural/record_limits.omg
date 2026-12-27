@@ -486,6 +486,7 @@ machine inherited(
 
 machine measured(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     limit: Limit,
     high: u32
@@ -497,8 +498,9 @@ machine measured(
     };
     let length: |ir|::LoweredInst = instruction(program, len_id);
     let len_slot: u64 = len_id as u64;
-    let same_len_local: bool8 = limit.upper != 0u32 && length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(
+    let same_len_local: bool8 = limit.upper != 0u32 && length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_collection_local(
         program,
+        facts,
         length.arg_a
     ) == limit.upper;
     let bounded_by_min: bool8 = limit.has_min_upper && len_slot > 0u64 && len_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
@@ -1055,35 +1057,24 @@ machine returned(
     }
 }
 
-public machine proves(
+machine proves_core(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    upper_len_iv: |checks|::Interval,
     caller: u32,
     record_arg: u32,
     field: u32,
     offset: u32,
-    upper_arg: u32,
+    upper: u32,
     length: bool8,
+    has_min_upper: bool8,
+    min_upper: i128,
+    valid: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
     let owner: u32 = stable_record(program, facts, record_arg);
-    let upper: u32 = match length {
-        true -> |bounds|::stable_collection_local(program, facts, upper_arg),
-        false -> |bounds|::stable_local(program, upper_arg)
-    };
-    let has_min_upper: bool8 = upper_len_iv.known && upper_len_iv.minimum >= 0i128 && upper_len_iv.maximum >= upper_len_iv.minimum;
-    let ty: u32 = instruction(program, upper_arg).type_id as u32;
-    let access: u32 = |types|::type_data_b(@facts.pool, ty);
-    let valid: bool8 = match length {
-        true ->
-            |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
-                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE,
-        false -> ty == |types|::TYPE_U64 && offset == 0
-    };
     let limit: Limit = Limit {
         record: owner,
         record_val: record_arg,
@@ -1092,7 +1083,7 @@ public machine proves(
         length: length,
         offset: offset,
         has_min_upper: has_min_upper,
-        min_upper: upper_len_iv.minimum
+        min_upper: min_upper
     };
     let rec_ty: u32 = instruction(program, record_arg).type_id as u32;
     let immutable_proj: bool8 = owner == 0u32 && record_arg != 0u32 && |bounds|::same_immutable_record(program, record_arg, record_arg) && record_member_type(
@@ -1104,7 +1095,7 @@ public machine proves(
     let outcome: bool8 = match {
         caller == 0 || caller > program.machine_count || (upper == 0 && !has_min_upper) || field == 0 || field == offset || !valid -> false,
         owner == 0 ->
-            (immutable_proj && scan(program, verdict, limit, branches, positive, negative, 0)) || (upper != 0 && offset == 0 && returned(
+            (immutable_proj && scan(program, facts, verdict, limit, branches, positive, negative, 0)) || (upper != 0 && offset == 0 && returned(
                 program,
                 facts,
                 record_arg,
@@ -1115,13 +1106,14 @@ public machine proves(
             )),
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
         _ ->
-            scan(program, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guard_count))
+            scan(program, facts, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guard_count))
                 || (upper != 0 && offset == 0 && returned(program, facts, record_arg, limit, branches, positive, negative))
     };
     outcome
 
     machine matches_atom(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
         operation: u8,
@@ -1131,11 +1123,12 @@ public machine proves(
         no: bool8
     ) -> bool8 {
         let edge: Comparison = comparison(|bounds|::Branch { op: operation, left_value: left_val, right_value: right_val,.. }, yes, no);
-        reads_field_of(program, edge.low, limit.record, limit.record_val, limit.value) && measured(program, verdict, limit, edge.high)
+        reads_field_of(program, edge.low, limit.record, limit.record_val, limit.value) && measured(program, facts, verdict, limit, edge.high)
     }
 
     machine matches_worklist(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
         ids: @mutable [u32; 16],
@@ -1156,13 +1149,13 @@ public machine proves(
                     false -> |ir|::OP_LOG_OR
                 };
                 match {
-                    matches_atom(program, verdict, limit, node.op, node.arg_a, node.arg_b, want_yes, !want_yes) -> true,
+                    matches_atom(program, facts, verdict, limit, node.op, node.arg_a, node.arg_b, want_yes, !want_yes) -> true,
                     node.op == split_op && next_count + 2u64 <= 16u64 -> {
                         ids[next_count] = node.arg_a;
                         ids[next_count + 1u64] = node.arg_b;
-                        matches_worklist(program, verdict, limit, ids, want_yes, next_count + 2u64, remaining - 1u64)
+                        matches_worklist(program, facts, verdict, limit, ids, want_yes, next_count + 2u64, remaining - 1u64)
                     },
-                    _ -> matches_worklist(program, verdict, limit, ids, want_yes, next_count, remaining - 1u64)
+                    _ -> matches_worklist(program, facts, verdict, limit, ids, want_yes, next_count, remaining - 1u64)
                 }
             }
         };
@@ -1171,6 +1164,7 @@ public machine proves(
 
     machine matches_conjunct(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
         operation: u8,
@@ -1181,13 +1175,13 @@ public machine proves(
         depth: u64
     ) -> bool8 {
         let outcome: bool8 = match {
-            matches_atom(program, verdict, limit, operation, left_val, right_val, yes, no) -> true,
+            matches_atom(program, facts, verdict, limit, operation, left_val, right_val, yes, no) -> true,
             depth == 0u64 || yes == no -> false,
             (yes && operation == |ir|::OP_LOG_AND) || (!yes && operation == |ir|::OP_LOG_OR) -> {
                 mutable ids: [u32; 16];
                 ids[0] = left_val;
                 ids[1] = right_val;
-                matches_worklist(program, verdict, limit, @mutable ids, yes, 2u64, 32u64)
+                matches_worklist(program, facts, verdict, limit, @mutable ids, yes, 2u64, 32u64)
             },
             _ -> false
         };
@@ -1196,6 +1190,7 @@ public machine proves(
 
     machine scan(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
         branches: @[|bounds|::Branch],
@@ -1212,12 +1207,93 @@ public machine proves(
                 let branch: |bounds|::Branch = branches[slot];
                 let yes: bool8 = |bounds|::has_block(positive, slot);
                 let no: bool8 = |bounds|::has_block(negative, slot);
-                match matches_conjunct(program, verdict, limit, branch.op, branch.left_value, branch.right_value, yes, no, 8u64) {
+                match matches_conjunct(program, facts, verdict, limit, branch.op, branch.left_value, branch.right_value, yes, no, 8u64) {
                     true -> true,
-                    false -> scan(program, verdict, limit, branches, positive, negative, slot + 1)
+                    false -> scan(program, facts, verdict, limit, branches, positive, negative, slot + 1)
                 }
             }
         };
         outcome
     }
+}
+
+public machine proves(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    upper_len_iv: |checks|::Interval,
+    caller: u32,
+    record_arg: u32,
+    field: u32,
+    offset: u32,
+    upper_arg: u32,
+    length: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let upper: u32 = match length {
+        true -> |bounds|::stable_collection_local(program, facts, upper_arg),
+        false -> |bounds|::stable_local(program, upper_arg)
+    };
+    let has_min_upper: bool8 = upper_len_iv.known && upper_len_iv.minimum >= 0i128 && upper_len_iv.maximum >= upper_len_iv.minimum;
+    let ty: u32 = instruction(program, upper_arg).type_id as u32;
+    let access: u32 = |types|::type_data_b(@facts.pool, ty);
+    let valid: bool8 = match length {
+        true ->
+            |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
+                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE,
+        false -> ty == |types|::TYPE_U64 && offset == 0
+    };
+    proves_core(
+        program,
+        facts,
+        verdict,
+        caller,
+        record_arg,
+        field,
+        offset,
+        upper,
+        length,
+        has_min_upper,
+        upper_len_iv.minimum,
+        valid,
+        branches,
+        positive,
+        negative
+    )
+}
+
+public machine proves_by_local(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    record_arg: u32,
+    field: u32,
+    upper_local: u32,
+    length: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let upper_slot: u64 = upper_local as u64;
+    let outcome: bool8 = match upper_slot == 0u64 || upper_slot >(program.local_count as u64) || upper_slot > program.locals.length {
+        true -> false,
+        false -> {
+            let upper_row: |ir|::LoweredLocal = |ir|::locals_at(program, upper_slot - 1u64);
+            let upper_type: u32 = upper_row.type_id as u32;
+            let upper_access: u32 = |types|::type_data_b(@facts.pool, upper_type);
+            let upper_elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, upper_type));
+            let upper_valid: bool8 = match length {
+                true ->
+                    (upper_row.is_param || !upper_row.is_mutable) && |types|::type_kind(@facts.pool, upper_type) == |types|::TY_KIND_REFERENCE
+                        && (upper_access == |types|::REF_ACCESS_SHARED || upper_access == |types|::REF_ACCESS_MUTABLE) && (upper_elem_kind == |types|::TY_KIND_SLICE
+                        || upper_elem_kind == |types|::TY_KIND_ARRAY),
+                false -> !upper_row.is_mutable && upper_type == |types|::TYPE_U64
+            };
+            proves_core(program, facts, verdict, caller, record_arg, field, 0u32, upper_local, length, false, 0i128, upper_valid, branches, positive, negative)
+        }
+    };
+    outcome
 }
