@@ -15,7 +15,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 // A builtin collection member need not occur in the declaration name
 // pool. Select it from the syntax spelling on the receiving page.
-machine is_collection_length(
+machine is_collection_measure(
     source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     member: |ids|::Identifier
@@ -25,17 +25,10 @@ machine is_collection_length(
     let length: u64 = member.owned_len as u64;
     transition {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            matches(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
+            |selection|::collection_measure_from_spelling(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)).found,
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
-            matches(@arena.owned_bytes[start..start + length]),
+            |selection|::collection_measure_from_spelling(@arena.owned_bytes[start..start + length]).found,
         _ -> false
-    }
-
-    machine matches(
-        spelling: @[u8]
-    ) -> bool8 {
-        let measure: |selection|::CollectionMeasureResult = |selection|::collection_measure_from_spelling(spelling);
-        measure.found && measure.measure == |selection|::MEASURE_LENGTH
     }
 }
 
