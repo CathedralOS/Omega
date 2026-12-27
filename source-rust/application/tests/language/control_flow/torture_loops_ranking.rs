@@ -1034,3 +1034,43 @@ machine main() { let _: u64 = bad_triple(Triple { high: 1u64, mid: 1u64, low: 1u
         LEX_REJECTION_FRAGMENTS,
     );
 }
+
+#[test]
+fn row_reset_preserves_widening_in_the_successor_measure() {
+    // On a row change x becomes zero. The successor must still contain
+    // the widening of that zero under the addition in the target measure.
+    let source = r#"
+public machine pick(
+    target: u32,
+    x: u32,
+    y: u32
+) -> u32
+    requires x < 320, y < 200
+    terminates by 64000u64 - ((y as u64) * 320u64 + (x as u64))
+{
+    let color: u32 = x +% y;
+    transition {
+        color == target -> y *% 320u32 +% x,
+        x < 319 -> pick(target, x + 1, y),
+        y < 199 -> pick(target, 0, y + 1),
+        _ -> 64000
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let hit: u32 = pick(320, 0, 0);
+    transition hit == 639 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    assert_positive_native_eq_psi_every_validator("row_reset", source);
+    assert_negative_rejected_cleanly(
+        "row_without_progress",
+        &source.replace("pick(target, 0, y + 1)", "pick(target, 0, y)"),
+        &["measure decreases"],
+    );
+}
