@@ -444,19 +444,24 @@ machine fold_sub_cmp_pairs(
         true -> changed,
         false -> {
             let sub_w: u32 = words[index];
-            let cmp_w: u32 = words[index + 1u64];
-            transition sub_w == |ldp|::WORD_ELIDED || cmp_w == |ldp|::WORD_ELIDED {
+            transition sub_w == |ldp|::WORD_ELIDED {
                 true -> fold_sub_cmp_pairs(words, index + 1u64, changed),
                 false -> {
-                    // Case 1 only (exact same operands, exact identical NZCV flags, zero liveness assumptions).
-                    let fused: |ldp|::OptWord = |ctl|::subtract_and_test(sub_w, cmp_w, false, false);
-                    match fused.some {
-                        true -> {
-                            words[index] = fused.word;
-                            words[index + 1u64] = |ldp|::WORD_ELIDED;
-                            fold_sub_cmp_pairs(words, index + 2u64, true)
-                        },
-                        false -> fold_sub_cmp_pairs(words, index + 1u64, changed)
+                    let cmp_idx: u64 = next_active_word(@words[..], index + 1u64);
+                    transition cmp_idx >= words.length {
+                        true -> changed,
+                        false -> {
+                            // Case 1 only (exact same operands, exact identical NZCV flags, zero liveness assumptions).
+                            let fused: |ldp|::OptWord = |ctl|::subtract_and_test(sub_w, words[cmp_idx], false, false);
+                            match fused.some {
+                                true -> {
+                                    words[index] = fused.word;
+                                    words[cmp_idx] = |ldp|::WORD_ELIDED;
+                                    fold_sub_cmp_pairs(words, cmp_idx + 1u64, true)
+                                },
+                                false -> fold_sub_cmp_pairs(words, cmp_idx, changed)
+                            }
+                        }
                     }
                 }
             }
@@ -568,6 +573,7 @@ machine next_active_word(
     cursor: u64
 ) -> u64
     requires cursor <= words.length
+    ensures result >= cursor && result <= words.length
     terminates by words.length - cursor {
     transition cursor >= words.length {
         true -> words.length,

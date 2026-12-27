@@ -90,9 +90,31 @@ machine record_epilogue_offset(
     }
 }
 
+// Windows ARM64 `save_reg`/`save_freg` unwind codes carry a 6-bit offset scaled
+// by 8 bytes (max 504). Frames above 512 bytes with saved registers allocate a
+// 16-byte-aligned upper save area first (<= 256 bytes, all offsets <= 248),
+// save registers there, and then allocate the lower remainder.
+machine arm64_split_saved_bytes(
+    frame_bytes: u64,
+    saved_count: u64
+) -> u64
+    ensures result == 0u64 || (result <= 256u64 && result < frame_bytes && (result & 15u64) == 0u64 && (frame_bytes & 15u64) == 0u64) {
+    transition frame_bytes > 512u64 && saved_count > 0u64 && saved_count <= 31u64 && (frame_bytes & 15u64) == 0u64 {
+        false -> 0u64,
+        true -> {
+            let saved_bytes: u64 = ((saved_count + 1u64) >> 1u64) << 4u64;
+            match saved_bytes > 0u64 && saved_bytes <= 256u64 && saved_bytes < frame_bytes && (saved_bytes & 15u64) == 0u64 {
+                true -> saved_bytes,
+                false -> 0u64
+            }
+        }
+    }
+}
+
 // Mirrors `emit_function_epilogue_mode` for Windows ARM64 (non-paired):
-// saved-register restores in forward order followed by `arm64_adjust_sp`.
-// Returns `18446744073709551615u64` on invalid bounds or capacity overflow.
+// saved-register restores in forward order followed by `arm64_adjust_sp`, or
+// `rest_bytes` -> saved-register restores -> `saved_bytes` for split frames
+// above 512 bytes. Returns `18446744073709551615u64` on invalid bounds or overflow.
 machine build_arm64_epilogue_steps(
     pro_steps: @[|pe_unwind|::FrameProtocolStep],
     pro_start: u64,
@@ -107,12 +129,51 @@ machine build_arm64_epilogue_steps(
             transition frame_bytes == 0u64 {
                 true -> epi_start,
                 false -> {
-                    let after_regs: u64 = copy_saved_regs(pro_steps, pro_start, pro_end, epi_steps, epi_start);
-                    transition after_regs == 18446744073709551615u64 {
-                        true -> 18446744073709551615u64,
-                        false -> append_adjust_steps(frame_bytes, epi_steps, after_regs)
+                    let saved_count: u64 = count_saved_reg_steps(pro_steps, pro_start, pro_end, 0u64);
+                    let saved_bytes: u64 = arm64_split_saved_bytes(frame_bytes, saved_count);
+                    transition saved_bytes > 0u64 {
+                        true -> {
+                            let after_rest: u64 = append_adjust_steps(frame_bytes - saved_bytes, epi_steps, epi_start);
+                            transition after_rest == 18446744073709551615u64 {
+                                true -> 18446744073709551615u64,
+                                false -> {
+                                    let after_regs: u64 = copy_saved_regs(pro_steps, pro_start, pro_end, epi_steps, after_rest);
+                                    transition after_regs == 18446744073709551615u64 {
+                                        true -> 18446744073709551615u64,
+                                        false -> append_adjust_steps(saved_bytes, epi_steps, after_regs)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let after_regs: u64 = copy_saved_regs(pro_steps, pro_start, pro_end, epi_steps, epi_start);
+                            transition after_regs == 18446744073709551615u64 {
+                                true -> 18446744073709551615u64,
+                                false -> append_adjust_steps(frame_bytes, epi_steps, after_regs)
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    machine count_saved_reg_steps(
+        src: @[|pe_unwind|::FrameProtocolStep],
+        src_idx: u64,
+        src_end: u64,
+        accumulated: u64
+    ) -> u64
+        requires src_idx <= src_end && src_end <= src.length
+        terminates by src_end - src_idx {
+        transition src_idx >= src_end {
+            true -> accumulated,
+            false -> {
+                let next_count: u64 = match src[src_idx].effect_kind == |pe_unwind|::EFFECT_REGISTER {
+                    true -> accumulated +% 1u64,
+                    false -> accumulated
+                };
+                count_saved_reg_steps(src, src_idx + 1u64, src_end, next_count)
             }
         }
     }
@@ -160,7 +221,8 @@ machine build_arm64_epilogue_steps(
         dst: @mutable [|pe_unwind|::FrameProtocolStep],
         dst_idx: u64
     ) -> u64
-        requires dst_idx <= dst.length {
+        requires dst_idx <= dst.length
+        ensures result == 18446744073709551615u64 || result <= dst.length {
         let high: u64 = ((bytes >> 12u64) & 4095u64) << 12u64;
         let low: u64 = bytes & 4095u64;
         let after_high: u64 = match high == 0u64 {
@@ -222,7 +284,7 @@ machine count_prologue_step_budget(
             let chunks: u64 = ((frame_bytes - 1u64) / probe_interval) + 1u64;
             transition frame_bytes > |bound_ir|::MAX_FRAME_BYTES || chunks > 1000000000u64 {
                 true -> 18446744073709551615u64,
-                false -> saved + (chunks * 3u64)
+                false -> saved + (chunks * 3u64) + 2u64
             }
         }
     }
@@ -945,17 +1007,18 @@ machine record_stack_adjust_steps(
 
 // Walk the committed extent in target-sized steps. PUSHes have already
 // consumed part of the first step. Large frames touch even the final tail.
-machine grow_frame_recorded(
+machine grow_frame_with_probe_recorded(
     text: @mutable [u8],
     arch: u8,
     extent: u64,
     interval: u64,
     pushed: u64,
+    probe: bool8,
     position: u64,
     unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
     unwind_cursor: @mutable PePrologueCursor
 ) -> u64 {
-    step(text, arch, extent, interval, pushed, position, extent > interval, unwind_steps, unwind_cursor)
+    step(text, arch, extent, interval, pushed, position, probe, unwind_steps, unwind_cursor)
 
     machine step(
         out: @mutable [u8],
@@ -1081,6 +1144,69 @@ machine emit_arm64_pair_pre_prologue(
     }
 }
 
+machine emit_arm64_split_prologue(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    frame_bytes: u64,
+    saved_bytes: u64,
+    probe_interval: u64,
+    include_lr: bool8,
+    callee_saved_mask: u32,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch,
+    unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+    unwind_cursor: @mutable PePrologueCursor
+) -> u64
+    requires saved_bytes > 0u64 && saved_bytes <= 256u64 && saved_bytes < frame_bytes && (saved_bytes & 15u64) == 0u64 && (frame_bytes & 15u64) == 0u64 {
+    let after_saved_alloc: u64 = grow_frame_with_probe_recorded(
+        text_store,
+        target_arch,
+        saved_bytes,
+        probe_interval,
+        0u64,
+        saved_bytes > probe_interval,
+        text_len,
+        unwind_steps,
+        unwind_cursor
+    );
+    transition after_saved_alloc > |text|::REL32_SPAN {
+        true -> after_saved_alloc,
+        false -> {
+            let saved_slots: u64 = saved_bytes >> 3u64;
+            let after_saves: u64 = emit_callee_saved_slots_mode(
+                text_store,
+                target_arch,
+                callee_saved_mask,
+                false,
+                saved_slots as u16,
+                0u64,
+                callee_saved_reg_limit(target_arch),
+                include_lr,
+                false,
+                after_saved_alloc,
+                workspace,
+                unwind_steps,
+                unwind_cursor
+            );
+            transition after_saves > |text|::REL32_SPAN {
+                true -> after_saves,
+                false ->
+                    grow_frame_with_probe_recorded(
+                        text_store,
+                        target_arch,
+                        frame_bytes - saved_bytes,
+                        probe_interval,
+                        0u64,
+                        frame_bytes > probe_interval,
+                        after_saves,
+                        unwind_steps,
+                        unwind_cursor
+                    )
+            }
+        }
+    }
+}
+
 machine emit_function_prologue_recorded(
     text_store: @mutable [u8],
     target_arch: u8,
@@ -1112,6 +1238,10 @@ machine emit_function_prologue_recorded(
                     let arm64_single_pre: bool8 = allow_arm64_pre && spill_slot_count == 0u64 && saved_count == 1u64 && frame_bytes <= 240u64;
                     let arm64_pair_pre: bool8 = allow_arm64_pre && spill_slot_count == 0u64 && saved_count >= 2u64 && total_slots >= saved_count
                         && frame_bytes <= 504u64;
+                    let split_saved_bytes: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && unwind_cursor.no_arm64_pair {
+                        true -> arm64_split_saved_bytes(frame_bytes, saved_count),
+                        false -> 0u64
+                    };
                     let x86_push_pop: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
                         x86_push_pop -> {
@@ -1124,12 +1254,13 @@ machine emit_function_prologue_recorded(
                                 unwind_steps,
                                 unwind_cursor
                             );
-                            grow_frame_recorded(
+                            grow_frame_with_probe_recorded(
                                 text_store,
                                 target_arch,
                                 frame_bytes,
                                 probe_interval,
                                 saved_count << 3u64,
+                                frame_bytes > probe_interval,
                                 after_push,
                                 unwind_steps,
                                 unwind_cursor
@@ -1138,13 +1269,28 @@ machine emit_function_prologue_recorded(
                         arm64_single_pre -> emit_arm64_single_pre_prologue(text_store, include_lr, callee_saved_mask, frame_bytes, text_len),
                         arm64_pair_pre ->
                             emit_arm64_pair_pre_prologue(text_store, target_arch, include_lr, callee_saved_mask, frame_bytes, total_slots, text_len, workspace),
+                        split_saved_bytes > 0u64 ->
+                            emit_arm64_split_prologue(
+                                text_store,
+                                target_arch,
+                                frame_bytes,
+                                split_saved_bytes,
+                                probe_interval,
+                                include_lr,
+                                callee_saved_mask,
+                                text_len,
+                                workspace,
+                                unwind_steps,
+                                unwind_cursor
+                            ),
                         _ -> {
-                            let after_growth: u64 = grow_frame_recorded(
+                            let after_growth: u64 = grow_frame_with_probe_recorded(
                                 text_store,
                                 target_arch,
                                 frame_bytes,
                                 probe_interval,
                                 0u64,
+                                frame_bytes > probe_interval,
                                 text_len,
                                 unwind_steps,
                                 unwind_cursor
@@ -1180,6 +1326,47 @@ machine emit_function_prologue_recorded(
     }
 }
 
+machine emit_arm64_split_epilogue(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    frame_bytes: u64,
+    saved_bytes: u64,
+    include_lr: bool8,
+    callee_saved_mask: u32,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires saved_bytes > 0u64 && saved_bytes <= 256u64 && saved_bytes < frame_bytes && (saved_bytes & 15u64) == 0u64 && (frame_bytes & 15u64) == 0u64 {
+    let after_rest: u64 = arm64_adjust_sp(text_store, true, frame_bytes - saved_bytes, text_len);
+    transition after_rest > |text|::REL32_SPAN {
+        true -> after_rest,
+        false -> {
+            mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+            mutable cursor: PePrologueCursor = disabled_prologue_cursor();
+            let saved_slots: u64 = saved_bytes >> 3u64;
+            let after_restore: u64 = emit_callee_saved_slots_mode(
+                text_store,
+                target_arch,
+                callee_saved_mask,
+                true,
+                saved_slots as u16,
+                0u64,
+                callee_saved_reg_limit(target_arch),
+                include_lr,
+                false,
+                after_rest,
+                workspace,
+                @mutable empty_steps[..],
+                @mutable cursor
+            );
+            transition after_restore > |text|::REL32_SPAN {
+                true -> after_restore,
+                false -> arm64_adjust_sp(text_store, true, saved_bytes, after_restore)
+            }
+        }
+    }
+}
+
 machine emit_function_epilogue_mode(
     text_store: @mutable [u8],
     target_arch: u8,
@@ -1209,6 +1396,10 @@ machine emit_function_epilogue_mode(
                         && saved_count == 1u64 && frame_bytes <= 240u64;
                     let arm64_pair_post: bool8 = allow_arm64_pair && target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64
                         && saved_count >= 2u64 && total_slots >= saved_count && frame_bytes <= 504u64;
+                    let split_saved_bytes: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && !allow_arm64_pair {
+                        true -> arm64_split_saved_bytes(frame_bytes, saved_count),
+                        false -> 0u64
+                    };
                     let x86_push_pop: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
                         x86_push_pop -> {
@@ -1285,6 +1476,17 @@ machine emit_function_epilogue_mode(
                                 false -> |text|::INVALID_OFFSET
                             }
                         },
+                        split_saved_bytes > 0u64 ->
+                            emit_arm64_split_epilogue(
+                                text_store,
+                                target_arch,
+                                frame_bytes,
+                                split_saved_bytes,
+                                include_lr,
+                                callee_saved_mask,
+                                text_len,
+                                workspace
+                            ),
                         _ -> {
                             mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
                             mutable cursor: PePrologueCursor = disabled_prologue_cursor();

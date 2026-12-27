@@ -12773,3 +12773,237 @@ public machine test_live_emit_a64_q_copy_refuses_aliasing_store(
     require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
     require_ok(checked_word(@code[..], 8u64) == 0xf940_0022u32);
 }
+
+public machine test_live_emit_pipeline_pe_unwind_arm64_large_frame(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    mutable secs: [|pe_ur|::PeSectionSpan; 4];
+    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
+    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    bufs.bound.external_imports.count = 0u64;
+    bufs.bound.external_imports.name_len = 0u64;
+
+    // 1. 528B Windows ARM64 frame (`saved_count = 2`: X30 + X19, `spill_slot_count = 64`):
+    //    split into 16B save area + 512B lower frame so saves stay below offset 504.
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bf_functions[0].frame_size_bytes = 528u64;
+    bufs.bf_functions[0].has_calls = true;
+    bufs.bf_functions[0].spill_slot_count = 64u64;
+    bufs.bf_functions[0].callee_saved_mask = 1u32 << 19u32;
+    let img_528: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_528.admitted && img_528.image_byte_length <= bufs.image_output.length);
+    let bytes_528: @[u8] = @bufs.image_output[..img_528.image_byte_length];
+    let dec_528: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        bytes_528,
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(dec_528.status == |pe_ur|::PE_UW_OK && dec_528.frame_count == 1u64 && dec_528.saved_count == 2u64 && dec_528.epilogue_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 528u64 && frames[0u64].epilogue_count == 1u64);
+    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 512u64);
+    require_ok(saved[1u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 520u64);
+    let epi_528: u64 = epis[0u64] as u64;
+    require_ok(epi_528 > 0u64 && (epi_528 & 3u64) == 0u64 && epi_528 <= img_528.image_byte_length && img_528.text_file_offset <= img_528.image_byte_length - epi_528);
+    // Epilogue: `add sp, sp, #512` (0x9108_03ff).
+    require_ok(checked_word(bytes_528, img_528.text_file_offset + epi_528) == 0x9108_03ffu32);
+
+    // 2. 4240B probed multi-page Windows ARM64 frame (`saved_count = 2`: X30 + X19).
+    bufs.bf_functions[0].frame_size_bytes = 4240u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    let img_4240: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_4240.admitted && img_4240.image_byte_length <= bufs.image_output.length);
+    let bytes_4240: @[u8] = @bufs.image_output[..img_4240.image_byte_length];
+    let dec_4240: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        bytes_4240,
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(dec_4240.status == |pe_ur|::PE_UW_OK && dec_4240.frame_count == 1u64 && dec_4240.saved_count == 2u64 && dec_4240.epilogue_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 4240u64 && frames[0u64].epilogue_count == 1u64);
+    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 19u8 && saved[0u64].offset == 4224u64);
+    require_ok(saved[1u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[1u64].reg_num == 30u8 && saved[1u64].offset == 4232u64);
+    let epi_4240: u64 = epis[0u64] as u64;
+    require_ok(epi_4240 > 0u64 && (epi_4240 & 3u64) == 0u64 && epi_4240 <= img_4240.image_byte_length && img_4240.text_file_offset <= img_4240.image_byte_length - epi_4240);
+    let epi_pos: u64 = img_4240.text_file_offset + epi_4240;
+    require_ok(img_4240.image_byte_length >= 20u64 && epi_pos <= img_4240.image_byte_length - 20u64);
+    // Epilogue: `add sp, #4096; add sp, #128; ldr x30, [sp, #8]; ldr x19, [sp, #0]; add sp, #16`.
+    require_ok(checked_word(bytes_4240, epi_pos) == 0x9140_07ffu32);
+    require_ok(checked_word(bytes_4240, epi_pos + 4u64) == 0x9102_03ffu32);
+    require_ok(checked_word(bytes_4240, epi_pos + 8u64) == 0xf940_07feu32);
+    require_ok(checked_word(bytes_4240, epi_pos + 12u64) == 0xf940_03f3u32);
+    require_ok(checked_word(bytes_4240, epi_pos + 16u64) == 0x9100_43ffu32);
+
+    // 3. Odd saved-reg boundary (`saved_count = 1`: X30, `spill_slot_count = 65`, `frame_bytes = 528`):
+    //    X30 sits at offset 520 (above highest spill slot 65 at offset 512..519).
+    bufs.bf_functions[0].frame_size_bytes = 528u64;
+    bufs.bf_functions[0].spill_slot_count = 65u64;
+    bufs.bf_functions[0].callee_saved_mask = 0u32;
+    let img_odd: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_odd.admitted && img_odd.image_byte_length <= bufs.image_output.length);
+    let dec_odd: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        @bufs.image_output[..img_odd.image_byte_length],
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(dec_odd.status == |pe_ur|::PE_UW_OK && dec_odd.frame_count == 1u64 && dec_odd.saved_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 528u64 && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 520u64);
+}
+
+public machine test_live_emit_pipeline_pe_unwind_arm64_boundary_and_linux_twin(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    mutable secs: [|pe_ur|::PeSectionSpan; 4];
+    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
+    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    bufs.bound.external_imports.count = 0u64;
+    bufs.bound.external_imports.name_len = 0u64;
+    // 1. 512B Windows ARM64 boundary (highest save offset 504): stays on single-SP non-split path.
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bf_functions[0].frame_size_bytes = 512u64;
+    bufs.bf_functions[0].has_calls = true;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bf_functions[0].callee_saved_mask = 1u32 << 19u32;
+    let img_512: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_512.admitted && img_512.image_byte_length <= bufs.image_output.length);
+    let bytes_512: @[u8] = @bufs.image_output[..img_512.image_byte_length];
+    let dec_512: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        bytes_512,
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(dec_512.status == |pe_ur|::PE_UW_OK && frames[0u64].frame_bytes == 512u64 && dec_512.saved_count == 2u64);
+    require_ok(checked_word(bytes_512, img_512.text_file_offset) == 0xd108_03ffu32);
+    let epi_512: u64 = epis[0u64] as u64;
+    require_ok(epi_512 <= img_512.image_byte_length && img_512.text_file_offset <= img_512.image_byte_length - epi_512);
+    // Non-split epilogue starts directly at `ldr x30, [sp, #504]` (0xf940_fffe).
+    require_ok(checked_word(bytes_512, img_512.text_file_offset + epi_512) == 0xf940_fffeu32);
+
+    // 2. Non-Windows twin (Linux ARM64, 528B): keeps single-SP allocation (`sub sp, sp, #528` = 0xd108_43ff).
+    bufs.bf_functions[0].frame_size_bytes = 528u64;
+    bufs.bf_functions[0].spill_slot_count = 64u64;
+    let img_linux: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_linux.admitted && img_linux.image_byte_length <= bufs.image_output.length);
+    require_ok(checked_word(@bufs.image_output[..img_linux.image_byte_length], img_linux.text_file_offset) == 0xd108_43ffu32);
+}
+
+public machine test_live_emit_a64_sub_cmp_fold_across_elided(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    // 1. Positive twin: `sub x3, x1, x2; WORD_ELIDED (0u32); cmp x1, x2` fuses to `subs x3, x1, x2`.
+    mutable words_ok: [u32; 3] = [0xcb02_0023u32, 0u32, 0xeb02_003fu32];
+    require_ok(|hosted|::run_a64_post_alloc_passes(@mutable words_ok[..], 3u64));
+    require_ok(words_ok[0u64] == 0xeb02_0023u32 && words_ok[1u64] == 0u32 && words_ok[2u64] == 0u32);
+
+    // 2. Negative twin: `sub x1, x1, x2; WORD_ELIDED (0u32); cmp x1, x2` overwrites operand `x1` -> untouched.
+    mutable words_bad: [u32; 3] = [0xcb02_0021u32, 0u32, 0xeb02_003fu32];
+    require_ok(!|hosted|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64));
+    require_ok(words_bad[0u64] == 0xcb02_0021u32 && words_bad[2u64] == 0xeb02_003fu32);
+}
