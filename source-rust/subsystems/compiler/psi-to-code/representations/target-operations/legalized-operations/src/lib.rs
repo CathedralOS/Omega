@@ -43,8 +43,8 @@ use target::NativeTarget;
 use terminal_psi::TerminalPsiIdentity;
 
 pub mod function_abi;
-pub mod function_ranges;
 pub use function_abi::LegalizedFunctionAbi;
+pub use optimization_core::function_ranges;
 pub mod installed_interrupt_geometry;
 pub mod native_geometry;
 pub mod structural_inputs;

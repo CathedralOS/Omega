@@ -121,6 +121,17 @@ pub fn optimize_selected_instructions_strict(
     selected: selected_instruction_body::SelectedInstructionBody,
     requests: &[SimdLoweringRequest],
 ) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
+    optimize_selected_instructions_in::<optimization_core::function_ranges::SingleRange>(
+        selected, requests,
+    )
+}
+
+pub fn optimize_selected_instructions_in<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
+    selected: selected_instruction_body::SelectedInstructionBody,
+    requests: &[SimdLoweringRequest],
+) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
         mut program,
@@ -174,7 +185,7 @@ pub fn optimize_selected_instructions_strict(
         stage_optimized_live_ranges(liveness)
             .map_err(SelectedInstructionOptimizationError::LiveRanges)?
     } else {
-        stage_optimized_live_ranges_compact(input).map_err(|error| match error {
+        stage_optimized_live_ranges_compact::<Workers>(input).map_err(|error| match error {
             CompactLiveRangeStageError::Liveness(error) => {
                 SelectedInstructionOptimizationError::Liveness(error)
             }
@@ -227,38 +238,39 @@ pub fn optimize_selected_instructions_strict(
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
     let availability = availability_for_phase(phase)?;
-    let legality = match stage_optimized_allocation_legality_for_recovery(ranges, availability)
-        .map_err(SelectedInstructionOptimizationError::Legality)?
-    {
-        PreparedAllocationLegality::Ready(legality) => legality,
-        PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
-            // These rewrites require legal views. Preserve the unmodified live ranges
-            // so allocation must split or spill the conflicting range before emission.
-            #[cfg(feature = "dag-bytes")]
-            census.finish(&verified_input_plan);
-            let mut facts = publish_live_ranges(ranges);
-            // A phase with no admissible rewrite ends at its input plan. Record the
-            // exact handle without claiming a transformation or issuing legality.
-            let output =
-                selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
-            match phase {
-                OptimizationExecutionPhase::SelectedLowering => {
-                    facts.history.selected_lowering_output = Some(output)
+    let legality =
+        match stage_optimized_allocation_legality_for_recovery::<Workers>(ranges, availability)
+            .map_err(SelectedInstructionOptimizationError::Legality)?
+        {
+            PreparedAllocationLegality::Ready(legality) => legality,
+            PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
+                // These rewrites require legal views. Preserve the unmodified live ranges
+                // so allocation must split or spill the conflicting range before emission.
+                #[cfg(feature = "dag-bytes")]
+                census.finish(&verified_input_plan);
+                let mut facts = publish_live_ranges(ranges);
+                // A phase with no admissible rewrite ends at its input plan. Record the
+                // exact handle without claiming a transformation or issuing legality.
+                let output =
+                    selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
+                match phase {
+                    OptimizationExecutionPhase::SelectedLowering => {
+                        facts.history.selected_lowering_output = Some(output)
+                    }
+                    OptimizationExecutionPhase::PreAllocation => {
+                        facts.history.pre_allocation_output = Some(output)
+                    }
+                    OptimizationExecutionPhase::Psi
+                    | OptimizationExecutionPhase::TargetOperations
+                    | OptimizationExecutionPhase::AllocationRecovery
+                    | OptimizationExecutionPhase::PostAllocationMachine
+                    | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+                    }
                 }
-                OptimizationExecutionPhase::PreAllocation => {
-                    facts.history.pre_allocation_output = Some(output)
-                }
-                OptimizationExecutionPhase::Psi
-                | OptimizationExecutionPhase::TargetOperations
-                | OptimizationExecutionPhase::AllocationRecovery
-                | OptimizationExecutionPhase::PostAllocationMachine
-                | OptimizationExecutionPhase::FunctionRelativeLayout => {
-                    return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-                }
+                return publish(facts);
             }
-            return publish(facts);
-        }
-    };
+        };
     let current = match phase {
         OptimizationExecutionPhase::SelectedLowering => {
             let run = run_selected_lowering_optimizations(legality)

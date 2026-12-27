@@ -76,7 +76,7 @@ impl PreparedRetainedNativeProviders<'_> {
 }
 
 /// Lower a native compilation root and prepare the providers from that same selected execution.
-pub fn lower_native_root<'input>(
+pub fn lower_native_root<'input, Workers: optimization_core::function_ranges::FunctionRanges>(
     proposal: &'input TerminalNativeRealizationProposal,
     inputs: RetainedNativeProviderInputs<'input>,
     private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
@@ -88,7 +88,7 @@ pub fn lower_native_root<'input>(
     ),
     Vec<Diagnostic>,
 > {
-    let root = crate::abstract_lowering::selected_execution::lower_native_execution(
+    let root = crate::abstract_lowering::selected_execution::lower_native_execution::<Workers>(
         proposal,
         inputs.execution,
         private_entry_ram,
@@ -160,10 +160,15 @@ pub fn admit_prepared_native_realization<'execution>(
     artifact: &CanonicalTerminalArtifact,
     request: &NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedNativeRealization<'execution>, Vec<Diagnostic>> {
-    admit_prepared_native_realization_with_analyses(input, artifact, request, None)
+    admit_prepared_native_realization_with_analyses::<optimization_core::function_ranges::SingleRange>(
+        input, artifact, request, None,
+    )
 }
 
-pub fn admit_prepared_native_realization_with_analyses<'execution>(
+pub fn admit_prepared_native_realization_with_analyses<
+    'execution,
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     input: VerifiedNativeArtifactInput,
     artifact: &CanonicalTerminalArtifact,
     request: &NativeAdmissionRequest<'_, 'execution>,
@@ -401,7 +406,7 @@ pub fn admit_prepared_native_realization_with_analyses<'execution>(
     }
     input.retain_admitted_installed_interrupts(installed_interrupts);
     input
-        .seal_native_calls(providers.installation.as_ref())
+        .seal_native_calls::<Workers>(providers.installation.as_ref())
         .map_err(|reason| {
             vec![
                 Diagnostic::error(reason)

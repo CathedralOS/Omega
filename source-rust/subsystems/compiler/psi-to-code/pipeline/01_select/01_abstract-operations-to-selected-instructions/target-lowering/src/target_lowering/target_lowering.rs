@@ -177,7 +177,7 @@ pub(crate) mod optimized {
                 },
             )
         })?;
-        let invocations = PreparedCallableInvocations::new_reusing(
+        let invocations = PreparedCallableInvocations::new_reusing::<Workers>(
             unit,
             &NativeCallableBindings::from_admission(&lowering_facts),
             reusable_reference_graph,
@@ -214,7 +214,10 @@ pub(crate) mod optimized {
                 selections,
                 ..
             } = optimized;
-            drop((plan, unit.functions));
+            drop(plan);
+            // Each row owns its nodes and edges. Release them on the same
+            // budget before allocating the legalized graph.
+            drop(Workers::map(unit.functions.into_rows(), drop));
             (None, selections, unit.accepted_obligation_facts)
         };
         let evidence = crate::preparation::PreparationEvidence {

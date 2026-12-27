@@ -151,6 +151,21 @@ impl SelectedFunctions {
         self.len == 0
     }
 
+    /// Move a complete roster into a mutating pass. A retained snapshot
+    /// may share just some pages, even when the plan itself is unique.
+    pub fn take_functions(&mut self) -> Vec<SelectedFunction> {
+        let mut functions = Vec::with_capacity(self.len);
+        for page in std::mem::take(self).pages {
+            match Arc::try_unwrap(page) {
+                Ok(page) => functions.extend(page.entries.into_iter().map(Arc::unwrap_or_clone)),
+                Err(shared) => {
+                    functions.extend(shared.entries.iter().map(|entry| entry.as_ref().clone()))
+                }
+            }
+        }
+        functions
+    }
+
     /// Extract uniquely-owned function entries so callers can drop them in
     /// parallel without traversing still-shared pages.
     pub fn take_owned_entries(&mut self) -> Vec<Arc<SelectedFunction>> {
@@ -617,6 +632,20 @@ mod tests {
         assert_eq!(edited.function_index(machine(u64::MAX)), Some(130));
         edited.clear();
         assert!(edited.function_index(machine(u64::MAX)).is_none());
+    }
+
+    #[test]
+    fn detaching_for_rewrites_preserves_shared_and_exclusive_pages_in_order() {
+        let original: SelectedFunctions =
+            (1..=130).map(|number| dummy_function(number, 0)).collect();
+        let mut edited = original.clone();
+        edited[64].machine = MachineId::new(999).unwrap();
+        let mut bodies = edited.take_functions();
+        assert!(edited.is_empty());
+        assert_eq!(bodies.len(), original.len());
+        assert_eq!(bodies[64].machine.get(), 999);
+        bodies[64].machine = original[64].machine;
+        assert_eq!(SelectedFunctions::from(bodies), original);
     }
 
     #[test]

@@ -299,6 +299,7 @@ pub(crate) fn emit<'a>(
         let selected = proposal.post_terminal_optimizations().selections();
         let (abstract_input, prepared) = provider_realization::abstract_lowering::lower(
             provider_realization::abstract_lowering::NativeRootLowering {
+                workers: crate::driver::register::RegisterWorkers,
                 proposal,
                 inputs: provider_realization::abstract_lowering::RetainedNativeProviderInputs {
                     execution: &execution,

@@ -118,11 +118,14 @@ pub(crate) fn select_x86_forms_in_place(
             Ok(None)
         }
     };
-    let mut machines = super::MachineContexts::new(&contracts_ref, environment);
+    use worker_budget::prelude::*;
     let mut changed: Vec<semantic_vocabulary::MachineId> = functions
-        .iter_mut()
-        .zip(entries.iter())
-        .map(|item| run(&mut machines, item))
+        .par_iter_mut()
+        .zip_eq(entries.par_iter())
+        .map_init(
+            || super::MachineContexts::new(&contracts_ref, environment),
+            run,
+        )
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten()

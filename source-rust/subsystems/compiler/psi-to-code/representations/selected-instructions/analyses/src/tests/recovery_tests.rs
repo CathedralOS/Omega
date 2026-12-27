@@ -576,7 +576,10 @@ fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
 
     let full_liveness = stage_optimized_liveness(make_input()).unwrap();
     let full_ranges = stage_optimized_live_ranges(full_liveness).unwrap();
-    let compact_ranges = stage_optimized_live_ranges_compact(make_input()).unwrap();
+    let compact_ranges = stage_optimized_live_ranges_compact::<
+        optimization_core::function_ranges::SingleRange,
+    >(make_input())
+    .unwrap();
     assert_eq!(compact_ranges.ranges(), full_ranges.ranges());
     assert_eq!(
         compact_ranges.ranges().receipt(),

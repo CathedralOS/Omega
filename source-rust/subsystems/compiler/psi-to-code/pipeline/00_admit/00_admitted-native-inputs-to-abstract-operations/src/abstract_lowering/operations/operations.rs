@@ -114,7 +114,7 @@ mod machine;
 pub use error::LoweringError;
 
 use machine::lower_machine;
-pub(crate) fn lower_selected_module(
+pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges::FunctionRanges>(
     closed: &terminal_codec::ClosedTerminalModule,
     entry: semantic_vocabulary::MachineId,
     structural_types: Vec<terminal_psi::StructuralTypeDeclaration>,
@@ -211,7 +211,16 @@ pub(crate) fn lower_selected_module(
         }
         Ok::<_, LoweringError>(functions)
     };
-    let mut functions = lower_chunks(&machines, lower)?;
+    let parts =
+        optimization_core::function_ranges::map_ranges::<Workers, _>(machines.len(), |range| {
+            lower(&machines[range])
+        });
+    let mut parts = parts.into_iter();
+    let mut functions = parts.next().expect("machine ranges include the caller")?;
+    functions.reserve_exact(machines.len() - functions.len());
+    for part in parts {
+        functions.extend(part?);
+    }
     if fuse_loops {
         let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
             .interfaces
@@ -276,70 +285,4 @@ pub(crate) fn lower_selected_module(
         functions,
         proved_value_ranges,
     })
-}
-
-// Match the compiler's host worker controls. Keep small modules on the caller
-// and bound scratch replication to one slab per useful chunk.
-fn lower_chunks<Machine: Sync, Function: Send, Failure: Send>(
-    machines: &[Machine],
-    lower: impl Fn(&[Machine]) -> Result<Vec<Function>, Failure> + Sync,
-) -> Result<Vec<Function>, Failure> {
-    let chunks = machines.len().div_ceil(128);
-    if chunks <= 1 {
-        return lower(machines);
-    }
-    let workers = ["OMEGA_WORKERS", "RAYON_NUM_THREADS"]
-        .into_iter()
-        .find_map(|name| {
-            std::env::var(name)
-                .ok()?
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|count| *count > 0)
-        })
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .expect("native lowering needs the host worker count")
-                .get()
-        })
-        .min(16)
-        .min(chunks);
-    if workers == 1 {
-        return lower(machines);
-    }
-    std::thread::scope(|scope| {
-        let mut ranges = machines.chunks(machines.len().div_ceil(workers));
-        let first = ranges.next().expect("nonempty machine partition");
-        let handles: Vec<_> = ranges
-            .map(|range| {
-                let lower = &lower;
-                scope.spawn(move || lower(range))
-            })
-            .collect();
-        // Ordered joins preserve the first refusal and canonical function order.
-        let mut functions = lower(first)?;
-        functions.reserve_exact(machines.len() - first.len());
-        for handle in handles {
-            functions.extend(handle.join().expect("native lowering worker panicked")?);
-        }
-        Ok(functions)
-    })
-}
-
-#[test]
-fn lowering_chunks_preserve_machine_and_refusal_order() {
-    let machines: Vec<_> = (0..1025).collect();
-    let ordered = lower_chunks(&machines, |chunk| Ok::<_, usize>(chunk.to_vec())).unwrap();
-    assert_eq!(ordered, machines);
-    let result = lower_chunks(&machines, |chunk| {
-        if let Some(&failure) = chunk
-            .iter()
-            .find(|&&machine| machine == 233 || machine == 900)
-        {
-            return Err(failure);
-        }
-        Ok(chunk.to_vec())
-    });
-    assert_eq!(result, Err(233));
 }

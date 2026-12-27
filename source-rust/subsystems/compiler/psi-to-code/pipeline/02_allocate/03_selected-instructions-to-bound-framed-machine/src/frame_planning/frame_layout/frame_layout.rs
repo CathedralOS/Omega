@@ -185,13 +185,22 @@ fn derive_frame_layout(
         layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
         Ok(layout)
     };
-    let functions = machine_plan
-        .functions()
-        .iter()
-        .zip(&requirement_plan.functions)
-        .zip(&storage_plan.functions)
-        .enumerate()
-        .map(layout_one)
+    use worker_budget::prelude::*;
+    let machines = machine_plan.functions();
+    let functions = (0..machines.len())
+        .into_par_iter()
+        .map(|index| {
+            let function = machines
+                .get(index)
+                .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
+            layout_one((
+                index,
+                (
+                    (function, &requirement_plan.functions[index]),
+                    &storage_plan.functions[index],
+                ),
+            ))
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(TargetFrameLayoutPlan {

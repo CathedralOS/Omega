@@ -21,7 +21,9 @@ pub(crate) fn lower_default_entry(
     let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
         return Err(ArtifactLoweringError::TargetSelectionRequired);
     };
-    let plan = super::operations::lower_selected_module(
+    let plan = super::operations::lower_selected_module::<
+        optimization_core::function_ranges::SingleRange,
+    >(
         authorization.artifact().closed_module(),
         entry,
         module.types.structural_types.clone(),

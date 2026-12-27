@@ -16,7 +16,7 @@
 // re-export `optimization_selections` so downstream stages import the whole
 // optimization-control vocabulary from one crate.
 //
-// Scope boundary: this crate owns only budgets, identity digests, and the
+// Scope boundary: this crate owns work partitioning, budgets, identity digests, and the
 // emission comparison gate. It intentionally does not carry rewrite rules,
 // decision logs, or pass manifests for the abstract-operations optimizer.
 //
@@ -27,6 +27,7 @@
 
 mod budget;
 pub mod emission;
+pub mod function_ranges;
 mod identities;
 
 pub use budget::{InvalidOptimizationWorkBudget, OptimizationWorkBudget, OptimizationWorkUsage};

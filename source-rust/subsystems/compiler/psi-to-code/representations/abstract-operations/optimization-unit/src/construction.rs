@@ -81,8 +81,15 @@ pub fn reconstruct_psi_optimization_unit(
     source: OptimizationPlanSource<'_>,
     request: OptimizationUnitRequest<'_>,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
+    reconstruct_psi_optimization_unit_in::<crate::function_ranges::SingleRange>(source, request)
+}
+
+pub fn reconstruct_psi_optimization_unit_in<Workers: crate::function_ranges::FunctionRanges>(
+    source: OptimizationPlanSource<'_>,
+    request: OptimizationUnitRequest<'_>,
+) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
     let include_structural_places = request.module_context.is_none();
-    let mut unit = build_psi_optimization_unit_unhashed(
+    let mut unit = build_psi_optimization_unit_unhashed::<Workers>(
         source,
         request.work_schedule,
         request.lowering_target,
@@ -91,7 +98,7 @@ pub fn reconstruct_psi_optimization_unit(
         include_structural_places,
     )?;
     if let Some(module) = request.module_context {
-        super::attach_verified_module_context(&mut unit, module)
+        super::proof::attach_verified_module_context_in::<Workers>(&mut unit, module)
             .map_err(OptimizationUnitBuildError::MissingCatalogMachine)?;
     } else {
         unit.identity = recompute_psi_optimization_unit_identity(&unit);
@@ -245,7 +252,7 @@ fn assemble_psi_optimization_unit(
     }
 }
 
-fn build_psi_optimization_unit_unhashed(
+fn build_psi_optimization_unit_unhashed<Workers: crate::function_ranges::FunctionRanges>(
     source: OptimizationPlanSource<'_>,
     work_schedule: WorkScheduleIdentity,
     lowering_target: Option<&str>,
@@ -273,14 +280,29 @@ fn build_psi_optimization_unit_unhashed(
             check_machine_order(&plan.functions)?;
             let mut functions = Vec::with_capacity(plan.functions.len());
             let mut row_digests = Vec::with_capacity(plan.functions.len());
-            for function in &mut plan.functions {
-                let digest = super::identity::unit_encoding::function_row_digest(function);
-                let row = reconstruct_psi_optimization_function_seed_taking_inner(
-                    function,
-                    include_structural_places,
-                )?;
-                functions.push(row);
-                row_digests.push(digest);
+            let parts = crate::function_ranges::map_chunks_mut::<Workers, _, _>(
+                &mut plan.functions,
+                |chunk| {
+                    let mut rows = Vec::with_capacity(chunk.len());
+                    let mut digests = Vec::with_capacity(chunk.len());
+                    for function in chunk {
+                        // Hash the intact body before moving its blocks. Keep
+                        // the digest and its row in the same ordered range.
+                        digests.push(super::identity::unit_encoding::function_row_digest(
+                            function,
+                        ));
+                        rows.push(reconstruct_psi_optimization_function_seed_taking_inner(
+                            function,
+                            include_structural_places,
+                        )?);
+                    }
+                    Ok::<_, OptimizationUnitBuildError>((rows, digests))
+                },
+            );
+            for part in parts {
+                let (rows, digests) = part?;
+                functions.extend(rows);
+                row_digests.extend(digests);
             }
             (&*plan, functions, row_digests)
         }

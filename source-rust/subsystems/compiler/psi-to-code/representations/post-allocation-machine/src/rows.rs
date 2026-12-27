@@ -331,6 +331,80 @@ impl MachineRowsBuilder {
         Ok(())
     }
 
+    /// Concatenate adjacent function ranges. Every reference in a worker's
+    /// tables is local to that range. Intern its distinct alternatives once
+    /// in first-use order, then relocate only dense row positions.
+    pub fn join_ranges(mut parts: Vec<Self>) -> Result<MachineRows, TooManyMachineRows> {
+        if parts.len() == 1 {
+            return Ok(parts.pop().expect("one range").finish());
+        }
+        let mut joined = Self::default();
+        macro_rules! reserve_table {
+            ($table:ident) => {
+                position(parts.iter().map(|part| part.rows.$table.len()).sum()).map(|count| {
+                    joined.rows.$table.reserve_exact(count as usize);
+                })?
+            };
+        }
+        reserve_table!(functions);
+        reserve_table!(blocks);
+        reserve_table!(instructions);
+        reserve_table!(operands);
+        reserve_table!(addresses);
+        reserve_table!(local_storage_slots);
+        reserve_table!(outgoing_arguments);
+        let mut alternatives = Vec::new();
+        for part in parts {
+            let rows = part.rows;
+            alternatives.clear();
+            for alternative in &rows.alternatives {
+                alternatives.push(joined.alternative_position(alternative)?);
+            }
+            // Totals were checked above. Every local span ends within its
+            // own table, so adding the preceding lengths stays below u32::MAX.
+            let shift = |range: &mut RowRange, base: usize| {
+                range.start += base as u32;
+                range.end += base as u32;
+            };
+            for mut function in rows.functions {
+                shift(&mut function.blocks, joined.rows.blocks.len());
+                shift(&mut function.instructions, joined.rows.instructions.len());
+                shift(
+                    &mut function.local_storage_slots,
+                    joined.rows.local_storage_slots.len(),
+                );
+                shift(
+                    &mut function.outgoing_arguments,
+                    joined.rows.outgoing_arguments.len(),
+                );
+                joined.rows.functions.push(function);
+            }
+            for mut block in rows.blocks {
+                shift(&mut block.instructions, joined.rows.instructions.len());
+                joined.rows.blocks.push(block);
+            }
+            for mut instruction in rows.instructions {
+                shift(&mut instruction.operands, joined.rows.operands.len());
+                if instruction.address != NO_ADDRESS {
+                    instruction.address += joined.rows.addresses.len() as u32;
+                }
+                instruction.alternative = alternatives[instruction.alternative as usize];
+                joined.rows.instructions.push(instruction);
+            }
+            joined.rows.operands.extend(rows.operands);
+            joined.rows.addresses.extend(rows.addresses);
+            joined
+                .rows
+                .local_storage_slots
+                .extend(rows.local_storage_slots);
+            joined
+                .rows
+                .outgoing_arguments
+                .extend(rows.outgoing_arguments);
+        }
+        Ok(joined.finish())
+    }
+
     pub fn finish(self) -> MachineRows {
         self.rows
     }

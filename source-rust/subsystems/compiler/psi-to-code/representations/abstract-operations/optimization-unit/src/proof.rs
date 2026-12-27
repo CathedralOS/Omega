@@ -423,6 +423,13 @@ pub fn attach_verified_module_context(
     unit: &mut super::PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), MachineId> {
+    attach_verified_module_context_in::<crate::function_ranges::SingleRange>(unit, module)
+}
+
+pub(crate) fn attach_verified_module_context_in<Workers: crate::function_ranges::FunctionRanges>(
+    unit: &mut super::PsiOptimizationUnit,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), MachineId> {
     unit.runtime_evidence = Some(std::sync::Arc::new(
         RuntimeEvidenceCatalog::from_verified_module(unit.psi, module),
     ));
@@ -456,8 +463,12 @@ pub fn attach_verified_module_context(
         function.declared_service_reach = source.declared_service_reach.clone().unwrap_or_default();
         Ok(())
     };
-    for function in &mut unit.functions.rows {
-        attach_function(function)?;
+    for result in
+        crate::function_ranges::map_chunks_mut::<Workers, _, _>(&mut unit.functions.rows, |rows| {
+            rows.iter_mut().try_for_each(attach_function)
+        })
+    {
+        result?;
     }
     unit.identity = super::recompute_psi_optimization_unit_identity(unit);
     Ok(())

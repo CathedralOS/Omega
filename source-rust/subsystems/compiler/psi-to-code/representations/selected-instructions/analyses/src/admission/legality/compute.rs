@@ -41,13 +41,15 @@ pub(super) fn compute_allocation_legality(
 // caller can widen availability or run a recovery rewrite without losing
 // ownership of `ranges` and `availability`. A leading function that
 // `needs_recovery` names ends the derivation the same way.
-pub(super) fn compute_allocation_legality_for_recovery(
+pub(super) fn compute_allocation_legality_for_recovery<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
     needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let environment = ranges.register_environment();
-    match crate::admission::allocation_legality::analyze_allocation_legality_partial(
+    match crate::admission::allocation_legality::analyze_allocation_legality_partial::<Workers>(
         ranges.ranges(),
         &availability,
         environment.identity(),

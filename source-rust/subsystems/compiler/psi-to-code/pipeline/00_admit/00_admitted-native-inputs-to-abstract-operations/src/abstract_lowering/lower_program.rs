@@ -99,21 +99,24 @@ pub fn lower<R: LoweringRequest>(request: R) -> Result<R::Output, Vec<Diagnostic
 }
 
 /// Lower a native compilation root and prepare retained providers from that execution.
-pub struct NativeRootLowering<'input, 'ram, 'scalars> {
+pub struct NativeRootLowering<'input, 'ram, 'scalars, Workers> {
+    pub workers: Workers,
     pub proposal: &'input TerminalNativeRealizationProposal,
     pub inputs: RetainedNativeProviderInputs<'input>,
     pub private_entry_ram: &'ram [psi_entry_memory::CheckedPrivateEntryRamRecipe],
     pub scalars: Option<NativeScalarApplications<'scalars>>,
 }
 
-impl<'input> sealed::LoweringRequestSealed for NativeRootLowering<'input, '_, '_> {
+impl<'input, Workers: optimization_core::function_ranges::FunctionRanges>
+    sealed::LoweringRequestSealed for NativeRootLowering<'input, '_, '_, Workers>
+{
     type Output = (
         VerifiedNativeArtifactInput,
         PreparedRetainedNativeProviders<'input>,
     );
 
     fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
-        admit_providers::lower_native_root(
+        admit_providers::lower_native_root::<Workers>(
             self.proposal,
             self.inputs,
             self.private_entry_ram,
@@ -122,7 +125,10 @@ impl<'input> sealed::LoweringRequestSealed for NativeRootLowering<'input, '_, '_
     }
 }
 
-impl LoweringRequest for NativeRootLowering<'_, '_, '_> {}
+impl<Workers: optimization_core::function_ranges::FunctionRanges> LoweringRequest
+    for NativeRootLowering<'_, '_, '_, Workers>
+{
+}
 
 /// Lower one independently bound callable to abstract operations.
 pub struct NativeCallableLowering<'a, 'scalars> {
@@ -161,20 +167,22 @@ impl<'execution> sealed::LoweringRequestSealed for NativeRealizationAdmission<'_
 impl LoweringRequest for NativeRealizationAdmission<'_, '_, '_> {}
 
 /// Admit a lowered artifact input while reusing a shared `ModuleAnalyses` bundle.
-pub struct NativeRealizationAdmissionWithAnalyses<'a, 'analyses, 'request, 'execution> {
+pub struct NativeRealizationAdmissionWithAnalyses<'a, 'analyses, 'request, 'execution, Workers> {
+    pub workers: Workers,
     pub input: VerifiedNativeArtifactInput,
     pub artifact: &'a terminal_codec::CanonicalTerminalArtifact,
     pub request: &'a NativeAdmissionRequest<'request, 'execution>,
     pub shared_analyses: Option<&'analyses terminal_semantics::ModuleAnalyses<'a>>,
 }
 
-impl<'execution> sealed::LoweringRequestSealed
-    for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, 'execution>
+impl<'execution, Workers: optimization_core::function_ranges::FunctionRanges>
+    sealed::LoweringRequestSealed
+    for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, 'execution, Workers>
 {
     type Output = AdmittedNativeRealization<'execution>;
 
     fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
-        admit_providers::admit_prepared_native_realization_with_analyses(
+        admit_providers::admit_prepared_native_realization_with_analyses::<Workers>(
             self.input,
             self.artifact,
             self.request,
@@ -183,7 +191,10 @@ impl<'execution> sealed::LoweringRequestSealed
     }
 }
 
-impl LoweringRequest for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, '_> {}
+impl<Workers: optimization_core::function_ranges::FunctionRanges> LoweringRequest
+    for NativeRealizationAdmissionWithAnalyses<'_, '_, '_, '_, Workers>
+{
+}
 
 /// Admit an executable `ProgramEntry` settlement against the lowered root input.
 pub struct ExecutableEntryAdmission<'a> {

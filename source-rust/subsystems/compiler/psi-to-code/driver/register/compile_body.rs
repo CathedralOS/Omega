@@ -446,54 +446,47 @@ pub(crate) fn prepare_physical_body(
             Ok((selected, count))
         },
         |selected| {
-            let optimized = selected_rewrites::optimize_selected_instructions(selected)
-                .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
+            let optimized = selected_rewrites::optimize_selected_instructions_in::<
+                super::RegisterWorkers,
+            >(selected, &[])
+            .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
             let count = instruction_count(observation, || optimized.program.instruction_count());
             Ok((optimized, count))
         },
         |optimized| {
-            let allocation =
-                allocation::stage_register_allocation(optimized.program).map_err(|error| {
-                    match error {
-                        allocation::RegisterAllocationError::Frame(frame_error) => match frame_error
-                        {
-                            allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
-                                BodyEmissionError::from(
-                                    FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(
-                                        error,
-                                    ),
-                                )
-                            }
-                            allocation::PhysicalFrameError::FrameLayout(error) => {
-                                BodyEmissionError::from(
-                                    FunctionRelativeOptimizationRealizationError::FrameLayout(
-                                        error,
-                                    ),
-                                )
-                            }
-                            allocation::PhysicalFrameError::FrameProtocol(error) => {
-                                BodyEmissionError::from(
-                                    FunctionRelativeOptimizationRealizationError::FrameProtocol(
-                                        error,
-                                    ),
-                                )
-                            }
-                        },
-                        other @ allocation::RegisterAllocationError::RecoveryCatalog(_)
-                        | other @ allocation::RegisterAllocationError::FixedSegments(_)
-                        | other @ allocation::RegisterAllocationError::FixedViewCopies(_)
-                        | other @ allocation::RegisterAllocationError::FixedViewHomes(_)
-                        | other @ allocation::RegisterAllocationError::Reanalysis(_)
-                        | other @ allocation::RegisterAllocationError::Rematerialization(_)
-                        | other @ allocation::RegisterAllocationError::RuntimeSpill(_)
-                        | other @ allocation::RegisterAllocationError::Legality(_)
-                        | other @ allocation::RegisterAllocationError::Homes(_)
-                        | other @ allocation::RegisterAllocationError::Admission(_)
-                        | other @ allocation::RegisterAllocationError::PostAllocationMachine(_) => {
-                            OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into()
-                        }
+            let allocation = allocation::stage_register_allocation_in::<super::RegisterWorkers>(
+                optimized.program,
+            )
+            .map_err(|error| match error {
+                allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
+                    allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
+                        BodyEmissionError::from(
+                            FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
+                        )
                     }
-                })?;
+                    allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
+                        FunctionRelativeOptimizationRealizationError::FrameLayout(error),
+                    ),
+                    allocation::PhysicalFrameError::FrameProtocol(error) => {
+                        BodyEmissionError::from(
+                            FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
+                        )
+                    }
+                },
+                other @ allocation::RegisterAllocationError::RecoveryCatalog(_)
+                | other @ allocation::RegisterAllocationError::FixedSegments(_)
+                | other @ allocation::RegisterAllocationError::FixedViewCopies(_)
+                | other @ allocation::RegisterAllocationError::FixedViewHomes(_)
+                | other @ allocation::RegisterAllocationError::Reanalysis(_)
+                | other @ allocation::RegisterAllocationError::Rematerialization(_)
+                | other @ allocation::RegisterAllocationError::RuntimeSpill(_)
+                | other @ allocation::RegisterAllocationError::Legality(_)
+                | other @ allocation::RegisterAllocationError::Homes(_)
+                | other @ allocation::RegisterAllocationError::Admission(_)
+                | other @ allocation::RegisterAllocationError::PostAllocationMachine(_) => {
+                    OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into()
+                }
+            })?;
 
             let count = instruction_count(observation, || allocation.program.instruction_count());
             if std::env::var_os("OMEGA_LOOP_OPT_TIER3_TRIAL").is_some_and(|value| value == "1") {

@@ -299,11 +299,11 @@ pub(crate) fn promote_and_simplify_functions(
         facts.late_x86_rewrites |= contracts.is_some() && has_feature_probe(function);
         Ok(facts)
     };
-    let mut machines = contexts();
+    use worker_budget::prelude::*;
     let facts = functions
-        .iter_mut()
+        .par_iter_mut()
         .enumerate()
-        .map(|item| run(&mut machines, item))
+        .map_init(contexts, run)
         .collect::<Result<Vec<_>, StructuralRewriteError>>()?;
     let mut ran_late_x86 = false;
     if let Some(contracts) = contracts
@@ -461,18 +461,34 @@ pub(crate) fn normalize_baseline_addressing(
     let allow_address_offset_fold =
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
     let contracts = std::sync::Arc::clone(&program.plan.contracts);
-    let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
-    let mut if_convert_scratch = if_convert::IfConvertScratch::default();
-    let mut cfg_cleanup_scratch =
-        crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default();
-    let mut baseline = BaselineScratch::default();
-    let mut mem_remap = ScratchRows::default();
-    let mut address_fold_scratch = address_mode_fold::AddressFoldScratch::default();
-    let mut address_cse_scratch = address_cse::AddressCseScratch::default();
-    let mut any_changed = false;
-    for function in &mut functions {
+    use worker_budget::prelude::*;
+    let scratch = || {
+        (
+            if_convert::IfConvertScratch::default(),
+            crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default(),
+            BaselineScratch::default(),
+            ScratchRows::default(),
+            address_mode_fold::AddressFoldScratch::default(),
+            address_cse::AddressCseScratch::default(),
+        )
+    };
+    // The original plan remains the source of value ranges until all workers
+    // have finished. Clone only when a retained plan still owns the body.
+    let plan = std::sync::Arc::make_mut(&mut program.plan);
+    let needs_comparison = !contracts.all_selected_value_ranges().is_empty();
+    let mut functions = if needs_comparison {
+        (0..plan.functions.len())
+            .into_par_iter()
+            .map(|index| plan.functions[index].clone())
+            .collect_vec()
+    } else {
+        plan.functions.take_functions()
+    };
+    let changes = functions.par_iter_mut().map_init(scratch, |workspace, function| {
+        let (if_convert_scratch, cfg_cleanup_scratch, baseline, mem_remap, address_fold_scratch, address_cse_scratch) = workspace;
+        let mut any_changed = false;
         if is_checked_assembly_function(Some(&contracts), function.machine) {
-            continue;
+            return false;
         }
         let proved_value_ranges =
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
@@ -496,7 +512,7 @@ pub(crate) fn normalize_baseline_addressing(
         mem_remap.clear();
         baseline.refresh_definitions(function);
         if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
-            &mut address_fold_scratch,
+            address_fold_scratch,
             function,
             environment,
             &keys,
@@ -539,7 +555,7 @@ pub(crate) fn normalize_baseline_addressing(
                         ranges,
                         // The baseline addressing path carries no publication facts.
                         publication: None,
-                        scratch: Some(&mut if_convert_scratch),
+                        scratch: Some(if_convert_scratch),
                     },
                 ) {
                     break;
@@ -548,11 +564,11 @@ pub(crate) fn normalize_baseline_addressing(
                 prune_dead_metadata(function);
                 crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                     function,
-                    &mut cfg_cleanup_scratch,
+                    cfg_cleanup_scratch,
                 );
                 crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
                     function,
-                    &mut cfg_cleanup_scratch,
+                    cfg_cleanup_scratch,
                 );
             }
             if if_converted {
@@ -596,7 +612,7 @@ pub(crate) fn normalize_baseline_addressing(
             if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
                 function,
                 None,
-                &mut address_cse_scratch,
+                address_cse_scratch,
             ) {
                 prune_dead_metadata(function);
                 renumber_function(function);
@@ -623,18 +639,20 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
         }
-        if byte_store_fusion::fuse_with_scratch(function, environment, &keys, &mut baseline)
+        if byte_store_fusion::fuse_with_scratch(function, environment, &keys, baseline)
             | pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys)
         {
             prune_dead_metadata(function);
             renumber_function(function);
             any_changed = true;
         }
+        any_changed
+    }).collect_vec();
+    if !needs_comparison {
+        plan.functions = functions.into();
+    } else if changes.into_iter().any(|changed| changed) {
+        *plan = crate::rewritten_plan(plan, functions);
     }
-    if !any_changed {
-        return Ok(());
-    }
-    program.plan = std::sync::Arc::new(crate::rewritten_plan(&program.plan, functions));
     Ok(())
 }
 

@@ -78,22 +78,34 @@ pub fn stage_optimized_allocation_legality(
     stage_optimized_allocation_legality_with_availability(ranges, availability)
 }
 
-pub fn stage_optimized_allocation_legality_for_recovery(
+pub fn stage_optimized_allocation_legality_for_recovery<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     ranges: StagedOptimizedLiveRanges,
     requirement: AllocatorAvailabilityRequirement,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
-    stage_optimized_allocation_legality_before_recovery(ranges, requirement, only_missing_views)
+    stage_optimized_allocation_legality_before_recovery::<Workers>(
+        ranges,
+        requirement,
+        only_missing_views,
+    )
 }
 
 /// Same as `stage_optimized_allocation_legality_for_recovery`, but also stops
 /// when `needs_recovery` names one of the leading functions.
-pub(crate) fn stage_optimized_allocation_legality_before_recovery(
+pub(crate) fn stage_optimized_allocation_legality_before_recovery<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     ranges: StagedOptimizedLiveRanges,
     requirement: AllocatorAvailabilityRequirement,
     needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let availability = materialize_availability(&ranges, requirement)?;
-    compute::compute_allocation_legality_for_recovery(ranges, availability, needs_recovery)
+    compute::compute_allocation_legality_for_recovery::<Workers>(
+        ranges,
+        availability,
+        needs_recovery,
+    )
 }
 
 /// Stage a legality analysis a rewrite already validated for `ranges`' program.
@@ -206,12 +218,17 @@ impl StagedOptimizedAllocationLegality {
         self,
         requirement: AllocatorAvailabilityRequirement,
     ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
-        self.for_availability_before_recovery(requirement, only_missing_views)
+        self.for_availability_before_recovery::<optimization_core::function_ranges::SingleRange>(
+            requirement,
+            only_missing_views,
+        )
     }
 
     /// Same as `for_availability_for_recovery`, but a new derivation also stops
     /// when `needs_recovery` names one of the leading functions.
-    pub(crate) fn for_availability_before_recovery(
+    pub(crate) fn for_availability_before_recovery<
+        Workers: optimization_core::function_ranges::FunctionRanges,
+    >(
         self,
         requirement: AllocatorAvailabilityRequirement,
         needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
@@ -220,7 +237,11 @@ impl StagedOptimizedAllocationLegality {
         if required.receipt().identity() == self.availability.receipt().identity() {
             return Ok(PreparedAllocationLegality::Ready(self));
         }
-        compute::compute_allocation_legality_for_recovery(self.ranges, required, needs_recovery)
+        compute::compute_allocation_legality_for_recovery::<Workers>(
+            self.ranges,
+            required,
+            needs_recovery,
+        )
     }
 
     pub const fn legality(&self) -> &ValidatedAllocationLegality {

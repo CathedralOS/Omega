@@ -45,7 +45,8 @@ pub(super) fn insert_module_late_vzeroupper(
                 .instructions()
                 .any(|instruction| wide_vector_operation(instruction.kind))
     };
-    let mut may_dirty_ymm: Vec<bool> = functions.iter().map(directly_dirty).collect();
+    use worker_budget::prelude::*;
+    let mut may_dirty_ymm: Vec<bool> = functions.par_iter().map(directly_dirty).collect();
     if !may_dirty_ymm.contains(&true) {
         return;
     }
@@ -103,7 +104,7 @@ pub(super) fn insert_module_late_vzeroupper(
         (direct, tail, indirect)
     };
     let per_func_edges: Vec<(Vec<usize>, Vec<usize>, bool)> =
-        functions.iter().map(extract_edges).collect();
+        functions.par_iter().map(extract_edges).collect();
     let total_direct: usize = per_func_edges
         .iter()
         .map(|(direct_edges, _, _)| direct_edges.len())
@@ -362,7 +363,7 @@ pub(super) fn insert_module_late_vzeroupper(
             function.machine
         );
     };
-    functions.iter_mut().enumerate().for_each(emit);
+    functions.par_iter_mut().enumerate().for_each(emit);
 }
 
 #[derive(Clone, Copy)]

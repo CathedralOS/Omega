@@ -129,7 +129,9 @@ fn abstract_call_keeps_the_suspension_site_supplied_by_psi() {
     ];
     for site in [None, Some(crossing)] {
         module.machines[0].blocks[0].operations[0].suspension_crossing = site;
-        let plan = crate::abstract_lowering::operations::lower_selected_module(
+        let plan = crate::abstract_lowering::operations::lower_selected_module::<
+            optimization_core::function_ranges::SingleRange,
+        >(
             &terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap(),
             entry,
             Vec::new(),

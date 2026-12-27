@@ -409,6 +409,7 @@ fn produce_inner(
         || {
             provider_realization::abstract_lowering::lower(
                 provider_realization::abstract_lowering::NativeRootLowering {
+                    workers: crate::driver::register::RegisterWorkers,
                     proposal,
                     inputs: RetainedNativeProviderInputs {
                         execution: &execution,
@@ -580,6 +581,7 @@ fn admit_realization<'execution>(
     });
     let admitted = provider_realization::abstract_lowering::lower(
         provider_realization::abstract_lowering::NativeRealizationAdmissionWithAnalyses {
+            workers: register::RegisterWorkers,
             input,
             artifact,
             request: admission,

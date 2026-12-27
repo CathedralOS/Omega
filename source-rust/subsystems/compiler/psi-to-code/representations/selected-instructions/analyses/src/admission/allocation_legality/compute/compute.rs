@@ -1,5 +1,5 @@
 // Program-level driver for allocation-legality computation: verifies root
-// identities and computes per-function legality sequentially.
+// identities before distributing fixed recovery slices in roster order.
 
 mod early_clobbers;
 mod evex;
@@ -108,7 +108,9 @@ pub(crate) fn only_missing_views(_: AnalyzedFunction<'_>) -> bool {
 ///
 /// `needs_recovery` is asked about the functions of the first slice when the
 /// roster continues past it. A yes ends the walk the same way.
-pub(crate) fn compute_terminal_allocation_legality_partial(
+pub(crate) fn compute_terminal_allocation_legality_partial<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     ranges: &ValidatedLiveRanges,
     availability: &ValidatedAllocatorAvailability,
     register_environment: TargetRegisterEnvironmentIdentity,
@@ -143,8 +145,8 @@ pub(crate) fn compute_terminal_allocation_legality_partial(
         return Err(AllocationLegalityError::RootMismatch);
     }
     let evex = EvexVl::new(&ranges.plan().selected);
-    let mut scratch = LegalityScratch::default();
-    let mut compute_one = |(function_index, live_ranges): (
+    let compute_one = |scratch: &mut LegalityScratch,
+                       (function_index, live_ranges): (
         usize,
         &std::sync::Arc<selected_instructions::FunctionLiveRanges>,
     )| {
@@ -176,11 +178,18 @@ pub(crate) fn compute_terminal_allocation_legality_partial(
         let slice_end = live_ranges.len().min(slice_start + slice_length);
         slice_length *= 2;
         let slice = &live_ranges[slice_start..slice_end];
-        let computed = slice
-            .iter()
-            .enumerate()
-            .map(|(offset, live_ranges)| compute_one((slice_start + offset, live_ranges)))
-            .collect::<Result<Vec<_>, _>>()?;
+        // Preserve the recovery frontier independently of worker count.
+        let parts =
+            optimization_core::function_ranges::map_ranges::<Workers, _>(slice.len(), |range| {
+                let mut scratch = LegalityScratch::default();
+                range
+                    .map(|offset| compute_one(&mut scratch, (slice_start + offset, &slice[offset])))
+                    .collect::<Result<Vec<_>, _>>()
+            });
+        let mut computed = Vec::with_capacity(slice.len());
+        for part in parts {
+            computed.extend(part?);
+        }
         let recovers = computed.iter().any(Option::is_none)
             || slice_start == 0
                 && slice_end < live_ranges.len()

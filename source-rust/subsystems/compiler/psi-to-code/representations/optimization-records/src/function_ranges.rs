@@ -1,4 +1,4 @@
-//! Disjoint ranges for target lowering, legalization and selection.
+//! Disjoint function ranges for native compilation.
 //! The driver supplies scheduling only. Stage owners partition their inputs,
 //! check the returned ordinals and interpret failures in source order.
 
@@ -62,4 +62,43 @@ fn ordered<Workers: FunctionRanges, T: Send, R: Send>(
             result
         })
         .collect()
+}
+
+/// Split adjacent functions by estimated work, without splitting a large
+/// function or creating an empty job. Each pass supplies its own row counts.
+/// The returned counts also size worker-local output slabs.
+pub fn instruction_ranges(
+    counts: impl ExactSizeIterator<Item = usize>,
+    workers: usize,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let count = counts.len();
+    let counts: Vec<_> = counts.collect();
+    let mut remaining = counts.iter().sum::<usize>();
+    let mut parts = Vec::with_capacity(workers.min(count));
+    let mut start = 0;
+    for lanes in (1..=workers.max(1).min(count)).rev() {
+        let goal = remaining.div_ceil(lanes);
+        let mut end = start + 1;
+        let mut size = counts[start];
+        while end <= count - lanes && (lanes == 1 || size < goal) {
+            if lanes > 1 && (size + counts[end]).abs_diff(goal) > goal - size {
+                break;
+            }
+            size += counts[end];
+            end += 1;
+        }
+        parts.push((start..end, size));
+        remaining -= size;
+        start = end;
+    }
+    parts
+}
+
+#[test]
+fn keep_instruction_ranges_complete_and_ordered() {
+    let split = |counts: &[usize], workers| instruction_ranges(counts.iter().copied(), workers);
+    assert!(split(&[], 4).is_empty());
+    assert_eq!(split(&[8, 1, 2, 5], 2), [(0..1, 8), (1..4, 8)]);
+    assert_eq!(split(&[0, 0, 0], 2), [(0..1, 0), (1..3, 0)]);
+    assert_eq!(split(&[9, 1], 16), [(0..1, 9), (1..2, 1)]);
 }

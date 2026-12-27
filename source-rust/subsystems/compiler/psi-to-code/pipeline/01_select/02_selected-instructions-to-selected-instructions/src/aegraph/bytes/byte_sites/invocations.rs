@@ -142,7 +142,7 @@ pub(super) fn selected(plan: &SelectedInstructionPlan, serial: usize, function: 
     }
     for (ordinal, record) in function.normalized_foreign_calls.iter().enumerate() {
         let mut arguments = String::new();
-        for argument in &record.call.scalar_arguments {
+        for argument in record.call.scalar_arguments.iter() {
             write!(
                 arguments,
                 "{}:{}:{:?};",
