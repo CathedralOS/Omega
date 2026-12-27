@@ -1423,6 +1423,78 @@ machine apply_bool_phi_leaves_to_locals(
     }
 }
 
+// Substitute a proved Boolean postcondition at the call's actual argument.
+// Short-circuit expressions arrive as Boolean block parameters. Reuse the
+// branch walk so only facts common to every feasible input survive.
+machine apply_returned_truths(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block_local_slot: u64,
+    callee: |lpir|::LoweredMachine,
+    arg_base: u32,
+    remaining: u32,
+    scratch: @mutable |dominance|::Scratch,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable
+)
+    reaches |vm|::OsPageMemory
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    terminates by remaining
+{
+    let offset: u64 = (remaining as u64) -| 1;
+    let formal: u64 = (callee.param_start as u64) + offset;
+    let argument: u64 = (arg_base as u64) + offset;
+    transition remaining == 0 || formal >= program.locals.length || formal >= (program.local_count as u64) || argument >= program.args.length
+            || argument >= (program.arg_count as u64) {
+        true -> {},
+        false -> {
+            let parameter: |lpir|::LoweredLocal = |lpir|::locals_at(program, formal);
+            match parameter.truth_on_return {
+                |lpir|::TruthOnReturn::Unspecified -> {},
+                |lpir|::TruthOnReturn::Equal { value } -> {
+                    let actual: u64 = |lpir|::args_at(program, argument) as u64;
+                    match actual > 0 && actual <= program.insts.length && |lowered_types|::is_boolean_type(
+                            @facts.pool,
+                            |lpir|::insts_at(program, actual - 1).type_id as u32
+                        ) && parameter.is_param && !parameter.is_mutable && |lowered_types|::is_boolean_type(@facts.pool, parameter.type_id as u32)
+                            && machine_idx > 0 && (machine_idx as u64) <= program.machines.length {
+                        true -> {
+                            let caller: |lpir|::LoweredMachine = |lpir|::machines_at(program, (machine_idx as u64) - 1);
+                            let first: u64 = caller.local_start as u64;
+                            let end: u64 = first + (caller.local_count as u64);
+                            let branch: |branch_bounds|::Branch = |branch_bounds|::condition_branch(program, facts, verdict, actual);
+                            let target: u64 = match value {
+                                true -> 1u64,
+                                false -> 2u64
+                            };
+                            narrow_locals_from_branch(program, first, end, branch, target, states);
+                            apply_bool_phi_branch_narrowing(
+                                program,
+                                facts,
+                                verdict,
+                                caller.block_start as u64,
+                                first,
+                                end,
+                                block_local_slot,
+                                (caller.entry_block as u64) -| (caller.block_start as u64) -| 1,
+                                branch,
+                                branch.positive == target,
+                                scratch,
+                                workspace,
+                                states
+                            );
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            apply_returned_truths(program, facts, verdict, machine_idx, block_local_slot, callee, arg_base, remaining - 1, scratch, workspace, states)
+        }
+    }
+}
+
 machine apply_bool_phi_branch_narrowing(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1441,7 +1513,16 @@ machine apply_bool_phi_branch_narrowing(
     reaches |vm|::OsPageMemory
     requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end
 {
-    let fact: ScalarBranchFact = extract_scalar_branch_fact(branch, is_pos);
+    let fact: ScalarBranchFact = match !is_pos && |branch_bounds|::is_boolean_truth_branch(branch) {
+        true -> ScalarBranchFact {
+                valid: true,
+                ssa_value: branch.left_value,
+                op: |lpir|::OP_EQ,
+                value: 0i128,
+                ..
+            },
+        false -> extract_scalar_branch_fact(branch, is_pos)
+    };
     let bool_fact: bool8 = fact.valid && fact.op == |lpir|::OP_EQ && (fact.value == 0i128 || fact.value == 1i128) && fact.ssa_value != 0u32;
     let param_id: u64 = match bool_fact {
         true -> |branch_bounds|::unique_immutable_init(program, fact.ssa_value) as u64,

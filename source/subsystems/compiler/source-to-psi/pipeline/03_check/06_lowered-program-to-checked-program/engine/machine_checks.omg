@@ -758,7 +758,7 @@ machine loop_rpo_blocks(
                                 return_type,
                                 local_start,
                                 local_count,
-                                |check_workspace|::current_dominators(dominance_scratch),
+                                dominance_scratch,
                                 states,
                                 workspace,
                                 verdict
