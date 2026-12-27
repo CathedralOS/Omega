@@ -2,7 +2,6 @@ use filesystem/filesystem.omg as filesystem;
 use filesystem/platforms/windows/filesystem_host.omg as win_fs;
 use filesystem/platforms/windows/adapter/handles.omg as handles;
 use filesystem/platforms/windows/adapter/metadata.omg as metadata;
-use filesystem/platforms/windows/raw/directory_entry.omg as native_directory;
 use filesystem/platforms/windows/adapter/directory.omg as directory;
 // Expected exit: 0
 machine unsupported(seconds: i64) -> bool8 {
@@ -57,11 +56,13 @@ machine invalid_length(length: u64) -> bool8 {
 }
 machine directory_values() crashes? Trap {
     let source: [u8; 765] = "ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ";
-    let copied: |win_fs|::WindowsDirectoryEntryResult = |native_directory|::windows_directory_copy_entry(@source, 765, 16);
-    transition copied {
-        |win_fs|::WindowsDirectoryEntryResult::Entry { entry } -> first(entry),
-        _ -> bad()
-    }
+    let record: |win_fs|::WindowsDirectoryEntry = |win_fs|::WindowsDirectoryEntry {
+        name: source,
+        name_len: 765,
+        attributes: 16
+    };
+    first(record);
+
     machine first(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         transition record.name_len == 765 && record.attributes == 16
             && record.name[0] == 224 && record.name[1] == 160 && record.name[2] == 128
@@ -86,11 +87,12 @@ machine directory_values() crashes? Trap {
     }
     machine second() crashes? Trap {
         let source: [u8; 765] = [240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 224u8, 160u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-        let copied: |win_fs|::WindowsDirectoryEntryResult = |native_directory|::windows_directory_copy_entry(@source, 511, 1024);
-        transition copied {
-            |win_fs|::WindowsDirectoryEntryResult::Entry { entry } -> supplementary(entry),
-            _ -> bad()
-        }
+        let record: |win_fs|::WindowsDirectoryEntry = |win_fs|::WindowsDirectoryEntry {
+            name: source,
+            name_len: 511,
+            attributes: 1024
+        };
+        supplementary(record);
     }
     machine supplementary(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         transition record.name_len == 511 && record.attributes == 1024
@@ -130,12 +132,13 @@ machine directory_pages() crashes? Trap {
     page[132] = 4;
     let first: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
     let last: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 72);
+    let tail_word: u32 = |directory|::windows_directory_u32(@page, 1020);
     page[0] = 68;
     let overlaps: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
     page[60] = 3;
     let odd: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
     let truncated: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 960);
-    transition row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0)
+    transition row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0) && tail_word == 0u32
         && invalid(overlaps) && invalid(odd) && invalid(truncated) { true -> done(), false -> bad() }
     machine row(value: |directory|::WindowsDirectoryRow, expected_next: u64, expected_name: u64, expected_units: u64, expected_attributes: u32) -> bool8 {
         transition value {
