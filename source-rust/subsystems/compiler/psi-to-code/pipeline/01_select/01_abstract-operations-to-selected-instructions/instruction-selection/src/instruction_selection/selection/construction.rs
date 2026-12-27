@@ -123,6 +123,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                 std::sync::Arc::clone(&backings_index),
                 &native_geometry,
             );
+            let mut instructions = Vec::new();
             let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
             let mut summaries = Vec::new();
             let mut callers = caller_ranges::CallerFacts::default();
@@ -149,6 +150,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                             defer_contracts,
                         },
                         &mut cleanup_scratch,
+                        &mut instructions,
                     )?;
                     if let Some(analysis) = &analysis {
                         summaries.push(analysis.summarize(&bundle.function));
@@ -193,6 +195,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
             &mut jobs,
             |chunk| {
                 let native_geometry = geometry()?;
+                let mut instructions = Vec::new();
                 let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
                 let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
                     std::sync::Arc::clone(&backings_index),
@@ -258,6 +261,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                             defer_contracts,
                         },
                         &mut reselect_scratch,
+                        &mut instructions,
                     )?;
                     **bundle = replacement;
                     record(&mut callers, bundle);

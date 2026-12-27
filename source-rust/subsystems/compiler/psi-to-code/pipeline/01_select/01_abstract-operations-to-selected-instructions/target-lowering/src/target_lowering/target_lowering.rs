@@ -229,7 +229,7 @@ pub(crate) mod optimized {
             .contains(optimization_core::Optimization::InvariantBlockParameterElimination);
         let origins = boundary_origins(&lowering_facts, installation.as_ref());
         let rosters = if retain_original {
-            crate::preparation::prepare_function_rosters(
+            crate::preparation::prepare_function_rosters::<Workers>(
                 &program,
                 evidence,
                 origins,

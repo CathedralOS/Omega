@@ -253,17 +253,31 @@ pub(crate) fn build(
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     context: SelectionContext<'_>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
-    select_function(
+    let result = select_function(
         function,
         &source,
         context,
         &mut current_operation,
         cleanup_scratch,
+        instructions,
     )
-    .map_err(|error| error.attributed(source.machine, current_operation))
+    .map_err(|error| error.attributed(source.machine, current_operation));
+    // Closed blocks own their instruction rows. Rewind only the staging
+    // buffer and definition tables after all selection facts were projected.
+    instructions.clear();
+    let bytes = cleanup_scratch.blocks.reset()
+        + cleanup_scratch.values.reset()
+        + instructions.capacity() * size_of::<SelectedInstruction>();
+    if bytes > crate::graph_scratch::SCRATCH_BYTES {
+        *instructions = Vec::new();
+        cleanup_scratch.values = DefinitionScratch::default();
+        cleanup_scratch.blocks = Default::default();
+    }
+    result
 }
 
 pub(crate) fn select_function(
@@ -272,6 +286,7 @@ pub(crate) fn select_function(
     context: SelectionContext<'_>,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let SelectionContext {
         constraints,
@@ -286,14 +301,10 @@ pub(crate) fn select_function(
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
     let invalid = || SelectedInstructionError::unsupported_shape(function);
-    let order = crate::instruction_selection::selection::block_order::derive(
-        &mut cleanup_scratch.blocks,
+    let (order, selected_positions) = crate::instruction_selection::selection::block_order::derive(
         source,
+        &mut cleanup_scratch.blocks,
     )?;
-    let mut selected_positions = vec![0; order.len()];
-    for (position, &source_index) in order.iter().enumerate() {
-        selected_positions[source_index] = position;
-    }
     let catalog = environment.constraints();
     let materialize = row(catalog, constraints.materialize_i64)?;
     let [operand] = materialize.operands.as_slice() else {
@@ -329,7 +340,7 @@ pub(crate) fn select_function(
         source,
         structural::vector_ssa::VectorSsaAnalysisInputs {
             place_facts,
-            selected_positions: &selected_positions,
+            selected_positions,
             wide_features,
             deployment_features: input.x86_deployment_features,
             target_env: environment.target(),
@@ -380,6 +391,7 @@ pub(crate) fn select_function(
         .map(|block| block.instructions.len() + 1)
         .sum();
     let inlined_origins = input.plan().inlined_origins_for(source.machine);
+    instructions.reserve(total_inst_and_term);
     let mut builder = Builder {
         source_machine: source.machine,
         inlined_origins,
@@ -435,16 +447,16 @@ pub(crate) fn select_function(
         registers: Vec::with_capacity(total_inst_and_term.saturating_mul(2)),
         activation_owner: None,
         pending_result_origins: Vec::new(),
-        instructions: Vec::with_capacity(total_inst_and_term.saturating_mul(4)),
+        instructions: std::mem::take(instructions),
         implementation_blocks: Vec::new(),
         open_block: None,
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
         block_body_end: None,
         edge_work: Vec::with_capacity(source.blocks.len()),
-        definitions: ValueDefinitionTable::default(),
-        float64_definitions: ValueDefinitionTable::default(),
-        wide_definitions: ValueDefinitionTable::default(),
-        wide_pairs: Default::default(),
+        definitions: std::mem::take(&mut cleanup_scratch.values.definitions),
+        float64_definitions: std::mem::take(&mut cleanup_scratch.values.float64_definitions),
+        wide_definitions: std::mem::take(&mut cleanup_scratch.values.wide_definitions),
+        wide_pairs: std::mem::take(&mut cleanup_scratch.values.wide_pairs),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
         conversion_alias_plan: integer_conversion::ConversionAliasPlan::default(),
@@ -802,7 +814,7 @@ pub(crate) fn select_function(
         .vector_ssa
         .allocate_block_parameter_registers(
             source,
-            &order,
+            order,
             constraints,
             catalog,
             &mut builder.registers,
@@ -1338,7 +1350,7 @@ pub(crate) fn select_function(
                 function,
                 source,
                 block,
-                &selected_positions,
+                selected_positions,
                 &mut builder,
                 environment,
             )?
@@ -1469,6 +1481,11 @@ pub(crate) fn select_function(
     };
     let mut fact_tracking =
         fact_transport::SelectionFactTracking::from_builder(&builder.definitions, &selected);
+    *instructions = builder.instructions;
+    cleanup_scratch.values.definitions = builder.definitions;
+    cleanup_scratch.values.float64_definitions = builder.float64_definitions;
+    cleanup_scratch.values.wide_definitions = builder.wide_definitions;
+    cleanup_scratch.values.wide_pairs = builder.wide_pairs;
     let dissolved = if input.target_scalar_cleanup {
         Some(
             crate::instruction_selection::selection::shared_parameters::share(
@@ -1507,11 +1524,7 @@ pub(crate) fn select_function(
                 .iter()
                 .any(|row| wide_x86_feature(&row.kind).is_some())
         }) {
-        wide_features::local_features(
-            &selected,
-            &selected_positions,
-            input.x86_deployment_features,
-        )
+        wide_features::local_features(&selected, selected_positions, input.x86_deployment_features)
     } else {
         Vec::new()
     };
@@ -1815,6 +1828,11 @@ impl<T> Default for ValueDefinitionTable<T> {
 }
 
 impl<T: KeyedByValueId> ValueDefinitionTable<T> {
+    fn reset(&mut self) -> usize {
+        self.by_value.clear();
+        self.by_value.capacity() * size_of::<Option<T>>()
+    }
+
     #[inline]
     pub(crate) fn push(&mut self, entry: T) {
         let slot_index = entry.value_id().get() as usize;
@@ -1832,6 +1850,37 @@ impl<T: KeyedByValueId> ValueDefinitionTable<T> {
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         self.by_value.iter().copied().flatten()
+    }
+}
+
+type RegisterDefinitions = ValueDefinitionTable<(
+    ValueId,
+    VirtualRegisterId,
+    ValueDefinitionSite,
+    semantic_vocabulary::ClosedScalarType,
+)>;
+
+type WideDefinitions = ValueDefinitionTable<(
+    ValueId,
+    LocalStorageSlotId,
+    ValueDefinitionSite,
+    semantic_vocabulary::ClosedIntegerType,
+)>;
+
+#[derive(Default)]
+pub(crate) struct DefinitionScratch {
+    definitions: RegisterDefinitions,
+    float64_definitions: RegisterDefinitions,
+    wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>, // Block-local 128-bit register pairs; only valid in their defining block.
+    wide_definitions: WideDefinitions,
+}
+
+impl DefinitionScratch {
+    fn reset(&mut self) -> usize {
+        self.definitions.reset()
+            + self.float64_definitions.reset()
+            + self.wide_pairs.reset()
+            + self.wide_definitions.reset()
     }
 }
 
@@ -1893,25 +1942,10 @@ pub(crate) struct Builder<'a> {
     pub(crate) next_block: u32, // Next free `SelectedBlockId` for operation-owned blocks; starts at `source.blocks.len()`.
     pub(crate) block_body_end: Option<usize>, // Explicit body-end instruction index when a terminator emits extra instructions.
     pub(crate) edge_work: Vec<crate::instruction_selection::selection::edge_transfers::EdgeWork>,
-    pub(crate) definitions: ValueDefinitionTable<(
-        ValueId,
-        VirtualRegisterId,
-        ValueDefinitionSite,
-        semantic_vocabulary::ClosedScalarType,
-    )>,
-    pub(crate) float64_definitions: ValueDefinitionTable<(
-        ValueId,
-        VirtualRegisterId,
-        ValueDefinitionSite,
-        semantic_vocabulary::ClosedScalarType,
-    )>,
+    pub(crate) definitions: RegisterDefinitions,
+    pub(crate) float64_definitions: RegisterDefinitions,
     pub(crate) wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>, // Block-local 128-bit register pairs; only valid in their defining block.
-    pub(crate) wide_definitions: ValueDefinitionTable<(
-        ValueId,
-        LocalStorageSlotId,
-        ValueDefinitionSite,
-        semantic_vocabulary::ClosedIntegerType,
-    )>,
+    pub(crate) wide_definitions: WideDefinitions,
     pub(crate) scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan,
     pub(crate) live_float_registers: ieee_float_arithmetic::LiveFloatRegisters,
     pub(crate) conversion_alias_plan: integer_conversion::ConversionAliasPlan,

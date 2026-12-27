@@ -10,7 +10,7 @@
 // without altering values, aliasing, ownership, cleanup, effects, or proofs.
 //
 // How it works:
-// 1. `CfgDominance::compute` builds reachability, reverse postorder, Cooper-Harvey-Kennedy
+// 1. `CfgDominance::rebuild` builds reachability, reverse postorder, Cooper-Harvey-Kennedy
 //    immediate dominators, and Euler-tour `(tin, tout)` timestamps so every dominance
 //    query runs in O(1).
 // 2. Both `eliminate_structural` and `eliminate_scalar` run a two-pass flat-lattice
@@ -46,39 +46,74 @@ mod structural_audit_rewrite;
 use scalar::eliminate_scalar;
 use structural::eliminate_structural;
 
-pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<InvariantScalarParameter> {
-    if function.blocks.len() <= 1 {
-        return Vec::new();
-    }
-    let mut has_non_entry_structural = false;
-    let mut has_non_entry_scalar = false;
-    for block in &function.blocks {
-        if block.id == function.entry_block {
-            continue;
-        }
-        has_non_entry_structural |= !block.structural_parameters.is_empty();
-        has_non_entry_scalar |= !block.parameters.is_empty();
-        if has_non_entry_structural && has_non_entry_scalar {
-            break;
-        }
-    }
-    if !has_non_entry_structural && !has_non_entry_scalar {
-        return Vec::new();
-    }
-    let Some(dominance) = CfgDominance::compute(function) else {
-        return Vec::new();
-    };
-    if has_non_entry_structural {
-        eliminate_structural(function, &dominance);
-    }
-    let mut eliminated = Vec::new();
-    if has_non_entry_scalar {
-        eliminate_scalar(function, &dominance, &mut eliminated);
-    }
-    eliminated
+use crate::graph_scratch::Slab;
+
+#[cfg(test)]
+fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<InvariantScalarParameter> {
+    CfgDominance::default().eliminate(function)
 }
 
+impl CfgDominance {
+    pub(super) fn eliminate(
+        &mut self,
+        function: &mut LegalizedScalarFunction,
+    ) -> Vec<InvariantScalarParameter> {
+        let eliminated = self.eliminate_inner(function);
+        let bytes = self.reachable.capacity() * size_of::<bool>()
+            + self.tin.capacity() * size_of::<u32>()
+            + self.tout.capacity() * size_of::<u32>()
+            + self.tables.bytes()
+            + self.successors.bytes()
+            + self.predecessors.bytes()
+            + self.stack.bytes();
+        if bytes > crate::graph_scratch::SCRATCH_BYTES {
+            *self = Self::default();
+        }
+        eliminated
+    }
+
+    fn eliminate_inner(
+        &mut self,
+        function: &mut LegalizedScalarFunction,
+    ) -> Vec<InvariantScalarParameter> {
+        if function.blocks.len() <= 1 {
+            return Vec::new();
+        }
+        let mut has_non_entry_structural = false;
+        let mut has_non_entry_scalar = false;
+        for block in &function.blocks {
+            if block.id == function.entry_block {
+                continue;
+            }
+            has_non_entry_structural |= !block.structural_parameters.is_empty();
+            has_non_entry_scalar |= !block.parameters.is_empty();
+            if has_non_entry_structural && has_non_entry_scalar {
+                break;
+            }
+        }
+        if !has_non_entry_structural && !has_non_entry_scalar {
+            return Vec::new();
+        }
+        let Some(()) = self.rebuild(function) else {
+            return Vec::new();
+        };
+        if has_non_entry_structural {
+            eliminate_structural(function, self);
+        }
+        let mut eliminated = Vec::new();
+        if has_non_entry_scalar {
+            eliminate_scalar(function, self, &mut eliminated);
+        }
+        eliminated
+    }
+}
+
+#[derive(Default)]
 pub(super) struct CfgDominance {
+    tables: Slab<usize>,
+    successors: Slab<usize>,
+    predecessors: Slab<usize>,
+    stack: Slab<(usize, usize)>,
     entry_idx: usize, // Index of `function.entry_block` in `function.blocks`.
     entry_has_predecessors: bool, // Blocks entry-block owned homes from acting as loop-invariant roots when entry is a loop header.
     reachable: Vec<bool>, // Indexed by block index; unreachable blocks are excluded from lattice edges but still audited.
@@ -87,13 +122,20 @@ pub(super) struct CfgDominance {
 }
 
 impl CfgDominance {
-    fn compute(function: &LegalizedScalarFunction) -> Option<Self> {
+    fn rebuild(&mut self, function: &LegalizedScalarFunction) -> Option<()> {
         let block_count = function.blocks.len();
         let entry_idx = function.block_index(function.entry_block)?;
-        let mut succ_offsets = Vec::with_capacity(block_count + 1);
-        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
-        succ_offsets.push(0);
-        for block in &function.blocks {
+        // Six dense tables. Reuse successor offsets, counts and ranks for
+        // the child CSR once immediate dominators have converged.
+        let tables = self.tables.zeroed(block_count * 6 + 2);
+        let (succ_offsets, tables) = tables.split_at_mut(block_count + 1);
+        let (pred_offsets, tables) = tables.split_at_mut(block_count + 1);
+        let (postorder, tables) = tables.split_at_mut(block_count);
+        let (rpo_index, tables) = tables.split_at_mut(block_count);
+        let (pred_counts, idom) = tables.split_at_mut(block_count);
+        let succ_targets = &mut self.successors;
+        succ_targets.reset();
+        for (position, block) in function.blocks.iter().enumerate() {
             let mut missing_target = false;
             visit_terminator_targets(&block.terminator, |target| {
                 if !missing_target {
@@ -107,13 +149,17 @@ impl CfgDominance {
             if missing_target {
                 return None;
             }
-            succ_offsets.push(succ_targets.len());
+            succ_offsets[position + 1] = succ_targets.len();
         }
 
         // Compute reachability and reverse postorder via iterative DFS from entry.
-        let mut reachable = vec![false; block_count];
-        let mut rpo = Vec::with_capacity(block_count);
-        let mut stack: Vec<(usize, usize)> = vec![(entry_idx, succ_offsets[entry_idx])];
+        let reachable = &mut self.reachable;
+        reachable.clear();
+        reachable.resize(block_count, false);
+        let mut visited_count = 0;
+        let stack = &mut self.stack;
+        stack.reset();
+        stack.push((entry_idx, succ_offsets[entry_idx]));
         reachable[entry_idx] = true;
         while let Some((node, edge_cursor)) = stack.pop() {
             let edge_end = succ_offsets[node + 1];
@@ -125,19 +171,19 @@ impl CfgDominance {
                     stack.push((succ, succ_offsets[succ]));
                 }
             } else {
-                rpo.push(node);
+                postorder[visited_count] = node;
+                visited_count += 1;
             }
         }
+        let rpo = &mut postorder[..visited_count];
         rpo.reverse();
 
-        let mut rpo_index = vec![usize::MAX; block_count];
         for (order_pos, &block_index) in rpo.iter().enumerate() {
             rpo_index[block_index] = order_pos;
         }
 
-        let mut pred_counts = vec![0usize; block_count];
         let mut total_reachable_edges = 0usize;
-        for &source_block in &rpo {
+        for &source_block in rpo.iter() {
             for &target_block in
                 &succ_targets[succ_offsets[source_block]..succ_offsets[source_block + 1]]
             {
@@ -146,17 +192,13 @@ impl CfgDominance {
             }
         }
         let entry_has_predecessors = pred_counts[entry_idx] != 0;
-        let mut pred_offsets = Vec::with_capacity(block_count + 1);
-        let mut pred_cursor = Vec::with_capacity(block_count);
-        let mut running = 0usize;
-        pred_offsets.push(0);
-        for &count in &pred_counts {
-            pred_cursor.push(running);
-            running += count;
-            pred_offsets.push(running);
+        for (position, count) in pred_counts.iter().enumerate() {
+            pred_offsets[position + 1] = pred_offsets[position] + count;
         }
-        let mut pred_targets = vec![0usize; total_reachable_edges];
-        for &source_block in &rpo {
+        let pred_cursor = pred_counts;
+        pred_cursor.copy_from_slice(&pred_offsets[..block_count]);
+        let pred_targets = self.predecessors.zeroed(total_reachable_edges);
+        for &source_block in rpo.iter() {
             for &target_block in
                 &succ_targets[succ_offsets[source_block]..succ_offsets[source_block + 1]]
             {
@@ -167,7 +209,7 @@ impl CfgDominance {
         }
 
         // Cooper-Harvey-Kennedy immediate dominators in O(B) space.
-        let mut idom = vec![usize::MAX; block_count];
+        idom.fill(usize::MAX);
         idom[entry_idx] = entry_idx;
         let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
             while left != right {
@@ -192,7 +234,7 @@ impl CfgDominance {
                         new_idom = if new_idom == usize::MAX {
                             pred_index
                         } else {
-                            intersect(pred_index, new_idom, &idom)
+                            intersect(pred_index, new_idom, idom)
                         };
                     }
                 }
@@ -205,7 +247,8 @@ impl CfgDominance {
 
         // Build CSR dominator-tree children and compute Euler-tour `(tin, tout)`
         // timestamps so every `dominates(a, b)` query runs in O(1) time.
-        let mut child_counts = vec![0usize; block_count];
+        let child_counts = pred_cursor;
+        child_counts.fill(0);
         let mut total_children = 0usize;
         for (block_index, &parent_index) in idom.iter().enumerate() {
             if block_index != entry_idx && parent_index != usize::MAX {
@@ -213,16 +256,13 @@ impl CfgDominance {
                 total_children += 1;
             }
         }
-        let mut child_offsets = Vec::with_capacity(block_count + 1);
-        let mut child_cursors = Vec::with_capacity(block_count);
-        let mut child_running = 0usize;
-        child_offsets.push(0);
-        for &count in &child_counts {
-            child_cursors.push(child_running);
-            child_running += count;
-            child_offsets.push(child_running);
+        let child_offsets = succ_offsets;
+        for (position, count) in child_counts.iter().enumerate() {
+            child_offsets[position + 1] = child_offsets[position] + count;
         }
-        let mut child_targets = vec![0usize; total_children];
+        let child_cursors = child_counts;
+        child_cursors.copy_from_slice(&child_offsets[..block_count]);
+        let child_targets = &mut rpo_index[..total_children];
         for (block_index, &parent_index) in idom.iter().enumerate() {
             if block_index != entry_idx && parent_index != usize::MAX {
                 let slot = child_cursors[parent_index];
@@ -231,10 +271,14 @@ impl CfgDominance {
             }
         }
 
-        let mut tin = vec![0u32; block_count];
-        let mut tout = vec![0u32; block_count];
+        let tin = &mut self.tin;
+        tin.clear();
+        tin.resize(block_count, 0);
+        let tout = &mut self.tout;
+        tout.clear();
+        tout.resize(block_count, 0);
         let mut timer = 1u32;
-        let mut tour_stack: Vec<(usize, usize)> = Vec::with_capacity(rpo.len());
+        let tour_stack = stack;
         tin[entry_idx] = timer;
         timer += 1;
         tour_stack.push((entry_idx, child_offsets[entry_idx]));
@@ -252,13 +296,9 @@ impl CfgDominance {
             }
         }
 
-        Some(Self {
-            entry_idx,
-            entry_has_predecessors,
-            reachable,
-            tin,
-            tout,
-        })
+        self.entry_idx = entry_idx;
+        self.entry_has_predecessors = entry_has_predecessors;
+        Some(())
     }
 
     fn dominates(&self, dominator: usize, node: usize) -> bool {

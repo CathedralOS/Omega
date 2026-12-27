@@ -23,6 +23,7 @@ mod native_boundaries;
 pub(super) fn lower_function(
     function: &AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,
+    scratch: &mut super::control_flow::GraphScratch,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
@@ -52,6 +53,7 @@ pub(super) fn lower_function(
     super::control_flow::lower(
         function,
         optimized,
+        scratch,
         target,
         profile,
         functions,

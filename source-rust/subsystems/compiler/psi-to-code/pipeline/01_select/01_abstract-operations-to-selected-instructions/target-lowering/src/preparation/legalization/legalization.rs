@@ -219,7 +219,7 @@ pub fn prepare_execution_plan(
             origins.module,
             installed_interrupts,
         );
-    let rosters = prepare_function_rosters(
+    let rosters = prepare_function_rosters::<legalized_operations::function_ranges::SingleRange>(
         target,
         evidence,
         origins,
@@ -242,7 +242,9 @@ pub fn prepare_execution_plan(
 /// Row projection needs closed types and admitted origins. It fuses interrupt,
 /// boundary-origin, and numeric-builtin validation into the single projection
 /// sweep so `target.functions` is scanned once instead of three times.
-pub(crate) fn prepare_function_rosters(
+pub(crate) fn prepare_function_rosters<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     target: &TargetOperationPlan,
     evidence: PreparationEvidence<'_>,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
@@ -262,7 +264,7 @@ pub(crate) fn prepare_function_rosters(
             target,
             origins,
         )?;
-    let (rosters, numeric_rows) = source::derive_target_function_rosters_validated(
+    let (rosters, numeric_rows) = source::derive_target_function_rosters_validated::<Workers>(
         target,
         evidence,
         types,
