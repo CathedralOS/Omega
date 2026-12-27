@@ -982,6 +982,36 @@ machine remove_tree(
     }
 }
 
+public machine test_bare_and_nested_calls_stay_within_their_own_file_and_body()
+    satisfies MemorySuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let console_src: @[u8] = "ConsoleAdapter satisfies Console {\n    machine write(x: u64) -> u64 { write_bytes(x) }\n}\nmachine write_bytes(x: u64) -> u64 {\n    finish(x) + same_file(x)\n    machine finish(v: u64) -> u64 {\n        transition v < 1024 { _ -> v }\n    }\n    machine shadow_local(v: u64) -> u64 {\n        v\n    }\n}\nmachine same_file(x: u64) -> u64 {\n    shadow_local(x)\n    machine shadow_local(v: u64) -> u64 { v }\n}\nmachine shadow_local(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::WrongShadowedTopLevel }\n}\n";
+    let network_src: @[u8] = "public machine finish(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::Closed }\n}\n";
+    let fam0: |family_mod|::Family = unwrap_add_source(unwrap_family_new(), "console/console.omg", console_src);
+    let fam1: |family_mod|::Family = unwrap_add_source(move fam0, "network/readiness.omg", network_src);
+    let family: |family_mod|::Family = unwrap_select(move fam1, "Console", "console/console.omg", "ConsoleAdapter");
+    let sel: |family_mod|::SelectedBodyOutcome = |family_mod|::family_selected_body(@family, "Console", "write");
+    require_true(sel.found);
+    match |family_mod|::family_member_facts(@family, sel.body_id, new_map()) {
+        |family_mod|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
+            |dyn|::string_map_release(move facts_map);
+            |byte_helpers|::buffer_release(move error_message);
+            |family_mod|::family_release(move family);
+            crash Trap;
+        },
+        |family_mod|::MemberFactsOutcome::Ok { facts_map } -> {
+            let expected: [@[u8]; 1] = ["limit < 1024"];
+            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
+            |dyn|::string_map_release(move facts_map);
+            |family_mod|::family_release(move family);
+            require_true(ok);
+        }
+    }
+}
+
 public machine test_selected_provider_loads_shared_adapters_but_not_other_platforms()
     satisfies HostSuite::run
     blocks?
