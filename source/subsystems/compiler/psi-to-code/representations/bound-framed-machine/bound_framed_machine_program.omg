@@ -30,7 +30,8 @@ public const MAX_ALPHA_FRAME_BYTES: u64 = MAX_ALPHA_FRAME_SLOTS * 8u64;
 public machine max_frame_slots_for_arch(
     arch: u8
 ) -> u64
-    ensures result <= MAX_ALPHA_FRAME_SLOTS {
+    ensures result <= MAX_ALPHA_FRAME_SLOTS
+{
     match arch == BOUND_ARCH_ALPHA {
         true -> MAX_ALPHA_FRAME_SLOTS,
         false -> MAX_FRAME_SLOTS
@@ -40,7 +41,8 @@ public machine max_frame_slots_for_arch(
 public machine max_frame_bytes_for_arch(
     arch: u8
 ) -> u64
-    ensures result <= MAX_ALPHA_FRAME_BYTES {
+    ensures result <= MAX_ALPHA_FRAME_BYTES
+{
     match arch == BOUND_ARCH_ALPHA {
         true -> MAX_ALPHA_FRAME_BYTES,
         false -> MAX_FRAME_BYTES
@@ -252,7 +254,8 @@ public machine contains_arguments(
     start: u64,
     count: u64
 ) -> bool8
-    ensures !result || (start <= rows.length && count <= rows.length - start) {
+    ensures !result || (start <= rows.length && count <= rows.length - start)
+{
     transition {
         start > rows.length || count > rows.length - start -> false,
         table.count > rows.length || start > table.count || count > table.count - start -> false,
@@ -311,6 +314,8 @@ public data BoundFramedMachineProgram {
     function_count: u64;
     block_count: u64;
     instruction_count: u64;
+    direct_calls: u64;
+    external_calls: u64;
     allocated_vreg_count: u64;
     spilled_vreg_count: u64;
     total_frame_bytes: u64;
@@ -332,7 +337,8 @@ public machine bound_program_frames_aligned_16(
         limit: u64
     ) -> bool8
         requires func_index <= limit && limit <= functions.length
-        terminates by limit - func_index {
+        terminates by limit - func_index
+    {
         transition func_index < limit {
             true ->
                 match (functions[func_index].frame_size_bytes & 15u64) == 0u64 {

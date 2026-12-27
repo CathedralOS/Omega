@@ -12,7 +12,8 @@ use {omega_page_slab}/page_slab.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data AllocLoA [linear]
-    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     u64s: |page_slab|::ChunkSplit16<u64>;
@@ -20,7 +21,8 @@ data AllocLoA [linear]
 }
 
 data AllocLoB [linear]
-    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.edges.byte_length > 0u64, embed(self.edges.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.edges.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.edges.byte_length > 0u64, embed(self.edges.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.edges.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     bools: |page_slab|::ChunkSplit2<bool8>;
@@ -28,7 +30,8 @@ data AllocLoB [linear]
 }
 
 data AllocLo [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     a: AllocLoA;
@@ -36,7 +39,8 @@ data AllocLo [linear]
 }
 
 data AllocHiLo [linear]
-    requires self.preg.base == self.base, self.preg.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.preg.base) + embed(self.preg.byte_length), embed(self.preg.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.preg.base == self.base, self.preg.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.preg.base) + embed(self.preg.byte_length), embed(self.preg.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     preg: |page_slab|::SlabChunk<u8>;
@@ -44,7 +48,8 @@ data AllocHiLo [linear]
 }
 
 data AllocHi [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: AllocHiLo;
@@ -52,7 +57,8 @@ data AllocHi [linear]
 }
 
 data AllocMainRoot [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: AllocLo;
@@ -60,7 +66,8 @@ data AllocMainRoot [linear]
 }
 
 data AllocRoot [linear]
-    requires self.main.base == self.base, self.main.byte_length > 0u64, self.extra_u64.byte_length > 0u64, embed(self.extra_u64.base) == embed(self.main.base) + embed(self.main.byte_length), embed(self.main.byte_length) + embed(self.extra_u64.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.main.base == self.base, self.main.byte_length > 0u64, self.extra_u64.byte_length > 0u64, embed(self.extra_u64.base) == embed(self.main.base) + embed(self.main.byte_length), embed(self.main.byte_length) + embed(self.extra_u64.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     main: AllocMainRoot;
@@ -69,7 +76,8 @@ data AllocRoot [linear]
 
 public data AllocBuffers [linear]
     requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
+{
     maps_initialized: bool8;
     ticket: |vm|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
@@ -85,7 +93,8 @@ machine retire_alloc_lo_a(
     a: AllocLoA
 ) -> |page_slab|::Extent
     ensures result.base == a.base, result.length == a.byte_length
-    reaches none {
+    reaches none
+{
     let AllocLoA { base as _, byte_length as _, u64s, u32s } = move a;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split16::<u64>(move u64s);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u32>(move u32s);
@@ -96,7 +105,8 @@ machine retire_alloc_lo_b(
     b: AllocLoB
 ) -> |page_slab|::Extent
     ensures result.base == b.base, result.length == b.byte_length
-    reaches none {
+    reaches none
+{
     let AllocLoB { base as _, byte_length as _, bools, edges } = move b;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<|exact|::SolverEdge>(move edges);
@@ -107,7 +117,8 @@ machine retire_alloc_lo(
     lo: AllocLo
 ) -> |page_slab|::Extent
     ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none {
+    reaches none
+{
     let AllocLo { base as _, byte_length as _, a, b } = move lo;
     let e0: |page_slab|::Extent = retire_alloc_lo_a(move a);
     let e1: |page_slab|::Extent = retire_alloc_lo_b(move b);
@@ -118,7 +129,8 @@ machine retire_alloc_hi_lo(
     lo: AllocHiLo
 ) -> |page_slab|::Extent
     ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none {
+    reaches none
+{
     let AllocHiLo { base as _, byte_length as _, preg, u16s } = move lo;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move preg);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<u16>(move u16s);
@@ -129,7 +141,8 @@ machine retire_alloc_hi(
     hi: AllocHi
 ) -> |page_slab|::Extent
     ensures result.base == hi.base, result.length == hi.byte_length
-    reaches none {
+    reaches none
+{
     let AllocHi { base as _, byte_length as _, lo, hi as hhi } = move hi;
     let e0: |page_slab|::Extent = retire_alloc_hi_lo(move lo);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk2::<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>(move hhi);
@@ -140,7 +153,8 @@ machine retire_alloc_main_root(
     main: AllocMainRoot
 ) -> |page_slab|::Extent
     ensures result.base == main.base, result.length == main.byte_length
-    reaches none {
+    reaches none
+{
     let AllocMainRoot { base as _, byte_length as _, lo, hi } = move main;
     let e0: |page_slab|::Extent = retire_alloc_lo(move lo);
     let e1: |page_slab|::Extent = retire_alloc_hi(move hi);
@@ -151,7 +165,8 @@ machine retire_alloc_root(
     root: AllocRoot
 ) -> |page_slab|::Extent
     ensures result.base == root.base, result.length == root.byte_length
-    reaches none {
+    reaches none
+{
     let AllocRoot { base as _, byte_length as _, main, extra_u64 } = move root;
     let e0: |page_slab|::Extent = retire_alloc_main_root(move main);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move extra_u64);
@@ -161,7 +176,8 @@ machine retire_alloc_root(
 public machine release_alloc_buffers(
     bufs: AllocBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let AllocBuffers { maps_initialized as _, ticket, tail_slack, root } = move bufs;
     let prefix: |page_slab|::Extent = retire_alloc_root(move root);
     let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
@@ -169,7 +185,8 @@ public machine release_alloc_buffers(
 }
 
 data AllocMainPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(|allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|allocation|::MAX_TRACKED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(2048u64) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6) {
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(|allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|allocation|::MAX_TRACKED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(2048u64) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+{
     total: u64;
     lo: u64;
     llo: u64;
@@ -187,7 +204,8 @@ data AllocMainPlanOutcome [copy] {
 
 machine plan_alloc_main(
 ) -> AllocMainPlanOutcome
-    reaches none {
+    reaches none
+{
     let v: u64 = |allocation|::MAX_TRACKED_VREGS;
     let d: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
@@ -241,7 +259,8 @@ machine build_alloc_main_root(
     requires chunk.lo.hi.b.page_run.run.count == |allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES
     requires chunk.hi.lo.b.page_run.run.count == |allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length
-    reaches none {
+    reaches none
+{
     let v: u64 = |allocation|::MAX_TRACKED_VREGS;
     let d: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
@@ -359,7 +378,8 @@ machine adopt_alloc_main(
 ) -> AllocMainRoot
     requires storage.length == plan.total, embed(storage.base) % 16 == 0, embed(storage.length) % 16 == 0
     ensures result.base == storage.base, result.byte_length == storage.length
-    reaches none {
+    reaches none
+{
     let v: u64 = |allocation|::MAX_TRACKED_VREGS;
     let d: u64 = |allocation|::MAX_DOMAINS;
     let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
@@ -396,7 +416,8 @@ machine adopt_alloc_main(
 
 public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match plan_alloc_main() {
         AllocMainPlanOutcome::Failed -> AllocBuffersOutcome::Failed,
         AllocMainPlanOutcome::Ok { plan } -> {
@@ -446,6 +467,7 @@ public machine alloc_buffers_new(
 }
 
 public machine allocate_with_buffers(
+    range_functions: u64,
     carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
@@ -480,8 +502,10 @@ public machine allocate_with_buffers(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     |allocation|::allocate_with_scratch(
+        range_functions,
         carriers,
         selected,
         si_functions,
