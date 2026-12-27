@@ -1,6 +1,18 @@
 // Bitfield constraints, tight integer ranges, join arithmetic inversion, and variable-order relaxation for guided hints.
 
 use super::*;
+use arena::InlineProbeTable;
+
+// Keep the first observation's orientation for assignment order. Both
+// directions share a probe bucket, and callers compare the full identities.
+fn pair_hash(first: ValueId, second: ValueId) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one((first.min(second), first.max(second)))
+}
+
+fn same_pair(first: ValueId, second: ValueId, left: ValueId, right: ValueId) -> bool {
+    (first == left && second == right) || (first == right && second == left)
+}
 
 #[inline]
 pub(super) fn is_signed_integer(integer: IntegerType) -> bool {
@@ -41,8 +53,8 @@ pub(super) struct BitfieldConstraint {
     pub(super) integer: IntegerType,
     pub(super) mask: u128,               // Bit positions fixed to `value`.
     pub(super) value: u128,              // Required bit values under `mask` (`value & !mask == 0`).
-    pub(super) nonzero_masks: Vec<u128>, // Masks where at least one bit must be 1 (capped at 8).
-    pub(super) not_equal: Vec<u128>,     // Disallowed raw bit patterns (capped at 8).
+    pub(super) nonzero_masks: Vec<u128>, // Masks where at least one bit must be 1.
+    pub(super) not_equal: Vec<u128>,     // Disallowed raw bit patterns.
 }
 
 impl BitfieldConstraint {
@@ -72,14 +84,14 @@ impl BitfieldConstraint {
         if (self.mask & mask) == mask && (self.value & mask) == 0 {
             return false;
         }
-        if self.nonzero_masks.len() < 8 && !self.nonzero_masks.contains(&mask) {
+        if !self.nonzero_masks.contains(&mask) {
             self.nonzero_masks.push(mask);
         }
         true
     }
 
     pub(super) fn require_not_equal(&mut self, raw: u128) {
-        if self.not_equal.len() < 8 && !self.not_equal.contains(&raw) {
+        if !self.not_equal.contains(&raw) {
             self.not_equal.push(raw);
         }
     }
@@ -462,25 +474,75 @@ pub(super) struct GuidedHints {
     pub(super) intervals: ValueRows<Option<TightRange>>,
     pub(super) join_outputs: ValueRows<bool>, // Values defined inside disjunction arms; left unset during arm selection.
     pub(super) join_arith: Vec<JoinArithmeticHint>,
-    pub(super) equal_pairs: Vec<(ValueId, ValueId)>,
-    pub(super) distinct_pairs: Vec<(ValueId, ValueId, IntegerType)>,
-    pub(super) distinct_booleans: Vec<(ValueId, ValueId)>,
-    pub(super) var_orders: Vec<(ValueId, ValueId, IntegerType, u128)>, // `(left, right, ty, min_gap)` encoding `left + min_gap <= right`.
+    pub(super) equal_pairs: InlineProbeTable<(ValueId, ValueId)>,
+    pub(super) distinct_pairs: InlineProbeTable<(ValueId, ValueId, IntegerType)>,
+    pub(super) distinct_booleans: InlineProbeTable<(ValueId, ValueId)>,
+    pub(super) var_orders: InlineProbeTable<(ValueId, ValueId, IntegerType, u128)>, // `(left, right, ty, min_gap)` encoding `left + min_gap <= right`.
 }
 
 impl GuidedHints {
     pub(super) fn new(template: &ValueRows<Option<usize>>) -> Self {
         Self {
-            forced: template.like(None),
-            bitfields: template.like(None),
-            intervals: template.like(None),
-            join_outputs: template.like(false),
+            forced: template.sparse_like(None),
+            bitfields: template.sparse_like(None),
+            intervals: template.sparse_like(None),
+            join_outputs: template.sparse_like(false),
             join_arith: Vec::new(),
-            equal_pairs: Vec::new(),
-            distinct_pairs: Vec::new(),
-            distinct_booleans: Vec::new(),
-            var_orders: Vec::new(),
+            equal_pairs: InlineProbeTable::new(),
+            distinct_pairs: InlineProbeTable::new(),
+            distinct_booleans: InlineProbeTable::new(),
+            var_orders: InlineProbeTable::new(),
         }
+    }
+
+    pub(super) fn equal(&self, first: ValueId, second: ValueId) -> bool {
+        self.equal_pairs
+            .contains(pair_hash(first, second), |&(left, right)| {
+                same_pair(first, second, left, right)
+            })
+    }
+
+    pub(super) fn add_distinct_boolean_pair(&mut self, first: ValueId, second: ValueId) -> bool {
+        if first == second || self.equal(first, second) {
+            return false;
+        }
+        self.distinct_booleans.insert_unique(
+            pair_hash(first, second),
+            |&(left, right)| same_pair(first, second, left, right),
+            (first, second),
+        );
+        true
+    }
+
+    pub(super) fn add_distinct_integer_pair(
+        &mut self,
+        first: ValueId,
+        second: ValueId,
+        integer: IntegerType,
+    ) -> bool {
+        if first == second || self.equal(first, second) {
+            return false;
+        }
+        self.distinct_pairs.insert_unique(
+            pair_hash(first, second),
+            |&(left, right, existing)| existing == integer && same_pair(first, second, left, right),
+            (first, second, integer),
+        );
+        true
+    }
+
+    fn distinct(&self, first: ValueId, second: ValueId) -> bool {
+        self.distinct_pairs
+            .contains(pair_hash(first, second), |&(left, right, _)| {
+                same_pair(first, second, left, right)
+            })
+    }
+
+    pub(super) fn ordered(&self, first: ValueId, second: ValueId, strict: bool) -> bool {
+        self.var_orders
+            .contains(pair_hash(first, second), |&(left, right, _, gap)| {
+                (!strict || gap > 0) && same_pair(first, second, left, right)
+            })
     }
 
     pub(super) fn add_equal_integer_pair(
@@ -489,54 +551,11 @@ impl GuidedHints {
         second: ValueId,
         integer: IntegerType,
     ) -> bool {
-        if self
-            .distinct_pairs
-            .iter()
-            .any(|&(existing_first, existing_second, _)| {
-                (existing_first == first && existing_second == second)
-                    || (existing_first == second && existing_second == first)
-            })
-            || self
-                .var_orders
-                .iter()
-                .any(|&(order_left, order_right, _, gap)| {
-                    gap > 0
-                        && ((order_left == first && order_right == second)
-                            || (order_left == second && order_right == first))
-                })
+        if self.distinct(first, second)
+            || self.ordered(first, second, true)
+            || !self.record_equality(first, second)
         {
             return false;
-        }
-        let a_forced = self.forced.get(first).and_then(Option::as_ref).cloned();
-        let b_forced = self.forced.get(second).and_then(Option::as_ref).cloned();
-        match (a_forced, b_forced) {
-            (Some(av), Some(bv)) => {
-                if av != bv {
-                    return false;
-                }
-            }
-            (Some(av), None) => {
-                if !self.force_value(second, av) {
-                    return false;
-                }
-            }
-            (None, Some(bv)) => {
-                if !self.force_value(first, bv) {
-                    return false;
-                }
-            }
-            (None, None) => {}
-        }
-        if self.equal_pairs.len() < 64
-            && !self
-                .equal_pairs
-                .iter()
-                .any(|&(existing_first, existing_second)| {
-                    (existing_first == first && existing_second == second)
-                        || (existing_first == second && existing_second == first)
-                })
-        {
-            self.equal_pairs.push((first, second));
         }
         self.add_var_order(first, second, integer, false);
         self.add_var_order(second, first, integer, false);
@@ -544,50 +563,41 @@ impl GuidedHints {
     }
 
     pub(super) fn add_equal_boolean_pair(&mut self, first: ValueId, second: ValueId) -> bool {
-        if self
+        !self
             .distinct_booleans
-            .iter()
-            .any(|&(existing_first, existing_second)| {
-                (existing_first == first && existing_second == second)
-                    || (existing_first == second && existing_second == first)
+            .contains(pair_hash(first, second), |&(left, right)| {
+                same_pair(first, second, left, right)
             })
-        {
-            return false;
-        }
-        let a_forced = self.forced.get(first).and_then(Option::as_ref).cloned();
-        let b_forced = self.forced.get(second).and_then(Option::as_ref).cloned();
-        match (a_forced, b_forced) {
-            (Some(av), Some(bv)) => {
-                if av != bv {
-                    return false;
-                }
-            }
-            (Some(av), None) => {
-                if !self.force_value(second, av) {
-                    return false;
-                }
-            }
-            (None, Some(bv)) => {
-                if !self.force_value(first, bv) {
-                    return false;
-                }
-            }
-            (None, None) => {}
-        }
-        if self.equal_pairs.len() < 64
-            && !self
-                .equal_pairs
-                .iter()
-                .any(|&(existing_first, existing_second)| {
-                    (existing_first == first && existing_second == second)
-                        || (existing_first == second && existing_second == first)
-                })
-        {
-            self.equal_pairs.push((first, second));
-        }
-        true
+            && self.record_equality(first, second)
     }
 
+    fn record_equality(&mut self, first: ValueId, second: ValueId) -> bool {
+        match (self.forced.get(first), self.forced.get(second)) {
+            (Some(Some(left)), Some(Some(right))) => {
+                if left != right {
+                    return false;
+                }
+            }
+            (Some(Some(value)), Some(None)) => {
+                if !self.force_value(second, value.clone()) {
+                    return false;
+                }
+            }
+            (Some(None), Some(Some(value))) => {
+                if !self.force_value(first, value.clone()) {
+                    return false;
+                }
+            }
+            (Some(None), Some(None)) => {}
+            (None, _) | (_, None) => return false,
+        }
+        self.equal_pairs.insert_unique(
+            pair_hash(first, second),
+            |&(left, right)| same_pair(first, second, left, right),
+            (first, second),
+        );
+        true
+    }
     pub(super) fn add_var_order(
         &mut self,
         left: ValueId,
@@ -605,29 +615,26 @@ impl GuidedHints {
         integer: IntegerType,
         min_gap: u128,
     ) {
+        let hash = pair_hash(left, right);
         if let Some(existing) =
             self.var_orders
-                .iter_mut()
-                .find(|(order_left, order_right, ty, _)| {
-                    *order_left == left && *order_right == right && *ty == integer
+                .get_mut(hash, |&(order_left, order_right, existing_type, _)| {
+                    order_left == left && order_right == right && existing_type == integer
                 })
         {
             existing.3 = existing.3.max(min_gap);
-            return;
+        } else {
+            self.var_orders
+                .push_unchecked(hash, (left, right, integer, min_gap));
         }
-        if self.var_orders.len() >= 256 {
-            return;
-        }
-        self.var_orders.push((left, right, integer, min_gap));
     }
-
     pub(super) fn is_join_output(&self, id: ValueId) -> bool {
         self.join_outputs.get(id).copied().unwrap_or(false)
     }
 
     pub(super) fn force_value(&mut self, id: ValueId, literal: ScalarTerm) -> bool {
         let Some(existing_slot) = self.forced.get(id) else {
-            return true;
+            return false;
         };
         if let Some(existing) = existing_slot {
             return *existing == literal;
@@ -800,17 +807,15 @@ pub(super) fn relax_var_orders(
     intervals: &mut ValueRows<Option<TightRange>>,
     values: &ValueRows<Option<ScalarTerm>>,
     is_defined: &ValueRows<bool>,
-    var_orders: &[(ValueId, ValueId, IntegerType, u128)],
-    distinct_pairs: &[(ValueId, ValueId, IntegerType)],
+    hints: &GuidedHints,
 ) {
-    let passes = var_orders.len().clamp(6, 32);
+    // A relaxation round considers every edge. This is a candidate generator.
+    // Validation still checks every original proposition against the candidate.
+    let passes = hints.var_orders.len().clamp(6, 32);
     for _ in 0..passes {
         let mut changed = false;
-        for &(left, right, integer, min_gap) in var_orders {
-            let gap = if min_gap == 0
-                && distinct_pairs.iter().any(|&(first, second, _)| {
-                    (first == left && second == right) || (first == right && second == left)
-                }) {
+        for &(left, right, integer, min_gap) in hints.var_orders.iter() {
+            let gap = if min_gap == 0 && hints.distinct(left, right) {
                 1
             } else {
                 min_gap

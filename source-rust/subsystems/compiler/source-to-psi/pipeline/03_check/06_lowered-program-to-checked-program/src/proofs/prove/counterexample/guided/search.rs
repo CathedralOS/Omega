@@ -241,7 +241,7 @@ impl Prover<'_> {
                         self.find_disjunction_for_failure(
                             failure,
                             &Proposition::Falsehood,
-                            &target_hints.equal_pairs,
+                            target_hints.equal_pairs.as_slice(),
                             &[],
                         )
                     })
@@ -251,7 +251,7 @@ impl Prover<'_> {
                         self.find_disjunction_for_failure(
                             failure,
                             &Proposition::Falsehood,
-                            &base_hints.equal_pairs,
+                            base_hints.equal_pairs.as_slice(),
                             &[],
                         )
                     })
@@ -434,7 +434,12 @@ impl Prover<'_> {
         });
         let seed_disj = first_fail
             .and_then(|failure| {
-                self.find_disjunction_for_failure(failure, goal, &base_hints.equal_pairs, &[])
+                self.find_disjunction_for_failure(
+                    failure,
+                    goal,
+                    base_hints.equal_pairs.as_slice(),
+                    &[],
+                )
             })
             .or_else(|| goal_disj.flatten())
             .or_else(|| {
@@ -513,7 +518,7 @@ impl Prover<'_> {
                             | other @ GuidedFail::Axiom(_) => self.find_disjunction_for_failure(
                                 other,
                                 goal,
-                                &hints.equal_pairs,
+                                hints.equal_pairs.as_slice(),
                                 &committed_disjs,
                             ),
                         };

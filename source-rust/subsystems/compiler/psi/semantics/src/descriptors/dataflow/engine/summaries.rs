@@ -632,22 +632,37 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
+    /// The table whose entries describe `machine` as this analysis sees it. A
+    /// replaced row changes the summaries of that machine and of everything
+    /// that reaches it, so those live in their own table.
+    fn summaries_for(
+        &self,
+        machine: MachineId,
+    ) -> Option<&'a super::super::module_summaries::ModuleSummaries<'a>> {
+        let Some(replaced) = self.replaced_rows else {
+            return self.shared;
+        };
+        let unaffected = replaced
+            .slots
+            .slot(machine)
+            .is_some_and(|slot| replaced.affected.get(slot).copied() == Some(false));
+        if unaffected {
+            Some(replaced.original)
+        } else {
+            self.shared
+        }
+    }
+
     /// After a local cache miss, adopt a published summary only if the entire
     /// call chain is available and fits within the remaining depth budget.
     fn adopted_summary(&mut self, identity: MachineId, depth: usize) -> Option<Arc<Summary>> {
         if self
             .call_inputs
             .is_some_and(|inputs| inputs.machine == identity)
-            || self.excluded_shared.is_some_and(|(slots, excluded)| {
-                !slots
-                    .slot(identity)
-                    .is_some_and(|slot| excluded.get(slot).copied() == Some(false))
-            })
         {
             return None;
         }
-        let shared = self.shared?;
-        let entry = shared.get(identity)?;
+        let entry = self.summaries_for(identity)?.get(identity)?;
         if entry
             .height
             .is_some_and(|height| height >= DATAFLOW_CALL_DEPTH_LIMIT.saturating_sub(depth))
@@ -671,9 +686,9 @@ impl<'a> DescriptorDataflow<'a> {
     /// one. Require every request to be available under that same budget.
     /// A blocked branch must leave the receiver's local summaries intact.
     pub(super) fn adopt_state_dependencies(&mut self, callees: &[MachineId]) -> Option<()> {
-        let shared = self.shared?;
         for &callee in callees {
-            if shared
+            if self
+                .summaries_for(callee)?
                 .get(callee)?
                 .height
                 .is_some_and(|height| height >= DATAFLOW_CALL_DEPTH_LIMIT - 1)
@@ -689,7 +704,6 @@ impl<'a> DescriptorDataflow<'a> {
         callees: &[MachineId],
         mut staged: Vec<(MachineId, &'a Arc<Summary>)>,
     ) -> Option<()> {
-        let shared = self.shared?;
         let mut pending = callees;
         // Walk published slices directly. Only branches with unvisited siblings
         // need to save a slice. Straight chains leave the deferred stack empty.
@@ -702,11 +716,6 @@ impl<'a> DescriptorDataflow<'a> {
             if self
                 .call_inputs
                 .is_some_and(|inputs| inputs.machine == machine)
-                || self.excluded_shared.is_some_and(|(slots, excluded)| {
-                    !slots
-                        .slot(machine)
-                        .is_some_and(|slot| excluded.get(slot).copied() == Some(false))
-                })
             {
                 return None;
             }
@@ -718,7 +727,7 @@ impl<'a> DescriptorDataflow<'a> {
                 Some(None) => return None,
                 None => {}
             }
-            let published = shared.get(machine)?;
+            let published = self.summaries_for(machine)?.get(machine)?;
             let callees = self.adoption_callees(machine, &published.callees)?;
             if !callees.is_empty() {
                 if !pending.is_empty() {
@@ -742,10 +751,10 @@ impl<'a> DescriptorDataflow<'a> {
         computed_states: bool,
         depth: usize,
     ) {
-        if self.call_inputs.is_some() || self.excluded_shared.is_some() {
+        if self.call_inputs.is_some() {
             return;
         }
-        let Some(shared) = self.shared else {
+        let Some(shared) = self.summaries_for(identity) else {
             return;
         };
         let mut ready_to_retain = None;
@@ -761,7 +770,10 @@ impl<'a> DescriptorDataflow<'a> {
             for callee in prepared.callees.iter() {
                 // Each callee completed in this analysis, which published or
                 // adopted it. Without its entry this one cannot be bounded.
-                let Some(entry) = shared.get(*callee) else {
+                let Some(entry) = self
+                    .summaries_for(*callee)
+                    .and_then(|table| table.get(*callee))
+                else {
                     return;
                 };
                 if let Some(below) = entry.height {
@@ -792,13 +804,8 @@ impl<'a> DescriptorDataflow<'a> {
                 .callees
                 .iter()
                 .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
-            && let Some(machine) = self.machine(identity)
         {
-            shared.publish_retained_states(
-                identity,
-                machine.flow.len().max(1),
-                Arc::clone(prepared),
-            );
+            shared.publish_retained_states(identity, Arc::clone(prepared));
         }
     }
 

@@ -92,7 +92,11 @@ pub(super) fn collect_governed_scalar_requirements(
                     }
                 }
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
     }
 }
@@ -492,10 +496,9 @@ pub(super) fn validate_collecting(
         private_helpers.dedup();
     }
     let mut context = PermissionsContext {
-        shared_callers: (0..256).map(|_| std::cell::RefCell::default()).collect(),
-        unrestricted: UnrestrictedBranches::new(module.machines.len()),
+        bare_inputs: Default::default(),
         module,
-        checked_boundaries: std::cell::OnceCell::new(),
+        checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,
         governed_scalars,
         routed_providers,
@@ -762,36 +765,27 @@ pub(super) fn validate_collecting(
             }
         }
     }
-    context.unrestricted.parameters = BareParameters::new(&context);
+    context.bare_inputs = std::sync::Arc::new(BareInputRows::new(&context));
     let context = &context;
     #[cfg(feature = "publication-profile")]
     drop(setup);
     let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
-    let new_permissions =
-        || Permissions::new(context, new_analysis().with_permission_states(&states));
-    {
-        let mut permissions = new_permissions();
-        for entry in work {
-            let identity = match entry {
-                Ok(identity) => identity,
-                Err(error) => {
-                    errors.push(error);
-                    continue;
-                }
-            };
-            if let Err(error) = permissions.check_machine(
-                identity,
+    let checked = crate::ordered_work::map_in_order(
+        work,
+        || Permissions::new(context, new_analysis().with_permission_states(&states)),
+        |permissions, entry: Judged<MachineId>| {
+            let checked = permissions.check_machine(
+                entry?,
                 check_reads,
                 only_memory_rules,
                 static_parameters,
-            ) {
-                errors.push(error);
-            }
-            permissions.subject_callers.clear();
+            );
             permissions.analysis.release_storage_snapshots();
-        }
-    }
+            checked
+        },
+    );
+    errors.extend(checked.into_iter().filter_map(Result::err));
     Ok(())
 }
 

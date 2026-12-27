@@ -1039,14 +1039,6 @@ impl<'a> Storage<'a> {
                 }
                 owners.dedup();
             }
-            for (block, owner) in &owners {
-                if *block == entry
-                    && let Ok(Some(exact)) = self.interned(tables, owner, concerns)
-                {
-                    let slot = usize::try_from(exact.get() - 1).unwrap_or(usize::MAX);
-                    seen_entry_places.insert(slot);
-                }
-            }
             // Drop any `owner_places` entry already pushed by `push_formal_clause_owners`.
             if owners.iter().any(|(block, _)| *block != entry) {
                 let mut formal_non_entry: Vec<(BlockId, ExactPlaceId)> = owners

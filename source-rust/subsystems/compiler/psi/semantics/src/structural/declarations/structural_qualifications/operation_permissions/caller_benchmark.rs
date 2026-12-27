@@ -78,8 +78,7 @@ fn with_permissions<ResultValue>(
         .descriptor_closure(kind, module.machines.iter().map(|body| body.id))
         .unwrap();
     let mut context = PermissionsContext {
-        shared_callers: (0..256).map(|_| std::cell::RefCell::default()).collect(),
-        unrestricted: UnrestrictedBranches::new(module.machines.len()),
+        bare_inputs: Default::default(),
         module,
         any_scalar_rules: false,
         governed_scalars: GovernedScalars::new(module),
@@ -109,7 +108,7 @@ fn with_permissions<ResultValue>(
         }
     }
     context.incoming.sort_unstable_by_key(|row| row.0);
-    context.unrestricted.parameters = BareParameters::new(&context);
+    context.bare_inputs = std::sync::Arc::new(BareInputRows::new(&context));
     let analysis = analyses.analysis(kind, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&analysis);
     let mut permissions = Permissions::new(&context, analysis.with_permission_states(&states));
@@ -118,7 +117,6 @@ fn with_permissions<ResultValue>(
 
 fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usize) {
     with_permissions(module, |permissions| {
-        let mut misses = 0;
         let start = std::time::Instant::now();
         for leaf in module.machines.iter().rev().take(leaves) {
             permissions
@@ -138,13 +136,9 @@ fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usiz
                     Vec::new(),
                 )
                 .unwrap();
-            // Each local miss inserts exactly one distinct subject before the
-            // per-machine reset performed by the production validator.
-            misses += permissions.subject_callers.rows.len();
-            permissions.subject_callers.clear();
             permissions.analysis.release_storage_snapshots();
         }
-        (start.elapsed(), misses)
+        (start.elapsed(), permissions.subject_callers.rows.len())
     })
 }
 
@@ -178,7 +172,7 @@ fn benchmark_permission_callers() {
 }
 
 #[test]
-fn direct_edges_survive_machine_reset_but_keep_the_executing_principal() {
+fn direct_edges_survive_snapshot_release_but_keep_the_executing_principal() {
     let module = caller_graph(2, 2, 1);
     let leaf = module.machines.last().unwrap();
     let mut subject = Subject {
@@ -196,7 +190,6 @@ fn direct_edges_survive_machine_reset_but_keep_the_executing_principal() {
         assert_eq!(direct.subjects.len(), 1);
         assert!(direct.subjects[0].active_principal);
         let first = permissions.subject_callers.get(&subject).unwrap().clone();
-        permissions.subject_callers.clear();
         permissions.analysis.release_storage_snapshots();
         let repeated = permissions.callers(&subject).unwrap();
         assert!(repeated.subjects == direct.subjects);

@@ -401,7 +401,9 @@ fn affine_plan(
     let (plan, received) = walks
         .verify_with_claims()
         .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
-    let claims = received.map_err(|error| crate::minted::affine_refusal(machine, error));
+    let claims = received
+        .map(std::sync::Arc::new)
+        .map_err(|error| crate::minted::affine_refusal(machine, error));
     Ok(VerifiedMachineAffine {
         unavailable: plan.unavailable,
         borrowed_header_ends: std::sync::Arc::from(plan.borrowed_header_ends),

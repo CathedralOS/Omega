@@ -113,6 +113,43 @@ fn bundle_analyses_over_its_borrowed_storage_family_share_one_summary() {
 }
 
 #[test]
+fn replaced_rows_isolate_callers_but_adopt_unchanged_callees() {
+    let module = module();
+    let bundle = ModuleAnalyses::new(&module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let rows = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let mut original = bundle.analysis(kind, &rows);
+    let leaf = summary(&mut original, LEAF);
+    let middle = summary(&mut original, MIDDLE);
+    let top = summary(&mut original, TOP);
+    // The module is deliberately out of ID order. Middle was replaced,
+    // so both callers are affected while the leaf keeps its original row.
+    let affected = [false, true, true, true];
+    let scoped = ModuleSummaries::for_replaced_rows(&module);
+    let worker = || {
+        let mut analysis = DescriptorAnalysis::with_type_index(&bundle, rows.view(), kind);
+        analysis.share_with_replaced_rows(
+            &scoped,
+            crate::descriptors::dataflow::engine::ReplacedRows {
+                slots: bundle.machine_slots(),
+                affected: &affected,
+                original: bundle.borrowed_storage_summaries().unwrap(),
+            },
+        );
+        analysis
+    };
+    let mut first = worker();
+    let changed = summary(&mut first, MIDDLE);
+    assert!(!Arc::ptr_eq(&middle, &changed));
+    assert!(!Arc::ptr_eq(&top, &summary(&mut first, TOP)));
+    let mut second = worker();
+    assert!(Arc::ptr_eq(&changed, &summary(&mut second, MIDDLE)));
+    assert!(Arc::ptr_eq(&leaf, &summary(&mut second, LEAF)));
+    let mut fresh = bundle.analysis(kind, &rows);
+    assert!(Arc::ptr_eq(&middle, &summary(&mut fresh, MIDDLE)));
+}
+
+#[test]
 fn bundle_analyses_share_nothing_with_rows_from_elsewhere_or_other_slot_kinds() {
     let module = module();
     let bundle = ModuleAnalyses::new(&module).unwrap();

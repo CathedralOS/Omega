@@ -49,12 +49,10 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 /// family. That table serves only rows the family shares: the bundle adapted
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
-const RETAINED_STATE_POSITIONS_BUDGET: usize = 2_097_152;
-const RETAINED_STATE_MACHINE_LIMIT: usize = 65_536;
-
 #[derive(Default)]
 struct MachineSummarySlot {
     published: OnceLock<PublishedSummary>,
+    retained: OnceLock<Arc<super::engine::PreparedStates>>,
     validated_graph: OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>,
     precise_write_frame: OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>,
     prepared_flow: OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
@@ -66,26 +64,13 @@ struct MachineSummarySlot {
 
 struct SummaryTables {
     slots: Vec<MachineSummarySlot>,
-    retained_states: Vec<OnceLock<(usize, Arc<super::engine::PreparedStates>)>>,
-    remaining_state_positions: std::sync::atomic::AtomicUsize,
 }
 
 impl SummaryTables {
-    fn new(machine_count: usize, retain_states: bool, budget: usize) -> Self {
+    fn new(machine_count: usize) -> Self {
         let mut slots = Vec::with_capacity(machine_count);
         slots.resize_with(machine_count, MachineSummarySlot::default);
-        let retained_states = if retain_states {
-            let mut states = Vec::with_capacity(machine_count);
-            states.resize_with(machine_count, OnceLock::new);
-            states
-        } else {
-            Vec::new()
-        };
-        Self {
-            slots,
-            retained_states,
-            remaining_state_positions: std::sync::atomic::AtomicUsize::new(budget),
-        }
+        Self { slots }
     }
 }
 
@@ -188,13 +173,7 @@ impl<'m> ModuleSummaries<'m> {
             machines.sort_unstable();
             machines.dedup();
         }
-        let retain_states = machines.len() <= RETAINED_STATE_MACHINE_LIMIT;
-        let budget = if retain_states {
-            RETAINED_STATE_POSITIONS_BUDGET
-        } else {
-            0
-        };
-        let tables = SummaryTables::new(machines.len(), retain_states, budget);
+        let tables = SummaryTables::new(machines.len());
         Self {
             slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
@@ -225,6 +204,18 @@ impl<'m> ModuleSummaries<'m> {
         summaries
     }
 
+    /// Scoped table for write-frame workers whose rows replace some of the
+    /// bundle's (`engine::ReplacedRows`). The rows are the scope's own, so no
+    /// analysis outside it can read this table.
+    pub(crate) fn for_replaced_rows(module: &TerminalModule) -> ModuleSummaries<'static> {
+        ModuleSummaries::over(
+            &[],
+            &[],
+            module.machines.iter().map(|machine| machine.id),
+            Vec::new(),
+        )
+    }
+
     /// Scoped table shared across workers during native returned-view resolution.
     /// Every machine retains its prepared states for the duration of that single pass.
     pub(crate) fn for_returned_views(
@@ -236,7 +227,7 @@ impl<'m> ModuleSummaries<'m> {
             machines.sort_unstable();
             machines.dedup();
         }
-        let tables = SummaryTables::new(machines.len(), true, usize::MAX);
+        let tables = SummaryTables::new(machines.len());
         Self {
             slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
@@ -318,12 +309,7 @@ impl<'m> ModuleSummaries<'m> {
                             }
                         }
                     }
-                }
-                for (caller_rank, slot) in carried.tables.retained_states.iter().enumerate() {
-                    if invalidated[caller_rank] {
-                        continue;
-                    }
-                    if let Some((_, entry)) = slot.get() {
+                    if let Some(entry) = slot.retained.get() {
                         for &callee in entry.callees.iter() {
                             if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
                                 reverse_edges.push((callee_rank as u32, caller_rank as u32));
@@ -339,23 +325,6 @@ impl<'m> ModuleSummaries<'m> {
             if any_summary_invalidated || any_local_invalidated {
                 let is_self_invalidated =
                     |rank: usize| invalidated[rank] || local_invalidated[rank];
-                if !carried.tables.retained_states.is_empty() {
-                    let mut reclaimed_positions = 0usize;
-                    for (rank, slot) in carried.tables.retained_states.iter_mut().enumerate() {
-                        if is_self_invalidated(rank)
-                            && let Some((positions, _)) =
-                                std::mem::replace(slot, OnceLock::new()).into_inner()
-                        {
-                            reclaimed_positions = reclaimed_positions.saturating_add(positions);
-                        }
-                    }
-                    if reclaimed_positions > 0 {
-                        let current = *carried.tables.remaining_state_positions.get_mut();
-                        *carried.tables.remaining_state_positions.get_mut() = current
-                            .saturating_add(reclaimed_positions)
-                            .min(RETAINED_STATE_POSITIONS_BUDGET);
-                    }
-                }
                 {
                     for (rank, slot) in carried.tables.slots.iter_mut().enumerate() {
                         if invalidated[rank] {
@@ -363,6 +332,7 @@ impl<'m> ModuleSummaries<'m> {
                         }
                         if is_self_invalidated(rank) {
                             slot.validated_graph = OnceLock::new();
+                            slot.retained = OnceLock::new();
                         }
                     }
                     // Precise write frames and prepared flows depend transitively on
@@ -591,54 +561,24 @@ impl<'m> ModuleSummaries<'m> {
         if self.family.is_none() && !self.returned_views {
             return None;
         }
-        if self.tables.retained_states.is_empty()
-            || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
-        {
+        if !self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok() {
             return None;
         }
-        self.tables
-            .retained_states
-            .get(self.rank(machine)?)?
-            .get()
-            .map(|(_, states)| states)
+        self.tables.slots.get(self.rank(machine)?)?.retained.get()
     }
 
     pub(crate) fn publish_retained_states(
         &self,
         machine: MachineId,
-        positions: usize,
         states: Arc<super::engine::PreparedStates>,
     ) {
         if (self.family.is_none() && !self.returned_views)
-            || self.tables.retained_states.is_empty()
             || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
         {
             return;
         }
-        let Some(slot) = self
-            .rank(machine)
-            .and_then(|rank| self.tables.retained_states.get(rank))
-        else {
-            return;
-        };
-        if slot.get().is_some() {
-            return;
-        }
-        let count = positions.max(1);
-        if self
-            .tables
-            .remaining_state_positions
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |remaining| remaining.checked_sub(count),
-            )
-            .is_ok()
-            && slot.set((count, states)).is_err()
-        {
-            self.tables
-                .remaining_state_positions
-                .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        if let Some(rank) = self.rank(machine) {
+            let _ = self.tables.slots[rank].retained.set(states);
         }
     }
 

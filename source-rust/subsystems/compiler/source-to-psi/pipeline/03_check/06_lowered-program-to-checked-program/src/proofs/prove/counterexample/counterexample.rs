@@ -466,7 +466,7 @@ impl Prover<'_> {
         // A taken comparison can establish an input's exact value even
         // when that input has no defining SSA operation. Use the prepared
         // equality to propose that value, then replay the original path.
-        let mut base_values = self.definitions.like(None);
+        let mut base_values = self.definitions.sparse_like(None);
         for fact in &self.facts {
             let Some((left, right)) = fact.proposition().as_equal() else {
                 continue;

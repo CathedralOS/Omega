@@ -73,11 +73,10 @@ pub(crate) static HISTORY_FIRST: Counter = Counter::new();
 pub(crate) static HISTORY_REBUILD: Counter = Counter::new();
 pub(crate) static HISTORY_HIT: Counter = Counter::new();
 pub(crate) static HISTORY_BLOCKED: Counter = Counter::new();
-pub(crate) static HISTORY_FULL: Counter = Counter::new();
 pub(crate) static HISTORY_SAVED: Counter = Counter::new();
 pub(crate) static HISTORY_NESTED: Counter = Counter::new();
 
-const COUNTERS: [(&str, &Counter); 15] = [
+const COUNTERS: [(&str, &Counter); 14] = [
     ("declarations", &DECLARATIONS),
     ("routed", &ROUTED),
     ("permission_setup", &PERMISSION_SETUP),
@@ -90,7 +89,6 @@ const COUNTERS: [(&str, &Counter); 15] = [
     ("history_rebuild", &HISTORY_REBUILD),
     ("history_hit", &HISTORY_HIT),
     ("history_blocked", &HISTORY_BLOCKED),
-    ("history_full", &HISTORY_FULL),
     ("history_save_attempt", &HISTORY_SAVED),
     ("history_nested", &HISTORY_NESTED),
 ];

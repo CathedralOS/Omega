@@ -2,14 +2,7 @@
 
 use super::*;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-
-// Keep the original allowance for twice-seen histories. Once it fills,
-// reserve the rest for sustained demand. A single large machine must not
-// take over the additional space.
-const BASE_POSITIONS: usize = 65_536;
-const RESERVED_POSITIONS: usize = 7 * BASE_POSITIONS;
-const HOT_VISITS: u8 = 4;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Operation permission checks walk back through many of the same callers.
 /// Keep only repeated top-level preparations, in this exact graph, for one
@@ -19,33 +12,18 @@ pub(crate) struct PermissionStates<'a> {
     types: &'a [StructuralTypeDeclaration],
     owner: Option<&'a ModuleSummaries<'a>>,
     machines: Vec<(MachineId, PermissionSlot)>, // Sorted by `MachineId` for `unique_machine_row` lookup.
-    remaining: AtomicUsize, // Global flow-position budget (`BASE_POSITIONS + RESERVED_POSITIONS`) capping retained histories across workers.
 }
 
 #[derive(Default)]
 struct PermissionSlot {
-    visits: AtomicU8,
+    visited: AtomicBool,
     prepared: OnceLock<Arc<PreparedStates>>,
 }
 
 impl PermissionSlot {
     fn repeated(&self) -> bool {
-        // Visits affect retention only. OnceLock publishes the evidence.
-        let previous = self
-            .visits
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |visits| {
-                (visits < HOT_VISITS).then_some(visits + 1)
-            });
-        previous != Ok(0)
-    }
-
-    fn remaining_after(&self, remaining: usize, count: usize) -> Option<usize> {
-        if count > BASE_POSITIONS {
-            return None;
-        }
-        let left = remaining.checked_sub(count)?;
-        (left >= RESERVED_POSITIONS || self.visits.load(Ordering::Relaxed) >= HOT_VISITS)
-            .then_some(left)
+        // Only the first visit may skip retention. OnceLock publishes evidence.
+        self.visited.swap(true, Ordering::Relaxed)
     }
 }
 
@@ -57,25 +35,17 @@ impl<'a> PermissionStates<'a> {
             .map(|row| (row.id, PermissionSlot::default()))
             .collect();
         machines.sort_unstable_by_key(|row| row.0);
-        let budget = (BASE_POSITIONS + RESERVED_POSITIONS)
-            .max(machines.len().saturating_mul(256).min(8 * 1024 * 1024));
         Self {
             rows,
             types: analysis.dataflow.types,
             owner: analysis.dataflow.shared,
             machines,
-            remaining: AtomicUsize::new(budget),
         }
     }
 
     fn repeated(&self, identity: MachineId) -> Option<&PermissionSlot> {
         let (_, slot) = unique_machine_row(&self.machines, identity, |row| row.0)?;
         slot.repeated().then_some(slot)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn exhaust_base(&mut self) {
-        *self.remaining.get_mut() = RESERVED_POSITIONS;
     }
 }
 
@@ -327,7 +297,7 @@ impl<'a> DescriptorDataflow<'a> {
             share_eligible
                 && self.slot_kind == DescriptorSlotKind::BorrowedStorage
                 && self.call_inputs.is_none()
-                && self.excluded_shared.is_none()
+                && self.replaced_rows.is_none()
                 && self.follows_current_returns == owner.follows_current_returns()
                 && self.precomputed.is_none()
         });
@@ -349,8 +319,8 @@ impl<'a> DescriptorDataflow<'a> {
         let repeated = self
             .permission_states
             .filter(|_| share_eligible)
-            .and_then(|table| Some((table, table.repeated(identity)?)));
-        if let Some((_, slot)) = repeated
+            .and_then(|table| table.repeated(identity));
+        if let Some(slot) = repeated
             && let Some(known) = slot.prepared.get()
             && self.adopt_state_dependencies(&known.callees).is_some()
         {
@@ -377,14 +347,7 @@ impl<'a> DescriptorDataflow<'a> {
                     &profile::HISTORY_NESTED
                 }
                 None => &profile::HISTORY_FIRST,
-                Some((_, slot)) if slot.prepared.get().is_some() => &profile::HISTORY_BLOCKED,
-                Some((table, slot))
-                    if slot
-                        .remaining_after(table.remaining.load(Ordering::Relaxed), positions.max(1))
-                        .is_none() =>
-                {
-                    &profile::HISTORY_FULL
-                }
+                Some(slot) if slot.prepared.get().is_some() => &profile::HISTORY_BLOCKED,
                 Some(_) => &profile::HISTORY_REBUILD,
             };
             (counter, positions, start)
@@ -417,30 +380,15 @@ impl<'a> DescriptorDataflow<'a> {
                 .callees
                 .iter()
                 .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
-            && let Some(machine) = self.machine(identity)
         {
-            let count = machine.flow.len().max(1);
             if let Some(owner) = shared_state_owner {
-                owner.publish_retained_states(identity, count, Arc::clone(ready));
+                owner.publish_retained_states(identity, Arc::clone(ready));
             }
-            if let Some((table, slot)) = repeated
-                && slot.prepared.get().is_none()
-            {
-                // Bound retained flow positions independently of the number
-                // of workers. A competing publisher refunds the reservation.
-                if table
-                    .remaining
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                        slot.remaining_after(left, count)
-                    })
-                    .is_ok()
-                {
-                    #[cfg(feature = "publication-profile")]
-                    let _save = crate::publication_profile::HISTORY_SAVED.start(count);
-                    if slot.prepared.set(Arc::clone(ready)).is_err() {
-                        table.remaining.fetch_add(count, Ordering::Relaxed);
-                    }
-                }
+            if let Some(slot) = repeated {
+                #[cfg(feature = "publication-profile")]
+                let _save = crate::publication_profile::HISTORY_SAVED
+                    .start(self.machine(identity).map_or(0, |row| row.flow.len()));
+                let _ = slot.prepared.set(Arc::clone(ready));
             }
         }
         #[cfg(feature = "publication-profile")]
@@ -1480,34 +1428,12 @@ fn cleanup_selection_borrows_from_the_first_matching_action() {
 }
 
 #[test]
-fn permission_history_reserve_requires_sustained_demand() {
+fn permission_history_reuses_every_repeat_without_a_wrapping_visit_count() {
     let slot = PermissionSlot::default();
     assert!(!slot.repeated());
-    assert!(slot.repeated());
-    assert_eq!(
-        slot.remaining_after(RESERVED_POSITIONS + 1, 1),
-        Some(RESERVED_POSITIONS)
-    );
-    assert_eq!(slot.remaining_after(RESERVED_POSITIONS, 1), None);
-    assert!(slot.repeated());
-    assert_eq!(slot.remaining_after(RESERVED_POSITIONS, 1), None);
-    assert!(slot.repeated());
-    assert_eq!(
-        slot.remaining_after(RESERVED_POSITIONS, 1),
-        Some(RESERVED_POSITIONS - 1)
-    );
     for _ in 0..=u8::MAX {
         assert!(slot.repeated());
     }
-    assert_eq!(
-        slot.remaining_after(BASE_POSITIONS, BASE_POSITIONS),
-        Some(0)
-    );
-    assert_eq!(
-        slot.remaining_after(RESERVED_POSITIONS, BASE_POSITIONS + 1),
-        None
-    );
-    assert_eq!(slot.remaining_after(0, 1), None);
 }
 
 #[cfg(test)]

@@ -96,36 +96,46 @@ fn body_calls_dynamically(_body: &TerminalMachine) -> bool {
     false
 }
 
-fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
+/// The effects read by a descriptor row. Frame inference and invalidation
+/// must follow the same checked providers and activation workers.
+pub(crate) fn for_each_callee(row: &DescriptorMachine, mut visit: impl FnMut(MachineId)) {
     use crate::descriptor_lifetimes::ActivationAccess;
+    use crate::descriptors::descriptor_results::ProviderWriteEffect;
     for (position, call) in row.known_invocations() {
         if let Some(ActivationAccess::Step(worker)) = row.activation_access(*position, call.owner) {
-            pending.push(worker);
+            visit(worker);
             continue;
         }
         match &call.target {
             DescriptorInvocationTarget::Machine(callee)
-            | DescriptorInvocationTarget::PrepareWorker { worker: callee, .. } => {
-                pending.push(*callee)
-            }
+            | DescriptorInvocationTarget::PrepareWorker { worker: callee, .. }
+            | DescriptorInvocationTarget::Provider {
+                write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                ..
+            } => visit(*callee),
             DescriptorInvocationTarget::Public {
                 effects_machine,
                 realizations,
                 ..
             } => {
-                pending.extend(effects_machine);
-                pending.extend(realizations);
+                for &callee in effects_machine.iter().chain(realizations) {
+                    visit(callee);
+                }
             }
             DescriptorInvocationTarget::Provider {
                 write_effect:
-                    crate::descriptors::descriptor_results::ProviderWriteEffect::CheckedProvider(callee),
+                    ProviderWriteEffect::None
+                    | ProviderWriteEffect::AccessViewWrite
+                    | ProviderWriteEffect::Opaque,
                 ..
-            } => pending.push(*callee),
-            DescriptorInvocationTarget::Provider { .. } => {}
+            } => {}
         }
     }
 }
 
+fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
+    for_each_callee(row, |callee| pending.push(callee));
+}
 fn warm_row_needs_write_frame_override(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -735,7 +745,7 @@ impl<'a> HybridWriteFrameRows<'a> {
     }
 
     pub(crate) fn is_affected(&self, slot: usize) -> bool {
-        self.affected_by_override.get(slot).copied().unwrap_or(true)
+        self.affected_by_override[slot]
     }
 
     pub(crate) fn affected_slice(&self) -> &[bool] {
@@ -781,7 +791,7 @@ impl<'a> DescriptorRowView<'a> {
                     .into_iter()
                     .flat_map(|(family, members, overrides, slot_to_override)| {
                         members.iter().filter_map(move |&slot| {
-                            let ov = slot_to_override.get(slot).copied().unwrap_or(u32::MAX);
+                            let ov = slot_to_override[slot];
                             if ov != u32::MAX {
                                 overrides.get(ov as usize)
                             } else {
@@ -916,7 +926,7 @@ impl<'a> DescriptorRowView<'a> {
             return None;
         }
         if let Some(map) = slot_to_override
-            && map.get(slot).copied().unwrap_or(u32::MAX) != u32::MAX
+            && map[slot] != u32::MAX
         {
             return None;
         }
@@ -948,7 +958,7 @@ impl<'a> DescriptorRowView<'a> {
                 if !members_contains(members, slot) {
                     return None;
                 }
-                let ov = slot_to_override.get(slot).copied().unwrap_or(u32::MAX);
+                let ov = slot_to_override[slot];
                 if ov != u32::MAX {
                     overrides.get(ov as usize)
                 } else {
@@ -2021,9 +2031,34 @@ impl<'m> ModuleAnalyses<'m> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
         let machine_count = self.module.machines.len();
-        let max_id = machine_count as u64;
+        let graph_error = || crate::borrowed_storage::WriteFrameError {
+            machine: None,
+            detail: "write-frame dependency graph exceeds its index range",
+        };
+        // Every machine and override index below is a slot in this checked table.
+        u32::try_from(machine_count).map_err(|_| graph_error())?;
         let mut slot_to_override = vec![u32::MAX; machine_count];
         let mut overrides = Vec::new();
+        if checked_provider_slots.len() != machine_count {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: None,
+                detail: "provider override mask does not cover the module",
+            });
+        }
+        let adapt_override = |slot: usize| {
+            terminal_flow::adapt(
+                self.tracks_native_addresses,
+                self.module,
+                &self.roster,
+                &self.module.machines[slot],
+                terminal_flow::RowPurpose::WriteFrame,
+                &[],
+                None,
+                Default::default(),
+                &self.zeroed_cases,
+                Some(&self.machine_slots),
+            )
+        };
         let mut visited = vec![false; machine_count];
         let mut worklist = Vec::with_capacity(included_slots.len());
         for &slot in included_slots {
@@ -2032,28 +2067,46 @@ impl<'m> ModuleAnalyses<'m> {
                 worklist.push(slot);
             }
         }
+        self.prepare_root_rows(
+            kind,
+            family,
+            worklist
+                .iter()
+                .copied()
+                .filter(|&slot| !checked_provider_slots[slot]),
+        );
+        // Prepare only requested roots. A provider outside the root set is
+        // adapted on its first reachable edge. The walk consumes each row once.
+        let mut override_slots = Vec::new();
+        for &slot in &worklist {
+            if checked_provider_slots[slot] {
+                slot_to_override[slot] = override_slots.len() as u32;
+                override_slots.push(slot);
+            }
+        }
+        let mut prepared_overrides = crate::ordered_work::map_in_order(
+            override_slots,
+            || (),
+            |(), slot| Some(adapt_override(slot)),
+        );
         let mut members = Vec::with_capacity(worklist.len());
         let mut missing: Option<MachineId> = None;
-        let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+        let mut reverse_edges = Vec::new();
         let mut cursor = 0usize;
         while cursor < worklist.len() {
             let slot = worklist[cursor];
             cursor += 1;
             let row_res: Result<&DescriptorMachine, DescriptorGraphError> =
-                if checked_provider_slots.get(slot).copied().unwrap_or(false) {
-                    let body = &self.module.machines[slot];
-                    match terminal_flow::adapt(
-                        self.tracks_native_addresses,
-                        self.module,
-                        &self.roster,
-                        body,
-                        terminal_flow::RowPurpose::WriteFrame,
-                        &[],
-                        None,
-                        Default::default(),
-                        &self.zeroed_cases,
-                        Some(&self.machine_slots),
-                    ) {
+                if checked_provider_slots[slot] {
+                    let prepared = std::mem::replace(&mut slot_to_override[slot], u32::MAX);
+                    let row = if prepared == u32::MAX {
+                        adapt_override(slot)
+                    } else {
+                        prepared_overrides[prepared as usize]
+                            .take()
+                            .expect("the walk visits each machine once")
+                    };
+                    match row {
                         Ok(row) => {
                             let ov_idx = overrides.len();
                             overrides.push(row);
@@ -2070,37 +2123,17 @@ impl<'m> ModuleAnalyses<'m> {
                 };
             match row_res {
                 Ok(machine_row) => {
-                    for (_, call) in machine_row.known_invocations() {
-                        let mut enqueue_target = |id: MachineId| {
-                            if id.get() > max_id {
-                                missing = Some(missing.map_or(id, |old| old.min(id)));
-                                return;
+                    for_each_callee(machine_row, |id| {
+                        if let Some(callee_slot) = self.machine_slots.slot(id) {
+                            reverse_edges.push((callee_slot as u32, slot as u32));
+                            if !visited[callee_slot] {
+                                visited[callee_slot] = true;
+                                worklist.push(callee_slot);
                             }
-                            if let Some(callee_slot) = self.machine_slots.slot(id) {
-                                reverse_edges.push((callee_slot, slot));
-                                if !visited[callee_slot] {
-                                    visited[callee_slot] = true;
-                                    worklist.push(callee_slot);
-                                }
-                            }
-                        };
-                        match &call.target {
-                            DescriptorInvocationTarget::Machine(id) => enqueue_target(*id),
-                            DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
-                                enqueue_target(*worker)
-                            }
-                            DescriptorInvocationTarget::Public {
-                                effects_machine,
-                                realizations,
-                                ..
-                            } => {
-                                for id in effects_machine.iter().chain(realizations) {
-                                    enqueue_target(*id);
-                                }
-                            }
-                            DescriptorInvocationTarget::Provider { .. } => {}
+                        } else {
+                            missing = Some(missing.map_or(id, |old| old.min(id)));
                         }
-                    }
+                    });
                     members.push(slot);
                 }
                 Err(
@@ -2124,38 +2157,12 @@ impl<'m> ModuleAnalyses<'m> {
         if members.len() > 1 && !members.is_sorted() {
             members.sort_unstable();
         }
-        // Reverse-caller BFS from every overridden `CheckedProvider` slot.
-        let mut affected_by_override = vec![false; machine_count];
-        let mut queue = Vec::new();
-        for (slot, &ov) in slot_to_override.iter().enumerate() {
-            if ov != u32::MAX {
-                affected_by_override[slot] = true;
-                queue.push(slot);
-            }
-        }
-        let mut first = vec![u32::MAX; machine_count];
-        let mut next = Vec::with_capacity(reverse_edges.len());
-        let mut caller_of = Vec::with_capacity(reverse_edges.len());
-        for (callee, caller) in reverse_edges {
-            let edge_idx = next.len() as u32;
-            next.push(first[callee]);
-            caller_of.push(caller as u32);
-            first[callee] = edge_idx;
-        }
-        let mut qpos = 0usize;
-        while qpos < queue.len() {
-            let callee = queue[qpos];
-            qpos += 1;
-            let mut edge = first[callee];
-            while edge != u32::MAX {
-                let caller = caller_of[edge as usize] as usize;
-                if !affected_by_override[caller] {
-                    affected_by_override[caller] = true;
-                    queue.push(caller);
-                }
-                edge = next[edge as usize];
-            }
-        }
+        let mut affected_by_override: Vec<bool> = slot_to_override
+            .iter()
+            .map(|&index| index != u32::MAX)
+            .collect();
+        crate::dependents::mark_dependents(&reverse_edges, &mut affected_by_override)
+            .map_err(|_| graph_error())?;
         Ok(HybridWriteFrameRows {
             family,
             machine_slots: &self.machine_slots,
@@ -2187,28 +2194,11 @@ impl<'m> ModuleAnalyses<'m> {
         for slot in 0..machine_count {
             match self.shared_row(kind, family, slot) {
                 Ok(shared) => {
-                    for (_, call) in shared.machine.as_ref().known_invocations() {
-                        match &call.target {
-                            DescriptorInvocationTarget::Machine(id) => {
-                                if id.get() > max_id {
-                                    missing = Some(missing.map_or(*id, |old| old.min(*id)));
-                                }
-                            }
-                            DescriptorInvocationTarget::Public {
-                                effects_machine,
-                                realizations,
-                                ..
-                            } => {
-                                for id in effects_machine.iter().chain(realizations) {
-                                    if id.get() > max_id {
-                                        missing = Some(missing.map_or(*id, |old| old.min(*id)));
-                                    }
-                                }
-                            }
-                            DescriptorInvocationTarget::Provider { .. }
-                            | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                    for_each_callee(shared.machine.as_ref(), |id| {
+                        if id.get() > max_id {
+                            missing = Some(missing.map_or(id, |old| old.min(id)));
                         }
-                    }
+                    });
                     members.push(slot);
                 }
                 Err(
@@ -2250,7 +2240,6 @@ impl<'m> ModuleAnalyses<'m> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
         let machine_count = self.module.machines.len();
-        let max_id = machine_count as u64;
         let mut visited = vec![false; machine_count];
         let mut worklist = Vec::with_capacity(included_slots.len());
         for &slot in included_slots {
@@ -2268,36 +2257,16 @@ impl<'m> ModuleAnalyses<'m> {
             cursor += 1;
             match self.shared_row(kind, family, slot) {
                 Ok(shared) => {
-                    for (_, call) in shared.machine.as_ref().known_invocations() {
-                        let mut enqueue_target = |id: MachineId| {
-                            if id.get() > max_id {
-                                missing = Some(missing.map_or(id, |old| old.min(id)));
-                                return;
-                            }
-                            if let Some(callee_slot) = self.machine_slots.slot(id)
-                                && !visited[callee_slot]
-                            {
+                    for_each_callee(shared.machine.as_ref(), |id| {
+                        if let Some(callee_slot) = self.machine_slots.slot(id) {
+                            if !visited[callee_slot] {
                                 visited[callee_slot] = true;
                                 worklist.push(callee_slot);
                             }
-                        };
-                        match &call.target {
-                            DescriptorInvocationTarget::Machine(id) => enqueue_target(*id),
-                            DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
-                                enqueue_target(*worker)
-                            }
-                            DescriptorInvocationTarget::Public {
-                                effects_machine,
-                                realizations,
-                                ..
-                            } => {
-                                for &id in effects_machine.iter().chain(realizations) {
-                                    enqueue_target(id);
-                                }
-                            }
-                            DescriptorInvocationTarget::Provider { .. } => {}
+                        } else {
+                            missing = Some(missing.map_or(id, |old| old.min(id)));
                         }
-                    }
+                    });
                     members.push(slot);
                 }
                 Err(

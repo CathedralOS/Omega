@@ -2,7 +2,7 @@
 // Only a fully checked component with no policies or retained owners along
 // any reachable path is independent of the original instruction.
 use super::{AccessOperation, FlatMap, MachineId, Subject, SubjectCallers};
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::RefCell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Check {
@@ -13,7 +13,7 @@ pub(super) enum Check {
 // When a completed branch has zero policy requirements on every reachable node,
 // `AccessOperation` only affects the four `may_write` checks (`reads_and_writes().1`).
 // Collapsing distinct write-like operations onto one key eliminates duplicate
-// walks and shard pressure without weakening any soundness check.
+// walks without weakening any soundness check.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum CheckKey {
     Access {
@@ -37,22 +37,17 @@ impl From<Check> for CheckKey {
 
 type Branches = FlatMap<(Subject, CheckKey), ()>;
 
+#[derive(Default)]
 pub(super) struct UnrestrictedBranches {
-    shards: std::sync::Arc<[RefCell<Branches>]>,
-    shard_limit: usize,
+    completed: RefCell<Branches>,
     pub(super) parameters: super::BareParameters,
 }
 
 impl UnrestrictedBranches {
-    pub(super) fn new(machine_count: usize) -> Self {
-        // Bound scratch by module size, independently of the number of
-        // paths. Recycle each shard independently so early, cold branches
-        // cannot permanently displace later shared caller components.
-        const SHARDS: usize = 256;
+    pub(super) fn new(parameters: super::BareParameters) -> Self {
         Self {
-            shards: (0..SHARDS).map(|_| RefCell::default()).collect(),
-            shard_limit: 256.max(machine_count.saturating_mul(128) / SHARDS),
-            parameters: super::BareParameters::default(),
+            parameters,
+            ..Self::default()
         }
     }
 
@@ -65,16 +60,6 @@ impl UnrestrictedBranches {
             subject.position = (entry, 0);
         }
         (subject, CheckKey::from(check))
-    }
-
-    fn shard(&self, key: &(Subject, CheckKey)) -> Ref<'_, Branches> {
-        let index = (Branches::key_hash(key) >> 32) as usize % self.shards.len();
-        self.shards[index].borrow()
-    }
-
-    fn shard_mut(&self, key: &(Subject, CheckKey)) -> RefMut<'_, Branches> {
-        let index = (Branches::key_hash(key) >> 32) as usize % self.shards.len();
-        self.shards[index].borrow_mut()
     }
 }
 
@@ -146,7 +131,7 @@ impl<'a> CallerWalk<'a> {
                 if self.branches.parameters.get(&subject).is_some() {
                     let position = subject.position;
                     let mut key = self.branches.key(subject, self.check);
-                    if self.branches.shard(&key).get(&key).is_some() {
+                    if self.branches.completed.borrow().get(&key).is_some() {
                         continue;
                     }
                     key.0.position = position;
@@ -156,7 +141,7 @@ impl<'a> CallerWalk<'a> {
             }
             let position = subject.position;
             let mut key = self.branches.key(subject, self.check);
-            if self.branches.shard(&key).get(&key).is_none() {
+            if self.branches.completed.borrow().get(&key).is_none() {
                 key.0.position = position;
                 return Ok(Some(key.0));
             }
@@ -201,13 +186,7 @@ impl<'a> CallerWalk<'a> {
             *state = State::Complete { unrestricted };
             if unrestricted && (member != 0 || self.branches.parameters.get(subject).is_some()) {
                 let key = self.branches.key(subject.clone(), self.check);
-                let mut shard = self.branches.shard_mut(&key);
-                if shard.rows.len() == self.branches.shard_limit {
-                    // Forgetting a completed proof only causes a fresh walk.
-                    // Active components and barriers stay local to this DFS.
-                    shard.clear();
-                }
-                shard.insert(key, ());
+                self.branches.completed.borrow_mut().insert(key, ());
             }
             if member == root {
                 break;
@@ -251,7 +230,7 @@ mod tests {
 
     #[test]
     fn only_completed_branches_with_the_exact_subject_and_check_are_reusable() {
-        let branches = UnrestrictedBranches::new(0);
+        let branches = UnrestrictedBranches::default();
         let read = Check::Access(AccessOperation::Read, true);
         let mut walk = CallerWalk::new(&branches, read, subject(0));
         descend(&mut walk, false, false, &[1]);
@@ -277,7 +256,7 @@ mod tests {
     #[test]
     fn governed_descendants_and_owners_prevent_reuse() {
         for (retained, governed, children) in [(false, true, vec![]), (true, false, vec![3])] {
-            let branches = UnrestrictedBranches::new(0);
+            let branches = UnrestrictedBranches::default();
             let check = Check::Outside(false);
             let mut walk = CallerWalk::new(&branches, check, subject(0));
             descend(&mut walk, false, false, &[1]);
@@ -293,7 +272,7 @@ mod tests {
 
     #[test]
     fn recursive_owner_still_fails() {
-        let branches = UnrestrictedBranches::new(0);
+        let branches = UnrestrictedBranches::default();
         let mut walk = CallerWalk::new(&branches, Check::Outside(true), subject(0));
         descend(&mut walk, true, false, &[0]);
         assert!(matches!(walk.next(), Err(machine) if machine == subject(0).machine));
@@ -301,7 +280,7 @@ mod tests {
     #[test]
     fn cycle_waits_for_every_exit_before_reuse() {
         for governed in [false, true] {
-            let branches = UnrestrictedBranches::new(0);
+            let branches = UnrestrictedBranches::default();
             let check = Check::Outside(false);
             let mut walk = CallerWalk::new(&branches, check, subject(0));
             descend(&mut walk, false, false, &[1]);
@@ -325,7 +304,7 @@ mod tests {
         let check = Check::Outside(false);
         let mut samples = Vec::new();
         for _ in 0..5 {
-            let branches = UnrestrictedBranches::new(0);
+            let branches = UnrestrictedBranches::default();
             let mut fill = CallerWalk::new(&branches, check, subject(0));
             descend(&mut fill, false, false, &(1..80_001).collect::<Vec<_>>());
             for _ in 1..80_001 {
@@ -357,9 +336,7 @@ mod tests {
             }
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
             assert_eq!(std::hint::black_box(governed), 128);
-            // The first walk must check every link. A collision during the
-            // fill may evict a link, but cannot disable reuse permanently.
-            assert!((512..=1024).contains(&std::hint::black_box(visits)));
+            assert_eq!(std::hint::black_box(visits), 512);
         }
         samples.sort_by(f64::total_cmp);
         eprintln!(
@@ -372,7 +349,7 @@ mod tests {
 
     #[test]
     fn a_second_path_to_a_governed_component_stays_restricted() {
-        let branches = UnrestrictedBranches::new(0);
+        let branches = UnrestrictedBranches::default();
         let check = Check::Outside(false);
         let mut walk = CallerWalk::new(&branches, check, subject(0));
         descend(&mut walk, false, false, &[1, 2]);

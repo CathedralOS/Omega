@@ -686,25 +686,19 @@ impl<'a> DescriptorAnalysis<'a> {
         shares
     }
 
-    /// Bind `summaries` strictly read-only, adopting only entries whose dense
-    /// slot in `slots` is marked `false` in `excluded`. Used by hybrid
-    /// write-frame inference so machines unaffected by `CheckedProvider`
-    /// overrides reuse warm `BorrowedStorage` callee summaries without ever
-    /// publishing back into `summaries`.
-    pub(crate) fn share_unaffected_summaries(
+    /// Use a private table for frames, states, and graph validation over the
+    /// hybrid rows. Only complete summaries of unaffected callees may cross
+    /// between this scope and the original module.
+    pub(crate) fn share_with_replaced_rows(
         &mut self,
-        summaries: &'a super::ModuleSummaries<'a>,
-        slots: &'a crate::module_analyses::MachineSlots,
-        excluded: &'a [bool],
+        scoped: &'a super::ModuleSummaries<'a>,
+        replaced: crate::descriptors::dataflow::engine::ReplacedRows<'a>,
     ) {
-        if !self.dataflow.follows_current_returns
-            && self.dataflow.summaries.is_empty()
-            && self.dataflow.snapshots.is_empty()
-            && self.dataflow.slot_kind == DescriptorSlotKind::BorrowedStorage
-        {
-            self.dataflow.shared = Some(summaries);
-            self.dataflow.excluded_shared = Some((slots, excluded));
-        }
+        assert!(!self.dataflow.follows_current_returns);
+        assert!(self.dataflow.summaries.is_empty() && self.dataflow.snapshots.is_empty());
+        assert!(self.dataflow.slot_kind == DescriptorSlotKind::BorrowedStorage);
+        self.dataflow.shared = Some(scoped);
+        self.dataflow.replaced_rows = Some(replaced);
     }
 
     pub(crate) fn with_access_origins(
