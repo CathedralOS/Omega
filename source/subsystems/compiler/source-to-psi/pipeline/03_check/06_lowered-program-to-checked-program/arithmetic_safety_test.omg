@@ -517,3 +517,330 @@ public machine test_guard_facts_split_only_implied_operands()
     require_ok(!|guard_facts|::splits(|ir|::OP_LOG_AND, false, false));
     require_ok(ok_short && ok_zero);
 }
+
+// A slice must have room for the offset and the amount compared with
+// the remaining length. Check both the call contract and exact subtraction.
+public trait RemainingSpaceTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+data SpaceGuard [copy] {
+    case Fits;
+    case Reversed;
+    case Strict;
+    case OneCopy;
+    case MayBeEmpty;
+    case Opposite;
+    case Wrapping;
+    case DistinctCount;
+}
+
+machine read_length(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    reference: u32,
+    local: u32
+) -> u32
+    reaches |vm|::OsPageMemory {
+    let collection: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, reference, local, 0, 0);
+    |ir|::append_inst(program, block, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, collection, 0, 0)
+}
+
+machine check_space_guard(
+    guard: SpaceGuard,
+    required: u64,
+    accepted: bool8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    let bytes: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let shared: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, bytes);
+    let writable: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, bytes);
+    |ir|::init_lowered_program(@mutable program);
+    _ = |ir|::append_local(@mutable program, 3, writable, true, true);
+    |ir|::set_local_entry_range(@mutable program, 0, |ir|::EntryRange::Bounded { minimum: required as i128, maximum: 18446744073709551615i128 });
+    let callee: u32 = |ir|::append_block(@mutable program);
+    |ir|::set_block_terminator(@mutable program, callee, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    require_ok(|ir|::set_machines_at(
+        @mutable program,
+        0,
+        |fixture|::row(1, |types|::TYPE_UNIT, |fixture|::parameters(0, 1), |fixture|::block_range(0, callee, 1))
+    ));
+
+    let input: u32 = |ir|::append_local(@mutable program, 4, shared, true, false);
+    let output: u32 = |ir|::append_local(@mutable program, 5, writable, true, true);
+    let count: u32 = |ir|::append_local(@mutable program, 6, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(@mutable program, 3, |ir|::EntryRange::Bounded { minimum: 3, maximum: 18446744073709551615i128 });
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let first: u32 = |ir|::append_block(@mutable program);
+    let second: u32 = |ir|::append_block(@mutable program);
+    let yes: u32 = |ir|::append_block(@mutable program);
+    let no: u32 = |ir|::append_block(@mutable program);
+    let join: u32 = |ir|::append_block(@mutable program);
+    let success: u32 = |ir|::append_block(@mutable program);
+    let failure: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    let length: u32 = read_length(@mutable program, entry, shared, input);
+    let zero: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    let reject: u8 = match guard in SpaceGuard::MayBeEmpty {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_EQ
+    };
+    let empty: u32 = |ir|::append_inst(@mutable program, entry, reject, |types|::TYPE_BOOL, length, zero, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, empty, 0, failure, first);
+    |ir|::begin_block_insts(@mutable program, first);
+    let amount: u32 = read_length(@mutable program, first, shared, input);
+    let capacity: u32 = read_length(@mutable program, first, writable, output);
+    let upper: u32 = match guard in SpaceGuard::Wrapping {
+        true -> amount,
+        false -> capacity
+    };
+    let fits: u32 = |ir|::append_inst(@mutable program, first, |ir|::OP_LE, |types|::TYPE_BOOL, amount, upper, 0);
+    |ir|::set_block_terminator(@mutable program, first, |ir|::TERM_BRANCH, fits, 0, second, no);
+    |ir|::begin_block_insts(@mutable program, second);
+    let offset: u32 = read_length(@mutable program, second, shared, input);
+    let end: u32 = read_length(@mutable program, second, writable, output);
+    let policy: u64 = match guard in SpaceGuard::Wrapping {
+        true -> 1,
+        false -> 0
+    };
+    let room: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_SUB, |types|::TYPE_U64, end, offset, policy);
+    let separate: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, count, 0, 0);
+    let needed: u32 = match guard in SpaceGuard::DistinctCount {
+        true -> separate,
+        false -> offset
+    };
+    let limit: u32 = match guard in SpaceGuard::OneCopy {
+        true -> end,
+        false -> room
+    };
+    let comparison: u8 = match guard {
+        SpaceGuard::Fits -> |ir|::OP_LE,
+        SpaceGuard::Reversed -> |ir|::OP_GE,
+        SpaceGuard::Strict -> |ir|::OP_GT,
+        SpaceGuard::OneCopy -> |ir|::OP_LE,
+        SpaceGuard::MayBeEmpty -> |ir|::OP_LE,
+        SpaceGuard::Opposite -> |ir|::OP_GE,
+        SpaceGuard::Wrapping -> |ir|::OP_LE,
+        SpaceGuard::DistinctCount -> |ir|::OP_LE
+    };
+    let reversed: bool8 = guard in SpaceGuard::Reversed || guard in SpaceGuard::Strict;
+    let left: u32 = match reversed {
+        true -> limit,
+        false -> needed
+    };
+    let right: u32 = match reversed {
+        true -> needed,
+        false -> limit
+    };
+    let condition: u32 = |ir|::append_inst(@mutable program, second, comparison, |types|::TYPE_BOOL, left, right, 0);
+    |ir|::set_block_terminator(@mutable program, second, |ir|::TERM_BRANCH, condition, 0, yes, no);
+
+    // Lowered short-circuit conditions merge the two Boolean results
+    // before the success arm reloads the writable slice.
+    |ir|::begin_block_insts(@mutable program, yes);
+    let truth: u32 = |ir|::append_inst(@mutable program, yes, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    |ir|::set_block_terminator(@mutable program, yes, |ir|::TERM_JUMP, truth, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, no);
+    let falsity: u32 = |ir|::append_inst(@mutable program, no, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, no, |ir|::TERM_JUMP, falsity, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, join);
+    let both: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_BRANCH, both, 0, success, failure);
+
+    |ir|::begin_block_insts(@mutable program, success);
+    let actual: u32 = |ir|::append_inst(@mutable program, success, |ir|::OP_LOAD_LOCAL, writable, output, 0, 0);
+    require_ok(|ir|::append_arg(@mutable program, actual));
+    let call: u32 = |ir|::append_inst(@mutable program, success, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
+    let available: u32 = read_length(@mutable program, success, writable, output);
+    let width: u32 = |ir|::append_inst(@mutable program, success, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, required);
+    let last: u32 = |ir|::append_inst(@mutable program, success, |ir|::OP_SUB, |types|::TYPE_U64, available, width, 0);
+    |ir|::set_block_terminator(@mutable program, success, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    |ir|::begin_block_insts(@mutable program, failure);
+    |ir|::set_block_terminator(@mutable program, failure, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    require_ok(|ir|::set_machines_at(
+        @mutable program,
+        1,
+        |fixture|::row(2, |types|::TYPE_UNIT, |fixture|::parameters(1, 3), |fixture|::block_range(1, entry, 8))
+    ));
+    program.machine_count = 2;
+
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted == accepted);
+    require_ok(last != 0 && |checks|::exact_arithmetic_proved_at(@verdict, (last as u64) - 1) == accepted);
+    match accepted {
+        true -> require_ok(verdict.checked_machine_count == 2 && verdict.unproved_obligations == 0),
+        false -> require_ok(verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.inst_index == call)
+    };
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+}
+
+public machine test_nonempty_remaining_space()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Fits, 2, true);
+}
+
+public machine test_reversed_remaining_space()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Reversed, 2, true);
+}
+
+public machine test_strict_remaining_space()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Strict, 3, true);
+}
+
+public machine test_distinct_minima()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::DistinctCount, 4, true);
+}
+
+public machine test_distinct_minima_too_small()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::DistinctCount, 5, false);
+}
+
+public machine test_single_copy_is_insufficient()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::OneCopy, 2, false);
+}
+
+public machine test_empty_input_has_no_minimum()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::MayBeEmpty, 2, false);
+}
+
+public machine test_insufficient_for_third_byte()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Fits, 3, false);
+}
+
+public machine test_upper_bound_does_not_raise_minimum()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Opposite, 2, false);
+}
+
+public machine test_wrapping_gap_is_not_exact()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_space_guard(SpaceGuard::Wrapping, 2, false);
+}
+
+machine check_mutable_array_after_bool_phi(
+    index_upper: u64,
+    accepted: bool8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    _ = |types|::set_pool_length_at(@mutable program.types.pool, 0u64, |types|::FixedArrayLength::Literal { value: 256u64 });
+    program.types.pool.length_count = 1u32;
+    let table_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 1u32, 0u32);
+    let writable_table: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, table_ty);
+    |ir|::init_lowered_program(@mutable program);
+
+    let table: u32 = |ir|::append_local(@mutable program, 1, writable_table, true, true);
+    let slot_param: u32 = |ir|::append_local(@mutable program, 2, |types|::TYPE_U64, true, false);
+    let offset_param: u32 = |ir|::append_local(@mutable program, 3, |types|::TYPE_U64, true, false);
+    let limit_param: u32 = |ir|::append_local(@mutable program, 4, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(@mutable program, 1, |ir|::EntryRange::Bounded { minimum: 0, maximum: index_upper as i128 });
+
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let second: u32 = |ir|::append_block(@mutable program);
+    let yes: u32 = |ir|::append_block(@mutable program);
+    let no: u32 = |ir|::append_block(@mutable program);
+    let join: u32 = |ir|::append_block(@mutable program);
+    let write_block: u32 = |ir|::append_block(@mutable program);
+    let done: u32 = |ir|::append_block(@mutable program);
+
+    |ir|::begin_block_insts(@mutable program, entry);
+    let off_a: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, offset_param, 0, 0);
+    let lim_a: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, limit_param, 0, 0);
+    let first_ok: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LE, |types|::TYPE_BOOL, off_a, lim_a, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, first_ok, 0, second, no);
+
+    |ir|::begin_block_insts(@mutable program, second);
+    let off_b: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, offset_param, 0, 0);
+    let lim_b: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, limit_param, 0, 0);
+    let rem: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_SUB, |types|::TYPE_U64, lim_b, off_b, 0);
+    let one_u64: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 1);
+    let second_ok: u32 = |ir|::append_inst(@mutable program, second, |ir|::OP_LE, |types|::TYPE_BOOL, one_u64, rem, 0);
+    |ir|::set_block_terminator(@mutable program, second, |ir|::TERM_BRANCH, second_ok, 0, yes, no);
+
+    |ir|::begin_block_insts(@mutable program, yes);
+    let truth: u32 = |ir|::append_inst(@mutable program, yes, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    |ir|::set_block_terminator(@mutable program, yes, |ir|::TERM_JUMP, truth, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, no);
+    let falsity: u32 = |ir|::append_inst(@mutable program, no, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, no, |ir|::TERM_JUMP, falsity, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, join);
+    let both: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_BRANCH, both, 0, write_block, done);
+
+    |ir|::begin_block_insts(@mutable program, write_block);
+    let arr: u32 = |ir|::append_inst(@mutable program, write_block, |ir|::OP_LOAD_LOCAL, writable_table, table, 0, 0);
+    let idx: u32 = |ir|::append_inst(@mutable program, write_block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, slot_param, 0, 0);
+    let val: u32 = |ir|::append_inst(@mutable program, write_block, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0, 0, 1);
+    let write_inst: u32 = |ir|::append_inst(@mutable program, write_block, |ir|::OP_INDEX_WRITE, |types|::TYPE_U8, arr, idx, val as u64);
+    |ir|::set_block_terminator(@mutable program, write_block, |ir|::TERM_RETURN, 0, 0, 0, 0);
+
+    |ir|::begin_block_insts(@mutable program, done);
+    |ir|::set_block_terminator(@mutable program, done, |ir|::TERM_RETURN, 0, 0, 0, 0);
+
+    require_ok(|ir|::set_machines_at(
+        @mutable program,
+        0,
+        |fixture|::row(1, |types|::TYPE_UNIT, |fixture|::parameters(0, 4), |fixture|::block_range(0, entry, 7))
+    ));
+    program.machine_count = 1;
+
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted == accepted);
+    match accepted {
+        true -> require_ok(verdict.unproved_obligations == 0),
+        false -> require_ok(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == write_inst)
+    };
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+}
+
+public machine test_mutable_array_length_survives_unrelated_bool_phi()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_mutable_array_after_bool_phi(255, true);
+}
+
+public machine test_mutable_array_out_of_bounds_after_unrelated_bool_phi()
+    satisfies RemainingSpaceTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_mutable_array_after_bool_phi(256, false);
+}
