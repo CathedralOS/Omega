@@ -15,8 +15,7 @@ pub(crate) const DEFAULT_SLOW_CHECK_MS: u64 = 5_000;
 /// Number of active timed `judge_publication` invocations in this process.
 static TIMINGS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(feature = "publication-profile")]
-pub(super) fn timed() -> bool {
+pub(crate) fn timed() -> bool {
     TIMINGS_ACTIVE.load(Ordering::Acquire) > 0
 }
 

@@ -78,13 +78,9 @@ pub(crate) fn publish_stage(
     stats: Option<&mut frontend_stats::FrontendStageStats>,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
-    let entry_name = match entry {
-        ProductEntry::BuildBindings => None,
-        ProductEntry::Inspection(machine) => Some(machine),
-    };
     let compiled = compile_product::compile_product_via_side_tables_with_entry(
         &source,
-        entry_name,
+        entry,
         declaration_usage,
         timings,
     )?;

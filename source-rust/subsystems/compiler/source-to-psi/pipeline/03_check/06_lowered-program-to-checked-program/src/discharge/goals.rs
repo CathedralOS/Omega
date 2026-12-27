@@ -66,18 +66,27 @@ const VERIFIED_GOAL_SHARDS: usize = 16;
 /// where every cited assumption and axiom is resolved in full against the
 /// query point's live dominating rows.
 pub(crate) struct VerifiedGoalTable {
+    proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     shards: [std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS],
 }
 
 impl Default for VerifiedGoalTable {
     fn default() -> Self {
         Self {
+            proofs: None,
             shards: std::array::from_fn(|_| std::sync::Mutex::default()),
         }
     }
 }
 
 impl VerifiedGoalTable {
+    pub(super) fn new(proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>) -> Self {
+        Self {
+            proofs,
+            ..Self::default()
+        }
+    }
+
     #[inline]
     fn hash_prop(proposition: &Proposition) -> u64 {
         use std::hash::BuildHasher;
@@ -1274,13 +1283,31 @@ pub(crate) fn decide_indexed_discharged(
             return Ok(Discharged::Verified);
         }
     }
+    let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
+    if let Some(proofs) = proofs {
+        let initial = match &available {
+            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+        };
+        let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
+        if let Some(evidence) = proofs.verify(context, id, obligation, &goal, initial, cache) {
+            return Ok(match seal_mode {
+                EvidenceMode::None => Discharged::Verified,
+                EvidenceMode::OperationSafety
+                | EvidenceMode::CollectionRequirement
+                | EvidenceMode::Retained => {
+                    Discharged::ProofEvidence(std::sync::Arc::new(evidence))
+                }
+            });
+        }
+        proofs.search();
+    }
     let finish_verify = |goal: Proposition,
                          selected: Hypotheses<&Proposition>,
                          proof_evidence: ProofEvidenceEnvelope|
      -> Checked<Discharged> {
         match seal_mode {
             EvidenceMode::None => {
-                let (used_assumptions, used_axioms, _proof_evidence) = verify_compacted_only(
+                let (used_assumptions, used_axioms, accepted_proof) = verify_compacted_only(
                     context,
                     id,
                     obligation,
@@ -1288,14 +1315,34 @@ pub(crate) fn decide_indexed_discharged(
                     selected,
                     proof_evidence,
                 )?;
+                if let Some(proofs) = proofs {
+                    proofs.record(
+                        id,
+                        obligation,
+                        &goal,
+                        &used_assumptions,
+                        &used_axioms,
+                        &accepted_proof,
+                    );
+                }
                 if let Some(verified_goals) = verified_goals {
                     verified_goals.insert(goal, used_assumptions, used_axioms);
                 }
                 Ok(Discharged::Verified)
             }
             EvidenceMode::OperationSafety | EvidenceMode::CollectionRequirement => {
-                let (evidence, _, _) =
+                let (evidence, assumptions, axioms) =
                     verify_compacted(context, id, obligation, goal, selected, proof_evidence)?;
+                if let Some(proofs) = proofs {
+                    proofs.record(
+                        id,
+                        obligation,
+                        &evidence.goal,
+                        &assumptions,
+                        &axioms,
+                        &evidence.proof_evidence,
+                    );
+                }
                 Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
             }
             EvidenceMode::Retained => {

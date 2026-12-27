@@ -88,6 +88,7 @@ pub(crate) struct CompilationJudgmentRequest<'a> {
     pub policy: crate::ProofWorkPolicy,
     pub options: CompilationJudgmentOptions,
     pub retain_reuse: bool,
+    pub proof_session: Option<&'a crate::ProofSession>,
     pub verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
 }
 
@@ -98,6 +99,7 @@ impl<'a> CompilationJudgmentRequest<'a> {
             policy,
             options,
             retain_reuse: false,
+            proof_session: None,
             verified_prelude: None,
         }
     }
@@ -254,6 +256,7 @@ pub(crate) fn rejudge_optimized_closure(
                     Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
                     None => crate::PassOneDischargeReuse::None,
                 },
+                proof_session: None,
                 verified_prelude: None,
                 policy,
             },
@@ -327,6 +330,7 @@ pub(crate) fn judge_compilation_judgment(
         policy,
         options,
         retain_reuse,
+        proof_session,
         verified_prelude,
     } = request;
     let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
@@ -395,7 +399,9 @@ pub(crate) fn judge_compilation_judgment(
                     fact_accounting: options.fact_accounting,
                 }
             };
-            let reuse_mode = if retain_reuse {
+            let reuse_mode = if retain_reuse
+                && policy.automatic_discharge != crate::AutomaticDischargeMode::FloorOnly
+            {
                 crate::PassOneDischargeReuse::Capture(&mut root_snapshots)
             } else {
                 crate::PassOneDischargeReuse::None
@@ -408,6 +414,7 @@ pub(crate) fn judge_compilation_judgment(
                 ExamineOptions {
                     retention,
                     pass_one_reuse: reuse_mode,
+                    proof_session,
                     verified_prelude,
                     policy,
                 },

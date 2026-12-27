@@ -970,10 +970,23 @@ fn compile_target(
                 stage.deployment_targets(),
                 |_| "a portable Psi publication produces no native target operations",
             )?;
+            let ProjectBuildMode::EmitPsi { path, .. } = &request.mode else {
+                return Err(output_error(
+                    "portable publication requires a Psi destination",
+                ));
+            };
+            let prior = std::fs::read(path).ok().and_then(|bytes| {
+                terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+                    .ok()
+                    .and_then(|artifact| artifact.proof_ledger().cloned())
+            });
+            let session =
+                compiler::ProofSession::new(compiler_identity::compiler_identity(), prior);
             let compiled = observer.record_timeline("compile_psi", || {
                 compiler::compile_with_timings(
                     CompileRequest::Psi(stage.source()),
                     compiler::CompileOptions {
+                        proof_session: Some(&session),
                         advisories: Some(&mut advisories),
                         declaration_usage: Some(declaration_usage),
                         ..Default::default()
@@ -1076,6 +1089,7 @@ fn compile_target(
                             entry_memory: &[],
                         },
                         compiler::CompileOptions {
+                            proof_session: None,
                             validators: Some(&request.stage_validators),
                             advisories: Some(&mut advisories),
                             declaration_usage: Some(declaration_usage),

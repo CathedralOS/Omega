@@ -85,6 +85,7 @@ pub struct PublicationJudgmentRequest<'a> {
     /// before proof trees are released (default `false`: zero overhead).
     pub fact_accounting: bool,
     /// Borrow frozen results from matching Build preludes when available.
+    pub proof_session: Option<&'a crate::ProofSession>,
     pub verified_prelude: Option<VerifiedPreludeRequest<'a>>,
 }
 
@@ -114,6 +115,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         policy,
         eager_advisories,
         fact_accounting,
+        proof_session,
         verified_prelude,
     } = request;
     let options = CompilationJudgmentOptions::production(
@@ -145,6 +147,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             policy,
             options,
             retain_reuse: candidate_closure.is_some(),
+            proof_session,
             verified_prelude,
         },
     );

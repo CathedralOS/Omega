@@ -33,6 +33,7 @@ pub(super) struct Examined {
 pub(super) struct ExamineOptions<'a> {
     pub(super) retention: crate::discharge::DischargeRetention,
     pub(super) pass_one_reuse: crate::PassOneDischargeReuse<'a>,
+    pub(super) proof_session: Option<&'a crate::ProofSession>,
     pub(super) verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
     pub(super) policy: crate::ProofWorkPolicy,
 }
@@ -42,6 +43,7 @@ impl Default for ExamineOptions<'_> {
         Self {
             retention: crate::discharge::DischargeRetention::RetainAll,
             pass_one_reuse: crate::PassOneDischargeReuse::None,
+            proof_session: None,
             verified_prelude: None,
             policy: crate::ProofWorkPolicy::default(),
         }
@@ -66,6 +68,7 @@ pub(super) fn examine(
     let ExamineOptions {
         retention,
         pass_one_reuse,
+        proof_session,
         verified_prelude,
         policy,
     } = options;
@@ -307,6 +310,7 @@ pub(super) fn examine(
                                 crate::PassOneDischargeReuse::Reuse(reuse)
                             }
                         },
+                        proof_session,
                         prelude_plan: prelude_plan.as_ref(),
                         activity,
                         monitor: monitor.handle(),

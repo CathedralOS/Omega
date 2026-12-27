@@ -114,6 +114,8 @@ impl ArtifactHeaders {
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
+    ledger_bytes: Option<std::sync::Arc<[u8]>>,
+    ledger: Option<std::sync::Arc<crate::proof_ledger::ProofLedger>>,
     headers: std::sync::Arc<std::sync::OnceLock<ArtifactHeaders>>,
     pending: Option<PendingOptimization>,
     debug_bytes: Option<std::sync::Arc<[u8]>>, // Validated canonical debug-map bytes, if present.
@@ -212,6 +214,8 @@ impl CanonicalTerminalArtifact {
             debug_bytes: debug_bytes.map(std::sync::Arc::from),
             published_manifest: Default::default(),
             publication: None,
+            ledger: None,
+            ledger_bytes: None,
             semantic_module: std::sync::Arc::new(closed),
         })
     }
@@ -231,6 +235,8 @@ impl CanonicalTerminalArtifact {
             debug_bytes: None,
             published_manifest: Default::default(),
             publication: None,
+            ledger: None,
+            ledger_bytes: None,
             semantic_module: std::sync::Arc::new(closed),
         })
     }
@@ -310,6 +316,8 @@ impl CanonicalTerminalArtifact {
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
         self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());
+        self.ledger = None;
+        self.ledger_bytes = None;
         self.publication = Some(PublicationSection {
             metadata,
             metadata_bytes,
@@ -358,6 +366,8 @@ impl CanonicalTerminalArtifact {
             target_identity,
         ));
         self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());
+        self.ledger = None;
+        self.ledger_bytes = None;
         self.publication = Some(PublicationSection {
             metadata: std::sync::Arc::clone(&prior_section.metadata),
             metadata_bytes: std::sync::Arc::clone(&prior_section.metadata_bytes),
@@ -400,6 +410,8 @@ impl CanonicalTerminalArtifact {
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
         self.published_manifest = std::sync::Arc::new(published_manifest);
+        self.ledger = None;
+        self.ledger_bytes = None;
         self.publication = Some(PublicationSection {
             metadata,
             metadata_bytes,
@@ -443,6 +455,22 @@ impl CanonicalTerminalArtifact {
         self.publication.as_ref()?.evidence.as_ref()
     }
 
+    /// This is a proof-search input only. No host trust is inherited.
+    pub fn proof_ledger(&self) -> Option<&std::sync::Arc<crate::proof_ledger::ProofLedger>> {
+        self.ledger.as_ref()
+    }
+
+    pub fn with_proof_ledger(mut self, ledger: crate::proof_ledger::ProofLedger) -> Self {
+        self.ledger = None;
+        self.ledger_bytes = None;
+        self.ledger_bytes = self.with_encoded_sections(|sections| {
+            ledger
+                .encode(sections, self.view().identity())
+                .map(std::sync::Arc::from)
+        });
+        self
+    }
+
     /// Borrows every wire section of this artifact in canonical envelope order
     /// without concatenating them into a contiguous buffer.
     pub fn with_encoded_sections<Result>(
@@ -483,7 +511,7 @@ impl CanonicalTerminalArtifact {
             }
         }
         push_len(&mut header, &mut cursor, publication.map_or(0, <[u8]>::len));
-        let mut sections: [&[u8]; 5] = [&header[..cursor], semantic, optimization, &[], &[]];
+        let mut sections: [&[u8]; 6] = [&header[..cursor], semantic, optimization, &[], &[], &[]];
         let mut section_count = 3usize;
         if let Some(debug_bytes) = debug {
             sections[section_count] = debug_bytes;
@@ -491,6 +519,10 @@ impl CanonicalTerminalArtifact {
         }
         if let Some(publication_bytes) = publication {
             sections[section_count] = publication_bytes;
+            section_count += 1;
+        }
+        if let Some(ledger) = &self.ledger_bytes {
+            sections[section_count] = ledger;
             section_count += 1;
         }
         consume(&sections[..section_count])
@@ -547,16 +579,18 @@ impl CanonicalTerminalArtifact {
         let publication = (publication_len != 0)
             .then(|| cursor.take(publication_len))
             .transpose()?;
-        if cursor.remaining() != 0 {
-            return Err(
-                CanonicalTerminalArtifactEnvelopeError::TrailingBytes(cursor.remaining()).into(),
-            );
+        let remaining = cursor.remaining();
+        let prefix = bytes.len() - remaining;
+        if remaining != 0 && !bytes[prefix..].starts_with(b"PSIALN\0\0") {
+            return Err(CanonicalTerminalArtifactEnvelopeError::TrailingBytes(remaining).into());
         }
 
         // The companion sections are parsed once and re-encoded once to prove
         // their canonical form; pay for both before reading them.
-        let companion_bytes =
-            optimization_bytes.len() + debug_bytes.map_or(0, <[u8]>::len) + publication_len;
+        let companion_bytes = optimization_bytes.len()
+            + debug_bytes.map_or(0, <[u8]>::len)
+            + publication_len
+            + remaining;
         account
             .charge(
                 "parse and re-encode artifact sections",
@@ -626,6 +660,13 @@ impl CanonicalTerminalArtifact {
         {
             return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
         }
+        if remaining != 0 {
+            let ledger =
+                crate::proof_ledger::ProofLedger::decode(bytes, prefix, artifact.view().identity())
+                    .ok_or(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections)?;
+            artifact.ledger = Some(std::sync::Arc::new(ledger));
+            artifact.ledger_bytes = Some(std::sync::Arc::from(&bytes[prefix..]));
+        }
         Ok(artifact)
     }
 
@@ -661,6 +702,8 @@ impl CanonicalTerminalArtifact {
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
+            ledger: self.ledger.clone(),
+            ledger_bytes: self.ledger_bytes.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.host_admitted()?),
         }))
     }
@@ -692,6 +735,8 @@ impl CanonicalTerminalArtifact {
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
+            ledger: self.ledger.clone(),
+            ledger_bytes: self.ledger_bytes.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.contained_admitted()?),
         }))
     }
@@ -740,6 +785,8 @@ impl CanonicalTerminalArtifact {
         let Self {
             headers,
             pending: _,
+            ledger: _,
+            ledger_bytes: _,
             debug_bytes,
             published_manifest,
             publication,

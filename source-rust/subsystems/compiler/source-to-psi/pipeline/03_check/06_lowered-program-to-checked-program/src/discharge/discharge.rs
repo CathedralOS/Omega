@@ -36,6 +36,7 @@ mod each_custody;
 mod goals;
 pub(crate) use goals::VerifiedGoalTable;
 mod knowledge_index;
+pub(crate) mod ledger;
 #[cfg(test)]
 mod loan_phase;
 mod machine;
@@ -194,7 +195,9 @@ pub(crate) struct PassOneSnapshots {
 /// Per-machine Pass 1 accepted outputs held for fail-closed reuse in Pass 2.
 pub(crate) struct PassOneMachineEntry {
     pub(crate) snapshot: PassOneMachineSnapshot,
-    pub(crate) discharge: MachineDischarge,
+    // An all-Verified table needs only its checked size. Keep exceptional
+    // verdicts (e.g. ranking witnesses and target conditions) verbatim.
+    pub(crate) discharge: Option<MachineDischarge>,
     pub(crate) seals: Vec<ObligationEvidenceSeal>,
     pub(crate) facts: Option<checked_program::CheckedSemanticFacts>,
 }
@@ -318,8 +321,21 @@ impl PassOneMachineReuse {
                         && taken.windows.iter().all(|window| window.verdict.is_ok())
                         && taken.conflicts.is_empty();
                     all_ok.then_some(PassOneMachineEntry {
+                        discharge: if taken.verdicts.len() == snapshot.obligations_len
+                            && taken
+                                .verdicts
+                                .values()
+                                .all(|verdict| matches!(verdict, Ok(Discharged::Verified)))
+                            && taken.uses.is_empty()
+                            && taken.windows.is_empty()
+                            && taken.counterexamples.is_empty()
+                            && taken.reused_seals.is_empty()
+                        {
+                            None
+                        } else {
+                            Some(taken)
+                        },
                         snapshot,
-                        discharge: taken,
                         seals: slot_seals,
                         facts: slot_facts,
                     })
@@ -1639,6 +1655,7 @@ pub(crate) fn finish_discharge<'m>(
         DischargeExecutionContext {
             retention,
             pass_one_reuse: PassOneDischargeReuse::None,
+            proof_session: None,
             prelude_plan: None,
             activity,
             monitor,
@@ -1653,6 +1670,7 @@ pub(crate) fn empty_branch_warnings() -> branch_warnings::Deferred {
 pub(crate) struct DischargeExecutionContext<'a, 'r> {
     pub(crate) retention: DischargeRetention,
     pub(crate) pass_one_reuse: PassOneDischargeReuse<'r>,
+    pub(crate) proof_session: Option<&'a crate::ProofSession>,
     pub(crate) prelude_plan: Option<&'a crate::publication::prelude_reuse::PreludeClosurePlan>,
     pub(crate) activity: &'a mut ProofSearchActivity,
     pub(crate) monitor: &'a crate::reports::slow_check::SlowCheckMonitor,
@@ -1671,6 +1689,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         retention,
         mut pass_one_reuse,
         prelude_plan,
+        proof_session,
         activity,
         monitor,
     } = execution;
@@ -1767,6 +1786,12 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
+    let batch = proof_session
+        .and_then(|session| ledger::Batch::prepare(session, module, checking, activity));
+    let timed = crate::reports::slow_check::timed();
+    let discharge_start = timed.then(std::time::Instant::now);
+    let pass_hits = std::sync::atomic::AtomicUsize::new(0);
+    let recheck_ns = std::sync::atomic::AtomicU64::new(0);
     let mut captured = pass_one_reuse.begin_capture(module.machines.len());
     let capture_snapshots = captured.is_some();
     let reuse_ref = match &pass_one_reuse {
@@ -1865,9 +1890,21 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         == Some(&entry.snapshot.claims);
                 if analyses_match && let Some(reused) = pending_guard.entry.take() {
                     drop(pending_guard);
+                    pass_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     drop(owned_formed);
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
-                    return Ok((reused.discharge, reused.seals, reused.facts, None));
+                    let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
+                        verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
+                        uses: Vec::new(),
+                        windows: Vec::new(),
+                        #[cfg(any(test, feature = "test-support"))]
+                        weakened_joins: Vec::new(),
+                        conflicts: Vec::new(),
+                        counterexamples: Vec::new(),
+                        branch_warnings: branch_warnings::Deferred::default(),
+                        reused_seals: Vec::new(),
+                    });
+                    return Ok((discharge, reused.seals, reused.facts, None));
                 }
             }
             let captured_snapshot = if capture_snapshots
@@ -1889,7 +1926,12 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let allow_nested_parallel = checking_single_machine
                 || (tables.obligations.len() >= machine::MIN_PARALLEL_OPERATIONS
                     && tables.obligations.len() > batch_obligations / 2);
+            let proofs = batch
+                .as_ref()
+                .and_then(|plan| plan.machines.get(machine_slot));
+            let machine_start = timed.then(std::time::Instant::now);
             let mut result = machine(
+                proofs.cloned(),
                 formed,
                 owned_formed,
                 &inhabitation,
@@ -1967,6 +2009,18 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                 }
             }
+            let rechecked = match proofs {
+                Some(machine) => machine.rechecked(),
+                None => batch.is_none(),
+            };
+            if let Some(started) = machine_start
+                && rechecked
+            {
+                recheck_ns.fetch_add(
+                    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
             let machine_capture = captured_snapshot.map(|snapshot| (machine_slot, snapshot));
             Ok((result, machine_seals, machine_facts, machine_capture))
         },
@@ -1984,6 +2038,19 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     )?;
     if let Some(collected) = &mut collected_facts {
         collected.sort_by_machine();
+    }
+    let (reused, certificates) = batch.map_or((0, 0), ledger::Batch::finish);
+    if let Some(started) = discharge_start {
+        let total = module.machines.len();
+        let reused = reused + pass_hits.into_inner();
+        let rechecked = total - reused;
+        let decision = if reused == 0 { "FULL_RECHECK" } else { "REUSE" };
+        let pass = if reuse_ref.is_some() { 2 } else { 1 };
+        eprintln!(
+            "[tier6a] reused={reused} rechecked={rechecked} total={total} decision={decision} pass={pass} certificates={certificates} recheck_us={:.3} discharge_us={:.3}",
+            recheck_ns.into_inner() as f64 / 1000.0,
+            started.elapsed().as_secs_f64() * 1e6
+        );
     }
     if let PassOneDischargeReuse::Capture(out) = &mut pass_one_reuse {
         **out = captured;
