@@ -77,12 +77,12 @@ impl Lineage {
 
 pub(crate) fn root_of_place(
     machine: MachineId,
-    places: &IdTable<ExactPlaceId, PlaceRow>,
+    places: &terminal_check_tables::PlaceRows,
     place: ExactPlaceId,
 ) -> Checked<PlaceId> {
     let mut at = place;
     for _ in 0..places.len() {
-        let row = terminal_check_tables::row(places, at, machine, Construct::Place(at))?;
+        let row = places.checked(at, machine, Construct::Place(at))?;
         match row.origin {
             PlaceOrigin::Root(root) => return Ok(root),
             PlaceOrigin::Projection { parent, .. } => at = parent,
@@ -98,13 +98,13 @@ pub(crate) fn root_of_place(
 
 pub(crate) fn lineage(
     machine: MachineId,
-    places: &IdTable<ExactPlaceId, PlaceRow>,
+    places: &terminal_check_tables::PlaceRows,
     place: ExactPlaceId,
 ) -> Checked<Lineage> {
     let mut segments = Vec::new();
     let mut at = place;
     for _ in 0..places.len() {
-        let row = terminal_check_tables::row(places, at, machine, Construct::Place(at))?;
+        let row = places.checked(at, machine, Construct::Place(at))?;
         match row.origin {
             PlaceOrigin::Root(root) => {
                 segments.reverse();

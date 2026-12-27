@@ -171,7 +171,7 @@ impl<'a> Lowering<'a> {
         at: ProgramPoint,
         content: Content,
     ) -> Checked<()> {
-        terminal_check_tables::row(&self.tables.places, place, self.id, Construct::Place(place))?;
+        self.tables.places.checked(place, self.id, Construct::Place(place))?;
         self.writes.push(WriteRow { place, at, content });
         self.touch_selected(place)
     }

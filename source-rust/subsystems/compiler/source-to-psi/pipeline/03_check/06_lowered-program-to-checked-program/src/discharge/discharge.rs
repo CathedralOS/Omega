@@ -62,7 +62,7 @@ use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
-    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures,
+    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructures,
     ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
 };
 pub(crate) use substitution::{
@@ -367,9 +367,9 @@ impl PassOneDischargeReuse<'_> {
 
 #[cfg(test)]
 #[test]
-fn explicit_capture_reaches_the_first_machine_past_the_former_limit() {
-    const FORMER_BODY_STORAGE_CAPTURE_LIMIT: usize = 8_192;
-    let machine_count = FORMER_BODY_STORAGE_CAPTURE_LIMIT + 1;
+fn snapshot_slots_cover_every_machine_without_retaining_body_state() {
+    let machine_count = 8_193;
+
     let mut output = None;
     let request = PassOneDischargeReuse::Capture(&mut output);
     let capture = request

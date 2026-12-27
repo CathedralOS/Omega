@@ -1035,7 +1035,7 @@ impl<'a> Storage<'a> {
         let mut at =
             *terminal_check_tables::row(&tables.roots, place.root, self.machine, concerns)?;
         for segment in &place.segments {
-            let row = terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+            let row = tables.places.checked(at, self.machine, concerns)?;
             let Some(child) = row.child(&tables.places, *segment) else {
                 return Ok(None);
             };

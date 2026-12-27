@@ -1131,6 +1131,29 @@ mod tests {
     }
 
     #[test]
+    fn optimization_receipt_preserves_the_checked_input_across_artifact_clones() {
+        let input = closed_module(false);
+        let mut rewritten = input.module().clone();
+        let mut identities = rewritten.identities.into_builder();
+        identities.intern("rewritten");
+        rewritten.identities = identities.build();
+        let output = ClosedTerminalModule::new(rewritten).unwrap();
+        let selections = optimization::PsiOptimizationSelections::new([
+            optimization::PsiOptimization::ControlFlowCleanup,
+        ])
+        .unwrap();
+        let pending = PendingOptimization::new(selections, input.module().clone()).unwrap();
+        let artifact =
+            CanonicalTerminalArtifact::from_checked_output(output.clone(), Some(pending)).unwrap();
+        let shared = artifact.clone();
+        assert_ne!(input.identity(), output.identity());
+        assert_eq!(shared.optimization().input_semantic(), input.identity());
+        assert_eq!(shared.optimization().output_semantic(), output.identity());
+        assert_eq!(artifact.manifest(), shared.manifest());
+        assert!(std::ptr::eq(artifact.optimization(), shared.optimization()));
+    }
+
+    #[test]
     fn artifact_envelope_requires_v4_with_or_without_publication() {
         let closed = closed_module(false);
         let record = optimization_record(&closed);

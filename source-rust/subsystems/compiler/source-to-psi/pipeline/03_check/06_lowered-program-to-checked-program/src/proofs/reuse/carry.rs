@@ -177,7 +177,7 @@ impl Carry<'_> {
                             .tables
                             .values
                             .get(mine)
-                            .is_some_and(|mine| self.same_value(theirs, mine)),
+                            .is_some_and(|mine| self.same_value(&theirs, &mine)),
                         // Value parameters appear as formals in the generic body even if unused.
                         Some(Moved::Literal(_)) | None => matches!(
                             theirs.origin,

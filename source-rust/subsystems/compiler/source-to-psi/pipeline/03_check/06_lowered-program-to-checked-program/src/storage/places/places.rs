@@ -50,7 +50,7 @@ use semantic_vocabulary::{
     OperationId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId,
     StructuralPlaceKind, StructuralTypeId, ValueId,
 };
-use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow, Segment};
+use terminal_check_tables::bindings::{PlaceOrigin, Segment};
 use terminal_check_tables::edges::Actual;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::ValueOrigin;

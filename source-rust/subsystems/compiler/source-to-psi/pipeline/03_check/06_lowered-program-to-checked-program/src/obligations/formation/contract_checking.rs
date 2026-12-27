@@ -11,7 +11,7 @@ use super::clause_applications;
 /// Contract formation may search for proofs. Checking existing evidence uses
 /// only scratch space while this scope holds the declarations exclusively.
 pub struct ContractCheckingScope<'a> {
-    structures: Option<crate::MachineStructures>, // Precomputed per-machine structures; cleared only by test-support `checking()`.
+    structures: Option<crate::MachineStructures>, // Per-machine inference inputs, taken at discharge.
     elaboration: &'a mut terminal_check_tables::program::Elaboration, // Exclusive borrow ensures no unsynchronized edits while a `FormedModule` view is live.
 }
 
@@ -400,28 +400,9 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     // instructions, storage paths, descriptor signatures and write frames
     // used to locate a read or write are already fixed here.
     let tables = &elaboration.tables.machines;
-    let form = |id: MachineId, tables: &terminal_check_tables::MachineTables| {
-        let _guard = monitor.machine("machine_structure", id, tables.obligations.len(), 0);
-        let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
-        crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
-            .map(|structure| crate::FormedMachine {
-                structure: std::sync::Arc::new(structure),
-                inputs: Default::default(),
-            })
-    };
-    let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
-        use worker_budget::prelude::*;
-        let rows: Vec<_> = (0..tables.len())
-            .into_par_iter()
-            .map(|slot| {
-                let id = tables.identity_at(slot).expect("machine table position");
-                (id, form(id, tables.get(id).expect("machine table row")))
-            })
-            .collect();
-        arena::IdTable::from_rows(rows).expect("ordered machine table")
-    } else {
-        tables.map(form)
-    };
+    // Record the machine domain without constructing every graph, value
+    // context and storage boundary before a single body can be discharged.
+    let structures = tables.map(|_, _| std::sync::OnceLock::new());
     for (id, machine) in tables.iter() {
         for invocation in machine.invocations.values() {
             if let terminal_check_tables::edges::Callee::Declared(
@@ -488,7 +469,9 @@ impl ContractCheckingScope<'_> {
     // and checked join plans while keeping `structure` intact.
     fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
         if let Some(structures) = &mut self.structures
-            && let Some(Ok(row)) = structures.get_mut(id)
+            && let Some(Ok(row)) = structures
+                .get_mut(id)
+                .and_then(std::sync::OnceLock::get_mut)
         {
             row.inputs.take();
             row.structure.join_plan.discard_checked();

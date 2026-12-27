@@ -430,8 +430,13 @@ fn finalize_publication_module(
             Some(Arc::new(combined))
         }
     };
-    let mut module =
-        terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
+    let mut module = if optimization.is_some() {
+        // A rewrite receipt must bind the exact output as well as the input.
+        terminal_codec::ClosedTerminalModule::for_publication(module)
+    } else {
+        terminal_codec::ClosedTerminalModule::new(module)
+    }
+    .map_err(PublicationError::Seals)?;
     match purpose {
         PublicationPurpose::Program if !waits.is_empty() => {
             module

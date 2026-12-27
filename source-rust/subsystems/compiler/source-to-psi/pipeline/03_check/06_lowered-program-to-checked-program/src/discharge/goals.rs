@@ -1052,15 +1052,16 @@ pub(crate) fn decide_indexed_with_arrivals(
             && let Some(verified_goals) = verified_goals
             && let Some(matched) = verified_goals.lookup(&shared_index, &goal, hypotheses, cache)
         {
-            if let Some((used_assumptions, used_axioms)) = matched {
-                if cache && let Some(entry) = verified_arrivals.get(slot) {
-                    let mut cell = entry.lock().expect("verified arrival");
-                    *cell = Some(VerifiedArrivalEvidence::new(
-                        used_assumptions,
-                        used_axioms,
-                        ArrivalProof::Verified(goal),
-                    ));
-                }
+            if let Some((used_assumptions, used_axioms)) = matched
+                && cache
+                && let Some(entry) = verified_arrivals.get(slot)
+            {
+                let mut cell = entry.lock().expect("verified arrival");
+                *cell = Some(VerifiedArrivalEvidence::new(
+                    used_assumptions,
+                    used_axioms,
+                    ArrivalProof::Verified(goal),
+                ));
             }
             return Ok(ArrivalOutcome::Verified);
         }

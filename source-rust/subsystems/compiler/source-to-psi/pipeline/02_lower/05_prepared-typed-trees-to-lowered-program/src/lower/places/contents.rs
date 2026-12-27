@@ -16,10 +16,10 @@ use semantic_vocabulary::{
     CanonicalStructuralPathSegment, MachineId, OperationId, PlaceId, Proposition, ScalarTerm,
     ScalarType, StructuralPlaceKind, StructuralTypeId,
 };
-use terminal_check_tables::bindings::{Content, PlaceOrigin, PlaceRow, Segment, intern_projection};
+use terminal_check_tables::bindings::{Content, PlaceOrigin, Segment, intern_projection};
 use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_check_tables::{
-    Checked, CheckingRows, Construct, ExactPlaceId, MachineTables, MachineValues, ProgramPoint,
+    Checked, Construct, ExactPlaceId, MachineTables, MachineValues, ProgramPoint,
 };
 use terminal_psi::{
     OperationKind, StructuralAccess, StructuralFieldType, StructuralPathSegment,

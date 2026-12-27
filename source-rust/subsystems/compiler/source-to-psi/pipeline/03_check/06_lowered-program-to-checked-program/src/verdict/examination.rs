@@ -1318,12 +1318,73 @@ mod refusal_tests {
                             .values()
                             .all(|machine| machine.verdicts.values().all(Result::is_ok))
                     );
-                    examined.discharged.seals
+                    let seals = examined.discharged.seals;
+                    let evidence = terminal_codec::EvidenceSeals::for_module(
+                        &examined.elaboration.module,
+                        seals.clone(),
+                    )
+                    .unwrap();
+                    let bytes = terminal_codec::encode_operation_evidence(&evidence).unwrap();
+                    (seals, bytes)
                 })
         };
         let serial = check(1);
-        assert!(serial.len() >= 160);
+        assert!(serial.0.len() >= 160);
         assert_eq!(check(3), serial);
+    }
+
+    #[test]
+    fn changed_body_cannot_inherit_a_proof_for_the_same_obligation_slot() {
+        let lower = |amount: u64| {
+            crate::test_pipeline::lower_entry_with_core(&format!(
+                "machine entry(base: u64) -> u64 {{ (base % 1000u64) + {amount}u64 }}"
+            ))
+        };
+        fn check(
+            elaboration: Elaboration,
+            pass_one_reuse: crate::PassOneDischargeReuse<'_>,
+        ) -> Examined {
+            examine(
+                Ok(elaboration),
+                &[],
+                &[],
+                None,
+                ExamineOptions {
+                    retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                        seal_operations: true,
+                        retain_branch_warnings: false,
+                        eager_branch_warnings: false,
+                        fact_accounting: crate::FactAccountingMode::Disabled,
+                    },
+                    pass_one_reuse,
+                    ..ExamineOptions::default()
+                },
+                &mut crate::ProofSearchActivity::default(),
+                &mut Vec::new(),
+            )
+            .expect("well-formed addition")
+        }
+        let mut captured = None;
+        let first = check(
+            lower(1),
+            crate::PassOneDischargeReuse::Capture(&mut captured),
+        );
+        let mut discharge = first.discharged;
+        let seals = std::mem::take(&mut discharge.seals);
+        assert!(!seals.is_empty());
+        let count = discharge.machines.len();
+        let reuse = crate::PassOneMachineReuse::build(
+            captured.expect("snapshots"),
+            discharge,
+            seals,
+            None,
+            &vec![true; count],
+            vec![false; count],
+        );
+        let changed = check(lower(u64::MAX), crate::PassOneDischargeReuse::Reuse(&reuse));
+        assert!(changed.discharged.machines.values().any(|result|
+            result.verdicts.values().any(|verdict| matches!(verdict, Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_))))
+        ));
     }
 
     fn minimal_elaboration() -> Elaboration {

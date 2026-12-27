@@ -158,7 +158,7 @@ pub(super) fn places_are_interned(machine: MachineId, tables: &MachineTables) ->
             ));
         }
         let mut previous = None;
-        for child in &row.children {
+        for child in row.children {
             let segment = match tables.places.get(*child).map(|row| row.origin) {
                 Some(PlaceOrigin::Projection { parent, segment }) if parent == place => segment,
                 _ => {

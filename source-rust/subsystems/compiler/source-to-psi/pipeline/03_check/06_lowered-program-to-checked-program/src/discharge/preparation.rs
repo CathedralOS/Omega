@@ -112,7 +112,9 @@ pub(crate) struct FormedMachine {
     pub(crate) inputs: std::sync::OnceLock<MachineProofInputs>, // Populated on first real check; never populated for bodyless requirements.
 }
 
-pub(crate) type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
+// Inference borrows only machines it actually examines. Discharge takes
+// these slots by value, forming the rest on their owning workers.
+pub(crate) type MachineStructures = IdTable<MachineId, std::sync::OnceLock<Checked<FormedMachine>>>;
 
 impl MachineStructure {
     pub(crate) fn new(
@@ -327,6 +329,14 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         None => match formed.structures {
             Some(rows) => {
                 let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                    .get_or_init(|| {
+                        MachineStructure::new(lowered, tables, &module.types.structural_types).map(
+                            |structure| FormedMachine {
+                                structure: std::sync::Arc::new(structure),
+                                inputs: Default::default(),
+                            },
+                        )
+                    })
                     .as_ref()
                     .map_err(Clone::clone)?;
                 (machine.structure.clone(), &machine.inputs)

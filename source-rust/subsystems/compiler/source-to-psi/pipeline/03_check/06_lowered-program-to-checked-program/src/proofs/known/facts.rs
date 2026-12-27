@@ -54,7 +54,7 @@ impl ProofValues<'_> {
     pub(crate) fn is_scalar_input(self, value: ValueId) -> bool {
         let row = match self {
             Self::Machine(values) => values.get(value),
-            Self::Rows(values) => values.get(value),
+            Self::Rows(values) => values.get(value).copied(),
             Self::ScalarTypes(_) => return false,
             #[cfg(test)]
             Self::Range { .. } => return false,
@@ -69,7 +69,7 @@ impl ProofValues<'_> {
     pub(crate) fn is_storage_content(self, value: ValueId) -> bool {
         let row = match self {
             Self::Machine(values) => values.get(value),
-            Self::Rows(values) => values.get(value),
+            Self::Rows(values) => values.get(value).copied(),
             Self::ScalarTypes(_) => return false,
             #[cfg(test)]
             Self::Range { .. } => return false,
@@ -81,7 +81,7 @@ impl ProofValues<'_> {
     pub(crate) fn is_block_parameter(self, value: ValueId) -> bool {
         let row = match self {
             Self::Machine(values) => values.get(value),
-            Self::Rows(values) => values.get(value),
+            Self::Rows(values) => values.get(value).copied(),
             Self::ScalarTypes(_) => return false,
             #[cfg(test)]
             Self::Range { .. } => return false,
@@ -94,7 +94,7 @@ impl ProofValues<'_> {
     pub(crate) fn is_entry_storage_content(self, value: ValueId) -> bool {
         let row = match self {
             Self::Machine(values) => values.get(value),
-            Self::Rows(values) => values.get(value),
+            Self::Rows(values) => values.get(value).copied(),
             Self::ScalarTypes(_) => return false,
             #[cfg(test)]
             Self::Range { .. } => return false,

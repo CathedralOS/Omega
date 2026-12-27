@@ -449,10 +449,7 @@ impl<'a> Storage<'a> {
         let mut ancestors: Vec<ExactPlaceId> = Vec::new();
         fn captured_prefix_len(
             prev: Option<&Lineage>,
-            places: &terminal_check_tables::CheckingRows<
-                ExactPlaceId,
-                terminal_check_tables::bindings::PlaceRow,
-            >,
+            places: &terminal_check_tables::PlaceRows,
             ancestors: &mut Vec<ExactPlaceId>,
             place: ExactPlaceId,
         ) -> Option<usize> {
@@ -496,7 +493,7 @@ impl<'a> Storage<'a> {
             if !root_may_emit(root)? {
                 continue;
             }
-            let row = terminal_check_tables::row(&tables.places, place, self.machine, concerns)?;
+            let row = tables.places.checked(place, self.machine, concerns)?;
             let terminal_check_tables::bindings::PlaceOrigin::Projection { mut parent, .. } =
                 row.origin
             else {
@@ -510,8 +507,7 @@ impl<'a> Storage<'a> {
                         break;
                     }
                     owner_places.push(parent);
-                    let parent_row =
-                        terminal_check_tables::row(&tables.places, parent, self.machine, concerns)?;
+                    let parent_row = tables.places.checked(parent, self.machine, concerns)?;
                     match parent_row.origin {
                         terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
                         terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -541,8 +537,7 @@ impl<'a> Storage<'a> {
             let mut at = parent;
             for _ in 0..tables.places.len() {
                 ancestors.push(at);
-                let at_row =
-                    terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                let at_row = tables.places.checked(at, self.machine, concerns)?;
                 match at_row.origin {
                     terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
                     terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -586,8 +581,7 @@ impl<'a> Storage<'a> {
             let mut at = case.place;
             for _ in 0..tables.places.len() {
                 ancestors.push(at);
-                let at_row =
-                    terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                let at_row = tables.places.checked(at, self.machine, concerns)?;
                 match at_row.origin {
                     terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
                     terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -598,8 +592,7 @@ impl<'a> Storage<'a> {
             }
             for (depth, &anc) in ancestors.iter().rev().enumerate() {
                 if depth > 0 {
-                    let row =
-                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    let row = tables.places.checked(anc, self.machine, concerns)?;
                     if matches!(
                         row.origin,
                         terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -850,8 +843,7 @@ impl<'a> Storage<'a> {
             {
                 continue;
             }
-            let leaf_row =
-                terminal_check_tables::row(&tables.places, place, self.machine, concerns)?;
+            let leaf_row = tables.places.checked(place, self.machine, concerns)?;
             let terminal_check_tables::bindings::PlaceOrigin::Projection { parent, .. } =
                 leaf_row.origin
             else {
@@ -861,7 +853,7 @@ impl<'a> Storage<'a> {
             let mut at = parent;
             for _ in 0..tables.places.len() {
                 ancestors.push(at);
-                let row = terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                let row = tables.places.checked(at, self.machine, concerns)?;
                 match row.origin {
                     terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
                     terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -873,8 +865,7 @@ impl<'a> Storage<'a> {
             let is_entry = block == entry;
             for (depth, &anc) in ancestors.iter().rev().enumerate() {
                 if depth > 0 {
-                    let row =
-                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    let row = tables.places.checked(anc, self.machine, concerns)?;
                     if matches!(
                         row.origin,
                         terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -923,7 +914,7 @@ impl<'a> Storage<'a> {
             let mut at = case.place;
             for _ in 0..tables.places.len() {
                 ancestors.push(at);
-                let row = terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                let row = tables.places.checked(at, self.machine, concerns)?;
                 match row.origin {
                     terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
                     terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -935,8 +926,7 @@ impl<'a> Storage<'a> {
             let is_entry = self.lowered.entry == entry;
             for (depth, &anc) in ancestors.iter().rev().enumerate() {
                 if depth > 0 {
-                    let row =
-                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    let row = tables.places.checked(anc, self.machine, concerns)?;
                     if matches!(
                         row.origin,
                         terminal_check_tables::bindings::PlaceOrigin::Projection {
@@ -1427,13 +1417,12 @@ impl ReturnedOwner<'_, '_> {
             let mut at = self.owner_place;
             let mut resolved = Some(at);
             for segment in &leaf.segments[self.owner_depth..] {
-                let row = terminal_check_tables::row(
-                    &self.held.tables.places,
-                    at,
-                    storage.machine,
-                    concerns,
-                )
-                .map_err(crate::Unbound::Refused)?;
+                let row = self
+                    .held
+                    .tables
+                    .places
+                    .checked(at, storage.machine, concerns)
+                    .map_err(crate::Unbound::Refused)?;
                 let Some(child) = row.child(&self.held.tables.places, *segment) else {
                     resolved = None;
                     break;

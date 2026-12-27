@@ -264,7 +264,7 @@ pub(crate) use discharge::goal;
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CallClauseMode, CaseAnswer, ElaborationView,
     FormedMachine, Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool,
-    MachineStructure, MachineStructures, ModuleCheckContext, PassOneDischargeReuse,
+    MachineStructures, ModuleCheckContext, PassOneDischargeReuse,
     PassOneMachineReuse, PassOneSnapshots, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
     at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
     entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge_with_reuse, hypotheses,

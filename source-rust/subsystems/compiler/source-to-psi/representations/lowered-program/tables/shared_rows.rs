@@ -5,18 +5,13 @@
 
 use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use arena::IdTable;
 #[cfg(test)]
 use semantic_vocabulary::ValueId;
 
-use super::{ExactPlaceId, MachineTables, bindings::PlaceRow, values::ValueRow};
-
-fn empty_places_arc() -> Arc<IdTable<ExactPlaceId, PlaceRow>> {
-    static EMPTY: OnceLock<Arc<IdTable<ExactPlaceId, PlaceRow>>> = OnceLock::new();
-    Arc::clone(EMPTY.get_or_init(|| Arc::new(IdTable::default())))
-}
+use super::{MachineTables, place_rows::Geometry, values::ValueRow};
 
 /// Flat open-addressed interning set for shared immutable row tables.
 /// Caches each table's 64-bit hash alongside its `Arc` so probes short-circuit
@@ -154,25 +149,19 @@ impl<Id: Clone, T: Clone> DerefMut for CheckingRows<Id, T> {
     }
 }
 
-impl<Id: Eq + Hash, T: Eq + Hash> CheckingRows<Id, T> {
-    fn share(&mut self, tables: &mut SharedRowSet<IdTable<Id, T>>) {
-        tables.share(&mut self.0);
-    }
-}
-
 #[derive(Default)]
 pub struct LoopCheckingRows {
     values: SharedRowSet<Vec<ValueRow>>,
-    places: SharedRowSet<IdTable<ExactPlaceId, PlaceRow>>,
+    observations: SharedRowSet<super::machine_values::Observations>,
+    places: SharedRowSet<Geometry>,
 }
 
 impl LoopCheckingRows {
     pub fn retain(&mut self, machine: &mut MachineTables) {
         machine.values.share(&mut self.values);
-        if machine.places.0.is_empty() {
-            machine.places.0 = empty_places_arc();
-        } else {
-            machine.places.share(&mut self.places);
+        machine.values.share_observations(&mut self.observations);
+        if !machine.places.is_empty() {
+            self.places.share(&mut machine.places.0);
         }
     }
 }
@@ -180,7 +169,7 @@ impl LoopCheckingRows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::PlaceOrigin;
+    use crate::bindings::{PlaceOrigin, PlaceRow};
     use crate::values::ValueOrigin;
     use semantic_vocabulary::{PlaceId, ScalarType};
 
@@ -231,15 +220,8 @@ mod tests {
         store.retain(&mut different);
         assert!(Arc::ptr_eq(&first.places.0, &same.places.0));
         let id = ValueId::new(1).unwrap();
-        assert!(std::ptr::eq(
-            first.values.get(id).unwrap(),
-            same.values.get(id).unwrap()
-        ));
-        assert!(Arc::ptr_eq(&first.places.0, &different.places.0));
-        assert!(!std::ptr::eq(
-            first.values.get(id).unwrap(),
-            different.values.get(id).unwrap()
-        ));
+        assert_eq!(first.values.get(id), same.values.get(id));
+        assert_ne!(first.values.get(id), different.values.get(id));
 
         let replacement = different.values.get(id).unwrap().origin;
         same.values.get_mut(id).unwrap().origin = replacement;

@@ -243,53 +243,6 @@ fn check_prepared_machine(
         }
     }
 
-    fn keep_proof_evidence(
-        retention: DischargeRetention,
-        tables: &MachineTables,
-        obligation: ObligationId,
-        kind: &ObligationKind,
-    ) -> bool {
-        match retention {
-            DischargeRetention::RetainAll => true,
-            DischargeRetention::ReleaseProofEvidence {
-                fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
-                ..
-            } => true,
-            DischargeRetention::ReleaseProofEvidence {
-                seal_operations: false,
-                ..
-            } => false,
-            DischargeRetention::ReleaseProofEvidence {
-                seal_operations: true,
-                ..
-            } => match kind {
-                ObligationKind::OperationSafety { .. } => true,
-                ObligationKind::CollectionRequirement { contract, .. } => tables
-                    .collection_contracts
-                    .get(*contract)
-                    .is_some_and(|row| row.terminal_obligation == Some(obligation)),
-                ObligationKind::Claim { .. }
-                | ObligationKind::Loan { .. }
-                | ObligationKind::RestorationWindow { .. }
-                | ObligationKind::DomainDebt { .. }
-                | ObligationKind::EstablishmentDebt { .. }
-                | ObligationKind::ExecutableMembership { .. }
-                | ObligationKind::IrrefutableCase { .. }
-                | ObligationKind::IntegerWidthPositive { .. }
-                | ObligationKind::RecordIndexCompatibility { .. }
-                | ObligationKind::TheoremRequirement { .. }
-                | ObligationKind::CallRequirement { .. }
-                | ObligationKind::AssemblyInstructionContract { .. }
-                | ObligationKind::DataDomain { .. }
-                | ObligationKind::ArrivalInvariant { .. }
-                | ObligationKind::NormalGuarantee { .. }
-                | ObligationKind::PublishedGuarantee { .. }
-                | ObligationKind::CrashCoverage { .. }
-                | ObligationKind::WellFoundedness { .. }
-                | ObligationKind::RankComparison { .. } => false,
-            },
-        }
-    }
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
     let verified_goals = super::goals::VerifiedGoalTable::default();
@@ -597,7 +550,9 @@ fn check_prepared_machine(
                     None,
                 ) {
                     decided[index] = Some(Ok(
-                        if keep_proof_evidence(retention, tables, obligation, &row.kind) {
+                        if evidence_mode(retention, tables, obligation, &row.kind)
+                            != EvidenceMode::None
+                        {
                             Discharged::ProofEvidence(std::sync::Arc::new(proved_guard))
                         } else {
                             Discharged::Verified
@@ -630,7 +585,7 @@ fn check_prepared_machine(
             )
         {
             decided[index] = Some(Ok(
-                if keep_proof_evidence(retention, tables, obligation, &row.kind) {
+                if evidence_mode(retention, tables, obligation, &row.kind) != EvidenceMode::None {
                     Discharged::ProofEvidence(std::sync::Arc::new(unreachable))
                 } else {
                     Discharged::Verified

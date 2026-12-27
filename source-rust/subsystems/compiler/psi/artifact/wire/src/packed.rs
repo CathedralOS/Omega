@@ -122,9 +122,20 @@ fn checked_page((bytes, count): (&[u8], usize)) -> Result<Vec<u8>, CodecError> {
     Ok(output)
 }
 
+// Every candidate is probed only when the full first word is present.
+// Most probes miss. Keep the limit and tail loop off that path.
+#[inline]
 fn common(bytes: &[u8], position: usize, distance: usize) -> usize {
+    let difference = word(bytes, position) ^ word(bytes, position - distance);
+    if difference != 0 {
+        return difference.trailing_zeros() as usize / 8;
+    }
+    matching_tail(bytes, position, distance)
+}
+
+fn matching_tail(bytes: &[u8], position: usize, distance: usize) -> usize {
     let limit = MAX_COPY.min(bytes.len() - position);
-    let mut length = 0;
+    let mut length = 8;
     while length + 8 <= limit {
         let offset = position + length;
         let difference = word(bytes, offset) ^ word(bytes, offset - distance);
