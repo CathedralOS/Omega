@@ -1470,3 +1470,214 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
     assert_eq!(run(plain.id, true, false, false), (false, false));
     assert_eq!(run(plain.id, true, true, true), (false, false));
 }
+
+#[test]
+fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory() {
+    use semantic_vocabulary::{AtomicCellType, OperationId, StructuralDomainId};
+    use terminal_psi::TerminalIdentityIndex;
+
+    let scalar_ty = |id: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        id: StructuralTypeId::new(u64::from(id)).unwrap(),
+        identity: TerminalIdentityIndex(id),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
+    let opaque = scalar_ty(3, StructuralTypeShape::Opaque);
+    let types = [plain.clone(), atomic.clone(), opaque.clone()];
+    let grant = StructuralDomainId::new(1).unwrap();
+
+    let caller_id = MachineId::new(1).unwrap();
+    let callee_id = MachineId::new(2).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let call_pos = (block, 0);
+    let after_pos = (block, 1);
+    let shared_local = PlaceId::new(1).unwrap();
+    let mut_local = PlaceId::new(2).unwrap();
+    let callee_p0 = PlaceId::new(1).unwrap();
+    let callee_p1 = PlaceId::new(2).unwrap();
+    let op = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+
+    let run = |shared_ty: StructuralTypeId, callee_typed: bool, callee_safe: bool| {
+        let (mut caller, _) = forked_history(&[]);
+        caller.id = caller_id;
+        caller.entry = call_pos;
+        caller.normal_exits = vec![after_pos];
+        caller.payload_entry_predicates = None;
+        caller.payload_scalar_postconditions.clear();
+        caller.private_storage.typed_memory = true;
+        caller.private_storage.no_native_write_reach = true;
+        caller.places = vec![
+            DescriptorPlace {
+                producer: None,
+                place: shared_local,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::Owned,
+                    structural_type: shared_ty,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: mut_local,
+                definition: DescriptorDefinition::Parameter {
+                    position: 1,
+                    access: StructuralAccess::Owned,
+                    structural_type: plain.id,
+                },
+            },
+        ];
+        caller.place_types = FlatIdMap::from([(shared_local, shared_ty), (mut_local, plain.id)]);
+        caller.calls.insert(
+            call_pos,
+            Some(vec![DescriptorInvocation {
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                owner: op,
+                target: DescriptorInvocationTarget::Machine(callee_id),
+                arguments: vec![
+                    Some(DescriptorLocation::whole(shared_local)),
+                    Some(DescriptorLocation::whole(mut_local)),
+                ],
+                argument_contents: vec![None, None],
+                result: None,
+            }]),
+        );
+        caller.flow = FlatIdMap::from([
+            (
+                call_pos,
+                DescriptorFlowStep {
+                    successors: vec![DescriptorFlowEdge {
+                        borrowed_header_ends: Arc::from([]),
+                        edge: None,
+                        effects: Vec::new(),
+                        definitions: Vec::new(),
+                        target: after_pos,
+                        parameters: Vec::new(),
+                        bindings: Vec::new(),
+                    }],
+                    ..Default::default()
+                },
+            ),
+            (after_pos, DescriptorFlowStep::default()),
+        ]);
+
+        // Callee has only plain-owned writable params and an opaque provider call,
+        // exercising `append_callee_parameter_write_ceiling`.
+        let (mut callee, _) = forked_history(&[]);
+        callee.id = callee_id;
+        callee.entry = call_pos;
+        callee.normal_exits = vec![call_pos];
+        callee.payload_entry_predicates = None;
+        callee.payload_scalar_postconditions.clear();
+        callee.private_storage.typed_memory = callee_typed;
+        callee.private_storage.no_native_write_reach = callee_safe;
+        callee.places = vec![
+            DescriptorPlace {
+                producer: None,
+                place: callee_p0,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::SharedBorrow,
+                    structural_type: shared_ty,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: callee_p1,
+                definition: DescriptorDefinition::Parameter {
+                    position: 1,
+                    access: StructuralAccess::MutableBorrow,
+                    structural_type: plain.id,
+                },
+            },
+        ];
+        callee.place_types = FlatIdMap::from([(callee_p0, shared_ty), (callee_p1, plain.id)]);
+        callee.calls.insert(
+            call_pos,
+            Some(vec![DescriptorInvocation {
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                owner: op,
+                target: DescriptorInvocationTarget::Provider {
+                    results: Vec::new(),
+                    effects: Vec::new(),
+                    invalidates_contents: true,
+                    write_effect: ProviderWriteEffect::Opaque,
+                },
+                arguments: Vec::new(),
+                argument_contents: Vec::new(),
+                result: None,
+            }]),
+        );
+        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]);
+
+        let graph = [caller, callee];
+        let mut analysis = DescriptorAnalysis::new(&types, &graph);
+        let writes = analysis.storage_writes(caller_id, call_pos).unwrap();
+        let source = |place: PlaceId| {
+            let carrier = if place == shared_local {
+                shared_ty
+            } else {
+                plain.id
+            };
+            Some(PayloadMembershipContract {
+                carrier,
+                scalar_requirements: Vec::new(),
+                scalar_observations: Vec::new(),
+                qualifications: vec![grant],
+                projected_qualifications: Vec::new(),
+            })
+        };
+        let shared_after = current_payload_contract(
+            &types,
+            &[],
+            &graph,
+            caller_id,
+            after_pos,
+            shared_local,
+            &source,
+        )
+        .unwrap();
+        let mut_after = current_payload_contract(
+            &types,
+            &[],
+            &graph,
+            caller_id,
+            after_pos,
+            mut_local,
+            &source,
+        )
+        .unwrap();
+        (
+            writes.map(|rows| rows.into_iter().map(|loc| loc.root).collect::<Vec<_>>()),
+            shared_after.qualifications == vec![grant],
+            mut_after.qualifications == vec![grant],
+        )
+    };
+
+    // Immutable shared borrow is excluded from parameter write ceiling; mutable param is included.
+    assert_eq!(
+        run(plain.id, true, true),
+        (Some(vec![mut_local]), true, false)
+    );
+    // Inline interior mutability (AtomicCell) must be included in the parameter write ceiling.
+    assert_eq!(
+        run(atomic.id, true, true),
+        (Some(vec![shared_local, mut_local]), false, false)
+    );
+    // Unbounded shared mutation (Opaque), untyped callee, and native write reach fail closed.
+    assert_eq!(run(opaque.id, true, true), (None, false, false));
+    assert_eq!(run(plain.id, false, true), (None, false, false));
+    assert_eq!(run(plain.id, true, false), (None, false, false));
+}
