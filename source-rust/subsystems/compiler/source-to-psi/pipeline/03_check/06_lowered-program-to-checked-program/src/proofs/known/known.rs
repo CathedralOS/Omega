@@ -34,6 +34,7 @@ mod facts;
 mod flattening;
 mod normalization;
 mod transport;
+pub(crate) use transport::IncrementalBranchState;
 mod value_rows;
 
 use std::collections::VecDeque;

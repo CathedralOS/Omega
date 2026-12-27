@@ -97,17 +97,16 @@ impl Prover<'_> {
         self.find_disjunction_for_values(&vals, excluded)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn fill_guided_endpoint_models(
         &self,
         id: ValueId,
         integer: IntegerType,
         prep: &AssignmentPrep,
         seeds: &[Seed],
-        weakest_lower: Option<semantic_vocabulary::IntegerValue>,
-        weakest_upper: Option<semantic_vocabulary::IntegerValue>,
+        weakest_bounds: [Option<semantic_vocabulary::IntegerValue>; 2],
         models: &mut [Option<semantic_vocabulary::IntegerValue>; 2],
     ) {
+        let [weakest_lower, weakest_upper] = weakest_bounds;
         let needs_low = weakest_lower.is_some_and(|candidate| {
             !models[0].is_some_and(|model_value| {
                 integer.compare(candidate, model_value) == Some(Ordering::Greater)
