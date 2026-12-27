@@ -1231,9 +1231,8 @@ machine set_sym_type(
     type_id: u32
 )
     crashes? Trap {
-    require_ok(sym_id > 0u32);
-    let slot: u64 = (sym_id - 1u32) as u64;
-    match slot < |tside|::MAX_TYPED_SYMBOLS {
+    let slot: u64 = (sym_id as u64) -| 1;
+    match sym_id > 0 && slot < |tside|::MAX_TYPED_SYMBOLS {
         true -> {
             |tside|::sym_types_set(typed, slot, type_id);
         },
@@ -16606,19 +16605,6 @@ public machine test_mathematical_binding_executable_use_refused()
 public machine test_callback_delegation_lowering_and_refusal_twins()
     satisfies CallbackAndMathBindingTests::run
     crashes? Trap {
-    callback_fixture(false);
-}
-
-public machine test_native_boundary_call_and_missing_callback()
-    satisfies CallbackAndMathBindingTests::run
-    crashes? Trap {
-    callback_fixture(true);
-}
-
-machine callback_fixture(
-    native_call: bool8
-)
-    crashes? Trap {
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16669,31 +16655,87 @@ machine callback_fixture(
                                                 |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                                     mutable clauses: |machines|::ClausePage = move clauses_init;
                                                     shrink_test_clauses(@mutable clauses);
+                                                    clauses.used = 1u32;
+                                                    |machines|::clause_items_set(
+                                                        @mutable clauses,
+                                                        0,
+                                                        |machines|::OperationalClause {
+                                                            kind: |machines|::ClauseKind::CallbackDelegation {
+                                                                axis: |machines|::DELEGATED_AXIS_SUSPENDS,
+                                                                mapped: false
+                                                            },
+                                                            binding: |ids|::Identifier {
+                                                                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                                                                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u32, end: 2u32 }, .. },
+                                                                ..
+                                                            },
+                                                            ..
+                                                        }
+                                                    );
+                                                    let declaration: |machines|::Machine = |machines|::Machine { clauses: make_span(0, 1), .. };
                                                     mutable program: |lpir|::LoweredProgram = test_make_program();
-                                                    match native_call {
-                                                        true ->
-                                                            check_native_call(
-                                                                @mutable tables,
-                                                                @mutable resolved,
-                                                                @mutable typed,
-                                                                @mutable prepared,
-                                                                @parameters,
-                                                                @clauses,
-                                                                func_sym,
-                                                                @mutable program
-                                                            ),
-                                                        false ->
-                                                            check_callback_delegation(
-                                                                @mutable tables,
-                                                                @mutable resolved,
-                                                                @mutable typed,
-                                                                @mutable prepared,
-                                                                @parameters,
-                                                                @mutable clauses,
-                                                                func_sym,
-                                                                @mutable program
-                                                            )
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, "cb");
+                                                    |lowerer|::lower_machine(
+                                                        "cb",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        declaration,
+                                                        func_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|lowerer|::is_ok(@program) && program.callback_delegation_count == 1u64);
+                                                    let lowered: |lpir|::LoweredCallbackDelegation = |lpir|::callback_delegations_at(@program, 0);
+                                                    require_ok(lowered.machine_id == 1u32 && lowered.axis == |machines|::DELEGATED_AXIS_SUSPENDS
+                                                        && !lowered.mapped && lowered.binding_len == 2u32);
+
+                                                    // Negative twin 1: unknown axis tag fails closed with LOWER_REFUSAL_INVALID_POLICY.
+                                                    mutable row_w_8708: |machines|::OperationalClause = |machines|::clause_items_get(@clauses, 0);
+                                                    row_w_8708.kind = |machines|::ClauseKind::CallbackDelegation { axis: 99u8, mapped: false };
+                                                    |machines|::clause_items_set(@mutable clauses, 0, row_w_8708);
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |lowerer|::lower_machine(
+                                                        "cb",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        declaration,
+                                                        func_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
+
+                                                    // Negative twin 2: missing binding fails closed with LOWER_REFUSAL_INVALID_HANDLE.
+                                                    mutable row_w_8714: |machines|::OperationalClause = |machines|::clause_items_get(@clauses, 0);
+                                                    row_w_8714.kind = |machines|::ClauseKind::CallbackDelegation {
+                                                        axis: |machines|::DELEGATED_AXIS_BLOCKS,
+                                                        mapped: false
                                                     };
+                                                    |machines|::clause_items_set(@mutable clauses, 0, row_w_8714);
+                                                    mutable row_w_8715: |machines|::OperationalClause = |machines|::clause_items_get(@clauses, 0);
+                                                    row_w_8715.binding = |ids|::Identifier { .. };
+                                                    |machines|::clause_items_set(@mutable clauses, 0, row_w_8715);
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |lowerer|::lower_machine(
+                                                        "cb",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        declaration,
+                                                        func_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
                                                     |trees|::syntax_tree_tables_release(move tables);
                                                     |machines|::clause_page_release(move clauses);
                                                     |lpir|::lowered_program_release(move program);
@@ -16715,58 +16757,89 @@ machine callback_fixture(
     };
 }
 
-machine check_callback_delegation(
-    tables: @mutable |trees|::SyntaxTreeTables,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    parameters: @|machines|::ParameterPage,
-    clauses: @mutable |machines|::ClausePage,
-    func_sym: u32,
-    program: @mutable |lpir|::LoweredProgram
-)
+public machine test_native_boundary_call_and_missing_callback()
+    satisfies CallbackAndMathBindingTests::run
     crashes? Trap {
-    clauses.used = 1u32;
-    |machines|::clause_items_set(
-        clauses,
-        0,
-        |machines|::OperationalClause {
-            kind: |machines|::ClauseKind::CallbackDelegation { axis: |machines|::DELEGATED_AXIS_SUSPENDS, mapped: false },
-            binding: |ids|::Identifier {
-                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u32, end: 2u32 }, .. },
-                ..
-            },
-            ..
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            resolved.active_module = |rside|::ROOT_SYMBOL;
+            let fname: u32 = |rside|::intern_name(@mutable resolved.names, "run");
+            let func_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fname, true, 0u32, 0u64, 1u64);
+            match |tside|::typed_syntax_side_table_create() {
+                |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                    init_test_typed(@mutable typed);
+                    let sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+                    set_sym_type(@mutable typed, func_sym, sig);
+                    match |pside|::prepared_syntax_side_table_create() {
+                        |pside|::PreparedCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                            mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                            init_test_prepared(@mutable prepared);
+                            require_ok(|pside|::register_monomorphic_spec(@mutable prepared, func_sym, 0u32, false) != |pside|::SPEC_NONE);
+                            match |trees|::syntax_tree_tables_create() {
+                                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                    |trees|::clear(@mutable tables);
+                                    shrink_test_tables(@mutable tables);
+                                    tables.text.sources[0].generation = 1u32;
+                                    match |machines|::parameter_page_create() {
+                                        |machines|::ParameterPageCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
+                                            mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                            shrink_test_parameters(@mutable parameters);
+                                            match |machines|::clause_page_create() {
+                                                |machines|::ClausePageCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                                    mutable clauses: |machines|::ClausePage = move clauses_init;
+                                                    shrink_test_clauses(@mutable clauses);
+                                                    mutable program: |lpir|::LoweredProgram = test_make_program();
+                                                    check_native_call(
+                                                        @mutable tables,
+                                                        @mutable resolved,
+                                                        @mutable typed,
+                                                        @mutable prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        func_sym,
+                                                        @mutable program
+                                                    );
+                                                    |trees|::syntax_tree_tables_release(move tables);
+                                                    |machines|::clause_page_release(move clauses);
+                                                    |lpir|::lowered_program_release(move program);
+                                                }
+                                            };
+                                            |machines|::parameter_page_release(move parameters);
+                                        }
+                                    };
+                                }
+                            };
+                            |pside|::prepared_syntax_side_table_release(move prepared);
+                        }
+                    };
+                    |tside|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |rside|::resolved_syntax_side_table_release(move resolved);
         }
-    );
-    let declaration: |machines|::Machine = |machines|::Machine { clauses: make_span(0, 1), .. };
-
-    |lowerer|::init_lowered_program(program);
-    |fixtures|::prepare(@mutable tables.spellings, "cb");
-    |lowerer|::lower_machine("cb", tables, resolved, typed, prepared, parameters, clauses, declaration, func_sym, program);
-    require_ok(|lowerer|::is_ok(program) && program.callback_delegation_count == 1u64);
-    let lowered: |lpir|::LoweredCallbackDelegation = |lpir|::callback_delegations_at(program, 0);
-    require_ok(lowered.machine_id == 1u32 && lowered.axis == |machines|::DELEGATED_AXIS_SUSPENDS && !lowered.mapped && lowered.binding_len == 2u32);
-
-    // Negative twin 1: unknown axis tag fails closed with LOWER_REFUSAL_INVALID_POLICY.
-    mutable row_w_8708: |machines|::OperationalClause = |machines|::clause_items_get(clauses, 0);
-    row_w_8708.kind = |machines|::ClauseKind::CallbackDelegation { axis: 99u8, mapped: false };
-    |machines|::clause_items_set(clauses, 0, row_w_8708);
-    |lowerer|::init_lowered_program(program);
-    |lowerer|::lower_machine("cb", tables, resolved, typed, prepared, parameters, clauses, declaration, func_sym, program);
-    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
-
-    // Negative twin 2: missing binding fails closed with LOWER_REFUSAL_INVALID_HANDLE.
-    mutable row_w_8714: |machines|::OperationalClause = |machines|::clause_items_get(clauses, 0);
-    row_w_8714.kind = |machines|::ClauseKind::CallbackDelegation { axis: |machines|::DELEGATED_AXIS_BLOCKS, mapped: false };
-    |machines|::clause_items_set(clauses, 0, row_w_8714);
-    mutable row_w_8715: |machines|::OperationalClause = |machines|::clause_items_get(clauses, 0);
-    row_w_8715.binding = |ids|::Identifier { .. };
-    |machines|::clause_items_set(clauses, 0, row_w_8715);
-    |lowerer|::init_lowered_program(program);
-    |lowerer|::lower_machine("cb", tables, resolved, typed, prepared, parameters, clauses, declaration, func_sym, program);
-    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+    };
 }
 
 machine check_native_call(

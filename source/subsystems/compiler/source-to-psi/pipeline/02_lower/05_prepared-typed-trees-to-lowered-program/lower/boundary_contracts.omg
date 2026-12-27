@@ -123,7 +123,12 @@ machine callbacks(
         true -> true,
         false -> {
             let offset: u64 = (remaining - 1) as u64;
-            let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, member, ((formal as u64) + offset) as u32, |symbols|::KIND_GENERIC_PARAM);
+            let declaration: u64 = (formal as u64) + offset;
+            let argument: u64 = base + offset + 1;
+            let binder: u32 = match declaration <= 4294967295u64 {
+                true -> |symbols|::find_child_by_decl_and_kind(resolved, member, declaration as u32, |symbols|::KIND_GENERIC_PARAM),
+                false -> 0
+            };
             let requirement: u32 = |prepared|::forwarded_callback_get(facts, (binder as u64) -| 1);
             let destination: u32 = match |prepared|::open_arguments_get(facts, (first as u64) + offset) {
                 |prepared|::OpenArgument::Symbol { symbol } -> symbol,
@@ -146,7 +151,8 @@ machine callbacks(
                         provider == 0 || provider > resolved.symbol_kind.length || |symbols|::symbol_kind_get(resolved, provider - 1) != |symbols|::KIND_CONFORMANCE ->
                             false,
                         trait_symbol == 0 || |types|::type_kind(@typed.pool, subject) != |types|::TY_KIND_MACHINE -> false,
-                        !|frozen|::set_pool_arg_at(pool, start + offset, (base + offset + 1) as u32) -> false,
+                        argument > 4294967295u64 -> false,
+                        !|frozen|::set_pool_arg_at(pool, start + offset, argument as u32) -> false,
                         !write_type(pool, base + offset, |frozen|::TY_KIND_CONST_IMPLEMENTATION, destination, trait_symbol, subject) -> false,
                         _ -> callbacks(resolved, typed, facts, member, formal, first, base, start, remaining - 1, pool)
                     }
