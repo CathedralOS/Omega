@@ -17,7 +17,11 @@ The [range scheduler](representations/target-operations/legalized-operations/src
 
 [Alpha](driver/register/alpha.rs) and [RISC-V](targets/isa-riscv64/mod.rs) select, optimize and allocate one function at a time. Alpha merges physical instructions before pooling constants. RISC-V merges words and relocation sites, rebases data IDs in first-use order and relaxes branches after the merge. Each range rewinds its typed scratch vector to length zero between functions. Oversized functions can grow the buffer, and the next reset trims retained capacity to 256 KiB.
 
-Hosted selection uses a separate reusable slab for control-flow ordering. The 256 KiB retention policy applies to these buffers only. The hosted path still uses complete rosters for entry feature proofs, caller ranges, interprocedural rewrites, allocation and stack measurements. Installed callbacks wait for the frames of the handlers they depend on.
+Hosted selection records guarded direct calls and argument ranges in each worker range. Dispatch uses a shared call graph for the five wide feature proofs. Caller refinement counts checked sites independently and joins the worker summaries of forwarded block parameters. IPRA and post-allocation optimization share call summaries on copy-on-write function pages. Editing a page invalidates its summaries.
+
+Hosted encoding joins range-local bytes, address handles and footprints in function order. After layout and exit checks, ordinary publication transfers individual function handles to the fragment workers and releases the physical program. Each worker drops its handle after patching the function’s branches. Audit builds keep the original layout. The 256 KiB retention limits cover control-flow ordering, frame overlay scratch and the combined post-allocation and PGO scratch separately. Functions can grow these buffers during processing.
+
+Selection, interprocedural rewrites, register assignment and layout still exchange whole rosters. Installed callbacks wait for the frames of the handlers they depend on.
 
 ## Follow a compilation
 

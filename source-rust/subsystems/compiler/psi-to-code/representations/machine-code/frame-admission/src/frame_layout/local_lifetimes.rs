@@ -80,6 +80,40 @@ pub struct LocalOverlayScratch {
     homes: std::collections::BinaryHeap<std::cmp::Reverse<(u32, u32)>>,
 }
 
+impl LocalOverlayScratch {
+    // The budget limits retained storage between functions, never the
+    // number of blocks, slots or accesses accepted during a solve.
+    fn reset(&mut self) {
+        fn bytes<T>(buffer: &Vec<T>) -> usize {
+            buffer.capacity() * std::mem::size_of::<T>()
+        }
+        let retained = bytes(&self.order)
+            + bytes(&self.blocks)
+            + bytes(&self.pred_blocks)
+            + bytes(&self.accesses)
+            + bytes(&self.occupied_pool)
+            + bytes(&self.spans)
+            + bytes(&self.solve_scratch.boundaries)
+            + bytes(&self.solve_scratch.pending)
+            + bytes(&self.groups)
+            + self.homes.capacity() * std::mem::size_of::<(u32, u32)>();
+        if retained > 256 * 1024 {
+            *self = Self::default();
+        } else {
+            self.order.clear();
+            self.blocks.clear();
+            self.pred_blocks.clear();
+            self.accesses.clear();
+            self.occupied_pool.clear();
+            self.spans.clear();
+            self.solve_scratch.boundaries.clear();
+            self.solve_scratch.pending.clear();
+            self.groups.clear();
+            self.homes.clear();
+        }
+    }
+}
+
 fn disjoint_ranges(left: &[(u32, u32)], right: &[(u32, u32)]) -> bool {
     let mut right_iter = right.iter().peekable();
     for &(start, end) in left {
@@ -305,6 +339,7 @@ pub fn local_storage_overlays_with_scratch(
     selected: Option<&selected_instructions::SelectedFunction>,
     scratch: &mut LocalOverlayScratch,
 ) -> Vec<u32> {
+    scratch.reset();
     let slots = &function.local_storage_slots;
     if slots.len() < 2 || slots.len() >= NO_INDEX as usize {
         return Vec::new();
@@ -312,7 +347,6 @@ pub fn local_storage_overlays_with_scratch(
     let Some(selected) = selected else {
         return Vec::new();
     };
-    scratch.order.clear();
     scratch.order.extend(
         slots
             .iter()
@@ -338,7 +372,6 @@ pub fn local_storage_overlays_with_scratch(
         return Vec::new();
     }
     let block_count = function.blocks.len();
-    scratch.blocks.clear();
     scratch.blocks.resize(block_count + 1, BlockInfo::default());
     for (block_index, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate()
     {
@@ -383,7 +416,6 @@ pub fn local_storage_overlays_with_scratch(
         total_preds = next_total;
         scratch.blocks[block_index + 1].pred_offset = total_preds;
     }
-    scratch.pred_blocks.clear();
     scratch.pred_blocks.resize(total_preds as usize, 0u32);
     for (block_index, block) in selected.blocks.iter().enumerate() {
         for edge in selected_instructions::terminator_successors(&block.terminator) {
@@ -399,10 +431,7 @@ pub fn local_storage_overlays_with_scratch(
     if !scratch.order.is_sorted() {
         scratch.order.sort_unstable();
     }
-    scratch.spans.clear();
     scratch.spans.resize(slots.len(), Lifetime::default());
-    scratch.accesses.clear();
-    scratch.occupied_pool.clear();
     let mut confined_occupied: Vec<(u32, u32, u32)> = Vec::new();
     let order = &scratch.order;
     let spans = &mut scratch.spans[..slots.len()];
@@ -865,6 +894,19 @@ mod tests {
             })
             .collect();
         (spans, pool)
+    }
+
+    #[test]
+    fn overlay_scratch_reuses_small_buffers_and_releases_giant_functions() {
+        let mut scratch = super::LocalOverlayScratch::default();
+        scratch.pred_blocks.push(7);
+        let capacity = scratch.pred_blocks.capacity();
+        scratch.reset();
+        assert!(scratch.pred_blocks.is_empty());
+        assert_eq!(scratch.pred_blocks.capacity(), capacity);
+        scratch.pred_blocks.resize(65537, 1);
+        scratch.reset();
+        assert_eq!(scratch.pred_blocks.capacity(), 0);
     }
 
     #[test]

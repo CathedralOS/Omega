@@ -27,6 +27,10 @@ pub(super) struct Parameter {
 }
 
 impl Parameter {
+    pub(super) fn is_block(self) -> bool {
+        matches!(self.definition, ValueDefinitionSite::BlockParameter { .. })
+    }
+
     // Call only for a register already present in SelectedValueRanges. That
     // table establishes canonical representation and a single definition.
     pub(super) fn of(machine: MachineId, register: &VirtualRegister) -> Option<Self> {
@@ -102,6 +106,19 @@ pub(super) struct Forwarding {
 }
 
 impl Forwarding {
+    // Join the per-caller block records only when at least one proved
+    // call actually forwards a block parameter. Child indices are local.
+    pub(super) fn append(&mut self, mut part: Self) -> Option<()> {
+        let base = u32::try_from(self.entries.len()).ok()?;
+        base.checked_add(u32::try_from(part.entries.len()).ok()?)?;
+        for (_, child, _) in &mut part.edges {
+            *child = child.checked_add(base)?;
+        }
+        self.entries.append(&mut part.entries);
+        self.edges.append(&mut part.edges);
+        Some(())
+    }
+
     // Only collect predecessor lists for callers forwarding a block value.
     pub(super) fn block_callers(&self) -> Vec<MachineId> {
         let mut callers: Vec<_> = self

@@ -331,6 +331,49 @@ impl Expected {
 }
 
 #[test]
+fn hosted_ranges_preserve_checked_calls_and_text_across_worker_counts() {
+    let bytes = include_bytes!("../fixtures/physical_publication/positive/call_paths/checked.psi");
+    for target in super::scalar::TARGETS {
+        let profile = target.profile;
+        let emit = |workers, retain| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let artifact = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+                    let (_, _, _, mut admitted) = admit_fixture(&artifact, false, profile);
+                    admitted
+                        .input
+                        .attach_shared_evidence(artifact.published_evidence().unwrap().clone())
+                        .unwrap();
+                    let (body, _) = emit_body_with_target(
+                        admitted,
+                        profile,
+                        retain,
+                        &PostTerminalOptimizationSelections::default(),
+                        50000,
+                        |_| {},
+                        |physical| {
+                            assert!(physical.stage.program().frame.instructions.functions.len() > 1)
+                        },
+                    );
+                    let object = body.projection.object();
+                    if retain {
+                        published_object_verification::verify_body_fixed_frame(
+                            object,
+                            body.originals.as_ref().unwrap(),
+                        )
+                        .unwrap();
+                    }
+                    object.text_bytes().to_vec()
+                })
+        };
+        let serial = emit(1, false);
+        assert_eq!(serial, emit(2, false), "{profile:?}");
+        assert_eq!(serial, emit(4, true), "{profile:?} with audit");
+    }
+}
+
+#[test]
 fn checked_calls_after_nested_inlining() {
     check_calls(include_bytes!(
         "../fixtures/physical_publication/positive/call_paths/checked.psi"

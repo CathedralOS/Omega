@@ -55,7 +55,7 @@ fn structural_parameter(
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
-            projected_qualifications: Vec::new(),
+            projected_qualifications: Default::default(),
             shape,
             placement: calling_conventions::ValuePlacement {
                 shape,

@@ -15,11 +15,77 @@ const FUNCTION_PAGE_SIZE: usize = 64;
 #[derive(Clone)]
 struct FunctionPage {
     entries: Vec<Arc<SelectedFunction>>,
+    calls: OnceLock<Vec<SelectedCallSummary>>,
 }
 
 impl FunctionPage {
     fn new(entries: Vec<Arc<SelectedFunction>>) -> Arc<Self> {
-        Arc::new(Self { entries })
+        Arc::new(Self {
+            entries,
+            calls: OnceLock::new(),
+        })
+    }
+
+    fn edit(page: &mut Arc<Self>) -> &mut Vec<Arc<SelectedFunction>> {
+        let page = Arc::make_mut(page);
+        page.calls.take();
+        &mut page.entries
+    }
+
+    fn summaries(&self) -> &[SelectedCallSummary] {
+        self.calls.get_or_init(|| {
+            self.entries
+                .iter()
+                .map(|function| SelectedCallSummary::of(function))
+                .collect()
+        })
+    }
+}
+
+/// Facts shared by allocation and fragment optimization. An indirect call
+/// or foreign call disqualifies a leaf even when it has no machine edge.
+#[derive(Clone)]
+pub struct SelectedCallSummary {
+    pub machine: MachineId,
+    pub register_count: usize,
+    pub has_call: bool,
+    /// Direct targets paired with a non-tail flag (including no-normal invokes).
+    pub direct: Vec<(MachineId, bool)>,
+}
+
+impl SelectedCallSummary {
+    fn of(function: &SelectedFunction) -> Self {
+        use crate::{SelectedInstructionKind, terminator_instruction};
+        let mut direct = Vec::new();
+        let mut has_call = false;
+        for block in &function.blocks {
+            for instruction in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                if let Some(target) = instruction.kind.call_target() {
+                    has_call = true;
+                    if let Some(machine) = target.machine() {
+                        direct.push((
+                            machine,
+                            !matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }),
+                        ));
+                    }
+                } else if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                ) {
+                    has_call = true;
+                }
+            }
+        }
+        Self {
+            machine: function.machine,
+            register_count: function.virtual_registers.len(),
+            has_call,
+            direct,
+        }
     }
 }
 
@@ -73,8 +139,8 @@ impl SelectedFunctions {
             return None;
         }
         self.machine_positions.take();
-        let page = Arc::make_mut(self.pages.get_mut(index / FUNCTION_PAGE_SIZE)?);
-        page.entries.get_mut(index % FUNCTION_PAGE_SIZE)
+        FunctionPage::edit(self.pages.get_mut(index / FUNCTION_PAGE_SIZE)?)
+            .get_mut(index % FUNCTION_PAGE_SIZE)
     }
 
     pub fn len(&self) -> usize {
@@ -163,6 +229,18 @@ impl SelectedFunctions {
         )
     }
 
+    /// Freeze call facts for the current page versions. Editing a page
+    /// invalidates just that page, including through mutable iterators.
+    pub fn prepare_call_summaries(&self) {
+        for page in &self.pages {
+            page.summaries();
+        }
+    }
+
+    pub fn call_summaries(&self) -> impl Iterator<Item = &SelectedCallSummary> {
+        self.pages.iter().flat_map(|page| page.summaries())
+    }
+
     pub fn iter(&self) -> Iter<'_> {
         Iter {
             pages: &self.pages,
@@ -174,10 +252,9 @@ impl SelectedFunctions {
     pub fn iter_mut(&mut self) -> IterMut<'_> {
         self.machine_positions.take();
         let mut pages = self.pages.iter_mut();
-        let current_front = pages.next().map_or_else(
-            || [].iter_mut(),
-            |page| Arc::make_mut(page).entries.iter_mut(),
-        );
+        let current_front = pages
+            .next()
+            .map_or_else(|| [].iter_mut(), |page| FunctionPage::edit(page).iter_mut());
         IterMut {
             pages,
             current_front,
@@ -192,7 +269,7 @@ impl SelectedFunctions {
         if let Some(last_page) = self.pages.last_mut()
             && last_page.entries.len() < FUNCTION_PAGE_SIZE
         {
-            Arc::make_mut(last_page).entries.push(entry);
+            FunctionPage::edit(last_page).push(entry);
         } else {
             let mut entries = Vec::with_capacity(FUNCTION_PAGE_SIZE);
             entries.push(entry);
@@ -332,7 +409,7 @@ impl<'storage> Iterator for IterMut<'storage> {
                 return Some(detach(entry));
             }
             if let Some(page) = self.pages.next() {
-                self.current_front = Arc::make_mut(page).entries.iter_mut();
+                self.current_front = FunctionPage::edit(page).iter_mut();
                 continue;
             }
             if let Some(entry) = self.current_back.next() {
@@ -356,7 +433,7 @@ impl<'storage> DoubleEndedIterator for IterMut<'storage> {
                 return Some(detach(entry));
             }
             if let Some(page) = self.pages.next_back() {
-                self.current_back = Arc::make_mut(page).entries.iter_mut();
+                self.current_back = FunctionPage::edit(page).iter_mut();
                 continue;
             }
             if let Some(entry) = self.current_front.next_back() {
@@ -488,6 +565,26 @@ mod tests {
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]),
+        }
+    }
+
+    #[test]
+    fn call_summaries_follow_shared_page_edits() {
+        let original: SelectedFunctions = (1..=130)
+            .map(|machine| dummy_function(machine, 0))
+            .collect();
+        original.prepare_call_summaries();
+        let mut edited = original.clone();
+        edited[64].machine = MachineId::new(900).unwrap();
+        edited.iter_mut().next_back().unwrap().machine = MachineId::new(901).unwrap();
+        edited.push(dummy_function(902, 0));
+        for roster in [&original, &edited] {
+            assert!(
+                roster
+                    .iter()
+                    .map(|row| row.machine)
+                    .eq(roster.call_summaries().map(|row| row.machine))
+            );
         }
     }
 

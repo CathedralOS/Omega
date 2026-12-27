@@ -223,18 +223,25 @@ fn encode_functions(
             }
             Ok(())
         };
-    let (rows, mut encoded, counts) = {
-        let mut rows = Vec::with_capacity(row_count);
-        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
+    use worker_budget::prelude::*;
+    // Each range starts at byte offset zero. Only the ordered join assigns
+    // global offsets, address handles and interned footprint identities.
+    let workers = worker_budget::current_workers().min(functions.len()).max(1);
+    let width = functions.len().div_ceil(workers).max(1);
+    let ranges = functions.len().div_ceil(width).max(1);
+    let encode_range = |ordinal: usize| {
+        let start = ordinal * width;
+        let end = (start + width).min(functions.len());
+        let capacity = row_count.div_ceil(ranges);
+        let mut rows = Vec::with_capacity(capacity);
+        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(capacity);
         let mut control_forms = row_encoding::ControlFormTable::new();
         let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
         let mut slot_table = frame_address::FunctionSlotTable::new();
-        for (index, (function, machine_function)) in
-            functions.iter().zip(&machine.functions()).enumerate()
-        {
+        for index in start..end {
             encode_function(
-                function,
-                &machine_function,
+                &functions[index],
+                &machine.functions().at(index),
                 shared_frame.functions.get(index),
                 &mut rows,
                 &mut encoded,
@@ -243,9 +250,25 @@ fn encode_functions(
                 &mut slot_table,
             )?;
         }
-        let counts = counts_of(&rows)?;
-        (rows, encoded, counts)
+        Ok::<_, OptimizedSelectedFormEncodingError>((rows, encoded))
     };
+    let (rows, mut encoded) = if ranges == 1 {
+        encode_range(0)?
+    } else {
+        let parts: Vec<_> = (0..ranges).into_par_iter().map(encode_range).collect();
+        let mut parts = parts.into_iter();
+        let (mut rows, mut encoded) = parts
+            .next()
+            .ok_or(OptimizedSelectedFormEncodingError::FunctionRosterMismatch)??;
+        rows.reserve(row_count - rows.len());
+        for part in parts {
+            let (mut local_rows, local_store) = part?;
+            encoded.append_from(&local_store, &mut local_rows);
+            rows.append(&mut local_rows);
+        }
+        (rows, encoded)
+    };
+    let counts = counts_of(&rows)?;
     encoded.seal();
     Ok(SelectedFormEncoding {
         machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),

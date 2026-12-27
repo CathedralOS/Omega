@@ -1,6 +1,6 @@
 // Projects resolved machine instructions and their fixups from unframed
 // selected-form row coordinates into framed function coordinates. For each
-// function sequentially, we feed blocks through `FrameWriter` to splice prologue and
+// function in a contiguous worker range, we feed blocks through `FrameWriter` to splice prologue and
 // epilogue bytes, shift instruction-relative fixups by the framed offset,
 // optionally reorder blocks with `pgo_layout`, optionally run `post_alloc_opt`
 // (skipped for checked-assembly functions so hand-verified sequences are never
@@ -69,7 +69,7 @@ pub(super) struct FramedFunctions {
 }
 
 pub(super) fn emit_functions(
-    program: &ResolvedMachineProgram,
+    program: ResolvedMachineProgram,
     retain_original: bool,
     check_branches: bool,
 ) -> Result<FramedFunctions, FunctionTextLayoutError> {
@@ -158,7 +158,7 @@ pub(super) fn emit_functions(
         rows
     });
     let selections = program.context.publication.selections();
-    let adjacent_tails = crate::text_placement::allows_adjacent_tails(program);
+    let adjacent_tails = crate::text_placement::allows_adjacent_tails(&program);
     let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
@@ -183,8 +183,43 @@ pub(super) fn emit_functions(
     } else {
         crate::pgo_layout::PgoProfile::empty()
     };
+    use worker_budget::prelude::*;
+    let count = source.functions.len();
+    let target = source.target;
+    let mut fragments = FunctionFragmentEmissionPlan {
+        psi: source.psi,
+        work_schedule: source.work_schedule,
+        selected: selected_handle,
+        target,
+        entry: source.entry,
+        functions: Vec::with_capacity(count),
+    };
+    // Transfer individual handles to contiguous jobs. Release the physical
+    // rows and both paged roster owners before building any fragment bytes.
+    let width = count.div_ceil(worker_budget::current_workers()).max(1);
+    let mut jobs = Vec::with_capacity(count.div_ceil(width));
+    for start in (0..count).step_by(width) {
+        let end = (start + width).min(count);
+        let mut functions = Vec::with_capacity(end - start);
+        for index in start..end {
+            let function = source
+                .functions
+                .shared_at(index)
+                .ok_or(FrameError::FunctionRosterMismatch)?;
+            let next = source
+                .functions
+                .get(index + 1)
+                .filter(|_| adjacent_tails)
+                .map(|row| row.machine);
+            functions.push((index, function, next));
+        }
+        jobs.push(functions);
+    }
+    drop(program.source);
+    drop(program.encoding);
     let emit_one = |scratch: &mut crate::post_alloc_opt::PostAllocScratch,
                     pgo_scratch: &mut crate::pgo_layout::PgoScratch,
+                    next_machine: Option<semantic_vocabulary::MachineId>,
                     (index, (function, controls)): (
         usize,
         (
@@ -241,7 +276,7 @@ pub(super) fn emit_functions(
             pgo_scratch.reorder_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
-                source.target.architecture,
+                target.architecture,
                 controls,
                 &pgo_profile,
             )?
@@ -277,15 +312,11 @@ pub(super) fn emit_functions(
             scratch.optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
-                source.target.architecture,
+                target.architecture,
                 Some(crate::post_alloc_opt::PlacementContext {
                     controls: &mut resolved_controls,
                     contracts: Some(&program.context.contracts),
-                    next_machine: source
-                        .functions
-                        .get(index + 1)
-                        .filter(|_| adjacent_tails)
-                        .map(|next| next.machine),
+                    next_machine,
                     preserve_unwritten_volatiles: ipra_callees
                         .binary_search(&function.machine)
                         .is_ok(),
@@ -299,7 +330,7 @@ pub(super) fn emit_functions(
         crate::frame_application::patch_branches(
             &mut fragment,
             &mut frame.epilogues,
-            source.target.architecture,
+            target.architecture,
             &resolved_controls,
         )?;
         if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
@@ -312,39 +343,44 @@ pub(super) fn emit_functions(
         }
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
     };
-    let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
-    let mut pgo_scratch = crate::pgo_layout::PgoScratch::default();
-    let mut fragments = FunctionFragmentEmissionPlan {
-        psi: source.psi,
-        work_schedule: source.work_schedule,
-        selected: selected_handle,
-        target: source.target,
-        entry: source.entry,
-        functions: Vec::with_capacity(source.functions.len()),
-    };
+    let parts: Vec<_> = jobs
+        .into_par_iter()
+        .map(|functions| {
+            let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
+            let mut pgo_scratch = crate::pgo_layout::PgoScratch::default();
+            functions
+                .into_iter()
+                .map(|(index, function, next)| {
+                    // Only retained scratch is bounded. A giant function may
+                    // grow every buffer before the next function starts.
+                    if scratch.retained_bytes() + pgo_scratch.retained_bytes() > 256 * 1024 {
+                        scratch = Default::default();
+                        pgo_scratch = Default::default();
+                    }
+                    emit_one(
+                        &mut scratch,
+                        &mut pgo_scratch,
+                        next,
+                        (index, (&function, &program.control_alternatives[index])),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect();
     let mut unframed = retain_original.then(|| fragments.clone());
-    let mut branches = Vec::with_capacity(if check_branches {
-        source.functions.len()
-    } else {
-        0
-    });
-    let mut frames = Vec::with_capacity(source.functions.len());
-    for item in source
-        .functions
-        .iter()
-        .zip(&program.control_alternatives[..])
-        .enumerate()
-    {
-        let (fragment, frame, branch_origins, original) =
-            emit_one(&mut scratch, &mut pgo_scratch, item)?;
-        if let Some(origins) = branch_origins {
-            branches.push(origins);
+    let mut branches = Vec::with_capacity(if check_branches { count } else { 0 });
+    let mut frames = Vec::with_capacity(count);
+    for part in parts {
+        for (fragment, frame, branch_origins, original) in part? {
+            if let Some(origins) = branch_origins {
+                branches.push(origins);
+            }
+            if let (Some(unframed_plan), Some(orig)) = (&mut unframed, original) {
+                unframed_plan.functions.push(orig);
+            }
+            fragments.functions.push(fragment);
+            frames.push(frame);
         }
-        if let (Some(unframed_plan), Some(orig)) = (&mut unframed, original) {
-            unframed_plan.functions.push(orig);
-        }
-        fragments.functions.push(fragment);
-        frames.push(frame);
     }
     if let Some(selected_machines) = selected_machines.as_deref()
         && protocol
@@ -368,19 +404,10 @@ fn collect_selected_direct_callees(
     functions: &selected_instructions::SelectedFunctions,
 ) -> Vec<semantic_vocabulary::MachineId> {
     let mut callees = Vec::new();
-    for function in functions.iter() {
-        for block in &function.blocks {
-            let terminal = selected_instructions::terminator_instruction(&block.terminator);
-            for instruction in block.instructions.iter().chain(std::iter::once(terminal)) {
-                if let Some(callee) = instruction.kind.machine_callee()
-                    && !matches!(
-                        instruction.kind,
-                        selected_instructions::SelectedInstructionKind::TailCall { .. }
-                    )
-                    && callee != function.machine
-                {
-                    callees.push(callee);
-                }
+    for summary in functions.call_summaries() {
+        for &(callee, non_tail) in &summary.direct {
+            if non_tail && callee != summary.machine {
+                callees.push(callee);
             }
         }
     }

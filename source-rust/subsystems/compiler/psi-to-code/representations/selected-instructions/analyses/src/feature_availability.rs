@@ -735,7 +735,12 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction> + S
     contracts: Option<&SelectedProgramContracts>,
     vec256_class: Option<RegisterClassId>,
 ) -> Vec<bool> {
-    compute_entry_proof(functions, contracts, X86TargetFeature::Avx, vec256_class)
+    compute_entry_proof(
+        functions.iter().map(std::borrow::Borrow::borrow),
+        contracts,
+        X86TargetFeature::Avx,
+        vec256_class,
+    )
 }
 
 /// A private helper may use a wider ISA only if every incoming edge proves it.
@@ -745,7 +750,12 @@ pub fn compute_x86_entry_feature<F: std::borrow::Borrow<SelectedFunction> + Sync
     contracts: &SelectedProgramContracts,
     feature: X86TargetFeature,
 ) -> Vec<bool> {
-    compute_entry_proof(functions, Some(contracts), feature, None)
+    compute_entry_proof(
+        functions.iter().map(std::borrow::Borrow::borrow),
+        Some(contracts),
+        feature,
+        None,
+    )
 }
 
 /// Batch version of `compute_x86_entry_feature` that builds the call graph and
@@ -770,143 +780,24 @@ pub fn compute_x86_entry_features<F: std::borrow::Borrow<SelectedFunction> + Syn
         return entries;
     }
 
-    let lookup_index = if functions.is_sorted_by_key(|func| func.borrow().machine) {
-        None
-    } else {
-        let mut index: Vec<(MachineId, usize)> = functions
-            .iter()
-            .enumerate()
-            .map(|(position, func)| (func.borrow().machine, position))
-            .collect();
-        index.sort_unstable_by_key(|&(machine, _)| machine);
-        Some(index)
-    };
-    let lookup_machine = |machine: MachineId| -> Option<usize> {
-        if let Some(index) = lookup_index.as_deref() {
-            index
-                .binary_search_by_key(&machine, |&(candidate, _)| candidate)
-                .ok()
-                .map(|position| index[position].1)
-        } else {
-            functions
-                .binary_search_by_key(&machine, |func| func.borrow().machine)
-                .ok()
-        }
-    };
-
-    let profile = contracts
-        .profile()
-        .unwrap_or(target::TargetProfile::LinuxX64);
-    let policies = target_cpu_feature_policies(profile, deployment_features, &[])
-        .ok()
-        .flatten();
-
-    let scan_caller = |function: &F| -> (X86FeatureSet, Vec<(usize, X86FeatureSet)>) {
-        let function = function.borrow();
-        let mut probes = X86FeatureSet::EMPTY;
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                if let SelectedInstructionKind::RegisterAccess {
-                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(feature)),
-                } = instruction.kind
-                {
-                    probes = probes.union(X86FeatureSet::from_feature(feature));
-                }
-            }
-        }
-        let availability = (!probes.is_empty())
-            .then_some(policies)
-            .flatten()
-            .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
-
-        let mut outgoing = Vec::new();
-        for block in &function.blocks {
-            let block_features = availability.as_ref().map_or(X86FeatureSet::EMPTY, |avail| {
-                avail.x86_features_at_block(block.id)
-            });
-            for instruction in &block.instructions {
-                if let Some(target_machine) = direct_call_machine(&instruction.kind)
-                    && let Some(callee_index) = lookup_machine(target_machine)
-                {
-                    outgoing.push((callee_index, block_features));
-                }
-            }
-            let terminator_inst = terminator_instruction(&block.terminator);
-            if let Some(target_machine) = direct_call_machine(&terminator_inst.kind)
-                && let Some(callee_index) = lookup_machine(target_machine)
-            {
-                outgoing.push((callee_index, block_features));
-            }
-        }
-        (probes, outgoing)
-    };
-
-    let caller_summaries: Vec<(X86FeatureSet, Vec<(usize, X86FeatureSet)>)> =
-        functions.iter().map(scan_caller).collect();
-
-    let mut all_probes = X86FeatureSet::EMPTY;
-    for &(probes, _) in &caller_summaries {
-        all_probes = all_probes.union(probes);
-    }
-    let implied_probes = all_probes.with_implied();
-    let active_features: Vec<X86TargetFeature> = needed
-        .into_iter()
-        .filter(|&feature| implied_probes.contains(feature))
+    let analysis = X86DispatchAnalysis::new(Some(contracts), None);
+    let summaries: Vec<_> = functions
+        .iter()
+        .map(|function| analysis.summarize(function.borrow()))
         .collect();
-    if active_features.is_empty() {
-        return entries;
-    }
-
-    let mut has_internal_caller = vec![false; function_count];
-    let mut incoming_sites: Vec<Vec<(usize, X86FeatureSet)>> = vec![Vec::new(); function_count];
-    for (caller_index, (_, outgoing)) in caller_summaries.into_iter().enumerate() {
-        for (callee_index, site_features) in outgoing {
-            has_internal_caller[callee_index] = true;
-            incoming_sites[callee_index].push((caller_index, site_features));
-        }
-    }
-
-    let mut externally_entered = vec![true; function_count];
-    if let Some(execution) = contracts.execution() {
-        let roots = &execution.callable_invocations().roots;
-        for (function_index, function) in functions.iter().enumerate() {
-            let function = function.borrow();
-            let is_external = contracts.requires_entry_integer_normalization(function.machine)
-                || roots.binary_search(&function.machine).is_ok()
-                || function.machine == execution.roots().entry
-                || !has_internal_caller[function_index]
-                || contracts.function_abi(function.machine).is_some_and(|abi| {
-                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
-                });
-            externally_entered[function_index] = is_external;
-        }
-    }
-
-    let mut entry_proven = vec![false; function_count];
-    for feature in active_features {
-        for function_index in 0..function_count {
-            entry_proven[function_index] = !externally_entered[function_index];
-        }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for function_index in 0..function_count {
-                if !entry_proven[function_index] {
-                    continue;
-                }
-                if incoming_sites[function_index]
-                    .iter()
-                    .any(|&(caller_index, site_features)| {
-                        !site_features.contains(feature) && !entry_proven[caller_index]
-                    })
-                {
-                    entry_proven[function_index] = false;
-                    changed = true;
-                }
-            }
-        }
+    let probes = summaries
+        .iter()
+        .fold(X86FeatureSet::EMPTY, |set, summary| {
+            set.union(summary.probes)
+        })
+        .with_implied();
+    let graph = DispatchGraph::new(&summaries, Some(contracts));
+    for feature in needed
+        .into_iter()
+        .filter(|&feature| probes.contains(feature))
+    {
         let feature_set = X86FeatureSet::from_feature(feature).with_implied();
-        for (entry, &proven) in entries.iter_mut().zip(&entry_proven) {
+        for (entry, proven) in entries.iter_mut().zip(graph.prove(feature)) {
             if proven {
                 *entry = entry.union(feature_set);
             }
@@ -915,8 +806,22 @@ pub fn compute_x86_entry_features<F: std::borrow::Borrow<SelectedFunction> + Syn
     entries
 }
 
-fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
-    functions: &[F],
+/// Frame planning consumes the paged function roster in place.
+pub fn frame_avx_entries(
+    functions: &selected_instructions::SelectedFunctions,
+    contracts: Option<&SelectedProgramContracts>,
+    vec256_class: Option<RegisterClassId>,
+) -> Vec<bool> {
+    compute_entry_proof(
+        functions.iter(),
+        contracts,
+        X86TargetFeature::Avx,
+        vec256_class,
+    )
+}
+
+fn compute_entry_proof<'a>(
+    functions: impl ExactSizeIterator<Item = &'a SelectedFunction>,
     contracts: Option<&SelectedProgramContracts>,
     feature: X86TargetFeature,
     vec256_class: Option<RegisterClassId>,
@@ -932,40 +837,59 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
         return vec![true; function_count];
     }
 
-    let function_refs: Vec<&SelectedFunction> =
-        functions.iter().map(std::borrow::Borrow::borrow).collect();
-    let lookup_index = if function_refs.is_sorted_by_key(|func| func.machine) {
-        None
-    } else {
-        let mut index: Vec<(MachineId, usize)> = function_refs
-            .iter()
-            .enumerate()
-            .map(|(position, func)| (func.machine, position))
-            .collect();
-        index.sort_unstable_by_key(|&(machine, _)| machine);
-        Some(index)
-    };
-    let lookup_machine = |machine: MachineId| -> Option<usize> {
-        if let Some(index) = lookup_index.as_deref() {
-            index
-                .binary_search_by_key(&machine, |&(candidate, _)| candidate)
-                .ok()
-                .map(|position| index[position].1)
-        } else {
-            function_refs
-                .binary_search_by_key(&machine, |func| func.machine)
-                .ok()
+    let analysis = X86DispatchAnalysis::new(contracts, vec256_class);
+    let summaries: Vec<_> = functions
+        .map(|function| analysis.summarize(function))
+        .collect();
+    DispatchGraph::new(&summaries, contracts).prove(feature)
+}
+
+/// The call-site guards outlive the local CFG analysis. Vector execution is
+/// evidence only for AVX frame protocols, never for wide instruction selection.
+pub struct X86DispatchSummary {
+    machine: MachineId,
+    probes: X86FeatureSet,
+    entry_proof: bool,
+    outgoing: Vec<(MachineId, X86FeatureSet, bool)>,
+}
+
+impl X86DispatchSummary {
+    pub fn machine(&self) -> MachineId {
+        self.machine
+    }
+}
+
+pub struct X86DispatchAnalysis {
+    policies: Option<TargetCpuFeaturePolicies>,
+    vec256_class: Option<RegisterClassId>,
+}
+
+impl X86DispatchAnalysis {
+    pub fn new(
+        contracts: Option<&SelectedProgramContracts>,
+        vec256_class: Option<RegisterClassId>,
+    ) -> Self {
+        let deployment_features = contracts.map_or(X86FeatureSet::EMPTY, |program| {
+            program.x86_deployment_features().with_implied()
+        });
+        let profile = contracts
+            .and_then(|program| program.profile())
+            .unwrap_or(target::TargetProfile::LinuxX64);
+        let policies = target_cpu_feature_policies(profile, deployment_features, &[])
+            .ok()
+            .flatten();
+
+        Self {
+            policies,
+            vec256_class,
         }
-    };
+    }
 
-    let profile = contracts
-        .and_then(|program| program.profile())
-        .unwrap_or(target::TargetProfile::LinuxX64);
-    let policies = target_cpu_feature_policies(profile, deployment_features, &[])
-        .ok()
-        .flatten();
-
-    let scan_one = |function: &SelectedFunction| -> (bool, Vec<(usize, bool)>) {
+    pub fn summarize(&self, function: &SelectedFunction) -> X86DispatchSummary {
+        let Self {
+            policies,
+            vec256_class,
+        } = *self;
         let has_vec256_vreg = vec256_class.is_some_and(|class| {
             function
                 .virtual_registers
@@ -979,33 +903,31 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
             .as_deref()
             .is_some_and(|mask| entry_block_unconditionally_executes_vec256(function, mask));
 
-        let has_probe = function.blocks.iter().any(|block| {
-            block.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::RegisterAccess {
-                        operation: RegisterOperation::CpuFeatureProbe(_),
-                    }
-                )
-            })
-        });
-        let availability = has_probe
+        let mut probes = X86FeatureSet::EMPTY;
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(feature)),
+                } = instruction.kind
+                {
+                    probes = probes.with(feature);
+                }
+            }
+        }
+        let availability = (!probes.is_empty())
             .then_some(policies)
             .flatten()
-            .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
+            .map(|resolved| analyze_feature_availability(function, resolved));
 
         let mut outgoing_calls = Vec::new();
         for block in &function.blocks {
-            let guarded = availability.as_ref().is_some_and(|avail| {
-                avail.is_available_at_block(block.id, CpuFeature::X86_64(feature))
+            let guarded = availability.as_ref().map_or(X86FeatureSet::EMPTY, |facts| {
+                facts.x86_features_at_block(block.id)
             });
             let mut saw_vec256_in_block = false;
             for instruction in &block.instructions {
-                if let Some(target_machine) = direct_call_machine(&instruction.kind)
-                    && let Some(callee_index) = lookup_machine(target_machine)
-                {
-                    let site_proven = guarded || saw_vec256_in_block;
-                    outgoing_calls.push((callee_index, site_proven));
+                if let Some(target_machine) = direct_call_machine(&instruction.kind) {
+                    outgoing_calls.push((target_machine, guarded, saw_vec256_in_block));
                 }
                 if let Some(mask) = vec256_vregs.as_deref()
                     && instruction_uses_vec256(instruction, mask)
@@ -1014,74 +936,151 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
                 }
             }
             let terminator_inst = terminator_instruction(&block.terminator);
-            if let Some(target_machine) = direct_call_machine(&terminator_inst.kind)
-                && let Some(callee_index) = lookup_machine(target_machine)
-            {
-                let site_proven = guarded || saw_vec256_in_block;
-                outgoing_calls.push((callee_index, site_proven));
+            if let Some(target_machine) = direct_call_machine(&terminator_inst.kind) {
+                outgoing_calls.push((target_machine, guarded, saw_vec256_in_block));
             }
         }
-        (entry_proof, outgoing_calls)
-    };
-
-    let scanned: Vec<(bool, Vec<(usize, bool)>)> =
-        function_refs.iter().map(|func| scan_one(func)).collect();
-
-    let mut entry_instruction_proof = vec![false; function_count];
-    let mut has_internal_caller = vec![false; function_count];
-    let mut unproven_callees: Vec<Vec<usize>> = vec![Vec::new(); function_count];
-    for (caller_index, (entry_proof, outgoing_calls)) in scanned.into_iter().enumerate() {
-        entry_instruction_proof[caller_index] = entry_proof;
-        for (callee_index, site_proven) in outgoing_calls {
-            has_internal_caller[callee_index] = true;
-            if !site_proven {
-                unproven_callees[caller_index].push(callee_index);
-            }
+        X86DispatchSummary {
+            machine: function.machine,
+            probes,
+            entry_proof,
+            outgoing: outgoing_calls,
         }
     }
+}
 
-    let mut externally_entered = vec![true; function_count];
-    if let Some(program_contracts) = contracts
-        && let Some(execution) = program_contracts.execution()
-    {
-        let roots = &execution.callable_invocations().roots;
-        for (function_index, function) in function_refs.iter().enumerate() {
-            let is_external = program_contracts
-                .requires_entry_integer_normalization(function.machine)
-                || roots.binary_search(&function.machine).is_ok()
-                || function.machine == execution.roots().entry
-                || !has_internal_caller[function_index]
-                || program_contracts
-                    .function_abi(function.machine)
-                    .is_some_and(|abi| {
-                        abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
-                    });
-            externally_entered[function_index] = is_external;
-        }
-    }
-
-    // Greatest fixpoint over strictly-internal call graph: an internal function
-    // remains proven iff every incoming call site is either locally proven
-    // or comes from a proven caller. Propagate unproven callers via worklist in
-    // O(V + E) time.
-    let mut entry_proven = vec![false; function_count];
-    let mut worklist = Vec::new();
-    for function_index in 0..function_count {
-        let proven = entry_instruction_proof[function_index] || !externally_entered[function_index];
-        entry_proven[function_index] = proven;
-        if !proven {
-            worklist.push(function_index);
-        }
-    }
-    while let Some(unproven_caller) = worklist.pop() {
-        for &callee_index in &unproven_callees[unproven_caller] {
-            if entry_proven[callee_index] && !entry_instruction_proof[callee_index] {
-                entry_proven[callee_index] = false;
-                worklist.push(callee_index);
+pub fn dispatch_entries(
+    summaries: &[X86DispatchSummary],
+    contracts: &SelectedProgramContracts,
+) -> Vec<X86FeatureSet> {
+    use X86TargetFeature::{Avx, Avx2, Avx512Vnni, Avx512bw, Avx512f};
+    let deployment = contracts.x86_deployment_features().with_implied();
+    let mut entries = vec![deployment; summaries.len()];
+    let graph = DispatchGraph::new(summaries, Some(contracts));
+    for feature in [Avx, Avx2, Avx512f, Avx512bw, Avx512Vnni] {
+        if !deployment.contains(feature) {
+            for (entry, proven) in entries.iter_mut().zip(graph.prove(feature)) {
+                if proven {
+                    *entry = entry.with(feature);
+                }
             }
         }
     }
-    entry_proven
+    entries
+}
+
+struct DispatchGraph {
+    offsets: Vec<usize>,
+    calls: Vec<(usize, X86FeatureSet)>,
+    entry_vector: Vec<bool>,
+    externally_entered: Vec<bool>,
+}
+
+impl DispatchGraph {
+    fn new(summaries: &[X86DispatchSummary], contracts: Option<&SelectedProgramContracts>) -> Self {
+        let function_count = summaries.len();
+        let lookup_index = if summaries.is_sorted_by_key(|func| func.machine) {
+            None
+        } else {
+            let mut index: Vec<(MachineId, usize)> = summaries
+                .iter()
+                .enumerate()
+                .map(|(position, func)| (func.machine, position))
+                .collect();
+            index.sort_unstable_by_key(|&(machine, _)| machine);
+            Some(index)
+        };
+        let lookup_machine = |machine: MachineId| -> Option<usize> {
+            if let Some(index) = lookup_index.as_deref() {
+                index
+                    .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+                    .ok()
+                    .map(|position| index[position].1)
+            } else {
+                summaries
+                    .binary_search_by_key(&machine, |func| func.machine)
+                    .ok()
+            }
+        };
+
+        let mut offsets = Vec::with_capacity(function_count + 1);
+        let mut calls = Vec::new();
+        let mut entry_vector = Vec::with_capacity(function_count);
+        let mut has_internal_caller = vec![false; function_count];
+        for summary in summaries {
+            offsets.push(calls.len());
+            entry_vector.push(summary.entry_proof);
+            for &(machine, guards, vector) in &summary.outgoing {
+                if let Some(callee) = lookup_machine(machine) {
+                    has_internal_caller[callee] = true;
+                    calls.push((
+                        callee,
+                        if vector {
+                            guards.with(X86TargetFeature::Avx)
+                        } else {
+                            guards
+                        },
+                    ));
+                }
+            }
+        }
+        offsets.push(calls.len());
+
+        let mut externally_entered = vec![true; function_count];
+        if let Some(program_contracts) = contracts
+            && let Some(execution) = program_contracts.execution()
+        {
+            let roots = &execution.callable_invocations().roots;
+            for (function_index, function) in summaries.iter().enumerate() {
+                let is_external = program_contracts
+                    .requires_entry_integer_normalization(function.machine)
+                    || roots.binary_search(&function.machine).is_ok()
+                    || function.machine == execution.roots().entry
+                    || !has_internal_caller[function_index]
+                    || program_contracts
+                        .function_abi(function.machine)
+                        .is_some_and(|abi| {
+                            abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                        });
+                externally_entered[function_index] = is_external;
+            }
+        }
+
+        Self {
+            offsets,
+            calls,
+            entry_vector,
+            externally_entered,
+        }
+    }
+
+    // Greatest fixpoint. Remove an entry proof whenever an unguarded
+    // incoming edge loses its caller proof. Each edge is visited at most once.
+    fn prove(&self, feature: X86TargetFeature) -> Vec<bool> {
+        let local = |index: usize| feature == X86TargetFeature::Avx && self.entry_vector[index];
+        let mut worklist = Vec::new();
+        let mut proven: Vec<_> = self
+            .externally_entered
+            .iter()
+            .enumerate()
+            .map(|(index, external)| {
+                let established = !external || local(index);
+                if !established {
+                    worklist.push(index);
+                }
+                established
+            })
+            .collect();
+        while let Some(caller) = worklist.pop() {
+            for &(callee, guards) in &self.calls[self.offsets[caller]..self.offsets[caller + 1]] {
+                if proven[callee] && !local(callee) && !guards.contains(feature) {
+                    proven[callee] = false;
+                    worklist.push(callee);
+                }
+            }
+        }
+        proven
+    }
 }
 
 fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
@@ -1574,6 +1573,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dispatch_requires_every_path_into_a_recursive_component() {
+        let avx = X86TargetFeature::Avx;
+        let guarded = X86FeatureSet::from_feature(avx);
+        let empty = X86FeatureSet::EMPTY;
+        // Root calls the first member twice. Both sites must prove AVX.
+        let mut graph = DispatchGraph {
+            offsets: vec![0, 2, 3, 4],
+            calls: vec![(1, guarded), (1, guarded), (2, empty), (1, empty)],
+            entry_vector: vec![false; 3],
+            externally_entered: vec![true, false, false],
+        };
+        assert_eq!(graph.prove(avx), [false, true, true]);
+        assert_eq!(graph.prove(X86TargetFeature::Avx2), [false; 3]);
+        graph.calls[1].1 = empty;
+        assert_eq!(graph.prove(avx), [false; 3]);
+        graph.calls[1].1 = guarded;
+        graph.externally_entered[2] = true;
+        assert_eq!(graph.prove(avx), [false; 3]);
+    }
+
+    #[test]
     fn entry_avx_proven_handles_deployment_entry_vec256_and_guarded_callers() {
         let vec256_class = RegisterClassId(9);
         let make_vreg = |raw: u32, class: RegisterClassId| VirtualRegister {
@@ -1654,6 +1674,22 @@ pub(crate) mod tests {
             Some(vec256_class),
         );
         assert_eq!(proven, vec![true, false]);
+
+        // Frame evidence must not authorize AVX2 dispatch, even for an
+        // unsorted input whose original graphs have gone out of scope.
+        let analysis = X86DispatchAnalysis::new(None, Some(vec256_class));
+        let summaries = [
+            analysis.summarize(&call_before_vec256_fn),
+            analysis.summarize(&entry_vec256_fn),
+        ];
+        assert_eq!(
+            DispatchGraph::new(&summaries, None).prove(X86TargetFeature::Avx),
+            [false, true]
+        );
+        assert_eq!(
+            DispatchGraph::new(&summaries, None).prove(X86TargetFeature::Avx2),
+            [false, false]
+        );
 
         // With deployment Avx, every function is proven.
         let avx_contracts = SelectedProgramContracts::default()

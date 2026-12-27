@@ -4,7 +4,7 @@
 // Scope boundary: `collect_external_entry_machines` marks the program entry,
 // installation handlers, callbacks, and address-taken machines as external
 // entries so `base_contracts` enforces entry integer normalization on them and
-// `caller_ranges::refine` never assumes closed direct-call visibility for them.
+// `caller_ranges::resolve` never assumes closed direct-call visibility for them.
 
 pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
@@ -104,6 +104,17 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         structural: allow_defer_contracts && !defer_loops,
     };
     selection.allow_auto_vectorize &= !defer_loops;
+    use selected_instruction_analyses::feature_availability::{
+        X86DispatchAnalysis, dispatch_entries,
+    };
+    let expected = caller_ranges::expected_sites(&base_contracts, legalized);
+    let record = |facts: &mut caller_ranges::CallerFacts,
+                  bundle: &scalar_graph::fact_transport::SelectedFunctionBundle| {
+        if !expected.is_empty() {
+            facts.record(bundle, &base_contracts, legalized, environment);
+        }
+    };
+    let analysis = dispatch.then(|| X86DispatchAnalysis::new(Some(&base_contracts), None));
     let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
         target.scalar_functions.len(),
         |range| {
@@ -113,13 +124,15 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                 &native_geometry,
             );
             let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
-            range
+            let mut summaries = Vec::new();
+            let mut callers = caller_ranges::CallerFacts::default();
+            let bundles = range
                 .map(|index| {
                     let source = &target.scalar_functions[index];
                     let (declarations, inputs) = source.native_layout_inputs();
                     let normalize_entry_integers =
                         base_contracts.requires_entry_integer_normalization(source.machine);
-                    scalar_graph::build(
+                    let bundle = scalar_graph::build(
                         index,
                         source,
                         native_geometry
@@ -136,34 +149,36 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                             defer_contracts,
                         },
                         &mut cleanup_scratch,
-                    )
+                    )?;
+                    if let Some(analysis) = &analysis {
+                        summaries.push(analysis.summarize(&bundle.function));
+                    } else {
+                        record(&mut callers, &bundle);
+                    }
+                    Ok::<_, SelectedInstructionError>(bundle)
                 })
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok::<_, SelectedInstructionError>((bundles, summaries, callers))
         },
     );
     let mut bundles = Vec::with_capacity(target.scalar_functions.len());
+    let mut summaries = Vec::new();
+    let mut facts = Vec::new();
     for part in parts {
-        bundles.extend(part?);
+        let (functions, dispatch_facts, callers) = part?;
+        if !dispatch {
+            facts.push(callers);
+        }
+        bundles.extend(functions);
+        summaries.extend(dispatch_facts);
     }
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
     let mut entries = Vec::new();
-
     if dispatch {
-        use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
-        use target::X86TargetFeature::{Avx, Avx2, Avx512Vnni, Avx512bw, Avx512f};
-        let functions: Vec<_> = bundles.iter().map(|bundle| &bundle.function).collect();
-        entries.resize(
-            functions.len(),
-            legalized.x86_deployment_features.with_implied(),
-        );
-        for feature in [Avx, Avx2, Avx512f, Avx512bw, Avx512Vnni] {
-            let proven = compute_x86_entry_feature(&functions, &base_contracts, feature);
-            for (entry, established) in entries.iter_mut().zip(proven) {
-                if established {
-                    *entry = entry.with(feature);
-                }
-            }
-        }
+        use target::X86TargetFeature::Avx;
+        summaries.sort_unstable_by_key(|summary| summary.machine());
+        entries = dispatch_entries(&summaries, &base_contracts);
+        drop(summaries);
         // Feature proofs are in machine order. Reassociate the mutable slots
         // with source ordinals so failures stay in source order and replacement
         // drops the old graph immediately, even if every function changes.
@@ -185,6 +200,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                 );
                 // Rebuild the complete bundle before refining ranges. A different register
                 // width changes scratch registers, instruction identities and projections.
+                let mut callers = caller_ranges::CallerFacts::default();
                 for (ordinal, (bundle, entry)) in chunk {
                     let index = *ordinal;
                     let source = &target.scalar_functions[index];
@@ -220,6 +236,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                                 }) || (newly_avx && !block.structural_parameters.is_empty())
                             });
                     if !needs_wide_reselect {
+                        record(&mut callers, bundle);
                         continue;
                     }
                     let (declarations, inputs) = source.native_layout_inputs();
@@ -243,31 +260,25 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                         &mut reselect_scratch,
                     )?;
                     **bundle = replacement;
+                    record(&mut callers, bundle);
                 }
-                Ok::<_, SelectedInstructionError>(())
+                Ok::<_, SelectedInstructionError>(callers)
             },
         );
         for part in parts {
-            part?;
+            facts.push(part?);
         }
     }
-    caller_ranges::refine(&mut bundles, &base_contracts, legalized, environment);
-    let mut selected_value_ranges = Vec::new();
-    let mut functions = Vec::with_capacity(bundles.len());
-    for bundle in bundles {
-        if let Some(ranges) = bundle.transport.selected_value_ranges {
-            selected_value_ranges.push((bundle.function.machine, ranges));
-        }
-        functions.push(bundle.function);
-    }
+    let updates =
+        caller_ranges::resolve(&expected, facts).ok_or_else(SelectedInstructionError::custody)?;
     if defer_loops {
-        let mut changed = Vec::new();
-        let mut jobs: Vec<_> = functions.iter_mut().zip(entries).collect();
+        let mut jobs: Vec<_> = bundles.iter_mut().zip(entries).collect();
         let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
             &mut jobs,
             |chunk| {
-                let mut changed = Vec::new();
-                for (function, entry) in chunk {
+                for (bundle, entry) in chunk {
+                    updates.apply(bundle);
+                    let function = &mut bundle.function;
                     let mut input = *legalized;
                     input.x86_deployment_features = *entry;
                     let original_blocks = function.blocks.len();
@@ -280,17 +291,31 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                     )?;
                     // A vector loop adds blocks and invalidates the old scalar range projection.
                     if function.blocks.len() != original_blocks {
-                        changed.push(function.machine);
+                        bundle.transport.selected_value_ranges = None;
                     }
                 }
-                Ok::<_, SelectedInstructionError>(changed)
+                Ok::<_, SelectedInstructionError>(())
             },
         );
         for part in parts {
-            changed.extend(part?);
+            part?;
         }
-        selected_value_ranges.retain(|(machine, _)| changed.binary_search(machine).is_err());
     }
+    // Move straight into the paged selected store without staging another
+    // program-sized Vec of function headers.
+    let mut selected_value_ranges = Vec::new();
+    let functions = bundles
+        .into_iter()
+        .map(|mut bundle| {
+            if !defer_loops {
+                updates.apply(&mut bundle);
+            }
+            if let Some(ranges) = bundle.transport.selected_value_ranges {
+                selected_value_ranges.push((bundle.function.machine, ranges));
+            }
+            bundle.function
+        })
+        .collect();
     let contracts =
         std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
     Ok((
@@ -300,7 +325,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
             work_schedule: target.work_schedule,
             target: target.target,
             entry: target.entry,
-            functions: functions.into(),
+            functions,
         },
         defer_contracts,
     ))

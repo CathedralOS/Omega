@@ -487,6 +487,16 @@ pub(crate) struct FunctionBranchWeights {
     edge_weights: EdgeWeightTable, // `Static` avoids per-edge allocation when no empirical profile is active.
 }
 
+impl FunctionBranchWeights {
+    pub(super) fn buffer_bytes(&self) -> usize {
+        let edges = match &self.edge_weights {
+            EdgeWeightTable::Empty | EdgeWeightTable::Static => 0,
+            EdgeWeightTable::Empirical(rows) => rows.capacity() * size_of::<((u32, u32), u64)>(),
+        };
+        edges + self.is_cold.capacity() + self.in_loop.capacity()
+    }
+}
+
 const MAX_SAMPLED_WEIGHT: u32 = 1_000_000;
 const UNPROFILED_SAMPLED_WEIGHT: u32 = u32::MAX;
 const EMPIRICAL_UNPROFILED: u8 = 0;
