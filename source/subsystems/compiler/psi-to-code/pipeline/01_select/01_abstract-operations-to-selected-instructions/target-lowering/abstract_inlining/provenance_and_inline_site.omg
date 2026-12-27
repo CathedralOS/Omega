@@ -733,3 +733,1550 @@ public machine fold_impossible_cpu_feature_probe(
             }
     }
 }
+
+// Mirrors `inline_site.rs::fold_impossible_cpu_feature_probes` (`a1afd300d` / `#29116`).
+// Folds impossible cross-ISA probes, propagates `BooleanNot`, `BooleanEqual`, and
+// single-predecessor `Jump` parameter bindings across an 8-outer / 4-inner fixpoint,
+// prunes unreachable blocks, and rolls back completely if any eliminated block
+// introduces or binds a place referenced by `block_entry_claim_inputs`.
+public const PROBE_OP_OTHER: u8 = 0u8;
+public const PROBE_OP_CPU_FEATURE_PROBE: u8 = 1u8;
+public const PROBE_OP_BOOL_CONST: u8 = 2u8;
+public const PROBE_OP_BOOL_NOT: u8 = 3u8;
+public const PROBE_OP_BOOL_EQUAL: u8 = 4u8;
+
+public const PROBE_TERM_OTHER: u8 = 0u8;
+public const PROBE_TERM_JUMP: u8 = 1u8;
+public const PROBE_TERM_CONDITIONAL: u8 = 2u8;
+
+public const PROBE_EDGE_SLOT_TRUE_OR_JUMP: u8 = 0u8;
+public const PROBE_EDGE_SLOT_FALSE: u8 = 1u8;
+
+public const PROBE_MAX_OUTER_ITERATIONS: u64 = 8u64;
+public const PROBE_MAX_INNER_ITERATIONS: u64 = 4u64;
+
+public data ProbeFoldOpDesc [copy] {
+    kind: u8;
+    feature_tag: u8;
+    bool_value: bool8;
+    has_result: bool8;
+    result_value: u64;
+    operand_left: u64;
+    operand_right: u64;
+    has_introduced_place: bool8;
+    introduced_place: u64;
+}
+
+public data ProbeFoldJumpBinding [copy] {
+    edge_slot: u8;
+    parameter_value: u64;
+    argument_value: u64;
+}
+
+public data ProbeFoldBlockDesc [copy] {
+    block_id: u64;
+    is_entry: bool8;
+    op_start: u64;
+    op_len: u64;
+    terminator_kind: u8;
+    jump_binding_slot: u8;
+    condition_value: u64;
+    when_true_target: u64;
+    when_false_target: u64;
+    binding_start: u64;
+    binding_len: u64;
+    struct_param_start: u64;
+    struct_param_len: u64;
+}
+
+public data ProbeConstBoolEntry [copy] {
+    value_id: u64;
+    value: bool8;
+}
+
+public data ProbeFoldSummary [copy] {
+    ok: bool8;
+    changed: bool8;
+    rolled_back_for_claim: bool8;
+    folded_probe_count: u64;
+    folded_branch_count: u64;
+    pruned_block_count: u64;
+    const_bool_count: u64;
+}
+
+data ConstBoolInsertResult [copy] {
+    ok: bool8;
+    inserted: bool8;
+    new_count: u64;
+}
+
+data ProbeScanResult [copy] {
+    ok: bool8;
+    folded_count: u64;
+    const_count: u64;
+}
+
+data PropagateResult [copy] {
+    ok: bool8;
+    progressed: bool8;
+    const_count: u64;
+}
+
+data FoldBranchResult [copy] {
+    ok: bool8;
+    folded_count: u64;
+}
+
+data ProbeReachResult [copy] {
+    ok: bool8;
+    new_worklist_len: u64;
+}
+
+machine failed_probe_fold_summary(
+) -> ProbeFoldSummary {
+    ProbeFoldSummary {
+        ok: false,
+        changed: false,
+        rolled_back_for_claim: false,
+        folded_probe_count: 0u64,
+        folded_branch_count: 0u64,
+        pruned_block_count: 0u64,
+        const_bool_count: 0u64
+    }
+}
+
+machine unchanged_probe_fold_summary(
+    rolled_back: bool8,
+    const_count: u64
+) -> ProbeFoldSummary {
+    ProbeFoldSummary {
+        ok: true,
+        changed: false,
+        rolled_back_for_claim: rolled_back,
+        folded_probe_count: 0u64,
+        folded_branch_count: 0u64,
+        pruned_block_count: 0u64,
+        const_bool_count: const_count
+    }
+}
+
+machine valid_probe_op_kind(
+    kind: u8
+) -> bool8 {
+    match {
+        kind == PROBE_OP_OTHER -> true,
+        kind == PROBE_OP_CPU_FEATURE_PROBE -> true,
+        kind == PROBE_OP_BOOL_CONST -> true,
+        kind == PROBE_OP_BOOL_NOT -> true,
+        kind == PROBE_OP_BOOL_EQUAL -> true,
+        _ -> false
+    }
+}
+
+machine valid_probe_term_kind(
+    kind: u8
+) -> bool8 {
+    match {
+        kind == PROBE_TERM_OTHER -> true,
+        kind == PROBE_TERM_JUMP -> true,
+        kind == PROBE_TERM_CONDITIONAL -> true,
+        _ -> false
+    }
+}
+
+machine validate_probe_ops(
+    ops: @[ProbeFoldOpDesc],
+    index: u64
+) -> bool8
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition index >= ops.length {
+        true -> true,
+        false ->
+            match valid_probe_op_kind(ops[index].kind) {
+                false -> false,
+                true -> validate_probe_ops(ops, index + 1u64)
+            }
+    }
+}
+
+machine validate_probe_bindings(
+    bindings: @[ProbeFoldJumpBinding],
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition index >= bindings.length {
+        true -> true,
+        false -> {
+            let slot: u8 = bindings[index].edge_slot;
+            match slot == PROBE_EDGE_SLOT_TRUE_OR_JUMP || slot == PROBE_EDGE_SLOT_FALSE {
+                false -> false,
+                true -> validate_probe_bindings(bindings, index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_probe_blocks(
+    blocks: @[ProbeFoldBlockDesc],
+    ops_len: u64,
+    bindings_len: u64,
+    struct_params_len: u64,
+    index: u64
+) -> bool8
+    requires index <=
+    blocks.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> true,
+        false -> {
+            let block: ProbeFoldBlockDesc = blocks[index];
+            let op_bounds_ok: bool8 = block.op_start <= ops_len && block.op_len <= ops_len - block.op_start;
+            let binding_bounds_ok: bool8 = block.binding_start <= bindings_len && block.binding_len <= bindings_len - block.binding_start;
+            let param_bounds_ok: bool8 = block.struct_param_start <= struct_params_len && block.struct_param_len <= struct_params_len - block.struct_param_start;
+            let slot_ok: bool8 = block.jump_binding_slot == PROBE_EDGE_SLOT_TRUE_OR_JUMP || block.jump_binding_slot == PROBE_EDGE_SLOT_FALSE;
+            let ok: bool8 = valid_probe_term_kind(block.terminator_kind) && slot_ok && op_bounds_ok && binding_bounds_ok && param_bounds_ok;
+            match ok {
+                false -> false,
+                true -> validate_probe_blocks(blocks, ops_len, bindings_len, struct_params_len, index + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_probe_blocks(
+    source: @[ProbeFoldBlockDesc],
+    dest: @mutable [ProbeFoldBlockDesc],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= dest.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> {},
+        false -> {
+            dest[index] = source[index];
+            copy_probe_blocks(source, dest, count, index + 1u64)
+        }
+    }
+}
+
+machine copy_probe_ops(
+    source: @[ProbeFoldOpDesc],
+    dest: @mutable [ProbeFoldOpDesc],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= dest.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> {},
+        false -> {
+            dest[index] = source[index];
+            copy_probe_ops(source, dest, count, index + 1u64)
+        }
+    }
+}
+
+machine fill_probe_bool8(
+    buffer: @mutable [bool8],
+    count: u64,
+    value: bool8,
+    index: u64
+)
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> {},
+        false -> {
+            buffer[index] = value;
+            fill_probe_bool8(buffer, count, value, index + 1u64)
+        }
+    }
+}
+
+machine fill_probe_u64(
+    buffer: @mutable [u64],
+    count: u64,
+    value: u64,
+    index: u64
+)
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> {},
+        false -> {
+            buffer[index] = value;
+            fill_probe_u64(buffer, count, value, index + 1u64)
+        }
+    }
+}
+
+machine find_probe_block_index(
+    blocks: @[ProbeFoldBlockDesc],
+    block_id: u64,
+    index: u64
+) -> u64
+    requires index <=
+    blocks.length
+    ensures result <=
+    blocks.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> blocks.length,
+        false ->
+            match blocks[index].block_id == block_id {
+                true -> index,
+                false -> find_probe_block_index(blocks, block_id, index + 1u64)
+            }
+    }
+}
+
+machine find_const_bool_index(
+    entries: @[ProbeConstBoolEntry],
+    count: u64,
+    value_id: u64,
+    index: u64
+) -> u64
+    requires count <= entries.length && index <= count
+    ensures result <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> count,
+        false ->
+            match entries[index].value_id == value_id {
+                true -> index,
+                false -> find_const_bool_index(entries, count, value_id, index + 1u64)
+            }
+    }
+}
+
+machine insert_const_bool(
+    entries: @mutable [ProbeConstBoolEntry],
+    count: u64,
+    value_id: u64,
+    value: bool8
+) -> ConstBoolInsertResult
+    requires count <= entries.length
+    ensures result.new_count <= entries.length {
+    let existing: u64 = find_const_bool_index(@entries[..], count, value_id, 0u64);
+    transition existing < count {
+        true -> ConstBoolInsertResult { ok: true, inserted: false, new_count: count },
+        false -> {
+            transition count < entries.length {
+                false -> ConstBoolInsertResult { ok: false, inserted: false, new_count: count },
+                true -> {
+                    entries[count] = ProbeConstBoolEntry { value_id: value_id, value: value };
+                    ConstBoolInsertResult { ok: true, inserted: true, new_count: count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine scan_probe_ops_in_block(
+    target_arch: u8,
+    ops: @mutable [ProbeFoldOpDesc],
+    op_start: u64,
+    op_len: u64,
+    offset: u64,
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    folded_count: u64
+) -> ProbeScanResult
+    requires op_start <= ops.length && op_len <= ops.length - op_start && offset <= op_len && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by op_len - offset {
+    transition offset >= op_len {
+        true -> ProbeScanResult {
+                ok: true,
+                folded_count: folded_count,
+                const_count: const_count
+            },
+        false -> {
+            let op_index: u64 = op_start + offset;
+            let op: ProbeFoldOpDesc = ops[op_index];
+            match {
+                op.kind == PROBE_OP_CPU_FEATURE_PROBE -> {
+                    let probe: ProbeFoldResult = fold_impossible_cpu_feature_probe(target_arch, op.feature_tag);
+                    match probe.is_impossible && op.has_result {
+                        false -> scan_probe_ops_in_block(target_arch, ops, op_start, op_len, offset + 1u64, const_bools, const_count, folded_count),
+                        true -> {
+                            ops[op_index] = ProbeFoldOpDesc {
+                                kind: PROBE_OP_BOOL_CONST,
+                                feature_tag: 0u8,
+                                bool_value: false,
+                                has_result: true,
+                                result_value: op.result_value,
+                                operand_left: 0u64,
+                                operand_right: 0u64,
+                                has_introduced_place: op.has_introduced_place,
+                                introduced_place: op.introduced_place
+                            };
+                            let ins: ConstBoolInsertResult = insert_const_bool(const_bools, const_count, op.result_value, false);
+                            match ins.ok {
+                                false -> ProbeScanResult {
+                                        ok: false,
+                                        folded_count: folded_count,
+                                        const_count: const_count
+                                    },
+                                true ->
+                                    scan_probe_ops_in_block(target_arch, ops, op_start, op_len, offset + 1u64, const_bools, ins.new_count, folded_count +| 1u64)
+                            }
+                        }
+                    }
+                },
+                op.kind == PROBE_OP_BOOL_CONST ->
+                    match op.has_result {
+                        false -> scan_probe_ops_in_block(target_arch, ops, op_start, op_len, offset + 1u64, const_bools, const_count, folded_count),
+                        true -> {
+                            let ins: ConstBoolInsertResult = insert_const_bool(const_bools, const_count, op.result_value, op.bool_value);
+                            match ins.ok {
+                                false -> ProbeScanResult {
+                                        ok: false,
+                                        folded_count: folded_count,
+                                        const_count: const_count
+                                    },
+                                true -> scan_probe_ops_in_block(target_arch, ops, op_start, op_len, offset + 1u64, const_bools, ins.new_count, folded_count)
+                            }
+                        }
+                    },
+                op.kind == PROBE_OP_OTHER || op.kind == PROBE_OP_BOOL_NOT || op.kind == PROBE_OP_BOOL_EQUAL ->
+                    scan_probe_ops_in_block(target_arch, ops, op_start, op_len, offset + 1u64, const_bools, const_count, folded_count),
+                _ -> ProbeScanResult {
+                        ok: false,
+                        folded_count: folded_count,
+                        const_count: const_count
+                    }
+            }
+        }
+    }
+}
+
+machine scan_probes_all_blocks(
+    target_arch: u8,
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    ops: @mutable [ProbeFoldOpDesc],
+    block_index: u64,
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    folded_count: u64
+) -> ProbeScanResult
+    requires
+    blocks.length <= alive_blocks.length && block_index <=
+    blocks.length && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by
+    blocks.length - block_index {
+    transition block_index >= blocks.length {
+        true -> ProbeScanResult {
+                ok: true,
+                folded_count: folded_count,
+                const_count: const_count
+            },
+        false ->
+            match alive_blocks[block_index] {
+                false -> scan_probes_all_blocks(target_arch, blocks, alive_blocks, ops, block_index + 1u64, const_bools, const_count, folded_count),
+                true -> {
+                    let block: ProbeFoldBlockDesc = blocks[block_index];
+                    transition block.op_start <= ops.length && block.op_len <= ops.length - block.op_start {
+                        false -> ProbeScanResult {
+                                ok: false,
+                                folded_count: folded_count,
+                                const_count: const_count
+                            },
+                        true -> {
+                            let step: ProbeScanResult = scan_probe_ops_in_block(
+                                target_arch,
+                                ops,
+                                block.op_start,
+                                block.op_len,
+                                0u64,
+                                const_bools,
+                                const_count,
+                                folded_count
+                            );
+                            match step.ok {
+                                false -> step,
+                                true ->
+                                    scan_probes_all_blocks(
+                                        target_arch,
+                                        blocks,
+                                        alive_blocks,
+                                        ops,
+                                        block_index + 1u64,
+                                        const_bools,
+                                        step.const_count,
+                                        step.folded_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine bump_pred_count(
+    blocks: @[ProbeFoldBlockDesc],
+    target_id: u64,
+    pred_counts: @mutable [u64]
+)
+    requires
+    blocks.length <= pred_counts.length {
+    let target_idx: u64 = find_probe_block_index(blocks, target_id, 0u64);
+    transition target_idx < blocks.length {
+        false -> {},
+        true -> {
+            pred_counts[target_idx] = pred_counts[target_idx] +| 1u64;
+        }
+    }
+}
+
+machine count_probe_predecessors(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    pred_counts: @mutable [u64],
+    index: u64
+) -> bool8
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length && index <=
+    blocks.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> true,
+        false ->
+            match alive_blocks[index] {
+                false -> count_probe_predecessors(blocks, alive_blocks, pred_counts, index + 1u64),
+                true -> {
+                    let block: ProbeFoldBlockDesc = blocks[index];
+                    match {
+                        block.terminator_kind == PROBE_TERM_JUMP -> {
+                            bump_pred_count(blocks, block.when_true_target, pred_counts);
+                            count_probe_predecessors(blocks, alive_blocks, pred_counts, index + 1u64)
+                        },
+                        block.terminator_kind == PROBE_TERM_CONDITIONAL -> {
+                            bump_pred_count(blocks, block.when_true_target, pred_counts);
+                            bump_pred_count(blocks, block.when_false_target, pred_counts);
+                            count_probe_predecessors(blocks, alive_blocks, pred_counts, index + 1u64)
+                        },
+                        block.terminator_kind == PROBE_TERM_OTHER -> count_probe_predecessors(blocks, alive_blocks, pred_counts, index + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_bool_ops_in_block(
+    ops: @[ProbeFoldOpDesc],
+    op_start: u64,
+    op_len: u64,
+    offset: u64,
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    progressed: bool8
+) -> PropagateResult
+    requires op_start <= ops.length && op_len <= ops.length - op_start && offset <= op_len && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by op_len - offset {
+    transition offset >= op_len {
+        true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
+        false -> {
+            let op: ProbeFoldOpDesc = ops[op_start + offset];
+            match {
+                op.kind == PROBE_OP_BOOL_NOT -> {
+                    let existing: u64 = find_const_bool_index(@const_bools[..], const_count, op.result_value, 0u64);
+                    let src_idx: u64 = find_const_bool_index(@const_bools[..], const_count, op.operand_left, 0u64);
+                    match op.has_result && existing >= const_count && src_idx < const_count {
+                        false -> propagate_bool_ops_in_block(ops, op_start, op_len, offset + 1u64, const_bools, const_count, progressed),
+                        true -> {
+                            let inverted: bool8 = !const_bools[src_idx].value;
+                            let ins: ConstBoolInsertResult = insert_const_bool(const_bools, const_count, op.result_value, inverted);
+                            match ins.ok {
+                                false -> PropagateResult { ok: false, progressed: progressed, const_count: const_count },
+                                true ->
+                                    propagate_bool_ops_in_block(ops, op_start, op_len, offset + 1u64, const_bools, ins.new_count, progressed || ins.inserted)
+                            }
+                        }
+                    }
+                },
+                op.kind == PROBE_OP_BOOL_EQUAL -> {
+                    let existing: u64 = find_const_bool_index(@const_bools[..], const_count, op.result_value, 0u64);
+                    let left_idx: u64 = find_const_bool_index(@const_bools[..], const_count, op.operand_left, 0u64);
+                    let right_idx: u64 = find_const_bool_index(@const_bools[..], const_count, op.operand_right, 0u64);
+                    match op.has_result && existing >= const_count && left_idx < const_count && right_idx < const_count {
+                        false -> propagate_bool_ops_in_block(ops, op_start, op_len, offset + 1u64, const_bools, const_count, progressed),
+                        true -> {
+                            let equal: bool8 = const_bools[left_idx].value == const_bools[right_idx].value;
+                            let ins: ConstBoolInsertResult = insert_const_bool(const_bools, const_count, op.result_value, equal);
+                            match ins.ok {
+                                false -> PropagateResult { ok: false, progressed: progressed, const_count: const_count },
+                                true ->
+                                    propagate_bool_ops_in_block(ops, op_start, op_len, offset + 1u64, const_bools, ins.new_count, progressed || ins.inserted)
+                            }
+                        }
+                    }
+                },
+                op.kind == PROBE_OP_OTHER || op.kind == PROBE_OP_CPU_FEATURE_PROBE || op.kind == PROBE_OP_BOOL_CONST ->
+                    propagate_bool_ops_in_block(ops, op_start, op_len, offset + 1u64, const_bools, const_count, progressed),
+                _ -> PropagateResult { ok: false, progressed: progressed, const_count: const_count }
+            }
+        }
+    }
+}
+
+machine propagate_jump_bindings(
+    bindings: @[ProbeFoldJumpBinding],
+    binding_start: u64,
+    binding_len: u64,
+    edge_slot: u8,
+    offset: u64,
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    progressed: bool8
+) -> PropagateResult
+    requires binding_start <= bindings.length && binding_len <= bindings.length - binding_start && offset <= binding_len && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by binding_len - offset {
+    transition offset >= binding_len {
+        true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
+        false -> {
+            let binding: ProbeFoldJumpBinding = bindings[binding_start + offset];
+            match binding.edge_slot == edge_slot {
+                false -> propagate_jump_bindings(bindings, binding_start, binding_len, edge_slot, offset + 1u64, const_bools, const_count, progressed),
+                true -> {
+                    let param_idx: u64 = find_const_bool_index(@const_bools[..], const_count, binding.parameter_value, 0u64);
+                    let arg_idx: u64 = find_const_bool_index(@const_bools[..], const_count, binding.argument_value, 0u64);
+                    match param_idx >= const_count && arg_idx < const_count {
+                        false -> propagate_jump_bindings(bindings, binding_start, binding_len, edge_slot, offset + 1u64, const_bools, const_count, progressed),
+                        true -> {
+                            let val: bool8 = const_bools[arg_idx].value;
+                            let ins: ConstBoolInsertResult = insert_const_bool(const_bools, const_count, binding.parameter_value, val);
+                            match ins.ok {
+                                false -> PropagateResult { ok: false, progressed: progressed, const_count: const_count },
+                                true ->
+                                    propagate_jump_bindings(
+                                        bindings,
+                                        binding_start,
+                                        binding_len,
+                                        edge_slot,
+                                        offset + 1u64,
+                                        const_bools,
+                                        ins.new_count,
+                                        progressed || ins.inserted
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_single_block(
+    blocks: @[ProbeFoldBlockDesc],
+    block: ProbeFoldBlockDesc,
+    ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    pred_counts: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    progressed: bool8
+) -> PropagateResult
+    requires
+    blocks.length <= pred_counts.length && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length {
+    transition block.op_start <= ops.length && block.op_len <= ops.length - block.op_start && block.binding_start <= bindings.length && block.binding_len <= bindings.length - block.binding_start {
+        false -> PropagateResult { ok: false, progressed: progressed, const_count: const_count },
+        true -> {
+            let op_res: PropagateResult = propagate_bool_ops_in_block(ops, block.op_start, block.op_len, 0u64, const_bools, const_count, progressed);
+            let target_idx: u64 = find_probe_block_index(blocks, block.when_true_target, 0u64);
+            let is_single_pred_jump: bool8 = op_res.ok && block.terminator_kind == PROBE_TERM_JUMP && target_idx < blocks.length && !blocks[target_idx].is_entry
+                && pred_counts[target_idx] == 1u64;
+            match is_single_pred_jump {
+                false -> op_res,
+                true ->
+                    propagate_jump_bindings(
+                        bindings,
+                        block.binding_start,
+                        block.binding_len,
+                        block.jump_binding_slot,
+                        0u64,
+                        const_bools,
+                        op_res.const_count,
+                        op_res.progressed
+                    )
+            }
+        }
+    }
+}
+
+machine propagate_all_blocks_once(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    pred_counts: @[u64],
+    block_index: u64,
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    progressed: bool8
+) -> PropagateResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length && block_index <=
+    blocks.length && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by
+    blocks.length - block_index {
+    transition block_index >= blocks.length {
+        true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
+        false ->
+            match alive_blocks[block_index] {
+                false -> propagate_all_blocks_once(blocks, alive_blocks, ops, bindings, pred_counts, block_index + 1u64, const_bools, const_count, progressed),
+                true -> {
+                    let step: PropagateResult = propagate_single_block(
+                        blocks,
+                        blocks[block_index],
+                        ops,
+                        bindings,
+                        pred_counts,
+                        const_bools,
+                        const_count,
+                        progressed
+                    );
+                    match step.ok {
+                        false -> step,
+                        true ->
+                            propagate_all_blocks_once(
+                                blocks,
+                                alive_blocks,
+                                ops,
+                                bindings,
+                                pred_counts,
+                                block_index + 1u64,
+                                const_bools,
+                                step.const_count,
+                                step.progressed
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_inner_fixpoint(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    pred_counts: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    const_count: u64,
+    remaining_iters: u64,
+    any_progressed: bool8
+) -> PropagateResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length
+    terminates by remaining_iters {
+    transition remaining_iters == 0u64 {
+        true -> PropagateResult {
+                ok: true,
+                progressed: any_progressed,
+                const_count: const_count
+            },
+        false -> {
+            let pass: PropagateResult = propagate_all_blocks_once(blocks, alive_blocks, ops, bindings, pred_counts, 0u64, const_bools, const_count, false);
+            match pass.ok {
+                false -> pass,
+                true ->
+                    match pass.progressed {
+                        false -> PropagateResult {
+                                ok: true,
+                                progressed: any_progressed,
+                                const_count: pass.const_count
+                            },
+                        true ->
+                            propagate_inner_fixpoint(
+                                blocks,
+                                alive_blocks,
+                                ops,
+                                bindings,
+                                pred_counts,
+                                const_bools,
+                                pass.const_count,
+                                remaining_iters - 1u64,
+                                true
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine fold_constant_conditionals(
+    blocks: @mutable [ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    const_bools: @[ProbeConstBoolEntry],
+    const_count: u64,
+    index: u64,
+    folded_count: u64
+) -> FoldBranchResult
+    requires
+    blocks.length <= alive_blocks.length && const_count <= const_bools.length && index <=
+    blocks.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> FoldBranchResult { ok: true, folded_count: folded_count },
+        false ->
+            match alive_blocks[index] {
+                false -> fold_constant_conditionals(blocks, alive_blocks, const_bools, const_count, index + 1u64, folded_count),
+                true -> {
+                    let block: ProbeFoldBlockDesc = blocks[index];
+                    match {
+                        block.terminator_kind == PROBE_TERM_CONDITIONAL -> {
+                            let cond_idx: u64 = find_const_bool_index(const_bools, const_count, block.condition_value, 0u64);
+                            match cond_idx < const_count {
+                                false -> fold_constant_conditionals(blocks, alive_blocks, const_bools, const_count, index + 1u64, folded_count),
+                                true -> {
+                                    let cond_val: bool8 = const_bools[cond_idx].value;
+                                    let chosen_target: u64 = match cond_val {
+                                        true -> block.when_true_target,
+                                        false -> block.when_false_target
+                                    };
+                                    let chosen_slot: u8 = match cond_val {
+                                        true -> PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+                                        false -> PROBE_EDGE_SLOT_FALSE
+                                    };
+                                    blocks[index] = ProbeFoldBlockDesc {
+                                        block_id: block.block_id,
+                                        is_entry: block.is_entry,
+                                        op_start: block.op_start,
+                                        op_len: block.op_len,
+                                        terminator_kind: PROBE_TERM_JUMP,
+                                        jump_binding_slot: chosen_slot,
+                                        condition_value: block.condition_value,
+                                        when_true_target: chosen_target,
+                                        when_false_target: chosen_target,
+                                        binding_start: block.binding_start,
+                                        binding_len: block.binding_len,
+                                        struct_param_start: block.struct_param_start,
+                                        struct_param_len: block.struct_param_len
+                                    };
+                                    fold_constant_conditionals(blocks, alive_blocks, const_bools, const_count, index + 1u64, folded_count +| 1u64)
+                                }
+                            }
+                        },
+                        block.terminator_kind == PROBE_TERM_OTHER || block.terminator_kind == PROBE_TERM_JUMP ->
+                            fold_constant_conditionals(blocks, alive_blocks, const_bools, const_count, index + 1u64, folded_count),
+                        _ -> FoldBranchResult { ok: false, folded_count: folded_count }
+                    }
+                }
+            }
+    }
+}
+
+machine enqueue_block_if_unseen(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    target_id: u64,
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    worklist_len: u64
+) -> ProbeReachResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && worklist_len <= worklist.length
+    ensures result.new_worklist_len <= worklist.length {
+    let target_idx: u64 = find_probe_block_index(blocks, target_id, 0u64);
+    transition target_idx < blocks.length {
+        false -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
+        true ->
+            match alive_blocks[target_idx] && !reachable[target_idx] {
+                false -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
+                true -> {
+                    transition worklist_len < worklist.length {
+                        false -> ProbeReachResult { ok: false, new_worklist_len: worklist_len },
+                        true -> {
+                            reachable[target_idx] = true;
+                            worklist[worklist_len] = target_idx;
+                            ProbeReachResult { ok: true, new_worklist_len: worklist_len + 1u64 }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine seed_entry_blocks(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    index: u64,
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    worklist_len: u64
+) -> ProbeReachResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && index <=
+    blocks.length && worklist_len <= worklist.length
+    ensures result.new_worklist_len <= worklist.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
+        false ->
+            match alive_blocks[index] && blocks[index].is_entry && !reachable[index] {
+                false -> seed_entry_blocks(blocks, alive_blocks, index + 1u64, reachable, worklist, worklist_len),
+                true -> {
+                    transition worklist_len < worklist.length {
+                        false -> ProbeReachResult { ok: false, new_worklist_len: worklist_len },
+                        true -> {
+                            reachable[index] = true;
+                            worklist[worklist_len] = index;
+                            seed_entry_blocks(blocks, alive_blocks, index + 1u64, reachable, worklist, worklist_len + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine enqueue_block_successors(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    block: ProbeFoldBlockDesc,
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    popped_len: u64
+) -> ProbeReachResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && popped_len <= worklist.length
+    ensures result.new_worklist_len <= worklist.length {
+    match {
+        block.terminator_kind == PROBE_TERM_JUMP -> enqueue_block_if_unseen(blocks, alive_blocks, block.when_true_target, reachable, worklist, popped_len),
+        block.terminator_kind == PROBE_TERM_CONDITIONAL -> {
+            let true_res: ProbeReachResult = enqueue_block_if_unseen(blocks, alive_blocks, block.when_true_target, reachable, worklist, popped_len);
+            match true_res.ok {
+                false -> true_res,
+                true -> enqueue_block_if_unseen(blocks, alive_blocks, block.when_false_target, reachable, worklist, true_res.new_worklist_len)
+            }
+        },
+        block.terminator_kind == PROBE_TERM_OTHER -> ProbeReachResult { ok: true, new_worklist_len: popped_len },
+        _ -> ProbeReachResult { ok: false, new_worklist_len: popped_len }
+    }
+}
+
+machine walk_reachable_blocks(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    worklist_len: u64,
+    pops_done: u64
+) -> bool8
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && worklist_len <= worklist.length && pops_done <=
+    blocks.length
+    terminates by
+    blocks.length - pops_done {
+    transition worklist_len == 0u64 {
+        true -> true,
+        false -> {
+            transition pops_done >= blocks.length {
+                true -> false,
+                false -> {
+                    let popped_len: u64 = worklist_len - 1u64;
+                    let block_index: u64 = worklist[popped_len];
+                    transition block_index < blocks.length {
+                        false -> false,
+                        true -> {
+                            let res: ProbeReachResult = enqueue_block_successors(blocks, alive_blocks, blocks[block_index], reachable, worklist, popped_len);
+                            match res.ok {
+                                false -> false,
+                                true -> walk_reachable_blocks(blocks, alive_blocks, reachable, worklist, res.new_worklist_len, pops_done + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_claim_place(
+    claims: @[u64],
+    place_id: u64,
+    index: u64
+) -> bool8
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition index >= claims.length {
+        true -> false,
+        false ->
+            match claims[index] == place_id {
+                true -> true,
+                false -> contains_claim_place(claims, place_id, index + 1u64)
+            }
+    }
+}
+
+machine block_params_conflict_claims(
+    struct_param_places: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    claims: @[u64]
+) -> bool8
+    requires start <= struct_param_places.length && len <= struct_param_places.length - start && offset <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> false,
+        false ->
+            match contains_claim_place(claims, struct_param_places[start + offset], 0u64) {
+                true -> true,
+                false -> block_params_conflict_claims(struct_param_places, start, len, offset + 1u64, claims)
+            }
+    }
+}
+
+machine block_ops_conflict_claims(
+    ops: @[ProbeFoldOpDesc],
+    start: u64,
+    len: u64,
+    offset: u64,
+    claims: @[u64]
+) -> bool8
+    requires start <= ops.length && len <= ops.length - start && offset <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> false,
+        false -> {
+            let op: ProbeFoldOpDesc = ops[start + offset];
+            match op.has_introduced_place && contains_claim_place(claims, op.introduced_place, 0u64) {
+                true -> true,
+                false -> block_ops_conflict_claims(ops, start, len, offset + 1u64, claims)
+            }
+        }
+    }
+}
+
+machine any_eliminated_block_conflicts_claims(
+    blocks: @[ProbeFoldBlockDesc],
+    alive_blocks: @[bool8],
+    reachable: @[bool8],
+    ops: @[ProbeFoldOpDesc],
+    struct_param_places: @[u64],
+    claims: @[u64],
+    index: u64
+) -> bool8
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length && index <=
+    blocks.length
+    terminates by
+    blocks.length - index {
+    transition index >= blocks.length {
+        true -> false,
+        false ->
+            match alive_blocks[index] && !reachable[index] {
+                false -> any_eliminated_block_conflicts_claims(blocks, alive_blocks, reachable, ops, struct_param_places, claims, index + 1u64),
+                true -> {
+                    let block: ProbeFoldBlockDesc = blocks[index];
+                    let params_ok: bool8 = block.struct_param_start <= struct_param_places.length && block.struct_param_len <= struct_param_places.length - block.struct_param_start;
+                    let ops_ok: bool8 = block.op_start <= ops.length && block.op_len <= ops.length - block.op_start;
+                    transition params_ok && ops_ok {
+                        false -> true,
+                        true -> {
+                            let param_hit: bool8 = block_params_conflict_claims(
+                                struct_param_places,
+                                block.struct_param_start,
+                                block.struct_param_len,
+                                0u64,
+                                claims
+                            );
+                            let op_hit: bool8 = block_ops_conflict_claims(ops, block.op_start, block.op_len, 0u64, claims);
+                            match param_hit || op_hit {
+                                true -> true,
+                                false -> any_eliminated_block_conflicts_claims(blocks, alive_blocks, reachable, ops, struct_param_places, claims, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine mark_unreachable_blocks_dead(
+    alive_blocks: @mutable [bool8],
+    reachable: @[bool8],
+    block_count: u64,
+    index: u64,
+    pruned_count: u64
+) -> u64
+    requires block_count <= alive_blocks.length && block_count <= reachable.length && index <= block_count
+    terminates by block_count - index {
+    transition index >= block_count {
+        true -> pruned_count,
+        false ->
+            match alive_blocks[index] && !reachable[index] {
+                true -> {
+                    alive_blocks[index] = false;
+                    mark_unreachable_blocks_dead(alive_blocks, reachable, block_count, index + 1u64, pruned_count +| 1u64)
+                },
+                false -> mark_unreachable_blocks_dead(alive_blocks, reachable, block_count, index + 1u64, pruned_count)
+            }
+    }
+}
+
+machine restore_claim_backup(
+    has_claims: bool8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @[ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @[ProbeFoldOpDesc],
+    alive_blocks: @mutable [bool8]
+) {
+    match has_claims && backup_blocks.length >= blocks.length && backup_ops.length >= ops.length && alive_blocks.length >= blocks.length {
+        false -> {},
+        true -> {
+            copy_probe_blocks(backup_blocks, blocks, blocks.length, 0u64);
+            copy_probe_ops(backup_ops, ops, ops.length, 0u64);
+            fill_probe_bool8(alive_blocks, blocks.length, true, 0u64);
+        }
+    }
+}
+
+data PruneStepResult [copy] {
+    ok: bool8;
+    rolled_back: bool8;
+    newly_pruned: u64;
+}
+
+data SingleIterResult [copy] {
+    ok: bool8;
+    rolled_back: bool8;
+    done: bool8;
+    const_count: u64;
+    folded_probes: u64;
+    folded_branches: u64;
+    newly_pruned: u64;
+}
+
+machine run_probe_prune_step(
+    has_claims: bool8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @[ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @[ProbeFoldOpDesc],
+    struct_param_places: @[u64],
+    block_entry_claim_inputs: @[u64],
+    alive_blocks: @mutable [bool8],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> PruneStepResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length {
+    fill_probe_bool8(reachable, blocks.length, false, 0u64);
+    let seeded: ProbeReachResult = seed_entry_blocks(@blocks[..], @alive_blocks[..], 0u64, reachable, worklist, 0u64);
+    let walked: bool8 = match seeded.ok {
+        false -> false,
+        true -> walk_reachable_blocks(@blocks[..], @alive_blocks[..], reachable, worklist, seeded.new_worklist_len, 0u64)
+    };
+    transition walked {
+        false -> {
+            restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+            PruneStepResult { ok: false, rolled_back: false, newly_pruned: 0u64 }
+        },
+        true -> {
+            let claim_conflict: bool8 = has_claims && any_eliminated_block_conflicts_claims(
+                @blocks[..],
+                @alive_blocks[..],
+                @reachable[..],
+                @ops[..],
+                struct_param_places,
+                block_entry_claim_inputs,
+                0u64
+            );
+            match claim_conflict {
+                true -> {
+                    restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+                    PruneStepResult { ok: true, rolled_back: true, newly_pruned: 0u64 }
+                },
+                false -> {
+                    let newly_pruned: u64 = mark_unreachable_blocks_dead(alive_blocks, @reachable[..], blocks.length, 0u64, 0u64);
+                    PruneStepResult { ok: true, rolled_back: false, newly_pruned: newly_pruned }
+                }
+            }
+        }
+    }
+}
+
+machine run_probe_fold_iteration(
+    target_arch: u8,
+    has_claims: bool8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @[ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    struct_param_places: @[u64],
+    block_entry_claim_inputs: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    alive_blocks: @mutable [bool8],
+    pred_counts: @mutable [u64],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    const_count: u64
+) -> SingleIterResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length {
+    let scan: ProbeScanResult = scan_probes_all_blocks(target_arch, @blocks[..], @alive_blocks[..], ops, 0u64, const_bools, const_count, 0u64);
+    transition scan.ok {
+        false -> {
+            restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+            SingleIterResult {
+                ok: false,
+                rolled_back: false,
+                done: true,
+                const_count: 0u64,
+                folded_probes: 0u64,
+                folded_branches: 0u64,
+                newly_pruned: 0u64
+            }
+        },
+        true -> {
+            transition scan.const_count == 0u64 {
+                true ->
+                    SingleIterResult {
+                        ok: true,
+                        rolled_back: false,
+                        done: true,
+                        const_count: 0u64,
+                        folded_probes: 0u64,
+                        folded_branches: 0u64,
+                        newly_pruned: 0u64
+                    },
+                false -> {
+                    fill_probe_u64(pred_counts, blocks.length, 0u64, 0u64);
+                    let pred_ok: bool8 = count_probe_predecessors(@blocks[..], @alive_blocks[..], pred_counts, 0u64);
+                    transition pred_ok {
+                        false -> {
+                            restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+                            SingleIterResult {
+                                ok: false,
+                                rolled_back: false,
+                                done: true,
+                                const_count: 0u64,
+                                folded_probes: 0u64,
+                                folded_branches: 0u64,
+                                newly_pruned: 0u64
+                            }
+                        },
+                        true ->
+                            run_probe_propagate_and_fold(
+                                has_claims,
+                                blocks,
+                                backup_blocks,
+                                ops,
+                                backup_ops,
+                                bindings,
+                                struct_param_places,
+                                block_entry_claim_inputs,
+                                const_bools,
+                                alive_blocks,
+                                pred_counts,
+                                reachable,
+                                worklist,
+                                scan.const_count,
+                                scan.folded_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_probe_propagate_and_fold(
+    has_claims: bool8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @[ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    struct_param_places: @[u64],
+    block_entry_claim_inputs: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    alive_blocks: @mutable [bool8],
+    pred_counts: @mutable [u64],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    scan_const_count: u64,
+    scan_folded_count: u64
+) -> SingleIterResult
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && scan_const_count <= const_bools.length
+    ensures result.const_count <= const_bools.length {
+    let prop: PropagateResult = propagate_inner_fixpoint(
+        @blocks[..],
+        @alive_blocks[..],
+        @ops[..],
+        bindings,
+        @pred_counts[..],
+        const_bools,
+        scan_const_count,
+        PROBE_MAX_INNER_ITERATIONS,
+        false
+    );
+    transition prop.ok {
+        false -> {
+            restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+            SingleIterResult {
+                ok: false,
+                rolled_back: false,
+                done: true,
+                const_count: 0u64,
+                folded_probes: 0u64,
+                folded_branches: 0u64,
+                newly_pruned: 0u64
+            }
+        },
+        true -> {
+            let br: FoldBranchResult = fold_constant_conditionals(blocks, @alive_blocks[..], @const_bools[..], prop.const_count, 0u64, 0u64);
+            transition br.ok {
+                false -> {
+                    restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
+                    SingleIterResult {
+                        ok: false,
+                        rolled_back: false,
+                        done: true,
+                        const_count: 0u64,
+                        folded_probes: 0u64,
+                        folded_branches: 0u64,
+                        newly_pruned: 0u64
+                    }
+                },
+                true -> {
+                    let progressed: bool8 = scan_folded_count > 0u64 || prop.progressed || br.folded_count > 0u64;
+                    match br.folded_count > 0u64 {
+                        false ->
+                            SingleIterResult {
+                                ok: true,
+                                rolled_back: false,
+                                done: !progressed,
+                                const_count: prop.const_count,
+                                folded_probes: scan_folded_count,
+                                folded_branches: 0u64,
+                                newly_pruned: 0u64
+                            },
+                        true -> {
+                            let prune: PruneStepResult = run_probe_prune_step(
+                                has_claims,
+                                blocks,
+                                backup_blocks,
+                                ops,
+                                backup_ops,
+                                struct_param_places,
+                                block_entry_claim_inputs,
+                                alive_blocks,
+                                reachable,
+                                worklist
+                            );
+                            SingleIterResult {
+                                ok: prune.ok,
+                                rolled_back: prune.rolled_back,
+                                done: !prune.ok || prune.rolled_back,
+                                const_count: prop.const_count,
+                                folded_probes: scan_folded_count,
+                                folded_branches: br.folded_count,
+                                newly_pruned: prune.newly_pruned
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine probe_fold_outer_loop(
+    target_arch: u8,
+    has_claims: bool8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @[ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @[ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    struct_param_places: @[u64],
+    block_entry_claim_inputs: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    alive_blocks: @mutable [bool8],
+    pred_counts: @mutable [u64],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64],
+    remaining_iters: u64,
+    const_count: u64,
+    folded_probes: u64,
+    folded_branches: u64,
+    pruned_blocks: u64
+) -> ProbeFoldSummary
+    requires
+    blocks.length <= alive_blocks.length &&
+    blocks.length <= pred_counts.length &&
+    blocks.length <= reachable.length &&
+    blocks.length <= worklist.length && const_count <= const_bools.length
+    terminates by remaining_iters {
+    transition remaining_iters == 0u64 {
+        true ->
+            ProbeFoldSummary {
+                ok: true,
+                changed: folded_probes > 0u64 || folded_branches > 0u64,
+                rolled_back_for_claim: false,
+                folded_probe_count: folded_probes,
+                folded_branch_count: folded_branches,
+                pruned_block_count: pruned_blocks,
+                const_bool_count: const_count
+            },
+        false -> {
+            let iter_res: SingleIterResult = run_probe_fold_iteration(
+                target_arch,
+                has_claims,
+                blocks,
+                backup_blocks,
+                ops,
+                backup_ops,
+                bindings,
+                struct_param_places,
+                block_entry_claim_inputs,
+                const_bools,
+                alive_blocks,
+                pred_counts,
+                reachable,
+                worklist,
+                const_count
+            );
+            let total_probes: u64 = folded_probes +| iter_res.folded_probes;
+            let total_branches: u64 = folded_branches +| iter_res.folded_branches;
+            let total_pruned: u64 = pruned_blocks +| iter_res.newly_pruned;
+            match {
+                !iter_res.ok -> failed_probe_fold_summary(),
+                iter_res.rolled_back -> unchanged_probe_fold_summary(true, 0u64),
+                iter_res.done ->
+                    ProbeFoldSummary {
+                        ok: true,
+                        changed: total_probes > 0u64 || total_branches > 0u64,
+                        rolled_back_for_claim: false,
+                        folded_probe_count: total_probes,
+                        folded_branch_count: total_branches,
+                        pruned_block_count: total_pruned,
+                        const_bool_count: iter_res.const_count
+                    },
+                _ ->
+                    probe_fold_outer_loop(
+                        target_arch,
+                        has_claims,
+                        blocks,
+                        backup_blocks,
+                        ops,
+                        backup_ops,
+                        bindings,
+                        struct_param_places,
+                        block_entry_claim_inputs,
+                        const_bools,
+                        alive_blocks,
+                        pred_counts,
+                        reachable,
+                        worklist,
+                        remaining_iters - 1u64,
+                        iter_res.const_count,
+                        total_probes,
+                        total_branches,
+                        total_pruned
+                    )
+            }
+        }
+    }
+}
+
+public machine fold_impossible_cpu_feature_probes_fixpoint(
+    target_arch: u8,
+    blocks: @mutable [ProbeFoldBlockDesc],
+    backup_blocks: @mutable [ProbeFoldBlockDesc],
+    ops: @mutable [ProbeFoldOpDesc],
+    backup_ops: @mutable [ProbeFoldOpDesc],
+    bindings: @[ProbeFoldJumpBinding],
+    struct_param_places: @[u64],
+    block_entry_claim_inputs: @[u64],
+    const_bools: @mutable [ProbeConstBoolEntry],
+    alive_blocks: @mutable [bool8],
+    pred_counts: @mutable [u64],
+    reachable: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> ProbeFoldSummary {
+    let has_claims: bool8 = block_entry_claim_inputs.length > 0u64;
+    let scratch_ok: bool8 = alive_blocks.length >= blocks.length && pred_counts.length >= blocks.length && reachable.length >= blocks.length && worklist.length >= blocks.length
+        && (!has_claims || (backup_blocks.length >= blocks.length && backup_ops.length >= ops.length));
+    let data_ok: bool8 = validate_probe_blocks(@blocks[..], ops.length, bindings.length, struct_param_places.length, 0u64) && validate_probe_ops(@ops[..], 0u64)
+        && validate_probe_bindings(bindings, 0u64);
+    transition scratch_ok && data_ok {
+        false -> failed_probe_fold_summary(),
+        true -> {
+            fill_probe_bool8(alive_blocks, blocks.length, true, 0u64);
+            match has_claims {
+                false -> {},
+                true -> {
+                    copy_probe_blocks(@blocks[..], backup_blocks, blocks.length, 0u64);
+                    copy_probe_ops(@ops[..], backup_ops, ops.length, 0u64);
+                }
+            };
+            probe_fold_outer_loop(
+                target_arch,
+                has_claims,
+                blocks,
+                @backup_blocks[..],
+                ops,
+                @backup_ops[..],
+                bindings,
+                struct_param_places,
+                block_entry_claim_inputs,
+                const_bools,
+                alive_blocks,
+                pred_counts,
+                reachable,
+                worklist,
+                PROBE_MAX_OUTER_ITERATIONS,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            )
+        }
+    }
+}
