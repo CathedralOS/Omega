@@ -289,7 +289,7 @@ machine run_canonical_native_pipeline(
 {
     let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
     transition riscv_target {
-        true -> run_riscv64_pipeline(input, ad_bindings, ad_fns, ad_blks, ad_ops, selected_profile, workspace, image_output),
+        true -> run_riscv64_pipeline(input, ad_types, ad_bindings, ad_args, ad_fns, ad_blks, ad_ops, selected_profile, workspace, image_output),
         false ->
             run_non_riscv64_pipeline(
                 input,
@@ -310,7 +310,9 @@ machine run_canonical_native_pipeline(
 
     machine run_riscv64_pipeline(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
         ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
         ad_blks: @[|abstract_ir|::AdmittedBlockInput],
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
@@ -319,12 +321,22 @@ machine run_canonical_native_pipeline(
         image_output: @mutable [u8]
     ) -> CanonicalNativeResult {
         workspace.completed = AllocationSummary { .. };
-        let res: CanonicalNativeResult = |riscv64|::compile_riscv64(input, ad_bindings, ad_fns, ad_blks, ad_ops, selected_profile, image_output);
+        let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
+            input,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_fns,
+            ad_blks,
+            ad_ops,
+            selected_profile,
+            image_output
+        );
         match res.admitted {
             true -> {
                 workspace.completed = AllocationSummary {
                     admitted: true,
-                    argument_count: 0u64,
+                    argument_count: input.arguments.count,
                     function_count: res.machine_count,
                     allocated_vreg_count: res.allocated_vreg_count
                 };
