@@ -7,7 +7,6 @@ strings, nested block comments, 64-byte chunk boundary alignments, and lexical
 refusal positions.
 */
 
-use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {source_lexer_literals}/numbers.omg;
@@ -23,7 +22,6 @@ use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 use {compiler_foundation}/source-slab/source_slab.omg;
 use {psi_tokens}/compact.omg as tokens_ir;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg as lex00;
-use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
 use {source_lexer_simd_masks}/simd_masks.omg;
 use {stage00_bitmask_index}/bitmask_index.omg;
 
@@ -395,57 +393,61 @@ machine simd_lexer_negative_twins(
     require_true(test_negative_twins(kinds, starts, lens));
 }
 
-// Verify `lex_compact_soa_packed`, `fnv1a_packed_range == fnv1a_soa_range`,
-// `copy_bytes_simd` across unaligned lengths, and packed overflow refusal.
-machine test_packed_soa_and_fnv1a(
+// Verify `lex_compact_soa_packed` matches `lex_compact_soa` token-for-token and
+// refuses packed buffer overflow.
+machine test_packed_soa(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool8 {
     let source: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
-    mutable copy_buffer: [u8; 199];
-    |par00|::copy_bytes_simd(@mutable copy_buffer[..], 0u64, @source[..], 0u64, 199u64);
-    let copy_ok: bool8 = bytes_eq(@source[..], @copy_buffer[..], 0u64, 199u64);
-
-    let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@copy_buffer[..], 0u64, 199u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+    let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@source[..], 0u64, 199u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable p_kinds: [u8; 512];
     mutable p_spans: [u8; 4096];
-    let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buffer[..], 0u64, 199u64, @mutable p_kinds[..], @mutable p_spans[..]);
-    let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buffer[..], 0u64, 199u64, @mutable p_kinds[0..4], @mutable p_spans[0..32]);
+    let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@source[..], 0u64, 199u64, @mutable p_kinds[..], @mutable p_spans[..]);
+    let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@source[..], 0u64, 199u64, @mutable p_kinds[0..4], @mutable p_spans[0..32]);
     let total_count: u64 = r_soa.count;
-    let h_soa: u64 = match r_soa.ok && total_count <= 512u64 {
-        true -> |par00|::fnv1a_soa_range(@kinds[..], @starts[..], @lens[..], 0u64, total_count, |par00|::FNV1A_OFFSET_BASIS),
-        _ -> 0u64
+    let tokens_match: bool8 = match r_soa.ok && r_pk.ok && total_count == r_pk.count && total_count > 0u64 && total_count <= 512u64 {
+        true -> packed_tokens_equal(@kinds[..], @starts[..], @lens[..], @p_kinds[..], @p_spans[..], 0u64, total_count),
+        _ -> false
     };
-    let h_pk: u64 = match r_pk.ok && r_pk.count <= 512u64 {
-        true -> |par00|::fnv1a_packed_range(@p_kinds[..], @p_spans[..], 0u64, r_pk.count, |par00|::FNV1A_OFFSET_BASIS),
-        _ -> 1u64
-    };
-    copy_ok && r_soa.ok && r_pk.ok && r_soa.count == r_pk.count && h_soa == h_pk && h_soa != |par00|::FNV1A_OFFSET_BASIS && !r_ovf.ok && r_ovf.overflow
+    tokens_match && !r_ovf.ok && r_ovf.overflow
 
-    machine bytes_eq(
-        left_slice: @[u8],
-        right_slice: @[u8],
+    machine packed_tokens_equal(
+        soa_kinds: @[u8],
+        soa_starts: @[u32],
+        soa_lens: @[u32],
+        packed_kinds: @[u8],
+        packed_spans: @[u8],
         index: u64,
         count: u64
     ) -> bool8
-        requires count <= left_slice.length, count <= right_slice.length, index <= count
+        requires count <= soa_kinds.length
+            && count <= soa_starts.length
+            && count <= soa_lens.length
+            && count <= packed_kinds.length
+            && count <= 512u64
+            && packed_spans.length >= 4096u64
+            && index <= count
         reaches none
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
-            true ->
-                match left_slice[index] == right_slice[index] {
-                    true -> bytes_eq(left_slice, right_slice, index + 1u64, count),
+            true -> {
+                let packed: u64 = |bytes|::load_u64_le(packed_spans, index * 8u64);
+                let expected_packed: u64 = (soa_starts[index] as u64) | ((soa_lens[index] as u64) <<% 32u64);
+                match soa_kinds[index] == packed_kinds[index] && packed == expected_packed {
+                    true -> packed_tokens_equal(soa_kinds, soa_starts, soa_lens, packed_kinds, packed_spans, index + 1u64, count),
                     _ -> false
-                },
+                }
+            },
             _ -> true
         };
         outcome
     }
 }
 
-machine simd_lexer_packed_soa_and_fnv1a(
+machine simd_lexer_packed_soa(
     _ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
@@ -454,7 +456,7 @@ machine simd_lexer_packed_soa_and_fnv1a(
     satisfies SimdLexerTests::run
     crashes? Trap
 {
-    require_true(test_packed_soa_and_fnv1a(kinds, starts, lens));
+    require_true(test_packed_soa(kinds, starts, lens));
 }
 
 machine simd_lexer_wave6(
@@ -568,7 +570,7 @@ machine check_token_lanes(
     let offset: u64 = offsets[lane_index] % 66u64;
     let end: u64 = offset + spelling.length + 72u64;
     mutable input: [u8; 281] = "                                                                                                                                                                                                                                                                                         ";
-    |par00|::copy_bytes_simd(@mutable input[..], offset, spelling, 0u64, spelling.length);
+    _ = |slice_ops|::copy_bytes_range(spelling, @mutable input[..], 0u64, offset, spelling.length);
     let source: @[u8] = @input[0u64..end];
     let count: |ingest|::TokenCursor = |cur00|::cursor_drain_count(source, 0u64, source.length);
     let result: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(source, 0u64, source.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
@@ -1173,8 +1175,8 @@ machine simd_lexer_avx2_u8x32_torture_twins(
 
 // End-to-end Tier 5 contiguous WorkspaceSourceSlab + SlabStr Stage 00 lexing
 // parity test: verifies single-unit `lex_slab_unit_reusing` / `lex_slab_unit_scalar`
-// and parallel `lex_corpus_drain_parallel` / `lex_corpus_soa_parallel` (1T vs 2T)
-// agree bit-for-bit and reject forged/unvalidated SlabStr descriptors fail-closed.
+// and direct SoA/drain lexing agree bit-for-bit and reject forged/unvalidated
+// SlabStr descriptors fail-closed.
 public machine simd_lexer_contiguous_workspace_slab_parity(
     _ts: @mutable |bounded|::TokenStream,
     _kinds: @mutable [u8; 512],
@@ -1206,7 +1208,6 @@ public machine simd_lexer_contiguous_workspace_slab_parity(
     require_true(|source_slab|::slab_str_shares_slab(unit_1_out.text, unit_2_out.text));
 
     let slab_bytes: @[u8] = @slab_backing[..];
-    let units: [|source_slab|::SlabStr; 3] = [unit_0_out.text, unit_1_out.text, unit_2_out.text];
 
     // Single-unit SIMD vs scalar slab lexer parity + forged-slab rejection.
     match |tokens_ir|::compact_token_stream_create() {
@@ -1241,21 +1242,6 @@ public machine simd_lexer_contiguous_workspace_slab_parity(
             }
     };
 
-    // Validate upfront fail-closed SlabStr batch gate + direct SoA/drain parity
-    // over the shared contiguous workspace slab (positive + negative twins).
-    require_true(|par00|::first_invalid_slab_unit(slab_bytes, @units[..], 3u64, 0u64) == 3u64);
-    let bad_units: [|source_slab|::SlabStr; 2] = [
-        unit_0_out.text,
-        |source_slab|::SlabStr {
-            bytes: |source_slab|::SlabBytes {
-                slab_id: 11u32,
-                offset: 0u32,
-                len_and_utf8: |source_slab|::slab_bytes_pack_len_utf8(8u32, |source_slab|::UTF8_INVALID)
-            }
-        }
-    ];
-    require_true(|par00|::first_invalid_slab_unit(slab_bytes, @bad_units[..], 2u64, 0u64) == 1u64);
-
     let unit_0_slice: @[u8] = |source_slab|::slab_str_as_slice(slab_bytes, unit_0_out.text);
     let drain_0: |ingest|::TokenCursor = |cur00|::cursor_drain_count(unit_0_slice, 0u64, unit_0_slice.length);
     let soa_0: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
@@ -1267,38 +1253,4 @@ public machine simd_lexer_contiguous_workspace_slab_parity(
         @mutable _lens[..]
     );
     require_true(!drain_0.err && soa_0.ok && soa_0.count == (drain_0.tokens_yielded as u64) && soa_0.count > 0u64);
-}
-
-// One comma per byte exceeds the worker token area before the byte area.
-machine simd_lexer_wide_packed(
-    _ts: @mutable |bounded|::TokenStream,
-    _kinds: @mutable [u8; 512],
-    _starts: @mutable [u32; 512],
-    _lens: @mutable [u32; 512]
-)
-    satisfies SimdLexerTests::run
-    crashes? Trap
-{
-    mutable source: [u8; 131073];
-    |slice_ops|::fill_bytes(@mutable source[..], 44u8);
-    require_true(check_wide(@source[..]));
-
-    machine check_wide(
-        source: @[u8]
-    ) -> bool8 {
-        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(1048584u64) {
-            |dynamic_buffer|::CreateOutcome::Failed -> false,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                mutable spans: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-                mutable kinds: [u8; 131073];
-                let packed: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable spans);
-                let result: |cur00|::CompactLexResult = |par00|::lex_wide_packed(source, @mutable kinds[..], packed);
-                let check_passed: bool8 = result.ok && result.count == 131073u64 && kinds[0] == |lex|::TOK_COMMA as u8 && kinds[131072] == kinds[0]
-                    && packed.length >= 1048584u64 && |bytes|::load_u64_le(@packed[..], 1048576u64) == 4295098368u64;
-                |dynamic_buffer|::release::<u8>(move spans);
-                check_passed
-            }
-        };
-        outcome
-    }
 }

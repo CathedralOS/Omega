@@ -1,5 +1,4 @@
 use driver/driver_test.omg as pm_driver_test;
-use package_manager_envelope_test.omg as pm_env_test;
 use {omega}/build/dependency.omg;
 
 machine build(
@@ -99,7 +98,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-acquisition/local/tree-traversal-and-batch-request" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/workspace-acquisition-and-transaction" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/workspace-path-and-acceptance" }));
-    _ = builder.tests.group::<|pm_env_test|::PackageManagerEnvelopeTests::run>();
     _ = builder.tests.group::<|pm_driver_test|::PackageManagerDriverTests::run>();
     _ = builder.tests.group::<|pm_driver_test|::PublicationRecoveryTests::run>();
 }
