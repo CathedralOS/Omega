@@ -944,7 +944,7 @@ public machine compound(
                 _ -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
-                    record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !|ir|::locals_at(
+                    record_parameter_or_ref(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !|ir|::locals_at(
                         program,
                         (upper.local - 1) as u64
                     ).is_mutable && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 })
