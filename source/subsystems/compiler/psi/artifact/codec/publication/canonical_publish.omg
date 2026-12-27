@@ -38,6 +38,7 @@ use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -4204,11 +4205,19 @@ public machine push_collection_view_projected(
     }
 }
 
+// An unprivileged pause has no service, place, operands or result identity.
+public machine push_cpu_pause(
+    input: @mutable CanonicalPublishInput,
+    producer: u64
+) -> bool8 {
+    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED, 0, |call_ops|::TAG_CPU_PAUSE as u32, 0)
+}
+
 machine push_structural_unit(
     input: @mutable CanonicalPublishInput,
     producer: u64,
     tag: u8,
-    place: u64,
+    subject: u64,
     first: u32,
     count: u32
 ) -> bool8 {
@@ -4216,12 +4225,13 @@ machine push_structural_unit(
     let item: u64 = input.struct_op_count;
     transition {
         !has_room(input, operation, input.ops.length) || !has_room(input, item, input.struct_ops.length) -> false,
-        producer == 0 || place == 0 || operation >= input.ops.length || item >= input.struct_ops.length -> false,
+        (subject == 0) != (tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED) -> false,
+        producer == 0 || operation >= input.ops.length || item >= input.struct_ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: tag,
                 result_kind: |bwire|::TAG_OP_RESULT_UNIT,
-                id_a: place,
+                id_a: subject,
                 first_a: first,
                 count_a: count,
                 ..

@@ -5,6 +5,7 @@
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -52,12 +53,35 @@ public data MachineSyncSummary [copy] {
     rows: u64;
     obligations: u64;
     atomic_rows: u64;
+    cpu_pause_rows: u64;
     boundary_calls: u64;
     boundary_exits: u64;
     call_machine_count: u64;
     has_slots: bool8;
     has_external_completion: bool8;
     populated: bool8;
+}
+
+// Both catalog decoding and the secondary scan call this after decoding
+// the complete row. Keep the synchronization obligation. Only native
+// review can discharge an unbound, unsuspended Unit pause.
+public machine plain_cpu_pause(
+    bytes: @[u8],
+    metadata: u64,
+    kind: u64,
+    result_tag: u8,
+    crossing: bool8
+) -> bool8 {
+    transition {
+        crossing || result_tag != 0 || kind >= bytes.length || bytes[kind] != |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED -> false,
+        // Two absent option flags (reach and contract) and the Unit tag.
+        kind < metadata || kind - metadata != 3 -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: kind + 1 };
+            let event: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, bytes);
+            event.status == |codec|::CODEC_OK && event.value == |register_ops|::TAG_CPU_PAUSE
+        }
+    }
 }
 
 public machine record_sync_op_tag(
@@ -69,9 +93,9 @@ public machine record_sync_op_tag(
     let is_boundary_call: bool8 = op_tag == 35u8;
     let is_call_machine: bool8 = op_tag == 139u8;
     let atomic: bool8 = op_tag == 93u8 || op_tag == 131u8 || op_tag == 119u8;
-    let is_other_sync_op: bool8 = atomic || op_tag == 127u8 || op_tag == 128u8 || op_tag == 129u8
-        || op_tag == 130u8 || op_tag == 36u8 || op_tag == 121u8 || op_tag == 126u8 || op_tag == 133u8 || op_tag == 134u8 || op_tag == 135u8 || op_tag == 136u8
-        || op_tag == 137u8 || op_tag == 154u8 || op_tag == 145u8 || op_tag == 158u8 || op_tag == 146u8;
+    let is_other_sync_op: bool8 = atomic || op_tag == 127u8 || op_tag == 128u8 || op_tag == 129u8 || op_tag == 130u8 || op_tag == 36u8 || op_tag == 121u8
+        || op_tag == 126u8 || op_tag == 133u8 || op_tag == 134u8 || op_tag == 135u8 || op_tag == 136u8 || op_tag == 137u8 || op_tag == 154u8 || op_tag == 145u8
+        || op_tag == 158u8 || op_tag == 146u8;
     match is_boundary_call {
         true -> {
             sync.obligations = sync.obligations +| 1u64;
@@ -94,7 +118,9 @@ public machine record_sync_op_tag(
             }
     };
     match atomic {
-        true -> { sync.atomic_rows = sync.atomic_rows +| 1u64; },
+        true -> {
+            sync.atomic_rows = sync.atomic_rows +| 1u64;
+        },
         false -> {}
     };
     match cross_present {
@@ -420,7 +446,8 @@ machine skip_qualification_path_no_sites(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -470,7 +497,8 @@ public machine skip_structural_arguments_pub(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -499,7 +527,8 @@ public machine skip_claim_transfers_pub(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -536,7 +565,8 @@ public machine skip_cleanup_actions_pub(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -623,7 +653,8 @@ public machine skip_path_qualifications_pub(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -683,6 +714,7 @@ public data MachineSyncScanState [copy] {
     rows: u64;
     obligations: u64;
     atomic_rows: u64;
+    cpu_pause_rows: u64;
     catalog_calls: u64;
     may_block_rows: u64;
     // Ordinary boundary calls can enter an installed local body. Exits
@@ -706,6 +738,7 @@ public machine zero_machine_sync_scan_state(
         rows: 0u64,
         obligations: 0u64,
         atomic_rows: 0u64,
+        cpu_pause_rows: 0u64,
         catalog_calls: 0u64,
         may_block_rows: 0u64,
         boundary_calls: 0u64,
@@ -745,7 +778,8 @@ machine sync_copy_bytes(
     index: u64
 )
     requires dst_offset <= destination.length, source_value.length <= destination.length - dst_offset, index <= source_value.length
-    terminates by source_value.length - index {
+    terminates by source_value.length - index
+{
     copy_words(@mutable destination[dst_offset..dst_offset + source_value.length], source_value, index)
 
     machine copy_words(
@@ -754,7 +788,8 @@ machine sync_copy_bytes(
         position: u64
     )
         requires target.length == source.length && position <= source.length
-        terminates by source.length - position {
+        terminates by source.length - position
+    {
         transition position < source.length {
             false -> {},
             true -> {
@@ -816,7 +851,8 @@ machine sync_write_u64(
     ) -> u64
         requires position <= digits.length
         ensures result <= position
-        terminates by position {
+        terminates by position
+    {
         transition remaining > 0u64 && position > 0u64 {
             true -> {
                 let pointer: u64 = position - 1u64;
@@ -881,7 +917,9 @@ public machine sync_observe_row(
                                 true -> {
                                     state.obligations = state.obligations + 1u64;
                                     match tag >= 71u8 && tag <= 76u8 {
-                                        true -> { state.atomic_rows = state.atomic_rows +| 1u64; },
+                                        true -> {
+                                            state.atomic_rows = state.atomic_rows +| 1u64;
+                                        },
                                         false -> {}
                                     };
                                     match state.first_row == 0u64 {
@@ -1222,7 +1260,8 @@ machine sync_scan_cleanup_actions(
         destination: @mutable [u8],
         callees: @mutable [u64]
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1350,7 +1389,8 @@ machine sync_scan_case_successors(
     out: @mutable [u8],
     callees: @mutable [u64]
 ) -> u8
-    terminates by remaining_cases {
+    terminates by remaining_cases
+{
     transition remaining_cases == 0u64 || !state.out_ok {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1495,7 +1535,10 @@ machine sync_scan_terminator(
 // needs machine identities, including calls hidden in successor cleanups.
 // Return the required count when the caller lends too little storage.
 public machine terminator_callees(
-    bytes: @[u8], offset: u64, tag: u8, callees: @mutable [u64]
+    bytes: @[u8],
+    offset: u64,
+    tag: u8,
+    callees: @mutable [u64]
 ) -> |wire|::ReadU64Result {
     mutable state: MachineSyncScanState = zero_machine_sync_scan_state();
     state.term_pass = SyncTerminatorPass::Callees;
@@ -1509,9 +1552,15 @@ public machine terminator_callees(
     |wire|::ReadU64Result { status: status, value: state.out_pos }
 }
 
-machine record_callee(state: @mutable MachineSyncScanState, callees: @mutable [u64], id: u64) {
+machine record_callee(
+    state: @mutable MachineSyncScanState,
+    callees: @mutable [u64],
+    id: u64
+) {
     match state.out_pos < callees.length {
-        true -> { callees[state.out_pos] = id; },
+        true -> {
+            callees[state.out_pos] = id;
+        },
         false -> {}
     };
     state.out_pos = state.out_pos +| 1u64;
@@ -1745,11 +1794,13 @@ public machine scan_machine_body_sync(
         st: @mutable MachineSyncScanState,
         destination: @mutable [u8]
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
                 let op_s: u8 = |wire|::read_id(reader, bytes).status;
+                let metadata: u64 = reader.offset;
                 let reach_s: u8 = match op_s == |codec|::CODEC_OK {
                     true -> |mb_leaf|::skip_optional_u32_flag(reader, bytes),
                     false -> op_s
@@ -1804,6 +1855,12 @@ public machine scan_machine_body_sync(
                 match obs_s != |codec|::CODEC_OK {
                     true -> obs_s,
                     false -> {
+                        match scan_mode == SYNC_SCAN_STATS && plain_cpu_pause(bytes, metadata, op_tag_offset, scalar_result.tag, cross.present) {
+                            true -> {
+                                st.cpu_pause_rows = st.cpu_pause_rows +| 1;
+                            },
+                            false -> {}
+                        };
                         match cross.present && scan_mode != SYNC_SCAN_CONTROL {
                             true -> sync_observe_row(st, destination, scan_mode, 121u8),
                             false -> {}
@@ -1828,7 +1885,8 @@ public machine scan_machine_body_sync(
         st: @mutable MachineSyncScanState,
         destination: @mutable [u8]
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1924,7 +1982,8 @@ machine skip_path_segments_no_sites(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1961,7 +2020,8 @@ machine skip_entry_claim_rows_no_sites(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims {
+    terminates by remaining_claims
+{
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1994,7 +2054,8 @@ machine skip_claim_binding_rows_no_sites(
     bytes: @[u8],
     remaining_bindings: u64
 ) -> u8
-    terminates by remaining_bindings {
+    terminates by remaining_bindings
+{
     match remaining_bindings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2027,7 +2088,8 @@ machine skip_loan_completion_rows_no_sites(
     bytes: @[u8],
     remaining_completions: u64
 ) -> u8
-    terminates by remaining_completions {
+    terminates by remaining_completions
+{
     match remaining_completions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

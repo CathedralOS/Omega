@@ -34,7 +34,8 @@ public machine mark_projections(
     end: u64
 )
     requires end <= marks.length && end <= program.insts.length
-    terminates by end {
+    terminates by end
+{
     transition end == 0 {
         true -> {},
         false -> {
@@ -52,7 +53,8 @@ public machine mark_projections(
         left: u64
     )
         requires left <= marks.length
-        terminates by left {
+        terminates by left
+    {
         transition left == 0 {
             true -> {},
             false -> {
@@ -111,7 +113,8 @@ machine mark_args(
     start: u64,
     count: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> true,
         start >= program.arg_count as u64 || start >= program.args.length -> false,
@@ -142,6 +145,7 @@ machine record_uses(
         |lowered_ir|::OP_SIZE_OF -> true,
         |lowered_ir|::OP_ALIGN_OF -> true,
         |lowered_ir|::OP_CPU_SUPPORTS -> true,
+        |lowered_ir|::OP_CPU_PAUSE -> true,
         |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
         |lowered_ir|::OP_STORE_LOCAL -> invalid_use(marks, slot, row.arg_b as u64),
         |lowered_ir|::OP_SCALAR_BIT -> invalid_use(marks, slot, row.arg_b as u64),

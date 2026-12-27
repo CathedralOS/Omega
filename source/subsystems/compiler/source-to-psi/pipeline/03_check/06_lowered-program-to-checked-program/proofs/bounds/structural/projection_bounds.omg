@@ -33,7 +33,8 @@ public data HistoryCreateOutcome {
 
 public machine history_create(
 ) -> HistoryCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> HistoryCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as previous } -> {
@@ -71,7 +72,8 @@ public machine history_create(
 public machine history_release(
     history: History
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         latest as _,
         inst_base as _,
@@ -91,7 +93,8 @@ public machine history_prepare(
     inst_count: u64,
     block_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     history.inst_count = inst_count;
     history.block_count = block_count;
     let effects_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.previous, inst_count);
@@ -134,7 +137,8 @@ public machine join(
     right: u32,
     destination: u64
 ) -> u32
-    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS {
+    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS
+{
     match left == right {
         true -> left,
         false -> (|ir|::MAX_LOWERED_INSTS + destination) as u32
@@ -165,7 +169,8 @@ public machine record(
     slot: u64,
     op: u8
 )
-    requires slot < |ir|::MAX_LOWERED_INSTS {
+    requires slot < |ir|::MAX_LOWERED_INSTS
+{
     match slot >= history.inst_base {
         true -> {
             let local_slot: u64 = slot - history.inst_base;
@@ -183,7 +188,7 @@ public machine record(
     match {
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
         op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_CONST_BYTES -> {},
-        op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_MACHINE_VALUE -> {},
+        op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_CPU_PAUSE || op == |ir|::OP_MACHINE_VALUE -> {},
         op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_STORAGE_ALIGNMENT || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE -> {},
         op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
         op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT || op == |ir|::OP_LOG_AND || op == |ir|::OP_LOG_OR -> {},
@@ -268,7 +273,8 @@ public machine call_preserves_field(
         count: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count {
             false -> true,
             true -> {
@@ -321,7 +327,8 @@ public machine call_preserves_field(
         count: u64
     ) -> bool8
         requires offset <= count && start <= program.locals.length && count <= program.locals.length - start
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count {
             false -> true,
             true -> {
@@ -424,7 +431,8 @@ public machine write_target_local(
         val_id: u32,
         depth: u64
     ) -> u32
-        terminates by depth {
+        terminates by depth
+    {
         let direct: u32 = |bounds|::loaded_local(program, val_id);
         transition {
             direct != 0u32 -> direct,
@@ -469,7 +477,8 @@ public machine write_target_sibling_field(
         protected_offset: u64,
         depth: u64
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         let id: u64 = val_id as u64;
         transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
             true -> false,
@@ -531,7 +540,8 @@ machine write_target_through_slice_field(
         crossed_slice: bool8,
         depth: u64
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         let id: u64 = val_id as u64;
         transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
             true -> false,
@@ -619,7 +629,8 @@ machine follow_effects(
     count: u64,
     remaining: u64
 ) -> JoinQueue
-    terminates by remaining {
+    terminates by remaining
+{
     let id: u64 = effect as u64;
     transition {
         effect == prior -> JoinQueue::Ready { count: count },
@@ -655,7 +666,8 @@ machine unchanged_across_joins(
     field: u64,
     remaining: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -684,7 +696,8 @@ machine unchanged_across_joins(
         remaining: u64
     ) -> bool8
         requires cursor <= queue.length
-        terminates by queue.length - cursor {
+        terminates by queue.length - cursor
+    {
         transition {
             cursor == count -> true,
             cursor >= queue.length || cursor > count || count > queue.length -> false,
@@ -718,7 +731,8 @@ machine unchanged_across_joins(
         remaining: u64
     ) -> JoinQueue
         requires edge <= end
-        terminates by end - edge {
+        terminates by end - edge
+    {
         let effects: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
         transition {
             edge == end -> JoinQueue::Ready { count: count },
@@ -744,7 +758,8 @@ public machine unchanged_with_types(
     field: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let id: u64 = effect as u64;
     transition {
         effect == prior -> true,
@@ -800,7 +815,8 @@ public machine reaching_initializer(
         effect: u64,
         limit: u64
     ) -> u32
-        terminates by limit {
+        terminates by limit
+    {
         transition {
             effect == 0 || effect >= limit || effect > program.insts.length || effect > |ir|::MAX_LOWERED_INSTS -> 0,
             _ -> {
@@ -854,7 +870,8 @@ machine reads_only(
         first: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             first >= program.insts.length -> false,
@@ -902,7 +919,8 @@ public machine selected_element(
     positive: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let input: u64 = argument as u64;
     transition remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
         false -> false,
@@ -949,7 +967,8 @@ machine same_index_path(
     field: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let a: u64 = left as u64;
     let b: u64 = right as u64;
     transition {
@@ -1014,7 +1033,8 @@ public machine same_path_with_types(
     field: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let a: u64 = left as u64;
     let b: u64 = right as u64;
     transition {
@@ -1146,7 +1166,8 @@ public machine interval(
         prior: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
@@ -1259,7 +1280,8 @@ machine push_proj_pair(
     dir: bool8
 ) -> u64
     requires count > 0u64 && count <= 16u64
-    ensures result <= 16u64 {
+    ensures result <= 16u64
+{
     ids[count - 1u64] = first_id;
     dirs[count - 1u64] = dir;
     match count < 16u64 {
@@ -1285,7 +1307,8 @@ machine step_projection_condition(
     prior: |checks|::Interval
 ) -> ProjectionConditionStep
     requires count > 0u64 && count <= 16u64
-    ensures result.next_count <= 16u64 {
+    ensures result.next_count <= 16u64
+{
     let top: u64 = count - 1u64;
     let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
@@ -1347,7 +1370,8 @@ machine narrow_projection_worklist(
     fuel: u64
 ) -> |checks|::Interval
     requires count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition count == 0u64 || fuel == 0u64 {
         true -> prior,
         false -> {
@@ -1364,7 +1388,8 @@ public machine unchanged_subject(
     history: @History,
     subject: u32
 ) -> bool8
-    terminates by subject {
+    terminates by subject
+{
     let id: u64 = subject as u64;
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
@@ -1491,7 +1516,8 @@ public machine narrow_local_field(
         current: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
@@ -1652,7 +1678,8 @@ machine step_projected_field_cond(
     prior: |checks|::Interval
 ) -> ProjectionConditionStep
     requires count > 0u64 && count <= 16u64
-    ensures result.next_count <= 16u64 {
+    ensures result.next_count <= 16u64
+{
     let top: u64 = count - 1u64;
     let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
@@ -1715,7 +1742,8 @@ machine narrow_projected_worklist(
     fuel: u64
 ) -> |checks|::Interval
     requires count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition count == 0u64 || fuel == 0u64 {
         true -> prior,
         false -> {
@@ -1848,7 +1876,8 @@ public machine narrow_projected_field(
         current: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
@@ -1930,7 +1959,8 @@ public machine guarded_field_length(
         right: u32,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count -> false,
             left > program.insts.length || right > program.insts.length || left > |ir|::MAX_LOWERED_INSTS || right > |ir|::MAX_LOWERED_INSTS -> false,
@@ -1993,7 +2023,8 @@ public machine guarded_field_length(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
@@ -2162,7 +2193,8 @@ machine callee_preserves_direct_field(
         sub_param: u32
     ) -> bool8
         requires idx <= tail && tail <= 16u64
-        terminates by tail - idx {
+        terminates by tail - idx
+    {
         transition {
             idx == tail -> false,
             pending_slots[idx] == sub_slot && pending_locals[idx] == sub_param -> true,
@@ -2180,7 +2212,8 @@ machine callee_preserves_direct_field(
         tail: u64
     ) -> bool8
         requires head <= tail && tail <= 16u64 && protected_field > 0u64
-        terminates by 16u64 - head {
+        terminates by 16u64 - head
+    {
         transition head == tail {
             true -> true,
             false -> {
@@ -2236,7 +2269,8 @@ machine callee_preserves_direct_field(
         requires offset <= b_count && b_start <= program.
         blocks.length && b_count <= program.
         blocks.length - b_start && tail <= 16u64 && protected_field > 0u64
-        terminates by b_count - offset {
+        terminates by b_count - offset
+    {
         transition offset == b_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
@@ -2296,7 +2330,8 @@ machine callee_preserves_direct_field(
         tail: u64
     ) -> FieldWorkResult
         requires offset <= i_count && i_start <= program.insts.length && i_count <= program.insts.length - i_start && tail <= 16u64 && protected_field > 0u64
-        terminates by i_count - offset {
+        terminates by i_count - offset
+    {
         transition offset == i_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
@@ -2344,7 +2379,8 @@ machine callee_preserves_direct_field(
         pending_locals: @mutable [u32; 16],
         tail: u64
     ) -> FieldWorkResult
-        requires tail <= 16u64 && protected_field > 0u64 {
+        requires tail <= 16u64 && protected_field > 0u64
+    {
         let op: u8 = inst.op;
         let want_off: u64 = protected_field - 1u64;
         match {
@@ -2408,7 +2444,8 @@ machine callee_preserves_direct_field(
         pending_locals: @mutable [u32; 16],
         tail: u64
     ) -> FieldWorkResult
-        requires tail <= 16u64 {
+        requires tail <= 16u64
+    {
         let sub_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
         transition sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
             true -> FieldWorkResult { .. },
@@ -2456,7 +2493,8 @@ machine callee_preserves_direct_field(
         tail: u64
     ) -> FieldWorkResult
         requires offset <= p_count && p_start <= program.locals.length && p_count <= program.locals.length - p_start && tail <= 16u64
-        terminates by p_count - offset {
+        terminates by p_count - offset
+    {
         transition offset == p_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {

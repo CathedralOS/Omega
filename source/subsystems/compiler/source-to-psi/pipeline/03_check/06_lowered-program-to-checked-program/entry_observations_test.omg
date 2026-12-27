@@ -13,7 +13,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -25,7 +26,8 @@ machine s06_test_make_program(
 machine s06_test_make_verdict(
 ) -> |checks|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -37,7 +39,8 @@ machine s06_test_make_verdict(
 machine s06_test_make_workspace(
 ) -> |check_workspace|::MachineCheckWorkspace
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |check_workspace|::workspace_create() {
         |check_workspace|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -61,7 +64,8 @@ machine expect(
     condition: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition condition {
         true -> {},
         false -> {
@@ -78,14 +82,16 @@ machine test_type_u16(
     value: u32
 ) -> u32
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     value
 }
 
 public machine test_selected_element_after_exclusive_call()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     exercise(false);
     exercise(true);
 }
@@ -94,7 +100,8 @@ machine exercise(
     writes: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_15_exercise(@mutable s06_w_prog, @mutable s06_w_verd, writes);
@@ -108,7 +115,8 @@ machine s06_wrap_15_exercise(
     writes: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let word: u32 = |types|::TYPE_U64;
     let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, word, |types|::FixedArrayLength::Literal { value: 2 });
@@ -189,7 +197,8 @@ machine s06_wrap_15_exercise(
 public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10, 0, 0);
@@ -254,7 +263,8 @@ public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound
 public machine test_successor_of_bounded_position()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let word: u32 = |types|::TYPE_U64;
@@ -322,7 +332,8 @@ public machine test_successor_of_bounded_position()
 public machine test_consecutive_literal_predicates_check_the_same_bytes()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 1 });
@@ -356,7 +367,8 @@ public machine test_consecutive_literal_predicates_check_the_same_bytes()
 public machine test_byte_words_need_the_whole_view_and_matching_access()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
@@ -413,7 +425,8 @@ public machine test_byte_words_need_the_whole_view_and_matching_access()
 public machine test_offset_guard_must_cover_the_last_byte()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
@@ -456,10 +469,46 @@ public machine test_offset_guard_must_cover_the_last_byte()
     |ir|::lowered_program_release(move program);
 }
 
+public machine cpu_pause_checks_empty_operands_and_unit()
+    satisfies EntryObservationTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_CPU_PAUSE, |types|::TYPE_UNIT, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1)));
+    program.machine_count = 1;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(|checker|::is_admitted(@verdict));
+    mutable pause: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
+    pause.arg_b = 1;
+    _ = |ir|::set_insts_at(@mutable program, 0, pause);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    pause.arg_b = 0;
+    pause.imm_u64 = 1;
+    _ = |ir|::set_insts_at(@mutable program, 0, pause);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    pause.imm_u64 = 0;
+    pause.type_id = |types|::TYPE_U64;
+    _ = |ir|::set_insts_at(@mutable program, 0, pause);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+}
+
 public machine test_cpu_supports_and_scalar_bit_checking_twins()
     satisfies EntryObservationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);

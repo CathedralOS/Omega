@@ -65,7 +65,8 @@ machine proved_arithmetic(
         within_capacity: bool8
     ) -> bool8
         requires cursor <= limit && limit <= insts.length
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition {
             cursor == limit -> within_capacity,
             insts[cursor].imm_u64 != 0u64 -> scan(insts, verdict, cursor + 1u64, limit, within_capacity),
@@ -640,6 +641,19 @@ public machine emit_scalar_bit_op(
                 workspace,
                 arenas
             )
+    }
+}
+
+public machine emit_cpu_pause(
+    instruction: |lowered_ir|::LoweredInst,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState {
+    transition {
+        !|lowered_ir|::valid_cpu_pause(instruction) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        !|canonical_publish|::push_cpu_pause(@mutable workspace.input, state.next_op_id) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
     }
 }
 

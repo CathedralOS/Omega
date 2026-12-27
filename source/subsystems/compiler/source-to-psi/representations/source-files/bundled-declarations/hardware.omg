@@ -9,3 +9,8 @@ public machine aarch64_bytes(
 ) -> @[u8] {
     "// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n"
 }
+
+public machine cache_memory_bytes(
+) -> @[u8] {
+    "public machine store_stream_u8x16<'into, 'from>(\n    destination: @'into mutable [u8; 16],\n    value: @'from [u8; 16]\n)\n    reaches none;\n\npublic machine store_stream_f32x8<'into, 'from>(\n    destination: @'into mutable [f32; 8],\n    value: @'from [f32; 8]\n)\n    reaches none;\n\npublic machine prefetch_read_t0<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine prefetch_read_nta<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine cpu_pause()\n    reaches none;\n"
+}

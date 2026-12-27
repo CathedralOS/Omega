@@ -14,6 +14,7 @@ public const SEL_REG_CLASS_GPR32: u8 = |machine_forms|::REG_CLASS_GPR32;
 public const SEL_REG_CLASS_FLAGS: u8 = |machine_forms|::REG_CLASS_FLAGS;
 public const SEL_REG_CLASS_VEC128: u8 = |machine_forms|::REG_CLASS_VEC128;
 public const SEL_OP_NOP: u8 = |machine_forms|::OP_NOP;
+public const SEL_OP_CPU_PAUSE: u8 = |machine_forms|::OP_CPU_PAUSE;
 public const SEL_OP_MOV_IMM64: u8 = |machine_forms|::OP_MOV_IMM64;
 public const SEL_OP_COPY_I64: u8 = |machine_forms|::OP_COPY_I64;
 public const SEL_OP_ADD_RR: u8 = |machine_forms|::OP_ADD_RR;
@@ -155,7 +156,8 @@ public machine contains_arguments(
     vregs: @[u64],
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= vregs.length && (span.count as u64) <= vregs.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= vregs.length && (span.count as u64) <= vregs.length - (span.start as u64))
+{
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     transition {
@@ -236,7 +238,8 @@ public machine set_extension(
     bits: u8,
     signed: bool8
 )
-    requires bits > 0 && bits < 64 {
+    requires bits > 0 && bits < 64
+{
     instruction.word_extension = |arithmetic|::IntegerWordExtension { bits: bits, signed: signed };
     instruction.opcode = match {
         bits == 8 && signed -> SEL_OP_SEXT_I8,
@@ -342,7 +345,8 @@ public machine selected_program_has_opcode(
         limit: u64
     ) -> bool8
         requires instruction_index <= limit && limit <= instructions.length
-        terminates by limit - instruction_index {
+        terminates by limit - instruction_index
+    {
         transition instruction_index < limit {
             true ->
                 match instructions[instruction_index].opcode == target_opcode {
@@ -373,7 +377,8 @@ public machine selected_program_count_opcode(
         accumulated: u64
     ) -> u64
         requires instruction_index <= limit && limit <= instructions.length && accumulated <= instruction_index
-        terminates by limit - instruction_index {
+        terminates by limit - instruction_index
+    {
         transition instruction_index < limit {
             true -> {
                 let next_count: u64 = match instructions[instruction_index].opcode == target_opcode {

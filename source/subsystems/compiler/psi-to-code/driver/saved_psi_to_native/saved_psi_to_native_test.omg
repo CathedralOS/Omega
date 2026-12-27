@@ -609,6 +609,27 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     require_true(unit_pe.admitted && unit_pe.text_byte_length == 3u64 && unit_pe.text_file_offset == 512u64);
     require_true(buffers.image_output[512u64] == 49u8 && buffers.image_output[513u64] == 192u8 && buffers.image_output[514u64] == 195u8);
 
+    // The ordered hint must survive selection and dead-value elimination.
+    // Both targets consume exactly the same saved operation and no service.
+    require_true(|canonical_publish|::push_cpu_pause(@mutable buffers.publish_input, 1));
+    buffers.publish_input.blocks.rows[0].op_count = 1;
+    let hinted: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(hinted.ok && hinted.written > 0 && hinted.written <= 16384);
+    let x86: |pipeline|::CanonicalNativeResult = compile_image(buffers, hinted.written, load_limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_true(x86.admitted && x86.abstract_operation_count == 1 && x86.text_file_offset == 65536);
+    require_true(read_u16_le(@buffers.image_output[..], 65536) == 0x90f3u16);
+    let arm: |pipeline|::CanonicalNativeResult = compile_image(buffers, hinted.written, load_limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
+    require_true(arm.admitted && arm.abstract_operation_count == 1 && arm.text_file_offset == 65536);
+    require_true(read_u32_le(@buffers.image_output[..], 65536) == 0xd503203fu32);
+
+    // A full fence has the same unprivileged, operand-free envelope. It
+    // cannot be lowered as a pause, even though it is a valid catalog row.
+    buffers.publish_input.struct_ops[0].first_a = 0x0502u32;
+    let fence: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(fence.ok && fence.written > 0 && fence.written <= 16384);
+    let other: |pipeline|::CanonicalNativeResult = compile_image(buffers, fence.written, load_limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_true(!other.admitted && other.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && other.image_byte_length == 0);
+
     // 3. Comparisons, booleans, shifts (signed & unsigned), and integer widening (signed & unsigned).
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);

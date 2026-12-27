@@ -134,6 +134,8 @@ public const ADMIT_OP_COUNT_ONES: u8 = 34;
 public const ADMIT_OP_SCAN_BYTE_SEQUENCE: u8 = 35;
 public const ADMIT_OP_BYTE_SEQUENCE_EQUAL: u8 = 36;
 public const ADMIT_OP_SCALAR_FLOAT: u8 = 37;
+// Ordered, operand-free hint. Has no SSA destination or memory effect.
+public const ADMIT_OP_CPU_PAUSE: u8 = 38;
 
 // Scalar IEEE-754 floating-point sub-opcodes carried in `immediate_magnitude`
 // (Stage 00) and `auxiliary_kind` (Stages 01..04). Even codes 0..26 operate on
@@ -376,7 +378,8 @@ public machine scalar_type_span_valid(
     types: @[u8],
     span: |call_defs|::ScalarTypeSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= types.length && (span.count as u64) <= types.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= types.length && (span.count as u64) <= types.length - (span.start as u64))
+{
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count && count <= pool.count - start
@@ -407,7 +410,8 @@ public machine append_scalar_types(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> {
                 destination[index] = source[index];
@@ -567,7 +571,8 @@ public machine contains_argument_slice(
     active_count: u64,
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64))
+{
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     start <= values.length && count <= values.length - start && active_count <= values.length && start <= active_count && count <= active_count - start
@@ -579,7 +584,8 @@ public machine contains_arguments(
     values: @[u32],
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64))
+{
     contains_argument_slice(values, table.count, span)
 }
 
@@ -589,7 +595,8 @@ public machine copy_call_arguments(
     index: u64
 )
     requires index <= source.length && source.length <= values.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index < source.length {
         true -> {
             values[index] = source[index];
@@ -882,7 +889,8 @@ public machine abstract_program_total_operations(
         accumulator: u64
     ) -> u64
         requires block_index <= limit && limit <= source_blocks.length
-        terminates by limit - block_index {
+        terminates by limit - block_index
+    {
         transition block_index < limit {
             true -> sum_block_ops(source_blocks, block_index + 1u64, limit, accumulator +| (source_blocks[block_index].row.op_count as u64)),
             false -> accumulator
@@ -917,7 +925,8 @@ public machine abstract_program_find_function(
         limit: u64
     ) -> |control_defs|::OptIndex
         requires function_index <= limit && limit <= source_functions.length
-        terminates by limit - function_index {
+        terminates by limit - function_index
+    {
         transition function_index < limit {
             true -> {
                 transition source_functions[function_index].row.machine_id == target_machine {
@@ -957,7 +966,8 @@ public machine abstract_program_find_block(
         limit: u64
     ) -> |control_defs|::OptIndex
         requires block_index <= limit && limit <= source_blocks.length
-        terminates by limit - block_index {
+        terminates by limit - block_index
+    {
         transition block_index < limit {
             true -> {
                 transition (source_blocks[block_index].row.block_id as u64) == target_block {

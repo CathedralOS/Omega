@@ -81,6 +81,30 @@ public machine test_foundation_bytes_belong_only_to_the_foundation_path()
     check(!|foundation|::is_core(@storage[..end], page, |core_files|::BF_CORE_ACCESS));
 }
 
+public machine test_cache_hint_requires_the_exact_installed_module()
+    satisfies InstalledIdentityTests::run
+    crashes? Trap
+{
+    mutable storage: [u8; 1024];
+    let path: @[u8] = "language/core/hardware/cache_memory.omg";
+    let start: u64 = |src|::append_bytes(@mutable storage[..], 0, path);
+    let end: u64 = |src|::append_bytes(@mutable storage[..], start, |hardware|::cache_memory_bytes());
+    check(start == path.length && end > start && end <= storage.length);
+    mutable page: |custody|::SourceFile = file(1, start, end - start);
+    page.path = |custody|::TextSpan { start: 0, len: start };
+    page.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|foundation|::intrinsic_file(@storage[..end], page) == |core_files|::BF_CORE_CACHE_MEMORY);
+    page.has_package_identity = true;
+    check(|foundation|::intrinsic_file(@storage[..end], page) == 0);
+    page.has_package_identity = false;
+    let first: u8 = storage[0];
+    storage[0] = 0;
+    check(|foundation|::intrinsic_file(@storage[..end], page) == 0);
+    storage[0] = first;
+    storage[start] = 0;
+    check(|foundation|::intrinsic_file(@storage[..end], page) == 0);
+}
+
 public machine test_installed_feature_identity_uses_the_declaration_file()
     satisfies InstalledIdentityTests::run
     crashes? Trap

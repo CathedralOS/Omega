@@ -1,3 +1,4 @@
+use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use codecs/machines/scalar/calls/array_guarantees.omg;
 use codecs/machines/records/integer_predicates.omg as predicates;
 // Public scalar machine rows, operation tags and entry points.
@@ -126,6 +127,16 @@ public machine local_record_operation(
         || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind)
         || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
+}
+
+// Preserve the register catalog tag alongside the operation kind. A
+// different unprivileged event must never be mistaken for a pause.
+public machine cpu_pause(
+    operation: @ScalarOperation
+) -> bool8 {
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && operation.constant == |register_ops|::TAG_CPU_PAUSE as u64 && operation.id != 0
+        && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag && !operation.has_binding && operation.argument_count == 0
+        && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0 && operation.constant_high == 0
 }
 
 public machine direct_call(
@@ -1032,7 +1043,8 @@ public machine read_initializers(
     values: @mutable [u64],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     |initializers|::read_initializers(bytes, cursor_position, locals, records, record_rows, operation, base, values, remaining)
 }
 
@@ -1055,7 +1067,8 @@ public machine fresh_case_test(
     first: u64,
     end: u64
 ) -> bool8
-    terminates by end {
+    terminates by end
+{
     |block_rows|::fresh_case_test(ops, records, record_rows, test, first, end)
 }
 
@@ -1225,7 +1238,8 @@ public machine parameter_position(
     count: u64,
     id: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 || count > values.length -> values.length,
         values[count - 1].id == id -> count - 1,
@@ -1248,7 +1262,8 @@ public machine block_index_span(
     id: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || first_block >= block_rows.length || remaining > block_rows.length - first_block -> NO_BLOCK_SLOT,
         _ -> {
@@ -1269,7 +1284,8 @@ public machine final_call(
     start: u64,
     end: u64
 ) -> u64
-    terminates by end {
+    terminates by end
+{
     transition {
         start >= end || end > ops.length -> ops.length,
         ops[end - 1].kind == |structural|::OP_RELEASE_REFERENCE -> final_call(ops, start, end - 1),
@@ -1297,7 +1313,8 @@ public machine return_path(
         original: ScalarExit,
         remaining: u64
     ) -> ScalarExit
-        terminates by remaining {
+        terminates by remaining
+    {
         match current.exit {
             ScalarExit::Return { .. } -> current.exit,
             ScalarExit::ReturnUnit { .. } -> current.exit,
@@ -1368,7 +1385,8 @@ public machine operation_block(
     at: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block -> NO_BLOCK_SLOT,
         _ -> {
@@ -1396,7 +1414,8 @@ public machine predecessor(
     target: u64,
     count: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     |crash_guards|::predecessor(table, block_rows, body, target, count)
 }
 
@@ -1591,7 +1610,8 @@ public machine scalar_position(
     remaining: u64,
     position: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     |value_checks|::scalar_position(records, record_rows, slot, remaining, position)
 }
 
@@ -3001,7 +3021,8 @@ machine read_with_arrival_facts(
     flow_parents: @mutable [u64],
     body: @mutable ScalarBodyResult
 )
-    terminates by revisions {
+    terminates by revisions
+{
     // The block reader only appends rows. Reuse its uncommitted suffix
     // on revision and preserve the prefix belonging to earlier machines.
     let initial_returns_count: u64 = table.returns.count;
@@ -3479,7 +3500,8 @@ public machine signature_matches(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     |formations|::signature_matches(block_params, row, params, count, index)
 }
 

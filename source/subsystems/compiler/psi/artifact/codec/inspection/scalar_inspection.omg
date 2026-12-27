@@ -747,7 +747,7 @@ public machine inspect_program_with_tables(
                             },
                         summary.counts.callable_contract_count > callable_contracts.length || summary.counts.callable_descriptor_count > callable_descriptors.length ->
                             HostedInspectOutcome::Retry,
-                        !match native_admission { true -> |report|::matches_execution_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
+                        !match native_admission { true -> |report|::matches_native_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
                             HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
                         _ -> {
                             scratch.summary.identity = summary.identity;
@@ -2834,7 +2834,7 @@ machine close_scalar_with_sites(
         module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
         module.counts.callable_contract_count > callable_contracts.length || module.counts.callable_descriptor_count > callable_descriptors.length ->
             InspectionStatus::UnsupportedShape,
-        !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
+        !match native_admission { true -> |report|::matches_native_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
             InspectionStatus::UnsupportedShape,
         _ -> {
             scratch.summary.identity = module.identity;
@@ -5197,7 +5197,7 @@ machine check_calls_slices(
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_COMPARE || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
+        |scalar|::cpu_pause(@caller_ops[operation_index]) || (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_COMPARE || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
             match caller_ops[operation_index].result.id != 0 && (caller.body.result_bound.present || caller.body.call_obligation_count != 0 || caller.body.has_data_obligations) {
                 true -> {
                     let derived: |ranges|::ScalarInterval = |scalar|::result_interval_at(
