@@ -7912,6 +7912,13 @@ public machine test_integer_transition_coverage()
     dispatch_fixture(DispatchCase::IntegerRange);
 }
 
+public machine test_sparse_entry_guard_coverage()
+    satisfies NotEqualLowerTests::run
+    crashes? Trap
+{
+    dispatch_fixture(DispatchCase::SparseEntry);
+}
+
 public machine test_record_match_coverage()
     satisfies NotEqualLowerTests::run
     crashes? Trap
@@ -7922,6 +7929,7 @@ public machine test_record_match_coverage()
 data DispatchCase [copy] {
     case ParameterOrder;
     case IntegerRange;
+    case SparseEntry;
     case RecordFields;
 }
 
@@ -8006,6 +8014,8 @@ machine dispatch_fixture(
                                     DispatchCase::ParameterOrder -> exercise(@mutable tables, resolved, typed, prepared, @parameters, @mutable clauses, owner),
                                     DispatchCase::IntegerRange ->
                                         integer_guards(@mutable tables, resolved, typed, prepared, @mutable parameters, @mutable clauses, owner),
+                                    DispatchCase::SparseEntry ->
+                                        sparse_guards(@mutable tables, resolved, typed, prepared, @mutable parameters, @mutable clauses, owner),
                                     DispatchCase::RecordFields -> record_match(@mutable tables, resolved, typed, prepared, @parameters, @clauses, owner)
                                 };
                                 |machines|::clause_page_release(move clauses);
@@ -8190,6 +8200,122 @@ machine dispatch_fixture(
         |exprs|::expr_nodes_set(@mutable tables.expressions, 6, binary(|exprs|::BinaryOperator::Equal, 0, 2));
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
         |lpir|::lowered_program_release(move program);
+    }
+
+    machine sparse_guards(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        parameters: @mutable |machines|::ParameterPage,
+        clauses: @mutable |machines|::ClausePage,
+        owner: u32
+    )
+        crashes? Trap
+    {
+        let bound: |machines|::Machine = |machines|::Machine {
+            parameters: make_span(0, 3),
+            statements: make_span(0, 1),
+            clauses: make_span(0, 1),
+            ..
+        };
+        let open: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 3), statements: make_span(0, 1), .. };
+        |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Dispatch { handle: make_handle(0) });
+        |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+        tables.statements.count = 1;
+        tables.statements.handle_count = 1;
+        |flow|::stmt_targets_set(@mutable tables.statements, 0, |flow|::TransitionTargetNode::Terminal);
+        tables.statements.target_count = 1;
+        let site: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 12, end: 90 }, .. };
+        |flow|::disp_items_set(@mutable tables.statements.dispatches, 0, |flow|::TableDispatch { arms: make_span(0, 5), source_span: site,.. });
+        tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, arms: 5, .. };
+        literal(tables, typed, prepared, 3, 1, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 4, 2, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 5, 4, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 6, 8, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 7, 16, |tside|::TYPE_U64);
+        tables.expressions.count = 25;
+        // requires cursor == 1 || 2 == cursor || cursor == 4 || cursor == 8 || cursor == 16
+        predicate(tables, typed, 8, |exprs|::BinaryOperator::Equal, 0, 3);
+        predicate(tables, typed, 9, |exprs|::BinaryOperator::Equal, 4, 0);
+        predicate(tables, typed, 10, |exprs|::BinaryOperator::Equal, 0, 5);
+        predicate(tables, typed, 11, |exprs|::BinaryOperator::Equal, 0, 6);
+        predicate(tables, typed, 12, |exprs|::BinaryOperator::Equal, 0, 7);
+        predicate(tables, typed, 13, |exprs|::BinaryOperator::Or, 8, 9);
+        predicate(tables, typed, 14, |exprs|::BinaryOperator::Or, 13, 10);
+        predicate(tables, typed, 15, |exprs|::BinaryOperator::Or, 14, 11);
+        predicate(tables, typed, 16, |exprs|::BinaryOperator::Or, 15, 12);
+        |tside|::fact_values_set(typed, 0, make_handle(16));
+        |machines|::clause_items_set(clauses, 0, |machines|::OperationalClause { kind: |machines|::ClauseKind::Requires, facts: make_span(0, 1),.. });
+        |machines|::clause_facts_set(clauses, 0, |machines|::ProofFact::Expression { value: make_handle(16) });
+        clauses.used = 1;
+        clauses.fact_count = 1;
+
+        // Reorder the arms and put the literal on the left of the last test.
+        predicate(tables, typed, 17, |exprs|::BinaryOperator::Equal, 0, 6);
+        predicate(tables, typed, 18, |exprs|::BinaryOperator::Equal, 0, 5);
+        predicate(tables, typed, 19, |exprs|::BinaryOperator::Equal, 0, 4);
+        predicate(tables, typed, 20, |exprs|::BinaryOperator::Equal, 0, 3);
+        predicate(tables, typed, 21, |exprs|::BinaryOperator::Equal, 7, 0);
+        |flow|::disp_arms_set(@mutable tables.statements.dispatches, 0, arm(17, 0));
+        |flow|::disp_arms_set(@mutable tables.statements.dispatches, 1, arm(18, 0));
+        |flow|::disp_arms_set(@mutable tables.statements.dispatches, 2, arm(19, 0));
+        |flow|::disp_arms_set(@mutable tables.statements.dispatches, 3, arm(20, 0));
+        |flow|::disp_arms_set(@mutable tables.statements.dispatches, 4, arm(21, 0));
+        mutable program: |lpir|::LoweredProgram = test_make_program();
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, true);
+        require_ok(program.block_count > 4 && |lpir|::blocks_at(@program, 0).terminator_kind == |lpir|::TERM_BRANCH);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+        |flow|::disp_items_set(@mutable tables.statements.dispatches, 0, |flow|::TableDispatch { arms: make_span(1, 4), source_span: site,.. });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        |flow|::disp_items_set(@mutable tables.statements.dispatches, 0, |flow|::TableDispatch { arms: make_span(0, 5), source_span: site,.. });
+        |machines|::param_items_set(parameters, 0, |machines|::StateParameterNode { is_mutable: true,.. });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        |machines|::param_items_set(parameters, 0, |machines|::StateParameterNode { .. });
+        |machines|::clause_items_set(clauses, 0, |machines|::OperationalClause { kind: |machines|::ClauseKind::Ensures, facts: make_span(0, 1),.. });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        |machines|::clause_items_set(clauses, 0, |machines|::OperationalClause { kind: |machines|::ClauseKind::Requires, facts: make_span(0, 1),.. });
+
+        // A different parameter, a different constant, or a non-equality in
+        // just one alternative leaves an uncovered entry.
+        predicate(tables, typed, 11, |exprs|::BinaryOperator::Equal, 1, 6);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        literal(tables, typed, prepared, 22, 9, |tside|::TYPE_U64);
+        predicate(tables, typed, 11, |exprs|::BinaryOperator::Equal, 0, 6);
+        predicate(tables, typed, 17, |exprs|::BinaryOperator::Equal, 0, 22);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        predicate(tables, typed, 17, |exprs|::BinaryOperator::Equal, 0, 6);
+        predicate(tables, typed, 11, |exprs|::BinaryOperator::Less, 0, 6);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+
+        // A sparse set wider than the compact interval encoding. The right
+        // disjunct has an extra condition that cannot prove coverage alone.
+        literal(tables, typed, prepared, 7, 10000, |tside|::TYPE_U64);
+        predicate(tables, typed, 11, |exprs|::BinaryOperator::Equal, 0, 6);
+        |pside|::expr_const_set(prepared, 22, |pside|::const_none());
+        predicate(tables, typed, 22, |exprs|::BinaryOperator::Equal, 1, 3);
+        predicate(tables, typed, 23, |exprs|::BinaryOperator::And, 22, 12);
+        predicate(tables, typed, 24, |exprs|::BinaryOperator::Or, 15, 23);
+        |machines|::clause_facts_set(clauses, 0, |machines|::ProofFact::Expression { value: make_handle(24) });
+        |tside|::fact_values_set(typed, 0, make_handle(24));
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, true);
+        predicate(tables, typed, 23, |exprs|::BinaryOperator::Or, 22, 12);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, false);
+        |lpir|::lowered_program_release(move program);
+    }
+
+    machine predicate(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        operator: |exprs|::BinaryOperator,
+        left: u64,
+        right: u64
+    )
+        requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
+    {
+        |exprs|::expr_nodes_set(@mutable tables.expressions, slot, binary(operator, left, right));
+        |tside|::expr_types_set(typed, slot, |tside|::TYPE_BOOL);
     }
 
     machine integer_guards(

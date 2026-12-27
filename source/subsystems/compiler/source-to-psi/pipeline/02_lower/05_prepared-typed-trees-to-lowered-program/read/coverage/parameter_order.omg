@@ -10,6 +10,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as preparation;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -130,46 +131,73 @@ machine read_test(
         |flow|::TransitionGuardNode::Always -> invalid,
         |flow|::TransitionGuardNode::When { condition } -> {
             let slot: u64 = |exprs|::expression_slot(@tables.expressions, condition, generation);
-            let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
-            transition {
-                arm.patterns.count != 0 || !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot)) ->
-                    invalid,
-                pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length -> invalid,
-                _ -> {
-                    let left: u32 = variable(tables, resolved, pair.left);
-                    let right: u32 = variable(tables, resolved, pair.right);
-                    let carrier: u32 = |types|::expr_types_get(
-                        typed,
-                        match left == 0 {
-                            true -> pair.right,
-                            false -> pair.left
-                        }
-                    );
-                    let constant: u64 = match left == 0 {
-                        true -> pair.left,
-                        false -> pair.right
-                    };
-                    let other: u32 = |types|::expr_types_get(typed, constant);
-                    let outcomes: u8 = match pair.operator {
-                        |exprs|::BinaryOperator::Less -> LESS,
-                        |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
-                        |exprs|::BinaryOperator::Equal -> EQUAL,
-                        |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
-                        |exprs|::BinaryOperator::Greater -> GREATER,
-                        |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
-                        _ -> 0
-                    };
-                    transition {
-                        left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT -> invalid,
-                        other != carrier && (other != |types|::TYPE_UNTYPED_INT || (left != 0 && right != 0)) -> invalid,
-                        left == 0 -> OrderTest {
+            match arm.patterns.count == 0 {
+                true -> comparison(tables, resolved, typed, slot),
+                false -> invalid
+            }
+        }
+    }
+}
+
+// Guards and contract leaves must use the same built-in relation, resolved
+// parameter identity and integer carrier, including a literal on the left.
+machine comparison(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64
+) -> OrderTest {
+    let invalid: OrderTest = OrderTest { .. };
+    let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+    transition !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot))
+            || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+        true -> invalid,
+        false -> {
+            let left: u32 = variable(tables, resolved, pair.left);
+            let right: u32 = variable(tables, resolved, pair.right);
+            let subject: u64 = match left == 0 {
+                true -> pair.right,
+                false -> pair.left
+            };
+            let constant: u64 = match left == 0 {
+                true -> pair.left,
+                false -> pair.right
+            };
+            let carrier: u32 = |types|::expr_types_get(typed, subject);
+            let other: u32 = |types|::expr_types_get(typed, constant);
+            let outcomes: u8 = match pair.operator {
+                |exprs|::BinaryOperator::Less -> LESS,
+                |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
+                |exprs|::BinaryOperator::Equal -> EQUAL,
+                |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
+                |exprs|::BinaryOperator::Greater -> GREATER,
+                |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
+                |exprs|::BinaryOperator::Add -> 0,
+                |exprs|::BinaryOperator::And -> 0,
+                |exprs|::BinaryOperator::BitwiseAnd -> 0,
+                |exprs|::BinaryOperator::BitwiseOr -> 0,
+                |exprs|::BinaryOperator::BitwiseXor -> 0,
+                |exprs|::BinaryOperator::Divide -> 0,
+                |exprs|::BinaryOperator::Modulo -> 0,
+                |exprs|::BinaryOperator::Multiply -> 0,
+                |exprs|::BinaryOperator::Or -> 0,
+                |exprs|::BinaryOperator::ShiftLeft -> 0,
+                |exprs|::BinaryOperator::ShiftRight -> 0,
+                |exprs|::BinaryOperator::Subtract -> 0
+            };
+            transition outcomes == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || (other != carrier
+                    && (other != |types|::TYPE_UNTYPED_INT || (left != 0 && right != 0))) {
+                true -> invalid,
+                false ->
+                    match left == 0 {
+                        true -> OrderTest {
                                 left: right,
                                 carrier: carrier,
                                 outcomes: reverse(outcomes),
                                 constant: constant,
                                 ..
                             },
-                        _ -> OrderTest {
+                        false -> OrderTest {
                                 left: left,
                                 right: right,
                                 carrier: carrier,
@@ -177,7 +205,6 @@ machine read_test(
                                 constant: constant
                             }
                     }
-                }
             }
         }
     }
@@ -223,6 +250,8 @@ public machine discharge(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    clauses: |rel|::PageHandleSpan,
     pending: @[Obligation],
     index: u64,
     owner: u64,
@@ -242,7 +271,8 @@ public machine discharge(
             let proved: bool8 = match obligation.right == 0 {
                 true -> {
                     let local: u32 = |ir|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
-                    interval_covered(tables, resolved, typed, prepared, program, local, obligation)
+                    interval_covered(tables, resolved, typed, prepared, program, local, obligation) || (immutable(program, local, obligation.carrier)
+                        && entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, clauses.count, program))
                 },
                 false -> {
                     let left: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
@@ -252,7 +282,7 @@ public machine discharge(
                 }
             };
             transition proved {
-                true -> discharge(tables, resolved, typed, prepared, pending, index + 1, owner, first_comparison, program),
+                true -> discharge(tables, resolved, typed, prepared, page, clauses, pending, index + 1, owner, first_comparison, program),
                 false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_TRANSITION, obligation.span.start as u64, obligation.span.end as u64, 0)
             }
         }
@@ -418,17 +448,24 @@ machine narrow_misses(
                 false -> |preparation|::ConstValue { .. }
             };
             let known: bool8 = admits_constant(typed, obligation.carrier, value);
-            let endpoint: i128 = |contracts|::decode_const_i128(value);
-            let key: i128 = match biased {
-                true -> endpoint +% 170141183460469231731687303715884105727i128 +% 1i128,
-                false -> endpoint
-            };
+            let key: i128 = order_key(value, biased);
             transition {
                 !known && remaining == obligation.arms.count -> gap,
                 !known -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, remaining - 1),
                 _ -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, miss(gap, test.outcomes, key), remaining - 1)
             }
         }
+    }
+}
+
+machine order_key(
+    value: |preparation|::ConstValue,
+    biased: bool8
+) -> i128 {
+    let endpoint: i128 = |contracts|::decode_const_i128(value);
+    match biased {
+        true -> endpoint +% 170141183460469231731687303715884105727i128 +% 1i128,
+        false -> endpoint
     }
 }
 
@@ -473,5 +510,247 @@ machine miss(
         below -> Gap { low: endpoint, high: high, .. },
         above -> Gap { low: low, high: endpoint, .. },
         _ -> gap
+    }
+}
+
+// An interval forgets the holes in a sparse set. Ask whether a requirement
+// implies that some guard succeeds. Different requirements and comma-separated
+// facts hold together. Only this declaration's preconditions are available.
+machine entry_covers(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    clauses: |rel|::PageHandleSpan,
+    obligation: Obligation,
+    remaining: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    terminates by remaining
+{
+    let first: u64 = clauses.start.arena_index as u64;
+    let end: u64 = first + (remaining as u64) -| 1;
+    transition remaining == 0 || first == 0 || clauses.start.generation != tables.text.sources[0].generation || end == 0 || end > page.items.length
+            || end > page.used as u64 || !|ir|::is_ok(program) {
+        true -> false,
+        false -> {
+            let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, end - 1);
+            transition clause.kind in |machines|::ClauseKind::Requires && facts_cover(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    page,
+                    clause.facts,
+                    obligation,
+                    clause.facts.count,
+                    program
+                ) {
+                true -> true,
+                false -> entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, remaining - 1, program)
+            }
+        }
+    }
+
+    machine facts_cover(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|preparation|::PreparedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        facts: |rel|::PageHandleSpan,
+        obligation: Obligation,
+        remaining: u32,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        terminates by remaining
+    {
+        let first: u64 = facts.start.arena_index as u64;
+        let end: u64 = first + (remaining as u64) -| 1;
+        transition remaining == 0 || first == 0 || facts.start.generation != tables.text.sources[0].generation || end == 0 || end > page.facts.length
+                || end > page.fact_count as u64 || end > typed.fact_values.length || !|ir|::is_ok(program) {
+            true -> false,
+            false -> {
+                let fact: |machines|::ProofFact = |machines|::clause_facts_get(page, end - 1);
+                let term: |rel|::PageHandle = |types|::fact_values_get(typed, end - 1);
+                let covered: bool8 = match fact {
+                    |machines|::ProofFact::Membership { .. } -> false,
+                    |machines|::ProofFact::Expression { value } ->
+                        value.arena_index == term.arena_index && value.generation == term.generation && fact_covers(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            obligation,
+                            term,
+                            program
+                        )
+                };
+                transition covered {
+                    true -> true,
+                    false -> facts_cover(tables, resolved, typed, prepared, page, facts, obligation, remaining - 1, program)
+                }
+            }
+        }
+    }
+}
+
+// For A || B both alternatives must imply coverage. For A && B either
+// conjunct suffices. Defer the left operand while testing the right, so a
+// left-associated chain needs just one pending row. No distribution into
+// combinations of alternatives or enumeration of intervening integers.
+data PendingBranch [copy] {
+    left: u64;
+    disjunction: bool8;
+}
+
+data ProofStep [copy] {
+    case Check(slot: u64);
+    case Return(covered: bool8);
+}
+
+machine fact_covers(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    obligation: Obligation,
+    term: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let root: u64 = |exprs|::expression_slot(@tables.expressions, term, tables.text.sources[0].generation);
+    transition root >= tables.expressions.nodes.length {
+        true -> false,
+        false ->
+            match |dyn|::allocate::<PendingBranch>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, obligation.span.start as u64, obligation.span.end as u64, obligation.left);
+                    false
+                },
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable pending: |dyn|::DynamicBuffer<PendingBranch> = move buffer;
+                    // Each syntax node is visited once, with one return per fork.
+                    let covered: bool8 = visit(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        obligation,
+                        @mutable pending,
+                        ProofStep::Check { slot: root },
+                        (term.arena_index as u64) * 2,
+                        program
+                    );
+                    |dyn|::release::<PendingBranch>(move pending);
+                    covered
+                }
+            }
+    }
+
+    machine visit(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|preparation|::PreparedSyntaxSideTable,
+        obligation: Obligation,
+        pending: @mutable |dyn|::DynamicBuffer<PendingBranch>,
+        step: ProofStep,
+        remaining: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                transition step {
+                    ProofStep::Return { covered } -> {
+                        let depth: u64 = pending.length;
+                        transition depth == 0 {
+                            true -> covered,
+                            false -> {
+                                let branch: PendingBranch = |dyn|::as_slice::<PendingBranch>(pending)[depth - 1];
+                                |dyn|::truncate::<PendingBranch>(pending, depth - 1);
+                                let next: ProofStep = match branch.disjunction == covered {
+                                    true -> ProofStep::Check { slot: branch.left },
+                                    false -> step
+                                };
+                                visit(tables, resolved, typed, prepared, obligation, pending, next, remaining - 1, program)
+                            }
+                        }
+                    },
+                    ProofStep::Check { slot } -> {
+                        let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+                        let disjunction: bool8 = pair.operator in |exprs|::BinaryOperator::Or;
+                        let split: bool8 = pair.valid && (disjunction || pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length
+                            && |types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot));
+                        transition split {
+                            true -> {
+                                let branch: PendingBranch = PendingBranch { left: pair.left, disjunction: disjunction };
+                                transition |dyn|::push_in_place::<PendingBranch>(pending, branch) {
+                                    true ->
+                                        visit(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            obligation,
+                                            pending,
+                                            ProofStep::Check { slot: pair.right },
+                                            remaining - 1,
+                                            program
+                                        ),
+                                    false -> {
+                                        |ir|::record_refusal(
+                                            program,
+                                            |ir|::LOWER_REFUSAL_CAPACITY,
+                                            obligation.span.start as u64,
+                                            obligation.span.end as u64,
+                                            obligation.left
+                                        );
+                                        false
+                                    }
+                                }
+                            },
+                            false -> {
+                                let hit: bool8 = equality_covered(tables, resolved, typed, prepared, obligation, slot);
+                                visit(tables, resolved, typed, prepared, obligation, pending, ProofStep::Return { covered: hit }, remaining - 1, program)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine equality_covered(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    obligation: Obligation,
+    slot: u64
+) -> bool8 {
+    let test: OrderTest = comparison(tables, resolved, typed, slot);
+    transition test.outcomes != EQUAL || test.left != obligation.left || test.right != 0 || test.carrier != obligation.carrier || test.constant >= prepared.expr_const.length {
+        true -> false,
+        false -> {
+            let value: |preparation|::ConstValue = |preparation|::expr_const_get(prepared, test.constant);
+            let biased: bool8 = |intervals|::integer_bit_width(typed, test.carrier) == 128 && |types|::type_data_a(@typed.pool, test.carrier) != 1;
+            let point: i128 = order_key(value, biased);
+            let singleton: Gap = Gap { low: point, high: point, .. };
+            admits_constant(typed, test.carrier, value) && narrow_misses(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                obligation,
+                biased,
+                singleton,
+                obligation.arms.count
+            ).empty
+        }
     }
 }
