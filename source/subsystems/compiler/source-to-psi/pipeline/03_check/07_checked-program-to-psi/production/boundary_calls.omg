@@ -521,26 +521,14 @@ public machine is_process_exit_call(
     }
 }
 
-// A terminal call has no destination, but its declaration still needs
-// the exact structural result and its checked empty-domain predicate.
-machine empty_result(
-    resolved: @|symbols|::Publication,
-    typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
-    ty: u32,
-    map: @mutable |storage|::TypeMap,
-    input: @mutable |codec|::CanonicalPublishInput
+machine structural_result(
+    shape: |machine_results|::Shape
 ) -> |calling|::BoundaryCallResultWire {
-    let missing: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { .. };
-    transition |storage|::declare(resolved, typed, program, ty, false, map, input) {
-        |storage|::Declaration::Ready { id } if id != 0 && id <= input.structural_type_count && id <= input.structural_types.length && |codec|::has_empty_domain(input, id) ->
-            |calling|::BoundaryCallResultWire {
-                tag: |tags|::CALL_RESULT_STRUCTURAL,
-                structural_type: id,
-                multiplicity: input.structural_types[id - 1].multiplicity,
-                ..
-            },
-        _ -> missing
+    |calling|::BoundaryCallResultWire {
+        tag: |tags|::CALL_RESULT_STRUCTURAL,
+        structural_type: shape.storage,
+        multiplicity: shape.multiplicity,
+        ..
     }
 }
 
@@ -566,12 +554,8 @@ public machine declare_process_exit(
         inst.selection != 0 -> 0,
         _ -> {
             let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
-            let unit_shape: |machine_results|::Shape = |machine_results|::Shape {
-                source: inst.type_id as u32,
-                carrier: |scalar|::unit_result_type(),
-                ..
-            };
-            let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, unit_shape, input);
+            let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, inst.type_id as u32, map, input);
+            let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, shape, input);
             let param_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             let param_ty: u32 = match param_slot < typed.pool.args.length && param_slot < (typed.pool.args_count as u64) {
                 true -> |types|::pool_arg_at(@typed.pool, param_slot),
@@ -583,6 +567,7 @@ public machine declare_process_exit(
             let structural: u64 = input.boundary_struct_param_count;
             let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
             transition {
+                !shape.uninhabited -> 0,
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
                 old != 0 -> old,
                 !|codec|::has_room(input, order, input.boundary_param_order.length) -> 0,
@@ -591,11 +576,7 @@ public machine declare_process_exit(
                 _ -> {
                     input.boundary_param_order[order] = |calling|::PARAMETER_KIND_SCALAR;
                     input.boundary_param_order_count = order + 1;
-                    let outcome: |calling|::BoundaryCallResultWire = empty_result(resolved, typed, program, inst.type_id as u32, map, input);
-                    transition outcome.tag == |tags|::CALL_RESULT_STRUCTURAL {
-                        true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, structural, may_block, catalog, input),
-                        false -> 0
-                    }
+                    declare(resolved, program, owner, row, inst.arg_a, structural_result(shape), order, scalars, structural, may_block, catalog, input)
                 }
             }
         }
@@ -615,7 +596,7 @@ public machine emit(
     values: @[u64],
     carriers: @[u16],
     places: @[|projection|::Place],
-    map: @mutable |storage|::TypeMap,
+    map: @|storage|::TypeMap,
     moves: @|checked_verdict|::SparseU32MoveTable,
     catalog: @mutable Catalog,
     pending: @mutable |roots|::PendingTables,
@@ -699,21 +680,14 @@ public machine emit(
             let scalars: u64 = input.boundary_scalar_param_count;
             let empty: bool8 = |storage|::is_uninhabited(typed, program, sig_ret);
             let outcome: |calling|::BoundaryCallResultWire = match {
-                empty -> empty_result(resolved, typed, program, sig_ret, map, input),
-                shape.storage != 0 ->
-                    |calling|::BoundaryCallResultWire {
-                        tag: |tags|::CALL_RESULT_STRUCTURAL,
-                        structural_type: shape.storage,
-                        multiplicity: shape.multiplicity,
-                        ..
-                    },
+                shape.storage != 0 -> structural_result(shape),
                 (inst.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             let core_borrow: bool8 = core_memory_returns_reference(lookup_core_memory_execution(@resolved.primitives, row.symbol));
             transition {
-                empty && outcome.tag != |tags|::CALL_RESULT_STRUCTURAL -> |args|::Emitted { .. },
+                empty && !shape.uninhabited -> |args|::Emitted { .. },
                 row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
                     |args|::Emitted { .. },
                 selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
@@ -732,7 +706,7 @@ public machine emit(
                         false -> old,
                         true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
                     };
-                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, operation, id, result, shape.storage);
+                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, operation, id, result, |machine_results|::destination_type(shape));
                     match {
                         !emitted.ok || !catalog.collect_requests -> {},
                         binding || selecting || grouping -> {

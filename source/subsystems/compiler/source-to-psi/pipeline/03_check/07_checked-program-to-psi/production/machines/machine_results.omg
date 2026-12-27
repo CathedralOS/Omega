@@ -19,9 +19,21 @@ public data Shape [copy] {
     referent: u64;
     carrier: |scalar|::ScalarType;
     storage: u64;
+    uninhabited: bool8;
     kind: u8;
     multiplicity: u8;
     access: u8;
+}
+
+// A declaration retains an empty result type even though no normal
+// continuation can receive a value of that type.
+public machine destination_type(
+    shape: Shape
+) -> u64 {
+    match shape.uninhabited {
+        true -> 0,
+        false -> shape.storage
+    }
 }
 
 public machine describe(
@@ -33,8 +45,8 @@ public machine describe(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Shape {
     let erased: bool8 = |types|::is_erased_data_type(typed, ty);
-    let uninhabited: bool8 = |storage|::is_uninhabited(typed, program, ty) || erased;
-    let carrier: |scalar|::ScalarType = match uninhabited {
+    let uninhabited: bool8 = |storage|::is_uninhabited(typed, program, ty);
+    let carrier: |scalar|::ScalarType = match uninhabited || erased {
         true -> |scalar|::unit_result_type(),
         false -> |storage|::scalar_type_for_type_id(typed, ty)
     };
@@ -58,6 +70,7 @@ public machine describe(
                         source: ty,
                         carrier: |scalar|::unit_result_type(),
                         storage: id,
+                        uninhabited: false,
                         referent: 0,
                         kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
                         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
@@ -90,6 +103,7 @@ public machine describe(
                                 source: ty,
                                 carrier: |scalar|::unit_result_type(),
                                 storage: resolved_id,
+                                uninhabited: false,
                                 referent: referent,
                                 kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
                                 multiplicity: |tags|::MULTIPLICITY_AFFINE,
@@ -99,28 +113,31 @@ public machine describe(
                 }
             }
         },
-        uninhabited || !|projection|::owned_call_type(@typed.pool, ty) -> plain,
+        !|projection|::owned_call_type(@typed.pool, ty) -> plain,
         _ -> {
             let declared: |storage|::Declaration = |storage|::declare(resolved, typed, program, ty, false, map, input);
             let storage_id: u64 = match declared {
                 |storage|::Declaration::Ready { id } -> id,
                 _ -> 0
             };
+            let valid: bool8 = storage_id != 0 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length;
             transition {
-                storage_id == 0 || storage_id > input.structural_type_count || storage_id > input.structural_types.length -> plain,
+                uninhabited && (!valid || !|codec|::has_empty_domain(input, storage_id)) -> Shape { source: ty, .. },
+                !valid -> plain,
                 _ -> {
                     let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
                     let placeholder: |scalar|::ScalarType = |scalar|::unit_result_type();
                     // Linear records return by ownership transfer; non-linear records require descriptor cleanup.
                     let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
                         || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
-                    transition !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
+                    transition !uninhabited && !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
                         true -> plain,
                         false ->
                             Shape {
                                 source: ty,
                                 carrier: placeholder,
                                 storage: storage_id,
+                                uninhabited: uninhabited,
                                 kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
                                 multiplicity: record.multiplicity,
                                 ..
