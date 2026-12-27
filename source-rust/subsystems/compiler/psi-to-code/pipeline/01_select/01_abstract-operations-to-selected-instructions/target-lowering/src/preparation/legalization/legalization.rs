@@ -294,7 +294,9 @@ pub(crate) fn prepare_function_rosters(
     Ok(rosters)
 }
 
-pub(crate) fn prepare_function_rosters_taking(
+pub(crate) fn prepare_function_rosters_taking<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     target: &mut TargetOperationPlan,
     evidence: PreparationEvidence<'_>,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
@@ -314,7 +316,7 @@ pub(crate) fn prepare_function_rosters_taking(
             target,
             origins,
         )?;
-    let (rosters, numeric_rows) = source::derive_target_function_rosters_taking_validated(
+    let (rosters, numeric_rows) = source::derive_target_function_rosters_taking_validated::<Workers>(
         target,
         evidence,
         types,

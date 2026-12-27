@@ -25,15 +25,37 @@ enum Location {
 
 struct Binding<'frame> {
     frame: &'frame ScalarFrame,
-    homes: Vec<(ValueId, Location)>, // Sorted by `ValueId` for binary-search lookup.
-    code: Vec<Instruction>,
+    homes: &'frame mut Vec<(ValueId, Location)>, // Sorted by `ValueId` for binary-search lookup.
+    code: &'frame mut Vec<Instruction>,
 }
 
+#[derive(Default)]
+pub(crate) struct BindingScratch(Vec<(ValueId, Location)>);
+
+#[cfg(test)]
 pub(crate) fn bind(
     code: &[Instruction],
     homes: &[(ValueId, ScalarHome)],
     frame: &ScalarFrame,
 ) -> Result<Vec<Instruction>, String> {
+    let mut output = Vec::new();
+    bind_into(
+        code,
+        homes,
+        frame,
+        &mut BindingScratch::default(),
+        &mut output,
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn bind_into(
+    code: &[Instruction],
+    homes: &[(ValueId, ScalarHome)],
+    frame: &ScalarFrame,
+    scratch: &mut BindingScratch,
+    output: &mut Vec<Instruction>,
+) -> Result<(), String> {
     if !frame.size_bytes.is_multiple_of(16) {
         return Err("unaligned Alpha frame size".into());
     }
@@ -43,10 +65,16 @@ pub(crate) fn bind(
         }
         check_offset(frame, offset)?;
     }
+    scratch.0.clear();
+    scratch
+        .0
+        .shrink_to((256 * 1024) / size_of::<(ValueId, Location)>());
+    scratch.0.reserve(homes.len());
+    output.reserve(code.len());
     let mut binding = Binding {
         frame,
-        homes: Vec::with_capacity(homes.len()),
-        code: Vec::with_capacity(code.len()),
+        homes: &mut scratch.0,
+        code: output,
     };
     for (value, home) in homes {
         let location = match home {
@@ -74,7 +102,7 @@ pub(crate) fn bind(
     for &instruction in code {
         binding.lower(instruction)?;
     }
-    Ok(binding.code)
+    Ok(())
 }
 
 fn check_offset(frame: &ScalarFrame, offset: u64) -> Result<(), String> {

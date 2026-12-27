@@ -95,7 +95,11 @@ pub(crate) fn select_bound_instructions(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<ValidatedSelectedInstructions, SelectedInstructionError> {
-    let (plan, _) = construction::build_plan_with_deferral(legalized, environment, false)?;
+    let (plan, _) = construction::build_plan_with_deferral::<crate::SingleRange>(
+        legalized,
+        environment,
+        false,
+    )?;
     let receipt = identity::receipt(legalized);
     Ok(ValidatedSelectedInstructions {
         plan: plan.into(),
@@ -103,7 +107,7 @@ pub(crate) fn select_bound_instructions(
     })
 }
 
-pub(crate) fn select_bound_instructions_deferring(
+pub(crate) fn select_bound_instructions_deferring<Workers: crate::FunctionRanges>(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     allow_defer_contracts: bool,
@@ -115,8 +119,11 @@ pub(crate) fn select_bound_instructions_deferring(
     ),
     SelectedInstructionError,
 > {
-    let (plan, deferred) =
-        construction::build_plan_with_deferral(legalized, environment, allow_defer_contracts)?;
+    let (plan, deferred) = construction::build_plan_with_deferral::<Workers>(
+        legalized,
+        environment,
+        allow_defer_contracts,
+    )?;
     let receipt = identity::receipt(legalized);
     Ok((plan, receipt, deferred))
 }

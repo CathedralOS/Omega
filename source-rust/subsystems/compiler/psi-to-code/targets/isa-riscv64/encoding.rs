@@ -4,8 +4,8 @@
 
 use super::{
     A7, Access, Alu, Bound, Condition, FloatBinaryOp, FloatCompareOp, FloatConvertOp, FloatMoveOp,
-    FloatPrecision, FramedProgram, Label, Operation, RA, RoundingMode, VectorBinaryOp,
-    VectorElementWidth, VectorTailPolicy, ZERO,
+    FloatPrecision, Label, Operation, RA, RoundingMode, VectorBinaryOp, VectorElementWidth,
+    VectorTailPolicy, ZERO,
 };
 
 fn fields(opcode: u32, function: u32, destination: u8, left: u8, right: u8) -> u32 {
@@ -280,7 +280,7 @@ enum Relocation {
 }
 
 #[derive(Default)]
-struct Text {
+pub(super) struct Text {
     words: Vec<u32>, // Emitted 32-bit RV64 instructions; placeholder 0s hold relocations.
     definitions: Vec<(Label, usize)>, // `(label, word_index)`; sorted and checked for duplicates in `finish`.
     references: Vec<(usize, Label, Relocation)>, // `(word_index, target_label, kind)` patched in `finish`.
@@ -423,7 +423,7 @@ impl Text {
         Ok(bytes)
     }
 
-    fn emit(&mut self, instruction: Bound) -> Result<(), String> {
+    pub(super) fn emit(&mut self, instruction: Bound) -> Result<(), String> {
         let Bound {
             operation,
             destination,
@@ -569,17 +569,56 @@ impl Text {
     }
 }
 
-pub(crate) fn encode(program: FramedProgram) -> Result<(Vec<u8>, super::Publication), String> {
+pub(super) fn merge(
+    entry: semantic_vocabulary::MachineId,
+    ranges: Vec<super::RiscvRange>,
+) -> Result<Vec<u8>, String> {
     let mut text = Text::default();
-    // Entry stub: call the entry machine, forward its `a0` return value to
-    // Linux `exit_group(a0)` (syscall 94), and trap if the kernel ever returns.
-    text.reference(Label::Function(program.entry), Relocation::Call);
-    constant(&mut text.words, A7, 94); // Linux exit_group(a0)
+    text.reference(Label::Function(entry), Relocation::Call);
+    constant(&mut text.words, A7, 94);
     text.words.extend([0x73, 0x0010_0073]);
-    for instruction in program.code {
-        text.emit(instruction)?;
+    let mut data = Vec::new();
+    for range in ranges {
+        text.append(range.text, range.data, &mut data)?;
     }
-    Ok((text.finish(program.data)?, program.publication))
+    text.finish(data)
+}
+
+impl Text {
+    /// Intern in first-use order across partitions. Data labels are private
+    /// to a range, while block and function labels already carry machine IDs.
+    fn append(
+        &mut self,
+        part: Self,
+        blobs: Vec<Vec<u8>>,
+        data: &mut Vec<Vec<u8>>,
+    ) -> Result<(), String> {
+        let base = self.words.len();
+        let mut remap = Vec::with_capacity(blobs.len());
+        for blob in blobs {
+            let index = match data.iter().position(|existing| *existing == blob) {
+                Some(index) => index,
+                None => {
+                    data.push(blob);
+                    data.len() - 1
+                }
+            };
+            remap.push(index);
+        }
+        self.words.extend(part.words);
+        self.definitions.extend(
+            part.definitions
+                .into_iter()
+                .map(|(label, site)| (label, site + base)),
+        );
+        for (site, mut label, relocation) in part.references {
+            if let Label::Data(index) = &mut label {
+                *index = *remap.get(*index).ok_or("missing RISC-V range data label")?;
+            }
+            self.references.push((site + base, label, relocation));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -942,6 +981,33 @@ mod tests {
             }
             assert_eq!(value, expected);
         }
+    }
+
+    #[test]
+    fn range_merge_matches_single_stream_with_cross_calls_and_shared_data() {
+        let callee = Label::Function(MachineId::new(7).unwrap());
+        let mut first = Text::default();
+        first.reference(callee, Relocation::Call);
+        first.reference(Label::Data(0), Relocation::DataAddress(A0));
+        let mut second = Text::default();
+        second.definitions.push((callee, 0));
+        second.reference(Label::Data(0), Relocation::DataAddress(A0));
+        second.reference(Label::Data(1), Relocation::DataAddress(A0));
+        let mut blobs = vec![vec![1, 2]];
+        first
+            .append(second, vec![vec![3], vec![1, 2]], &mut blobs)
+            .unwrap();
+        assert_eq!(blobs, vec![vec![1, 2], vec![3]]);
+        let mut serial = Text::default();
+        serial.reference(callee, Relocation::Call);
+        serial.reference(Label::Data(0), Relocation::DataAddress(A0));
+        serial.definitions.push((callee, serial.words.len()));
+        serial.reference(Label::Data(1), Relocation::DataAddress(A0));
+        serial.reference(Label::Data(0), Relocation::DataAddress(A0));
+        assert_eq!(
+            first.finish(blobs.clone()).unwrap(),
+            serial.finish(blobs).unwrap()
+        );
     }
 
     #[test]

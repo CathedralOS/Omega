@@ -41,7 +41,9 @@ pub(crate) struct TargetLoweringOptions<'a> {
     pub(crate) allow_scalar_cleanup: bool,
 }
 
-pub(crate) fn lower_to_target_operations(
+pub(crate) fn lower_to_target_operations<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     target: NativeTarget,
@@ -258,20 +260,33 @@ pub(crate) fn lower_to_target_operations(
         }
         lowered.assembly_hardware_entry =
             verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));
+        super::function_contract::retain_storage(
+            function,
+            optimized,
+            &mut lowered,
+            mixed_structural_scalar_abis.contains_key(&function.machine),
+        );
         Ok::<TargetFunction, LoweringError>(lowered)
     };
     // Publication reads only the admitted plan. Report its errors after
     // lowering, regardless of which task finishes first.
     let publish = || crate::preparation::capture_source_publication_from_unit(plan, unit);
-    let (functions, publication) = {
-        let functions = plan
-            .functions
-            .iter()
-            .zip(&unit.functions)
-            .map(|pair| lower_one(&structural_types, pair))
-            .collect::<Result<Vec<_>, _>>()?;
-        (functions, publish())
-    };
+    let resolver = structural_types.worker_factory(target);
+    drop(structural_types);
+    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+        plan.functions.len(),
+        |range| {
+            let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+            range
+                .map(|index| lower_one(&types, (&plan.functions[index], &unit.functions[index])))
+                .collect::<Result<Vec<_>, _>>()
+        },
+    );
+    let mut functions = Vec::with_capacity(plan.functions.len());
+    for part in parts {
+        functions.extend(part?);
+    }
+    let publication = publish();
     let mut target_plan = TargetOperationPlan {
         publication: publication.map_err(|reason| LoweringError::Publication {
             machine: plan.entry,
@@ -355,15 +370,47 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
         WorkScheduleIdentity::new(1).unwrap(),
     )
     .unwrap();
-    let lower = |_workers| {
-        lower_to_target_operations(&plan, &unit, HOST(), TargetLoweringOptions::default()).unwrap()
-    };
-    let serial = lower(1);
+    struct TwoRanges;
+    impl legalized_operations::function_ranges::FunctionRanges for TwoRanges {
+        fn workers() -> usize {
+            2
+        }
+        fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+            assert_eq!(jobs.len(), 2);
+            std::thread::scope(|scope| {
+                let run = &run;
+                let handles: Vec<_> = jobs
+                    .into_iter()
+                    .map(|job| scope.spawn(move || run(job)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect()
+            })
+        }
+    }
+    let serial = lower_to_target_operations::<legalized_operations::function_ranges::SingleRange>(
+        &plan,
+        &unit,
+        HOST(),
+        TargetLoweringOptions::default(),
+    )
+    .unwrap();
     assert!(serial.functions[0].scalar_abi.is_some());
     assert!(serial.functions[0].mixed_structural_scalar_abi.is_none());
     assert!(serial.functions[1].scalar_abi.is_none());
     assert!(serial.functions[1].mixed_structural_scalar_abi.is_some());
-    assert_eq!(serial, lower(2));
+    assert_eq!(
+        serial,
+        lower_to_target_operations::<TwoRanges>(
+            &plan,
+            &unit,
+            HOST(),
+            TargetLoweringOptions::default()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -436,7 +483,7 @@ fn case_payload_release_requires_a_live_reference_on_its_edge() {
             WorkScheduleIdentity::new(1).unwrap(),
         )
         .unwrap();
-        lower_to_target_operations(
+        lower_to_target_operations::<legalized_operations::function_ranges::SingleRange>(
             program,
             &unit,
             target::NativeTarget::macos_arm64(),

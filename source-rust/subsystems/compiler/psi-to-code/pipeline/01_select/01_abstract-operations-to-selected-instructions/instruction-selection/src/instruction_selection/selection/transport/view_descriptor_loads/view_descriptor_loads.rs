@@ -167,6 +167,7 @@ pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target
 /// so multi-thousand-function builds avoid reallocating index vectors per function.
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
+    pub(crate) blocks: super::super::block_order::BlockScratch,
     shared_indexes: Option<SharedCleanupIndexes>,
     reusable_cfg: Option<CfgDominators>,
     cfg_scratch: CfgDomScratch,

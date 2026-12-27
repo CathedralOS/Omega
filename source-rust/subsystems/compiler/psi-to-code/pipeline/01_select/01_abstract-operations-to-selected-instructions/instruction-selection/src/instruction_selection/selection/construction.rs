@@ -1,16 +1,6 @@
-// Anchor for assembling a `SelectedInstructionPlan` from a `BoundExecutionPlan`.
-// We validate the target environment and baseline constraint keys, build
-// shared native geometries and foreign-scalar backing indices, lower every
-// legalized scalar function into a `SelectedFunctionBundle` (in parallel via
-// sequential iteration over functions), sort the
-// resulting bundles by `machine` for deterministic order, and run
-// `caller_ranges::refine` to narrow closed direct-call parameter ranges before
-// packaging the final `SelectedInstructionPlan`.
-//
-// Each worker thread constructs its own `NativeGeometries` in `map_init` so
-// per-function selection runs without cross-thread contention on geometry
-// caches, while `ForeignScalarBackingsIndex` is shared read-only via `Arc`.
-
+// Selection shares immutable ABI and backing indexes. Each contiguous
+// function range owns its layout resolver (which caches through RefCell)
+// and recyclable CFG scratch. Join in source order before caller proofs.
 // Scope boundary: `collect_external_entry_machines` marks the program entry,
 // installation handlers, callbacks, and address-taken machines as external
 // entries so `base_contracts` enforces entry integer normalization on them and
@@ -31,10 +21,11 @@ pub(super) fn build_plan(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
-    build_plan_with_deferral(legalized, environment, false).map(|(plan, _)| plan)
+    build_plan_with_deferral::<crate::SingleRange>(legalized, environment, false)
+        .map(|(plan, _)| plan)
 }
 
-pub(super) fn build_plan_with_deferral(
+pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     allow_defer_contracts: bool,
@@ -75,11 +66,13 @@ pub(super) fn build_plan_with_deferral(
         unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
         unique_catalogs.dedup_by_key(|(key, _)| *key);
     }
-    let native_geometry = crate::instruction_selection::native_geometry::NativeGeometries::new(
-        unique_catalogs.iter().map(|&(_, entry)| entry),
-        target.target,
-    )
-    .map_err(|_| SelectedInstructionError::custody())?;
+    let geometry = || {
+        crate::instruction_selection::native_geometry::NativeGeometries::new(
+            unique_catalogs.iter().map(|&(_, entry)| entry),
+            target.target,
+        )
+        .map_err(|_| SelectedInstructionError::custody())
+    };
     let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
     let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
     let backings_result = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
@@ -111,44 +104,50 @@ pub(super) fn build_plan_with_deferral(
         structural: allow_defer_contracts && !defer_loops,
     };
     selection.allow_auto_vectorize &= !defer_loops;
-    let mut bundles = {
-        let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-            std::sync::Arc::clone(&backings_index),
-            &native_geometry,
-        );
-        let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
-        target
-            .scalar_functions
-            .iter()
-            .enumerate()
-            .map(|(index, source)| {
-                let (declarations, inputs) = source.native_layout_inputs();
-                let normalize_entry_integers =
-                    base_contracts.requires_entry_integer_normalization(source.machine);
-                scalar_graph::build(
-                    index,
-                    source,
-                    native_geometry
-                        .get(declarations, inputs)
-                        .ok_or_else(SelectedInstructionError::custody)?,
-                    scalar_graph::SelectionContext {
-                        constraints,
-                        environment,
-                        call_key_index: &call_key_index,
-                        backings: &backings,
-                        input: &selection,
-                        wide_features: None,
-                        normalize_entry_integers,
-                        defer_contracts,
-                    },
-                    &mut cleanup_scratch,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+        target.scalar_functions.len(),
+        |range| {
+            let native_geometry = geometry()?;
+            let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+                std::sync::Arc::clone(&backings_index),
+                &native_geometry,
+            );
+            let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
+            range
+                .map(|index| {
+                    let source = &target.scalar_functions[index];
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    let normalize_entry_integers =
+                        base_contracts.requires_entry_integer_normalization(source.machine);
+                    scalar_graph::build(
+                        index,
+                        source,
+                        native_geometry
+                            .get(declarations, inputs)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                        scalar_graph::SelectionContext {
+                            constraints,
+                            environment,
+                            call_key_index: &call_key_index,
+                            backings: &backings,
+                            input: &selection,
+                            wide_features: None,
+                            normalize_entry_integers,
+                            defer_contracts,
+                        },
+                        &mut cleanup_scratch,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+        },
+    );
+    let mut bundles = Vec::with_capacity(target.scalar_functions.len());
+    for part in parts {
+        bundles.extend(part?);
+    }
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
     let mut entries = Vec::new();
-    let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
+
     if dispatch {
         use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
         use target::X86TargetFeature::{Avx, Avx2, Avx512Vnni, Avx512bw, Avx512f};
@@ -165,58 +164,91 @@ pub(super) fn build_plan_with_deferral(
                 }
             }
         }
-        let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-            backings_index,
-            &native_geometry,
-        );
-        // Rebuild the complete bundle before refining ranges. A different register
-        // width changes scratch registers, instruction identities and projections.
-        for (index, source) in target.scalar_functions.iter().enumerate() {
-            let position = bundles
-                .binary_search_by_key(&source.machine, |bundle| bundle.function.machine)
-                .map_err(|_| SelectedInstructionError::custody())?;
-            let proof = scalar_graph::WideFeatures {
-                entry: entries[position],
-                blocks: &bundles[position].local_wide_features,
-            };
-            let deployment = legalized.x86_deployment_features.with_implied();
-            let needs_wide_reselect = source.blocks.iter().enumerate().any(|(source_index, block)| {
-                let features = proof.at(source_index).with_implied();
-                if features == deployment {
-                    return false;
+        // Feature proofs are in machine order. Reassociate the mutable slots
+        // with source ordinals so failures stay in source order and replacement
+        // drops the old graph immediately, even if every function changes.
+        let mut indices: Vec<_> = (0..target.scalar_functions.len()).collect();
+        indices.sort_unstable_by_key(|&index| target.scalar_functions[index].machine);
+        let mut jobs: Vec<_> = indices
+            .into_iter()
+            .zip(bundles.iter_mut().zip(&entries))
+            .collect();
+        jobs.sort_unstable_by_key(|job| job.0);
+        let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+            &mut jobs,
+            |chunk| {
+                let native_geometry = geometry()?;
+                let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
+                let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+                    std::sync::Arc::clone(&backings_index),
+                    &native_geometry,
+                );
+                // Rebuild the complete bundle before refining ranges. A different register
+                // width changes scratch registers, instruction identities and projections.
+                for (ordinal, (bundle, entry)) in chunk {
+                    let index = *ordinal;
+                    let source = &target.scalar_functions[index];
+                    if bundle.function.machine != source.machine {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                    let proof = scalar_graph::WideFeatures {
+                        entry: **entry,
+                        blocks: &bundle.local_wide_features,
+                    };
+                    let deployment = legalized.x86_deployment_features.with_implied();
+                    use super::scalar_graph::structural::scalars::{packed_f32x8, packed_int256};
+                    let needs_wide_reselect =
+                        source
+                            .blocks
+                            .iter()
+                            .enumerate()
+                            .any(|(source_index, block)| {
+                                let features = proof.at(source_index).with_implied();
+                                if features == deployment {
+                                    return false;
+                                }
+                                let newly_avx = !deployment.contains(Avx) && features.contains(Avx);
+                                block.instructions.iter().any(|row| {
+                                    scalar_graph::wide_x86_feature(&row.kind).is_some_and(
+                                        |feature| {
+                                            !deployment.contains(feature)
+                                                && features.contains(feature)
+                                        },
+                                    ) || (newly_avx
+                                        && (packed_int256::is_int256_op(&row.kind)
+                                            || packed_f32x8::is_f32x8_op(&row.kind)))
+                                }) || (newly_avx && !block.structural_parameters.is_empty())
+                            });
+                    if !needs_wide_reselect {
+                        continue;
+                    }
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    let replacement = scalar_graph::build(
+                        index,
+                        source,
+                        native_geometry
+                            .get(declarations, inputs)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                        scalar_graph::SelectionContext {
+                            constraints,
+                            environment,
+                            call_key_index: &call_key_index,
+                            backings: &backings,
+                            input: &selection,
+                            wide_features: Some(proof),
+                            normalize_entry_integers: base_contracts
+                                .requires_entry_integer_normalization(source.machine),
+                            defer_contracts,
+                        },
+                        &mut reselect_scratch,
+                    )?;
+                    **bundle = replacement;
                 }
-                let newly_avx = !deployment.contains(Avx) && features.contains(Avx);
-                block.instructions.iter().any(|row| {
-                    scalar_graph::wide_x86_feature(&row.kind).is_some_and(|feature| {
-                        !deployment.contains(feature) && features.contains(feature)
-                    }) || (newly_avx
-                        && (super::scalar_graph::structural::scalars::packed_int256::is_int256_op(&row.kind)
-                            || super::scalar_graph::structural::scalars::packed_f32x8::is_f32x8_op(&row.kind)))
-                }) || (newly_avx && !block.structural_parameters.is_empty())
-            });
-            if !needs_wide_reselect {
-                continue;
-            }
-            let (declarations, inputs) = source.native_layout_inputs();
-            bundles[position] = scalar_graph::build(
-                index,
-                source,
-                native_geometry
-                    .get(declarations, inputs)
-                    .ok_or_else(SelectedInstructionError::custody)?,
-                scalar_graph::SelectionContext {
-                    constraints,
-                    environment,
-                    call_key_index: &call_key_index,
-                    backings: &backings,
-                    input: &selection,
-                    wide_features: Some(proof),
-                    normalize_entry_integers: base_contracts
-                        .requires_entry_integer_normalization(source.machine),
-                    defer_contracts,
-                },
-                &mut reselect_scratch,
-            )?;
+                Ok::<_, SelectedInstructionError>(())
+            },
+        );
+        for part in parts {
+            part?;
         }
     }
     caller_ranges::refine(&mut bundles, &base_contracts, legalized, environment);
@@ -230,15 +262,31 @@ pub(super) fn build_plan_with_deferral(
     }
     if defer_loops {
         let mut changed = Vec::new();
-        for (function, entry) in functions.iter_mut().zip(entries) {
-            let mut input = *legalized;
-            input.x86_deployment_features = entry;
-            let original_blocks = function.blocks.len();
-            scalar_graph::vectorize_selected_loops(function, &input, constraints, environment)?;
-            // A vector loop adds blocks and invalidates the old scalar range projection.
-            if function.blocks.len() != original_blocks {
-                changed.push(function.machine);
-            }
+        let mut jobs: Vec<_> = functions.iter_mut().zip(entries).collect();
+        let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+            &mut jobs,
+            |chunk| {
+                let mut changed = Vec::new();
+                for (function, entry) in chunk {
+                    let mut input = *legalized;
+                    input.x86_deployment_features = *entry;
+                    let original_blocks = function.blocks.len();
+                    scalar_graph::vectorize_selected_loops(
+                        function,
+                        &input,
+                        constraints,
+                        environment,
+                    )?;
+                    // A vector loop adds blocks and invalidates the old scalar range projection.
+                    if function.blocks.len() != original_blocks {
+                        changed.push(function.machine);
+                    }
+                }
+                Ok::<_, SelectedInstructionError>(changed)
+            },
+        );
+        for part in parts {
+            changed.extend(part?);
         }
         selected_value_ranges.retain(|(machine, _)| changed.binary_search(machine).is_err());
     }

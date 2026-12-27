@@ -9,9 +9,8 @@ use std::sync::Arc;
 use target::TargetProfile;
 use terminal_codec::CanonicalTerminalArtifact;
 
-const SAVED: &[u8] = include_bytes!(
-    "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
-);
+const SAVED: &[u8] =
+    include_bytes!("fixtures/physical_publication/positive/scalar_contract_route_exit/checked.psi");
 
 fn with_published_target<T>(
     artifact: CanonicalTerminalArtifact,
@@ -100,7 +99,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "b21f0a4b0fd49acc0ca9fa48796f4c40e5e310d769b38f14a6edfcfd9ddce1a6"
+        "f303551868d2ea357f4b2372024ad9f804fe1ec4954805b8bd2a1abe9ab434cf"
     );
     let entry = artifact
         .semantic_module()
@@ -193,15 +192,30 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
         terminal_codec::CanonicalTerminalArtifactError::Publication(_)
     ));
 
+    // Format 330 packs the evidence rows. Damage a seal before packing
+    // to exercise fingerprint validation independently of page framing.
+    let mut damaged_seal = evidence.clone();
+    damaged_seal.seals[0].fingerprint[0] ^= 1;
+    assert!(matches!(
+        publish(damaged_seal),
+        Err(terminal_codec::CanonicalTerminalArtifactError::Semantic(
+            terminal_codec::CodecError::MalformedMathematicalProofEvidence(
+                "operation evidence seal fingerprint mismatch"
+            )
+        ))
+    ));
+
     let mut damaged = SAVED.to_vec();
     let encoded_evidence = terminal_codec::encode_operation_evidence(evidence).unwrap();
     assert!(damaged.ends_with(&encoded_evidence));
     *damaged.last_mut().unwrap() ^= 1;
     let error = CanonicalTerminalArtifact::from_bytes(&damaged).unwrap_err();
-    assert!(
-        format!("{error}").contains("operation evidence seal fingerprint mismatch"),
-        "{error}"
-    );
+    assert!(matches!(
+        error,
+        terminal_codec::CanonicalTerminalArtifactError::Semantic(
+            terminal_codec::CodecError::NonCanonicalEncoding
+        )
+    ));
 }
 
 #[test]

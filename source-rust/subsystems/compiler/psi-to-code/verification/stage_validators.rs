@@ -345,7 +345,7 @@ mod tests {
     fn emit_saved_linux_fixture_with_retained_inputs() -> (FinishedNativeImage, RetainedStageInputs)
     {
         let bytes = include_bytes!(
-            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+            "../tests/fixtures/physical_publication/positive/scalar_contract_route_exit/checked.psi"
         );
         let artifact = Arc::new(
             terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes)

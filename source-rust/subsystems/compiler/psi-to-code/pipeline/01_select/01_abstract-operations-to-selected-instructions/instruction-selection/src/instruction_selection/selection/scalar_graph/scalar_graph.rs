@@ -286,7 +286,10 @@ pub(crate) fn select_function(
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
     let invalid = || SelectedInstructionError::unsupported_shape(function);
-    let order = crate::instruction_selection::selection::block_order::derive(source)?;
+    let order = crate::instruction_selection::selection::block_order::derive(
+        &mut cleanup_scratch.blocks,
+        source,
+    )?;
     let mut selected_positions = vec![0; order.len()];
     for (position, &source_index) in order.iter().enumerate() {
         selected_positions[source_index] = position;

@@ -22,7 +22,7 @@ pub fn realization_error(context: &str, error: impl std::fmt::Display) -> Vec<Di
 }
 
 /// Report identities supplied when admitting a source-evaluated or component provider call.
-pub trait ProviderExecutionEvidence: std::fmt::Debug {
+pub trait ProviderExecutionEvidence: std::fmt::Debug + Sync {
     fn requirement_identity(&self) -> &str;
     fn provider_plan_report_identity(&self) -> u64;
     fn provider_execution_report_identity(&self) -> u64;

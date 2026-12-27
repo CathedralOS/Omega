@@ -9,7 +9,7 @@ use verified_optimization_input::publication::{
     ScalarCallResultFact, SemanticEmissionFacts,
 };
 
-pub(crate) fn project(
+pub(crate) fn project<Workers: legalized_operations::function_ranges::FunctionRanges>(
     optimized: &optimization_unit::OptimizedAbstractProgram,
     lowering: &verified_optimization_input::AdmittedLoweringFacts,
 ) -> SemanticEmissionFacts {
@@ -19,12 +19,19 @@ pub(crate) fn project(
         EmissionProgramFacts {
             psi: plan.psi,
             entry: plan.entry,
-            functions: plan
-                .functions
-                .iter()
-                .zip(optimized.unit().functions.iter())
-                .map(|(source, unit)| function(source, unit))
-                .collect(),
+            functions: legalized_operations::function_ranges::map_ranges::<Workers, _>(
+                plan.functions.len(),
+                |range| {
+                    range
+                        .map(|index| {
+                            function(&plan.functions[index], &optimized.unit().functions[index])
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .into_iter()
+            .flatten()
+            .collect(),
         },
         OptimizedProgramProjection {
             selection: optimized.selections().identity(),

@@ -9,8 +9,8 @@
 // accesses anchor on `s0` (`FP`) so outgoing stack arguments can adjust `sp`.
 
 use super::{
-    Access, Alu, Bound, FP, FloatBinaryOp, FloatPrecision, FramedProgram, Function, Operation,
-    Program, Register, RoundingMode, SP, Selected, ZERO,
+    Access, Alu, Bound, FP, FloatBinaryOp, FloatPrecision, Function, Operation, Register,
+    RoundingMode, SP, Selected, ZERO,
 };
 use allocation::{Riscv64Frame, ScalarHome};
 use calling_conventions::MachineRegister;
@@ -61,98 +61,84 @@ fn collect_register_mask(mut mask: u32) -> Vec<u8> {
     registers
 }
 
-pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
+pub(super) fn bind(function: Function, code: &mut Vec<Bound>) -> Result<(), String> {
     let physical_model = register_environment::validated_riscv64_physical_register_model();
-    let mut code = Vec::new();
-    for Function {
+    let Function {
         machine,
         local_layouts,
         float_values,
         prologue,
         blocks,
-    } in program.functions
-    {
-        let mut int_graph = Vec::with_capacity(blocks.len());
-        let mut float_graph = Vec::with_capacity(blocks.len());
-        let mut instructions = Vec::with_capacity(blocks.len());
-        for block in blocks {
-            int_graph.push(block.int_allocation);
-            float_graph.push(block.float_allocation);
-            instructions.push(block.code);
-        }
-
-        let int_homes =
-            allocation::assign_scalar_homes_for_class(machine, &int_graph, physical_model, 0)?;
-        let float_homes = if float_values.is_empty() {
-            Vec::new()
-        } else {
-            allocation::assign_scalar_homes_for_class(machine, &float_graph, physical_model, 1)?
-        };
-
-        let mut saved_int_mask = 0u32;
-        let mut int_slots = 0usize;
-        let mut locations = Vec::with_capacity(int_homes.len() + float_homes.len());
-        for (value, home) in int_homes {
-            let location = physical_int(home)?;
-            match location {
-                Location::IntRegister(number) => saved_int_mask |= 1u32 << number,
-                Location::IntSpill(index) => int_slots = int_slots.max(index + 1),
-                Location::FloatRegister(_)
-                | Location::FloatSpill(_)
-                | Location::VectorRegister(_) => {
-                    unreachable!()
-                }
-            }
-            locations.push((value, location));
-        }
-
-        let mut saved_float_mask = 0u32;
-        let mut total_slots = int_slots;
-        for (value, home) in float_homes {
-            let location = physical_float(home, int_slots)?;
-            match location {
-                Location::FloatRegister(number) => saved_float_mask |= 1u32 << number,
-                Location::FloatSpill(index) => total_slots = total_slots.max(index + 1),
-                Location::IntRegister(_) | Location::IntSpill(_) | Location::VectorRegister(_) => {
-                    unreachable!()
-                }
-            }
-            locations.push((value, location));
-        }
-        if !locations.is_sorted_by_key(|&(value, _)| value) {
-            locations.sort_unstable_by_key(|&(value, _)| value);
-        }
-        let saved_int = collect_register_mask(saved_int_mask);
-        let saved_float = collect_register_mask(saved_float_mask);
-
-        let frame = allocation::plan_riscv64_frame_extended(
-            &local_layouts,
-            total_slots,
-            &saved_int,
-            &saved_float,
-        )?;
-        let mut binder = Binder {
-            code: &mut code,
-            frame,
-            homes: locations,
-        };
-        for instruction in prologue
-            .into_iter()
-            .chain(instructions.into_iter().flatten())
-        {
-            binder.instruction(instruction)?;
-        }
+    } = function;
+    let mut int_graph = Vec::with_capacity(blocks.len());
+    let mut float_graph = Vec::with_capacity(blocks.len());
+    let mut instructions = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        int_graph.push(block.int_allocation);
+        float_graph.push(block.float_allocation);
+        instructions.push(block.code);
     }
-    let count = code.len() as u64;
-    Ok((
-        FramedProgram {
-            publication: program.publication,
-            entry: program.entry,
-            code,
-            data: program.data,
-        },
-        count,
-    ))
+
+    let int_homes =
+        allocation::assign_scalar_homes_for_class(machine, &int_graph, physical_model, 0)?;
+    let float_homes = if float_values.is_empty() {
+        Vec::new()
+    } else {
+        allocation::assign_scalar_homes_for_class(machine, &float_graph, physical_model, 1)?
+    };
+
+    let mut saved_int_mask = 0u32;
+    let mut int_slots = 0usize;
+    let mut locations = Vec::with_capacity(int_homes.len() + float_homes.len());
+    for (value, home) in int_homes {
+        let location = physical_int(home)?;
+        match location {
+            Location::IntRegister(number) => saved_int_mask |= 1u32 << number,
+            Location::IntSpill(index) => int_slots = int_slots.max(index + 1),
+            Location::FloatRegister(_) | Location::FloatSpill(_) | Location::VectorRegister(_) => {
+                unreachable!()
+            }
+        }
+        locations.push((value, location));
+    }
+
+    let mut saved_float_mask = 0u32;
+    let mut total_slots = int_slots;
+    for (value, home) in float_homes {
+        let location = physical_float(home, int_slots)?;
+        match location {
+            Location::FloatRegister(number) => saved_float_mask |= 1u32 << number,
+            Location::FloatSpill(index) => total_slots = total_slots.max(index + 1),
+            Location::IntRegister(_) | Location::IntSpill(_) | Location::VectorRegister(_) => {
+                unreachable!()
+            }
+        }
+        locations.push((value, location));
+    }
+    if !locations.is_sorted_by_key(|&(value, _)| value) {
+        locations.sort_unstable_by_key(|&(value, _)| value);
+    }
+    let saved_int = collect_register_mask(saved_int_mask);
+    let saved_float = collect_register_mask(saved_float_mask);
+
+    let frame = allocation::plan_riscv64_frame_extended(
+        &local_layouts,
+        total_slots,
+        &saved_int,
+        &saved_float,
+    )?;
+    let mut binder = Binder {
+        code,
+        frame,
+        homes: locations,
+    };
+    for instruction in prologue
+        .into_iter()
+        .chain(instructions.into_iter().flatten())
+    {
+        binder.instruction(instruction)?;
+    }
+    Ok(())
 }
 
 impl Binder<'_> {

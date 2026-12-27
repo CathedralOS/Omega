@@ -35,7 +35,9 @@ use legalized_operations::LegalizedOperationPlan;
 use semantic_vocabulary::{BlockId, MachineId, ValueId};
 
 use Register::Fixed;
+#[cfg(test)]
 pub(crate) use binding::bind;
+pub(crate) use binding::{BindingScratch, bind_into};
 pub(crate) use encoding::Tape;
 pub(crate) use helpers::{AlphaRuntimeHelper, collect_used_helpers, runtime_helpers_code};
 pub(crate) use selection::{SelectedFunction, select_with_descriptors};

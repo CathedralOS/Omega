@@ -1,17 +1,17 @@
 // RV64GC scalar, F/D floating-point, and aggregate/slice backend.
 //
 // Compilation flows through four linear stages inside this module:
-//   1. `selection::select` lowers legalized machines into virtual-register
+//   1. `selection::Selector::function` lowers legalized machines into virtual-register
 //      `Selected` instructions while recording separate integer (`x`) and
 //      float (`f`) `ScalarBlock` interference graphs and local slot layouts.
-//   2. `Program::optimize` elides trailing jumps that fall through to the
+//   2. `Function::optimize` elides trailing jumps that fall through to the
 //      immediately following block without removing the CFG edge from the
 //      allocation graphs, so liveness across fallthroughs stays exact.
 //   3. `binding::bind` runs shared two-class register allocation over the
 //      callee-saved banks (`s1..s11`, `fs0..fs11`), plans an `s0`-anchored
 //      frame, and rewrites virtual operands, spills, and frame ops into
 //      physical-register `Bound` instructions.
-//   4. `encoding::encode` emits 32-bit RV64GC instruction words, appends
+//   4. `encoding::merge` emits 32-bit RV64GC instruction words, appends
 //      8-byte-aligned read-only data blobs, and patches all PC-relative
 //      branch, jump, call, and data-address relocations.
 
@@ -24,9 +24,8 @@ mod binding;
 mod encoding;
 mod selection;
 
-pub(crate) use binding::bind;
-pub(crate) use encoding::encode;
-pub(crate) use selection::select;
+use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
+use crate::driver::register::compile_body::{FunctionEmitter, stream_functions};
 use semantic_vocabulary::{BlockId, MachineId, ValueId};
 
 const ZERO: u8 = 0;
@@ -310,57 +309,92 @@ struct Function {
 }
 
 type Publication = Option<std::sync::Arc<target_vocabulary::publication::SemanticEmissionFacts>>;
-pub(crate) struct Program {
-    publication: Publication,
-    entry: MachineId, // Entry machine invoked by the Linux `exit_group` stub in `encoding::encode`.
-    functions: Vec<Function>,
-    /// Read-only byte blobs addressed by `Label::Data(index)`.
+#[derive(Default)]
+struct RiscvRange {
+    scratch: Vec<Bound>,
+    text: encoding::Text,
     data: Vec<Vec<u8>>,
 }
 
-pub(crate) struct FramedProgram {
-    publication: Publication,
-    entry: MachineId,
-    code: Vec<Bound>, // Flat physical-register instruction stream across all functions.
-    data: Vec<Vec<u8>>, // Emitted 8-byte-aligned immediately after `code`.
+impl Function {
+    fn optimize(&mut self) {
+        // Retain the edge in the allocation graph even when it falls through.
+        let mut next = None;
+        for block in self.blocks.iter_mut().rev() {
+            if let Some(Instruction {
+                operation: Operation::Jump(label),
+                ..
+            }) = block.code.last()
+                && Some(*label) == next
+            {
+                block.code.pop();
+            }
+
+            next = Some(Label::Block(self.machine, block.int_allocation.source));
+        }
+    }
 }
 
-impl Program {
-    fn count(&self) -> u64 {
-        self.functions
-            .iter()
-            .map(|function| {
-                function.prologue.len()
-                    + function
-                        .blocks
-                        .iter()
-                        .map(|block| block.code.len())
-                        .sum::<usize>()
-            })
-            .sum::<usize>() as u64
+impl FunctionEmitter for RiscvRange {
+    type Selected = Function;
+    fn select(
+        &mut self,
+        source: &legalized_operations::LegalizedScalarFunction,
+    ) -> Result<Function, String> {
+        selection::Selector::function(source, &mut self.data)
     }
-
-    pub(crate) fn optimize(mut self) -> (Self, u64) {
-        // Retain the edge in the allocation graph even when it falls through.
-        let mut count = 0usize;
-        for function in &mut self.functions {
-            count += function.prologue.len();
-            let mut next = None;
-            for block in function.blocks.iter_mut().rev() {
-                if let Some(Instruction {
-                    operation: Operation::Jump(label),
-                    ..
-                }) = block.code.last()
-                    && Some(*label) == next
-                {
-                    block.code.pop();
-                }
-                count += block.code.len();
-                next = Some(Label::Block(function.machine, block.int_allocation.source));
-            }
+    fn count(function: &Function) -> u64 {
+        (function.prologue.len()
+            + function
+                .blocks
+                .iter()
+                .map(|block| block.code.len())
+                .sum::<usize>()) as u64
+    }
+    fn optimize(function: &mut Function) {
+        function.optimize();
+    }
+    fn allocate(&mut self, function: Function) -> Result<u64, String> {
+        self.scratch.clear();
+        self.scratch.shrink_to((256 * 1024) / size_of::<Bound>());
+        binding::bind(function, &mut self.scratch)?;
+        Ok(self.scratch.len() as u64)
+    }
+    fn encode(&mut self) -> Result<(), String> {
+        for instruction in self.scratch.drain(..) {
+            self.text.emit(instruction)?;
         }
-        (self, count as u64)
+        Ok(())
     }
+}
+
+pub(crate) fn compile(
+    body: native_body_plan::NativeBodyPlan,
+    observation: &NativePipelineObservation,
+) -> Result<(Vec<u8>, Publication), String> {
+    observation.enter(NativePipelineStage::InstructionSelection);
+    let (selection, facts, _) = body.into_selection();
+    let plan = selection.plan.plan();
+    selection::validate(plan)?;
+    let entry = plan.entry;
+    let mut ranges = stream_functions(selection.plan, observation, RiscvRange::default)?;
+    for range in &mut ranges {
+        if let Some(reason) = range.allocation_error.take() {
+            return Err(reason);
+        }
+    }
+    observation.enter(NativePipelineStage::SelectedFormEncoding);
+    let mut parts = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(reason) = range.encoding_error {
+            return Err(reason);
+        }
+        parts.push(range.output);
+    }
+    let publication = facts
+        .retains_stage_inputs()
+        .then(|| std::sync::Arc::new(facts));
+    Ok((encoding::merge(entry, parts)?, publication))
 }
 
 #[cfg(test)]
@@ -396,39 +430,33 @@ mod tests {
         let machine = MachineId::new(7).unwrap();
         let b1 = BlockId::new(1).unwrap();
         let b2 = BlockId::new(2).unwrap();
-        let program = Program {
-            publication: None,
-            entry: machine,
-            functions: vec![Function {
-                machine,
-                local_layouts: Vec::new(),
-                float_values: Vec::new(),
-                prologue: vec![simple(Operation::Enter)],
-                blocks: vec![
-                    empty_block(
-                        1,
-                        vec![
-                            simple(Operation::Constant(1)),
-                            simple(Operation::Jump(Label::Block(machine, b2))),
-                        ],
-                    ),
-                    empty_block(
-                        2,
-                        vec![
-                            simple(Operation::Constant(2)),
-                            simple(Operation::Jump(Label::Block(machine, b1))),
-                        ],
-                    ),
-                    empty_block(3, vec![simple(Operation::Leave), simple(Operation::Return)]),
-                ],
-            }],
-            data: Vec::new(),
+        let mut function = Function {
+            machine,
+            local_layouts: Vec::new(),
+            float_values: Vec::new(),
+            prologue: vec![simple(Operation::Enter)],
+            blocks: vec![
+                empty_block(
+                    1,
+                    vec![
+                        simple(Operation::Constant(1)),
+                        simple(Operation::Jump(Label::Block(machine, b2))),
+                    ],
+                ),
+                empty_block(
+                    2,
+                    vec![
+                        simple(Operation::Constant(2)),
+                        simple(Operation::Jump(Label::Block(machine, b1))),
+                    ],
+                ),
+                empty_block(3, vec![simple(Operation::Leave), simple(Operation::Return)]),
+            ],
         };
-        let (optimized, count) = program.optimize();
-        assert_eq!(count, optimized.count());
-        assert_eq!(count, 6);
-        assert_eq!(optimized.functions[0].blocks[0].code.len(), 1);
-        assert_eq!(optimized.functions[0].blocks[1].code.len(), 2);
-        assert_eq!(optimized.functions[0].blocks[2].code.len(), 2);
+        function.optimize();
+        assert_eq!(RiscvRange::count(&function), 6);
+        assert_eq!(function.blocks[0].code.len(), 1);
+        assert_eq!(function.blocks[1].code.len(), 2);
+        assert_eq!(function.blocks[2].code.len(), 2);
     }
 }

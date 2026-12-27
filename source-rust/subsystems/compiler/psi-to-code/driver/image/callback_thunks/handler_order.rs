@@ -32,6 +32,10 @@ impl HandlerDependencyCsr {
         Self { offsets, targets }
     }
 
+    pub(super) fn dependencies(&self, placement: usize) -> &[u32] {
+        &self.targets[self.offsets[placement] as usize..self.offsets[placement + 1] as usize]
+    }
+
     #[inline]
     pub fn node_count(&self) -> usize {
         self.offsets.len().saturating_sub(1)

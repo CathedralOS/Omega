@@ -1,9 +1,9 @@
 //! Alpha uses the register pipeline and emits a raw tape after physical binding.
 // Support module for `driver::register`: lowers a standalone Alpha program
-// through `compile_body::prepare_register_body`, allocates scalar homes and
+// through `compile_body::stream_functions`, allocates scalar homes and
 // callee-saved frames, and appends instructions to a raw `AlphaTape`.
 
-use super::compile_body::prepare_register_body;
+use super::compile_body::{FunctionEmitter, checked_target, stream_functions};
 use crate::driver::image::plan_callables::{NativeProgramPlanningRequest, plan_program};
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use crate::driver::{AdmittedRealization, Produced};
@@ -15,6 +15,7 @@ use native_artifact::{
     AlphaTape, FinishedNativeImage, NativeImageProviders, TerminalRuntimeProvisions,
 };
 use published_object_verification::RetainedStageInputs;
+use semantic_vocabulary::{MachineDescriptorId, MachineId};
 use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
 
@@ -51,90 +52,118 @@ pub(super) fn produce<'contract>(
     ))
 }
 
+struct AlphaRange<'a> {
+    descriptors: &'a [(MachineDescriptorId, MachineId)],
+    code: Vec<Instruction>,
+    scratch: isa_alpha::BindingScratch,
+    uses_dispatch: bool,
+    targets: Vec<MachineId>,
+    defined: Vec<MachineId>,
+}
+
+impl FunctionEmitter for AlphaRange<'_> {
+    type Selected = SelectedFunction;
+
+    fn select(
+        &mut self,
+        source: &legalized_operations::LegalizedScalarFunction,
+    ) -> Result<SelectedFunction, String> {
+        let mut function = isa_alpha::select_with_descriptors(source, self.descriptors)?;
+        self.defined.push(function.machine);
+        self.uses_dispatch |= function.uses_indirect_dispatch;
+        self.targets.append(&mut function.indirect_targets);
+        Ok(function)
+    }
+
+    fn count(function: &SelectedFunction) -> u64 {
+        function.instruction_count() as u64
+    }
+
+    fn optimize(function: &mut SelectedFunction) {
+        function.optimize();
+    }
+
+    fn allocate(&mut self, function: SelectedFunction) -> Result<u64, String> {
+        let start = self.code.len();
+        allocate(function, &mut self.scratch, &mut self.code)?;
+        Ok((self.code.len() - start) as u64)
+    }
+
+    fn encode(&mut self) -> Result<(), String> {
+        // Tape compaction assigns shared constants after the ordered merge.
+        Ok(())
+    }
+}
+
 fn lower(
     target: target_lowering::TargetLoweringOutput,
     observation: &NativePipelineObservation,
 ) -> Result<Vec<u8>, String> {
-    let count = |functions: &[SelectedFunction]| {
-        functions
+    let (body, _retained) = checked_target(target)?;
+    observation.enter(NativePipelineStage::InstructionSelection);
+    let plan = body.execution_plan().plan();
+    if !plan.installation_operations.is_empty() {
+        return Err("Alpha cannot install interrupt handlers".into());
+    }
+    let _ = Tape::begin(plan)?;
+    let entry_machine = plan.entry;
+    let (selection, descriptors) = body.into_scalar_selection();
+    let mut ranges = stream_functions(selection.plan, observation, || AlphaRange {
+        descriptors: &descriptors,
+        defined: Vec::new(),
+        code: Vec::new(),
+        scratch: Default::default(),
+        uses_dispatch: false,
+        targets: Vec::new(),
+    })?;
+    let mut indirect_targets = Vec::new();
+    let mut uses_indirect_dispatch = false;
+    for range in &mut ranges {
+        uses_indirect_dispatch |= range.output.uses_dispatch;
+        indirect_targets.append(&mut range.output.targets);
+    }
+    // Indirect calls dispatch through a single emitted jump table, so
+    // every referenced target machine must be defined in this program.
+    if !indirect_targets.is_empty() {
+        if indirect_targets.len() > 1 {
+            if !indirect_targets.is_sorted() {
+                indirect_targets.sort_unstable();
+            }
+            indirect_targets.dedup();
+        }
+        let mut defined_machines: Vec<semantic_vocabulary::MachineId> = ranges
             .iter()
-            .map(|function| function.instruction_count() as u64)
-            .sum()
-    };
-    let ((entry_machine, code), _) = prepare_register_body(
-        target,
-        observation,
-        String::from,
-        |body| {
-            let plan = body.execution_plan().plan();
-            if !plan.installation_operations.is_empty() {
-                return Err("Alpha cannot install interrupt handlers".into());
+            .flat_map(|range| range.output.defined.iter().copied())
+            .collect();
+        if defined_machines.len() > 1 && !defined_machines.is_sorted() {
+            defined_machines.sort_unstable();
+        }
+        for &target_machine in &indirect_targets {
+            if defined_machines.binary_search(&target_machine).is_err() {
+                return Err(format!(
+                    "Alpha indirect callable target {target_machine:?} is not defined in this program"
+                ));
             }
-            let _ = Tape::begin(plan)?;
-            let functions = plan
-                .scalar_functions
-                .iter()
-                .map(|function| {
-                    isa_alpha::select_with_descriptors(function, body.callable_descriptors())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let size = count(&functions);
-            Ok(((plan.entry, functions), size))
-        },
-        |(entry, mut functions)| {
-            for function in &mut functions {
-                function.optimize();
-            }
-            let size = count(&functions);
-            Ok(((entry, functions), size))
-        },
-        |(entry, functions)| {
-            let mut uses_indirect_dispatch = false;
-            let mut indirect_targets = Vec::new();
-            for function in &functions {
-                uses_indirect_dispatch |= function.uses_indirect_dispatch;
-                indirect_targets.extend_from_slice(&function.indirect_targets);
-            }
-            // Indirect calls dispatch through a single emitted jump table, so
-            // every referenced target machine must be defined in this program.
-            if !indirect_targets.is_empty() {
-                if indirect_targets.len() > 1 {
-                    if !indirect_targets.is_sorted() {
-                        indirect_targets.sort_unstable();
-                    }
-                    indirect_targets.dedup();
-                }
-                let mut defined_machines: Vec<semantic_vocabulary::MachineId> =
-                    functions.iter().map(|function| function.machine).collect();
-                if defined_machines.len() > 1 && !defined_machines.is_sorted() {
-                    defined_machines.sort_unstable();
-                }
-                for &target_machine in &indirect_targets {
-                    if defined_machines.binary_search(&target_machine).is_err() {
-                        return Err(format!(
-                            "Alpha indirect callable target {target_machine:?} is not defined in this program"
-                        ));
-                    }
-                }
-            }
-            let mut code = Vec::new();
-            for function in functions {
-                code.extend(allocate(function)?);
-            }
-            if uses_indirect_dispatch {
-                code.extend(isa_alpha::indirect_dispatch_code(&indirect_targets));
-            }
-            let used_helpers = isa_alpha::collect_used_helpers(&code);
-            if used_helpers != 0 {
-                code.extend(isa_alpha::runtime_helpers_code(used_helpers));
-            }
-            // Elide unconditional jumps targeting an immediately following label
-            // (possibly across adjacent zero-width label markers).
-            elide_fallthrough_jumps(&mut code);
-            let size = code.len() as u64;
-            Ok(((entry, code), size))
-        },
-    )?;
+        }
+    }
+    let mut code = Vec::with_capacity(ranges.iter().map(|range| range.output.code.len()).sum());
+    for range in ranges {
+        if let Some(reason) = range.allocation_error.or(range.encoding_error) {
+            return Err(reason);
+        }
+        code.extend(range.output.code);
+    }
+
+    if uses_indirect_dispatch {
+        code.extend(isa_alpha::indirect_dispatch_code(&indirect_targets));
+    }
+    let used_helpers = isa_alpha::collect_used_helpers(&code);
+    if used_helpers != 0 {
+        code.extend(isa_alpha::runtime_helpers_code(used_helpers));
+    }
+    // Elide unconditional jumps targeting an immediately following label
+    // (possibly across adjacent zero-width label markers).
+    elide_fallthrough_jumps(&mut code);
     observation.enter(NativePipelineStage::SelectedFormEncoding);
     let (constant_inits, compacted) = Tape::compact_code(code);
     let mut tape = Tape::begin_entry_with_constants(entry_machine, &constant_inits)?;
@@ -168,7 +197,11 @@ fn elide_fallthrough_jumps(code: &mut Vec<Instruction>) {
     code.truncate(write);
 }
 
-fn allocate(function: SelectedFunction) -> Result<Vec<Instruction>, String> {
+fn allocate(
+    function: SelectedFunction,
+    scratch: &mut isa_alpha::BindingScratch,
+    output: &mut Vec<Instruction>,
+) -> Result<(), String> {
     let machine = function.machine;
     let locals = function.locals;
     let (code, blocks) = function.into_allocation_input();
@@ -199,7 +232,7 @@ fn allocate(function: SelectedFunction) -> Result<Vec<Instruction>, String> {
         saved.dedup();
     }
     let frame = allocation::plan_scalar_frame(locals, spills, &saved)?;
-    isa_alpha::bind(&code, &homes, &frame)
+    isa_alpha::bind_into(&code, &homes, &frame, scratch, output)
 }
 
 #[cfg(test)]

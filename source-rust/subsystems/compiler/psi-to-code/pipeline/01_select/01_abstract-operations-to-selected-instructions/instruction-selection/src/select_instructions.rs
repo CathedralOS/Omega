@@ -28,8 +28,18 @@ pub use input::SelectionInput;
 pub use selected::OptimizedSelectionPipelineError;
 pub use selected_instruction_body::SelectedInstructionBody;
 
+pub use legalized_operations::function_ranges::FunctionRanges;
+#[cfg(feature = "test-support")]
+use legalized_operations::function_ranges::SingleRange;
+
 /// Select instructions for a prepared execution plan.
 pub fn select_instructions(
+    input: SelectionInput,
+) -> Result<SelectedInstructionBody, OptimizedSelectionPipelineError> {
+    select_instructions_in::<legalized_operations::function_ranges::SingleRange>(input)
+}
+
+pub fn select_instructions_in<Workers: FunctionRanges>(
     input: SelectionInput,
 ) -> Result<SelectedInstructionBody, OptimizedSelectionPipelineError> {
     let (program, semantic, private_references) = input.body.into_selection();
@@ -115,7 +125,7 @@ pub fn select_instructions(
     }
     let can_defer_contracts = std::sync::Arc::strong_count(&program.plan) == 1;
     let (mut selected_plan, receipt, deferred) =
-        instruction_selection::select_bound_instructions_deferring(
+        instruction_selection::select_bound_instructions_deferring::<Workers>(
             &bound,
             &register_environment,
             can_defer_contracts,
@@ -123,35 +133,43 @@ pub fn select_instructions(
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);
     let legalized_operations::PreparedInstructionSelection {
-        mut plan,
+        plan,
         selections,
         budget_per_pass,
         ..
     } = program;
     if deferred.provenance || deferred.structural {
-        let prepared = std::sync::Arc::get_mut(&mut plan)
-            .expect("deferred contracts require exclusive ownership of PreparedExecutionPlan");
-        let mut moved = prepared.take_function_contracts(deferred.structural);
-        if !moved.is_sorted_by_key(|(machine, _, _)| *machine) {
-            moved.sort_unstable_by_key(|(machine, _, _)| *machine);
+        let prepared = std::sync::Arc::try_unwrap(plan).map_err(|_| {
+            OptimizedSelectionPipelineError::BodyBindings(
+                "deferred contracts require exclusive ownership of the prepared plan",
+            )
+        })?;
+        let mut sources = prepared.into_plan().scalar_functions;
+        if !sources.is_sorted_by_key(|source| source.machine) {
+            sources.sort_unstable_by_key(|source| source.machine);
         }
-        let mut cursor = 0usize;
-        for function in selected_plan.functions.iter_mut() {
-            while cursor < moved.len() && moved[cursor].0 < function.machine {
-                cursor += 1;
+        if sources.len() != selected_plan.functions.len() {
+            return Err(OptimizedSelectionPipelineError::BodyBindings(
+                "selected function roster differs from the prepared plan",
+            ));
+        }
+        for (source, function) in sources.into_iter().zip(selected_plan.functions.iter_mut()) {
+            if source.machine != function.machine {
+                return Err(OptimizedSelectionPipelineError::BodyBindings(
+                    "selected function identity differs from the prepared plan",
+                ));
             }
-            if cursor < moved.len() && moved[cursor].0 == function.machine {
-                let contracts = std::sync::Arc::get_mut(&mut function.contracts)
-                    .expect("freshly selected function contracts must be unique");
-                if deferred.provenance {
-                    contracts.provenance = std::mem::take(&mut moved[cursor].1);
-                }
-                if deferred.structural {
-                    contracts.structural = moved[cursor].2.take();
-                }
-                cursor += 1;
+            let contracts = std::sync::Arc::get_mut(&mut function.contracts)
+                .expect("freshly selected function contracts must be unique");
+            if deferred.provenance {
+                contracts.provenance = source.provenance;
+            }
+            if deferred.structural {
+                contracts.structural = source.structural;
             }
         }
+    } else {
+        drop(plan);
     }
     let selected_program = selected_instructions::SelectedProgram {
         plan: std::sync::Arc::new(selected_plan),
@@ -175,17 +193,7 @@ pub fn select_instructions(
             budget_per_pass,
         },
     );
-    parallel_drop_prepared_plan(plan);
     Ok(body)
-}
-
-fn parallel_drop_prepared_plan(
-    plan_arc: std::sync::Arc<legalized_operations::PreparedExecutionPlan>,
-) {
-    let Ok(prepared) = std::sync::Arc::try_unwrap(plan_arc) else {
-        return;
-    };
-    drop(prepared.into_plan());
 }
 
 /// Computes `(allow_opportunistic_vector_registers, allow_vector128_copy)`.

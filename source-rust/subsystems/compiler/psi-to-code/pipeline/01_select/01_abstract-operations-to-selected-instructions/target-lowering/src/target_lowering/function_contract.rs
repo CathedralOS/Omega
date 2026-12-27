@@ -110,37 +110,31 @@ pub(crate) fn retain(
         target.scalar_abi = scalar_abis.remove(&target.machine);
         target.mixed_structural_scalar_abi = mixed_abis.remove(&target.machine);
     }
-    let build_contract = |((source, optimized), target): (
-        (
-            &abstract_operations::AbstractFunction,
-            &optimization_unit::PsiOptimizationFunction,
-        ),
-        &mut target_operations::TargetFunction,
-    )| {
-        let has_storage = target.mixed_structural_scalar_abi.is_some()
-            || !target.graph.parameters.is_empty()
-            || !optimized.declared_places.is_empty()
-            || !source.block_entry_claims.is_empty();
-        if has_storage {
-            target.structural_contract = Some(TargetStructuralContract {
-                parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
-                places: std::sync::Arc::from(optimized.structural_places.as_slice()),
-                entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
-                block_entry_claims: std::sync::Arc::from(source.block_entry_claims.as_slice()),
-                published_service_ceiling: std::sync::Arc::from(
-                    source.published_service_ceiling.as_slice(),
-                ),
-                result: source.result.structural().cloned(),
-            });
-        }
-    };
-    source
-        .functions
-        .iter()
-        .zip(&unit.functions)
-        .zip(&mut target.functions)
-        .for_each(build_contract);
     Ok(())
+}
+
+pub(super) fn retain_storage(
+    source: &abstract_operations::AbstractFunction,
+    optimized: &optimization_unit::PsiOptimizationFunction,
+    target: &mut target_operations::TargetFunction,
+    mixed_abi: bool,
+) {
+    let has_storage = mixed_abi
+        || !target.graph.parameters.is_empty()
+        || !optimized.declared_places.is_empty()
+        || !source.block_entry_claims.is_empty();
+    if has_storage {
+        target.structural_contract = Some(TargetStructuralContract {
+            parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
+            places: std::sync::Arc::from(optimized.structural_places.as_slice()),
+            entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
+            block_entry_claims: std::sync::Arc::from(source.block_entry_claims.as_slice()),
+            published_service_ceiling: std::sync::Arc::from(
+                source.published_service_ceiling.as_slice(),
+            ),
+            result: source.result.structural().cloned(),
+        });
+    }
 }
 
 #[cfg(test)]

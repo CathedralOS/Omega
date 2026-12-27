@@ -106,3 +106,18 @@ fn ordered_blocks_csr_rejects_malformed_csr_and_matches_valid_graphs() {
     assert_eq!(super::ordered_blocks_csr(2, &[2, 1, 2], &[1, 0], 0), None);
     assert_eq!(super::ordered_blocks_csr(2, &[0, 1, 1], &[2], 0), None);
 }
+
+#[test]
+fn scratch_rewinds_after_a_giant_function() {
+    let mut scratch = super::BlockScratch::default();
+    let hot_words = (256 * 1024) / size_of::<u32>();
+    scratch.reset().resize(hot_words + 1, 99);
+    let words = scratch.reset();
+    assert!(words.is_empty());
+    assert!(words.capacity() <= hot_words);
+    words.resize(6, 0);
+    assert_eq!(
+        super::order_in(2, &[0, 1, 1], &[1], 0, words),
+        Some(vec![0, 1])
+    );
+}
