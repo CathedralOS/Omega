@@ -2381,9 +2381,11 @@ machine ordering_literal_code(
         true -> match_ordering_ident(source, arena, name),
         false -> {
             let index: u64 = members.start.arena_index as u64;
-            transition members.count == 1u32 && index > 0u64 && index <= (tables.expressions.path_count as u64) && index <= tables.expressions.path_members.length {
+            let count: u64 = members.count as u64;
+            let path_count: u64 = tables.expressions.path_count as u64;
+            transition index > 0u64 && count > 0u64 && index - 1u64 <= path_count && count <= path_count - (index - 1u64) && path_count <= tables.expressions.path_members.length {
                 false -> 0u8,
-                true -> match_ordering_ident(source, arena, |exprs|::expr_path_members_get(@tables.expressions, index - 1u64))
+                true -> match_ordering_ident(source, arena, |exprs|::expr_path_members_get(@tables.expressions, (index - 1u64) + (count - 1u64)))
             }
         }
     }
@@ -2441,9 +2443,8 @@ machine atomic_op_code(
                                 ident_matches(source, arena, value.member, "load") && arg_count == 1u32 -> |lpir|::ATOMIC_OP_LOAD,
                                 ident_matches(source, arena, value.member, "store") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_STORE,
                                 ident_matches(source, arena, value.member, "swap") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_SWAP,
-                                ident_matches(source, arena, value.member, "compare_exchange") && (arg_count == 3u32 || arg_count == 4u32) ->
-                                    |lpir|::ATOMIC_OP_COMPARE_EXCHANGE,
-                                ident_matches(source, arena, value.member, "compare_exchange_once") && (arg_count == 3u32 || arg_count == 4u32) ->
+                                ident_matches(source, arena, value.member, "compare_exchange") && arg_count == 4u32 -> |lpir|::ATOMIC_OP_COMPARE_EXCHANGE,
+                                ident_matches(source, arena, value.member, "compare_exchange_once") && arg_count == 4u32 ->
                                     |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
                                 ident_matches(source, arena, value.member, "fetch_add") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_ADD,
                                 ident_matches(source, arena, value.member, "fetch_sub") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_SUB,
