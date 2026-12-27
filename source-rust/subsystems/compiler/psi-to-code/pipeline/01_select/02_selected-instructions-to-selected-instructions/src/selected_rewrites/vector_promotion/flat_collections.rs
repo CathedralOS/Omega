@@ -499,6 +499,10 @@ impl<T> Default for ScratchArena<T> {
 }
 
 impl<T> ScratchArena<T> {
+    pub(super) fn as_slice(&self) -> &[T] {
+        &self.entries
+    }
+
     pub(super) fn into_entries(self) -> Vec<T> {
         self.entries
     }

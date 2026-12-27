@@ -851,6 +851,7 @@ fn loop_pressure_liveness_worklist_handles_backedge_params_and_exit_live() {
         },
         &mut live_in,
         &mut live_out,
+        &mut Default::default(),
     );
     // Local 3 (exit): out = 0, in = 0b100000.
     // Local 0: out = in[3] | in[1] = 0b111011, in = out & !0b101 = 0b111010.
@@ -896,6 +897,7 @@ fn loop_pressure_liveness_keeps_disjoint_exit_blocks_separate() {
         },
         &mut live_in,
         &mut live_out,
+        &mut Default::default(),
     );
     assert_eq!(live_out[0], 0b01, "block 1 exit must only carry bit 0");
     assert_eq!(live_out[1], 0b10, "block 2 exit must only carry bit 1");
