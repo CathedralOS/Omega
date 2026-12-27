@@ -3039,9 +3039,16 @@ machine push_x86_mov_imm64_rows(
         && row_len <= source.length - start
 {
     let dst_bit: u16 = x86_carry_bit(destination_preg);
+    let low_reg: u8 = destination_preg & 7u8;
+    let rex_wb: u8 = match destination_preg >= 8u8 {
+        true -> 0x49u8,
+        false -> 0x48u8
+    };
+    let xor_modrm: u8 = 0xc0u8 | (low_reg <<% 3u8) | low_reg;
     let outcome: u64 = match {
+        destination_preg >= 16u8 -> INVALID_X86_ROW_COUNT,
         row_len == 2u64 ->
-            match byte_at_u8(source, start, 0u64) == 0x31u8 {
+            match destination_preg < 8u8 && byte_at_u8(source, start, 0u64) == 0x31u8 && byte_at_u8(source, start, 1u64) == xor_modrm {
                 true ->
                     push_x86_row(
                         rows,
@@ -3057,7 +3064,11 @@ machine push_x86_mov_imm64_rows(
                 false -> INVALID_X86_ROW_COUNT
             },
         row_len == 3u64 ->
-            match (byte_at_u8(source, start, 0u64) & 0xf8u8) == 0x40u8 && byte_at_u8(source, start, 1u64) == 0x31u8 {
+            match destination_preg >= 8u8 && byte_at_u8(source, start, 0u64) == 0x45u8 && byte_at_u8(source, start, 1u64) == 0x31u8 && byte_at_u8(
+                    source,
+                    start,
+                    2u64
+                ) == xor_modrm {
                 true ->
                     push_x86_row(
                         rows,
@@ -3072,18 +3083,70 @@ machine push_x86_mov_imm64_rows(
                     ),
                 false -> INVALID_X86_ROW_COUNT
             },
-        row_len == 5u64 || row_len == 6u64 || row_len == 7u64 || row_len == 10u64 ->
-            push_x86_row(
-                rows,
-                row_events,
-                carry_live,
-                row_count,
-                source,
-                start,
-                row_len,
-                |flags|::FLAG_EVENT_NONE,
-                make_carry_liveness(false, 0u16, dst_bit, false, false)
-            ),
+        row_len == 5u64 ->
+            match destination_preg < 8u8 && byte_at_u8(source, start, 0u64) == (0xb8u8 | low_reg) {
+                true ->
+                    push_x86_row(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        5u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, 0u16, dst_bit, false, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 6u64 ->
+            match destination_preg >= 8u8 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == (0xb8u8 | low_reg) {
+                true ->
+                    push_x86_row(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        6u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, 0u16, dst_bit, false, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 7u64 ->
+            match byte_at_u8(source, start, 0u64) == rex_wb && byte_at_u8(source, start, 1u64) == 0xc7u8 && byte_at_u8(source, start, 2u64) == (0xc0u8 | low_reg) {
+                true ->
+                    push_x86_row(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        7u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, 0u16, dst_bit, false, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 10u64 ->
+            match byte_at_u8(source, start, 0u64) == rex_wb && byte_at_u8(source, start, 1u64) == (0xb8u8 | low_reg) {
+                true ->
+                    push_x86_row(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        10u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, 0u16, dst_bit, false, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
         _ -> INVALID_X86_ROW_COUNT
     };
     outcome
@@ -3190,6 +3253,7 @@ machine is_x86_shift64_imm_bytes(
     };
     let want_modrm: u8 = modrm_ext_base | (destination_preg & 7u8);
     let outcome: bool8 = match {
+        destination_preg >= 16u8 -> false,
         shift_amount == 1u8 && row_len == 3u64 ->
             byte_at_u8(source, start, 0u64) == want_rex && byte_at_u8(source, start, 1u64) == 0xd1u8 && byte_at_u8(source, start, 2u64) == want_modrm,
         shift_amount > 1u8 && shift_amount < 64u8 && row_len == 4u64 ->
@@ -3211,7 +3275,7 @@ machine is_x86_ror32_imm_bytes(
 {
     let want_modrm: u8 = 0xc8u8 | (destination_preg & 7u8);
     let outcome: bool8 = match {
-        shift_amount == 0u8 || shift_amount >= 32u8 -> false,
+        destination_preg >= 16u8 || shift_amount == 0u8 || shift_amount >= 32u8 -> false,
         destination_preg >= 8u8 && shift_amount == 1u8 && row_len == 3u64 ->
             byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0xd1u8 && byte_at_u8(source, start, 2u64) == want_modrm,
         destination_preg >= 8u8 && shift_amount > 1u8 && row_len == 4u64 ->
@@ -3226,7 +3290,8 @@ machine is_x86_ror32_imm_bytes(
     outcome
 }
 
-machine is_x86_unary_f7_row(
+machine is_x86_unary_rm_row(
+    opcode: u8,
     want_ext_base: u8,
     destination_preg: u8,
     source: @[u8],
@@ -3240,7 +3305,331 @@ machine is_x86_unary_f7_row(
         false -> 0x48u8
     };
     let want_modrm: u8 = want_ext_base | (destination_preg & 7u8);
-    row_len == 3u64 && byte_at_u8(source, start, 0u64) == want_rex && byte_at_u8(source, start, 1u64) == 0xf7u8 && byte_at_u8(source, start, 2u64) == want_modrm
+    destination_preg < 16u8 && row_len == 3u64 && byte_at_u8(source, start, 0u64) == want_rex && byte_at_u8(source, start, 1u64) == opcode && byte_at_u8(
+        source,
+        start,
+        2u64
+    ) == want_modrm
+}
+
+machine x86_rex_r_b(
+    wide: bool8,
+    reg_field: u8,
+    rm_field: u8
+) -> u8 {
+    let base: u8 = match wide {
+        true -> 0x48u8,
+        false -> 0x40u8
+    };
+    let with_r: u8 = match reg_field >= 8u8 {
+        true -> base | 0x04u8,
+        false -> base
+    };
+    transition rm_field >= 8u8 {
+        true -> with_r | 0x01u8,
+        false -> with_r
+    }
+}
+
+machine is_x86_ext_row(
+    operation: u8,
+    bits_hint: u8,
+    signed_hint: bool8,
+    destination_preg: u8,
+    source_left_preg: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let is_8: bool8 = operation == |machine_forms|::OP_ZEXT_U8 || operation == |machine_forms|::OP_SEXT_I8 || (operation == |machine_forms|::OP_EXTEND_INTEGER_WORD
+        && bits_hint == 8u8);
+    let is_16: bool8 = operation == |machine_forms|::OP_ZEXT_U16 || operation == |machine_forms|::OP_SEXT_I16 || (operation == |machine_forms|::OP_EXTEND_INTEGER_WORD
+        && bits_hint == 16u8);
+    let is_32: bool8 = operation == |machine_forms|::OP_ZEXT_U32 || operation == |machine_forms|::OP_SEXT_I32 || (operation == |machine_forms|::OP_EXTEND_INTEGER_WORD
+        && bits_hint == 32u8);
+    let bits: u8 = match is_8 {
+        true -> 8u8,
+        false ->
+            match is_16 {
+                true -> 16u8,
+                false -> 32u8
+            }
+    };
+    let is_signed: bool8 = match operation == |machine_forms|::OP_EXTEND_INTEGER_WORD {
+        true -> signed_hint,
+        false -> operation == |machine_forms|::OP_SEXT_I8 || operation == |machine_forms|::OP_SEXT_I16 || operation == |machine_forms|::OP_SEXT_I32
+    };
+    let outcome: bool8 = match !(is_8 || is_16 || is_32) || destination_preg >= 16u8 || source_left_preg >= 16u8 {
+        true -> false,
+        false -> {
+            let swap: bool8 = bits == 32u8 && !is_signed;
+            let reg_f: u8 = match swap {
+                true -> source_left_preg,
+                false -> destination_preg
+            };
+            let rm_f: u8 = match swap {
+                true -> destination_preg,
+                false -> source_left_preg
+            };
+            let modrm: u8 = 0xc0u8 | ((reg_f & 7u8) <<% 3u8) | (rm_f & 7u8);
+            let rex: u8 = x86_rex_r_b(is_signed, reg_f, rm_f);
+            let need_rex: bool8 = rex != 0x40u8 || (bits == 8u8 && !is_signed && rm_f >= 4u8);
+            match {
+                bits == 8u8 && !is_signed ->
+                    match need_rex {
+                        true ->
+                            row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == 0xb6u8 && byte_at_u8(source, start, 3u64) == modrm,
+                        false ->
+                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb6u8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm
+                    },
+                bits == 16u8 && !is_signed ->
+                    match need_rex {
+                        true ->
+                            row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == 0xb7u8 && byte_at_u8(source, start, 3u64) == modrm,
+                        false ->
+                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb7u8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm
+                    },
+                bits == 8u8 && is_signed ->
+                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xbeu8
+                        && byte_at_u8(source, start, 3u64) == modrm,
+                bits == 16u8 && is_signed ->
+                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xbfu8
+                        && byte_at_u8(source, start, 3u64) == modrm,
+                bits == 32u8 && is_signed ->
+                    row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x63u8 && byte_at_u8(source, start, 2u64) == modrm,
+                bits == 32u8 && !is_signed ->
+                    match need_rex {
+                        true ->
+                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x89u8 && byte_at_u8(
+                                source,
+                                start,
+                                2u64
+                            ) == modrm,
+                        false -> row_len == 2u64 && byte_at_u8(source, start, 0u64) == 0x89u8 && byte_at_u8(source, start, 1u64) == modrm
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_x86_test_self_row(
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let low: u8 = lhs & 7u8;
+    lhs < 16u8 && row_len == 3u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, lhs, lhs) && byte_at_u8(source, start, 1u64) == 0x85u8
+        && byte_at_u8(source, start, 2u64) == (0xc0u8 | (low <<% 3u8) | low)
+}
+
+machine is_x86_copy_i64_row(
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    dst < 16u8 && lhs < 16u8 && dst != lhs && row_len == 3u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, lhs, dst) && byte_at_u8(
+        source,
+        start,
+        1u64
+    ) == 0x89u8 && byte_at_u8(source, start, 2u64) == (0xc0u8 | ((lhs & 7u8) <<% 3u8) | (dst & 7u8))
+}
+
+machine is_x86_cmp_test_rr_row(
+    is_test: bool8,
+    aux_kind: u8,
+    shift_amount: u8,
+    lhs: u8,
+    rhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let want_op: u8 = match is_test {
+        true -> 0x85u8,
+        false -> 0x39u8
+    };
+    let valid_aux: bool8 = match is_test {
+        true -> aux_kind == |machine_forms|::TEST_RR_PLAIN && shift_amount == 0u8,
+        false -> aux_kind == |machine_forms|::CMP_RR_PLAIN && shift_amount == 0u8
+    };
+    valid_aux && lhs < 16u8 && rhs < 16u8 && row_len == 3u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, rhs, lhs) && byte_at_u8(
+        source,
+        start,
+        1u64
+    ) == want_op && byte_at_u8(source, start, 2u64) == (0xc0u8 | ((rhs & 7u8) <<% 3u8) | (lhs & 7u8))
+}
+
+machine is_x86_cmp_imm_row(
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let low: u8 = lhs & 7u8;
+    let rex_wb: u8 = match lhs >= 8u8 {
+        true -> 0x49u8,
+        false -> 0x48u8
+    };
+    let outcome: bool8 = match {
+        lhs >= 16u8 -> false,
+        row_len == 3u64 -> is_x86_test_self_row(lhs, source, start, row_len),
+        row_len == 4u64 ->
+            byte_at_u8(source, start, 0u64) == rex_wb && byte_at_u8(source, start, 1u64) == 0x83u8 && byte_at_u8(source, start, 2u64) == (0xf8u8 | low),
+        row_len == 6u64 -> lhs == 0u8 && byte_at_u8(source, start, 0u64) == 0x48u8 && byte_at_u8(source, start, 1u64) == 0x3du8,
+        row_len == 7u64 ->
+            byte_at_u8(source, start, 0u64) == rex_wb && byte_at_u8(source, start, 1u64) == 0x81u8 && byte_at_u8(source, start, 2u64) == (0xf8u8 | low),
+        _ -> false
+    };
+    outcome
+}
+
+machine is_x86_test_imm_row(
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let low: u8 = lhs & 7u8;
+    let modrm: u8 = 0xc0u8 | low;
+    let rex_b: u8 = match lhs >= 8u8 {
+        true -> 0x41u8,
+        false -> 0x40u8
+    };
+    let rex_wb: u8 = match lhs >= 8u8 {
+        true -> 0x49u8,
+        false -> 0x48u8
+    };
+    let b0: u8 = byte_at_u8(source, start, 0u64);
+    let b1: u8 = byte_at_u8(source, start, 1u64);
+    let b2: u8 = byte_at_u8(source, start, 2u64);
+    transition {
+        lhs >= 16u8 -> false,
+        row_len == 2u64 -> lhs == 0u8 && b0 == 0xa8u8,
+        row_len == 3u64 -> lhs < 4u8 && b0 == 0xf6u8 && b1 == modrm,
+        row_len == 4u64 -> lhs >= 4u8 && b0 == rex_b && b1 == 0xf6u8 && b2 == modrm,
+        row_len == 5u64 -> lhs == 0u8 && b0 == 0xa9u8,
+        row_len == 6u64 -> (lhs < 8u8 && b0 == 0xf7u8 && b1 == modrm) || (lhs == 0u8 && b0 == 0x48u8 && b1 == 0xa9u8),
+        row_len == 7u64 -> (lhs >= 8u8 && b0 == 0x41u8 && b1 == 0xf7u8 && b2 == modrm) || (b0 == rex_wb && b1 == 0xf7u8 && b2 == modrm),
+        _ -> false
+    }
+}
+
+machine is_x86_cmov_row(
+    dst: u8,
+    src: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let op2: u8 = byte_at_u8(source, start, 2u64);
+    dst < 16u8 && src < 16u8 && row_len == 4u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, dst, src) && byte_at_u8(source, start, 1u64) == 0x0fu8
+        && op2 >= 0x40u8 && op2 <= 0x4fu8 && byte_at_u8(source, start, 3u64) == (0xc0u8 | ((dst & 7u8) <<% 3u8) | (src & 7u8))
+}
+
+machine is_x86_csel_copy_cmov_row(
+    dst: u8,
+    lhs: u8,
+    rhs: u8,
+    source: @[u8],
+    start: u64
+) -> bool8
+    requires start <= source.length && 7u64 <= source.length - start
+{
+    let op2: u8 = byte_at_u8(source, start, 5u64);
+    dst < 16u8 && lhs < 16u8 && rhs < 16u8 && is_x86_copy_i64_row(dst, rhs, source, start, 3u64) && byte_at_u8(source, start, 3u64) == x86_rex_r_b(
+        true,
+        dst,
+        lhs
+    ) && byte_at_u8(source, start, 4u64) == 0x0fu8 && op2 >= 0x40u8 && op2 <= 0x4fu8 && byte_at_u8(source, start, 6u64) == (0xc0u8 | ((dst & 7u8) <<% 3u8) | (lhs & 7u8))
+}
+
+machine is_x86_mul_ri_lea_row(
+    dst: u8,
+    lhs: u8,
+    imm_val: u64,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let valid_imm: bool8 = imm_val == 2u64 || imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64;
+    let scale: u8 = match imm_val == 2u64 {
+        true -> 0u8,
+        false ->
+            match imm_val == 3u64 {
+                true -> 1u8,
+                false ->
+                    match imm_val == 5u64 {
+                        true -> 2u8,
+                        false -> 3u8
+                    }
+            }
+    };
+    let rex_base: u8 = match dst >= 8u8 {
+        true -> 0x4cu8,
+        false -> 0x48u8
+    };
+    let want_rex: u8 = match lhs >= 8u8 {
+        true -> rex_base | 0x03u8,
+        false -> rex_base
+    };
+    let lhs_low: u8 = lhs & 7u8;
+    let dst_low: u8 = dst & 7u8;
+    let want_sib: u8 = (scale <<% 6u8) | (lhs_low <<% 3u8) | lhs_low;
+    let outcome: bool8 = match dst >= 16u8 || lhs >= 16u8 || lhs == 4u8 || !valid_imm {
+        true -> false,
+        false ->
+            match lhs_low == 5u8 {
+                true ->
+                    row_len == 5u64 && byte_at_u8(source, start, 0u64) == want_rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                        source,
+                        start,
+                        2u64
+                    ) == (0x44u8 | (dst_low <<% 3u8)) && byte_at_u8(source, start, 3u64) == want_sib && byte_at_u8(source, start, 4u64) == 0u8,
+                false ->
+                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == want_rex && byte_at_u8(source, start, 1u64) == 0x8du8 && byte_at_u8(
+                        source,
+                        start,
+                        2u64
+                    ) == (0x04u8 | (dst_low <<% 3u8)) && byte_at_u8(source, start, 3u64) == want_sib
+            }
+    };
+    outcome
 }
 
 machine is_x86_shift_imm_row(
@@ -3284,26 +3673,43 @@ machine push_x86_inst_rows(
         && row_len <= source.length - start
 {
     let operation: u8 = inst.opcode;
-    let dst_bit: u16 = x86_carry_bit(inst.destination_preg);
-    let lhs_bit: u16 = x86_carry_bit(inst.source_left_preg);
-    let rhs_bit: u16 = x86_carry_bit(inst.source_right_preg);
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    let dst_bit: u16 = x86_carry_bit(dst);
+    let lhs_bit: u16 = x86_carry_bit(lhs);
+    let rhs_bit: u16 = x86_carry_bit(rhs);
     let is_logic_rr: bool8 = operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR;
     let is_add_sub_rr: bool8 = (operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
     let is_add_sub_ri: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
-        && inst.destination_preg == inst.source_left_preg && is_x86_add_sub_imm_row(
-        operation == |machine_forms|::OP_SUB_RI,
-        inst.destination_preg,
+        && dst == lhs && is_x86_add_sub_imm_row(operation == |machine_forms|::OP_SUB_RI, dst, source, start, row_len);
+    // `INC`/`DEC` (`REX.W 0xff /0` and `/1`) preserve CF while updating OF/SF/ZF/AF/PF;
+    // `decode.rs` leaves them as `BARRIER`, so keep FLAG_EVENT_READ_OR_BARRIER and reads_flags+writes_flags.
+    let is_inc: bool8 = inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && dst == lhs && ((operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 1u64)
+        || (operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(
+        0xffu8,
+        0xc0u8,
+        dst,
+        source,
+        start,
+        row_len
+    );
+    let is_dec: bool8 = inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && dst == lhs && ((operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 1u64)
+        || (operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(
+        0xffu8,
+        0xc8u8,
+        dst,
         source,
         start,
         row_len
     );
     let is_logic_ri: bool8 = (operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI)
-        && is_x86_logic_imm_row(operation, inst.destination_preg, inst.source_left_preg, source, start, row_len);
+        && is_x86_logic_imm_row(operation, dst, lhs, source, start, row_len);
     let is_shift_ri: bool8 = (operation == |machine_forms|::OP_SHL_RI || operation == |machine_forms|::OP_SHR_U_RI || operation == |machine_forms|::OP_SHR_S_RI)
-        && inst.destination_preg == inst.source_left_preg && inst.shift_amount > 0u8 && inst.shift_amount < 64u8 && is_x86_shift_imm_row(
+        && dst == lhs && inst.shift_amount > 0u8 && inst.shift_amount < 64u8 && is_x86_shift_imm_row(
         operation,
         inst.auxiliary_kind,
-        inst.destination_preg,
+        dst,
         inst.shift_amount,
         source,
         start,
@@ -3311,26 +3717,75 @@ machine push_x86_inst_rows(
     );
     // ROR only modifies CF (and OF for shift==1), preserving ZF/SF/PF/AF; treat as
     // FLAG_EVENT_READ_OR_BARRIER and reads_flags+writes_flags (matching decode.rs BARRIER).
-    let is_ror_ri: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.destination_preg == inst.source_left_preg && inst.shift_amount > 0u8
-        && is_x86_shift_imm_row(operation, inst.auxiliary_kind, inst.destination_preg, inst.shift_amount, source, start, row_len);
-    let is_neg: bool8 = operation == |machine_forms|::OP_NEG && inst.destination_preg == inst.source_left_preg && is_x86_unary_f7_row(
-        0xd8u8,
-        inst.destination_preg,
+    let is_ror_ri: bool8 = operation == |machine_forms|::OP_ROR_RI && dst == lhs && inst.shift_amount > 0u8 && is_x86_shift_imm_row(
+        operation,
+        inst.auxiliary_kind,
+        dst,
+        inst.shift_amount,
         source,
         start,
         row_len
     );
+    let is_neg: bool8 = operation == |machine_forms|::OP_NEG && dst == lhs && is_x86_unary_rm_row(0xf7u8, 0xd8u8, dst, source, start, row_len);
     // Omega encodes bitwise NOT as `OP_XOR_RI` with `immediate_value == u64::MAX` (`x86_instructions.omg:1470`).
     // `NOT r64` (`REX.W 0xf7 /2`) preserves all RFLAGS bits (`decode.rs:45-55, 361-373`).
-    let is_not: bool8 = operation == |machine_forms|::OP_XOR_RI && inst.immediate_value == 18446744073709551615u64 && inst.destination_preg == inst.source_left_preg
-        && is_x86_unary_f7_row(0xd0u8, inst.destination_preg, source, start, row_len);
-    let is_cmp_test_rr: bool8 = operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_TEST_RR;
-    let is_cmp_test_imm: bool8 = operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_TEST_RI;
+    let is_not: bool8 = operation == |machine_forms|::OP_XOR_RI && inst.immediate_value == 18446744073709551615u64 && dst == lhs && is_x86_unary_rm_row(
+        0xf7u8,
+        0xd0u8,
+        dst,
+        source,
+        start,
+        row_len
+    );
+    let is_ext: bool8 = |machine_forms|::is_extension(operation) && is_x86_ext_row(
+        operation,
+        inst.word_extension.bits,
+        inst.word_extension.signed,
+        dst,
+        lhs,
+        source,
+        start,
+        row_len
+    );
+    let is_mul_add_self: bool8 = operation == |machine_forms|::OP_MUL_RI && !inst.writes_flags && inst.immediate_value == 2u64 && dst == lhs && dst < 16u8
+        && row_len == 3u64 && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, dst, dst) && byte_at_u8(source, start, 1u64) == 0x01u8 && byte_at_u8(
+        source,
+        start,
+        2u64
+    ) == (0xc0u8 | ((dst & 7u8) <<% 3u8) | (dst & 7u8));
+    let is_mul_lea: bool8 = operation == |machine_forms|::OP_MUL_RI && !inst.writes_flags && is_x86_mul_ri_lea_row(
+        dst,
+        lhs,
+        inst.immediate_value,
+        source,
+        start,
+        row_len
+    );
+    let is_mul_imm: bool8 = operation == |machine_forms|::OP_MUL_RI && dst < 16u8 && lhs < 16u8 && ((row_len == 4u64 && byte_at_u8(source, start, 1u64) == 0x6bu8)
+        || (row_len == 7u64 && byte_at_u8(source, start, 1u64) == 0x69u8)) && byte_at_u8(source, start, 0u64) == x86_rex_r_b(true, dst, lhs) && byte_at_u8(
+        source,
+        start,
+        2u64
+    ) == (0xc0u8 | ((dst & 7u8) <<% 3u8) | (lhs & 7u8));
+    let is_csel_plain: bool8 = operation == |machine_forms|::OP_CSEL && inst.shift_amount == |machine_forms|::CSEL_PLAIN && inst.auxiliary_kind >= 2u8
+        && inst.auxiliary_kind <= 11u8 && dst < 16u8 && lhs < 16u8 && rhs < 16u8;
+    let is_cmp_test_rr: bool8 = (operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_TEST_RR) && is_x86_cmp_test_rr_row(
+        operation == |machine_forms|::OP_TEST_RR,
+        inst.auxiliary_kind,
+        inst.shift_amount,
+        lhs,
+        rhs,
+        source,
+        start,
+        row_len
+    );
+    let is_cmp_imm: bool8 = operation == |machine_forms|::OP_CMP_RI && is_x86_cmp_imm_row(lhs, source, start, row_len);
+    let is_test_imm: bool8 = operation == |machine_forms|::OP_TEST_RI && is_x86_test_imm_row(lhs, source, start, row_len);
     let mem_barrier: |x86_carry|::CarryRowLiveness = make_carry_liveness(true, 0xffffu16, 0xffffu16, true, true);
     let outcome: u64 = match {
         inst.high_result.present || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
             INVALID_X86_ROW_COUNT,
-        inst.reads_flags && operation != |machine_forms|::OP_MAT_BOOL -> INVALID_X86_ROW_COUNT,
+        inst.reads_flags && operation != |machine_forms|::OP_MAT_BOOL && operation != |machine_forms|::OP_CSEL -> INVALID_X86_ROW_COUNT,
         operation == |machine_forms|::OP_NOP && row_len == 0u64 -> row_count,
         operation == |machine_forms|::OP_NOP && row_len == 1u64 -> {
             match byte_at_u8(source, start, 0u64) == 0x90u8 {
@@ -3349,8 +3804,7 @@ machine push_x86_inst_rows(
                 false -> INVALID_X86_ROW_COUNT
             }
         },
-        operation == |machine_forms|::OP_MAT_BOOL ->
-            push_x86_mat_bool_rows(inst.destination_preg, source, start, row_len, rows, row_events, carry_live, row_count),
+        operation == |machine_forms|::OP_MAT_BOOL -> push_x86_mat_bool_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
         is_logic_rr || is_add_sub_rr -> push_x86_alu_rr_rows(inst, is_logic_rr, source, start, row_len, rows, row_events, carry_live, row_count),
         is_add_sub_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
             push_x86_row(
@@ -3363,6 +3817,18 @@ machine push_x86_inst_rows(
                 row_len,
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
+        (is_inc || is_dec) && row_len == 3u64 ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                3u64,
+                |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                make_carry_liveness(false, lhs_bit, dst_bit, true, true)
             ),
         is_logic_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
             push_x86_row(
@@ -3424,7 +3890,99 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_NONE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, false)
             ),
-        operation == |machine_forms|::OP_CMP_ZERO && row_len == 3u64 ->
+        is_ext && (row_len == 2u64 || row_len == 3u64 || row_len == 4u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_mul_lea && (row_len == 4u64 || row_len == 5u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        (is_mul_add_self || is_mul_imm) && (row_len == 3u64 || row_len == 4u64 || row_len == 7u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
+        is_csel_plain && lhs == rhs && dst == lhs && row_len == 0u64 -> row_count,
+        is_csel_plain && lhs == rhs && row_len == 3u64 && is_x86_copy_i64_row(dst, lhs, source, start, 3u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                3u64,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_csel_plain && dst == lhs && row_len == 4u64 && is_x86_cmov_row(dst, rhs, source, start, 4u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                4u64,
+                |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                make_carry_liveness(false, dst_bit | rhs_bit, dst_bit, true, false)
+            ),
+        is_csel_plain && dst == rhs && row_len == 4u64 && is_x86_cmov_row(dst, lhs, source, start, 4u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                4u64,
+                |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                make_carry_liveness(false, dst_bit | lhs_bit, dst_bit, true, false)
+            ),
+        is_csel_plain && dst != lhs && dst != rhs && row_len == 7u64 ->
+            match is_x86_csel_copy_cmov_row(dst, lhs, rhs, source, start) {
+                true ->
+                    push_two_x86_rows(
+                        rows,
+                        row_events,
+                        carry_live,
+                        row_count,
+                        source,
+                        start,
+                        3u64,
+                        |flags|::FLAG_EVENT_NONE,
+                        make_carry_liveness(false, rhs_bit, dst_bit, false, false),
+                        4u64,
+                        |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                        make_carry_liveness(false, dst_bit | lhs_bit, dst_bit, true, false)
+                    ),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        operation == |machine_forms|::OP_CMP_ZERO && row_len == 3u64 && is_x86_test_self_row(lhs, source, start, 3u64) ->
             push_x86_row(
                 rows,
                 row_events,
@@ -3448,7 +4006,7 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit | rhs_bit, 0u16, false, true)
             ),
-        is_cmp_test_imm && row_len >= 3u64 && row_len <= 7u64 ->
+        (is_cmp_imm || is_test_imm) && row_len >= 2u64 && row_len <= 7u64 ->
             push_x86_row(
                 rows,
                 row_events,
@@ -3460,8 +4018,8 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit, 0u16, false, true)
             ),
-        operation == |machine_forms|::OP_COPY_I64 && row_len == 0u64 && inst.destination_preg == inst.source_left_preg -> row_count,
-        operation == |machine_forms|::OP_COPY_I64 && row_len == 3u64 ->
+        operation == |machine_forms|::OP_COPY_I64 && row_len == 0u64 && dst == lhs -> row_count,
+        operation == |machine_forms|::OP_COPY_I64 && row_len == 3u64 && is_x86_copy_i64_row(dst, lhs, source, start, 3u64) ->
             push_x86_row(
                 rows,
                 row_events,
@@ -3473,8 +4031,7 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_NONE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, false)
             ),
-        operation == |machine_forms|::OP_MOV_IMM64 ->
-            push_x86_mov_imm64_rows(inst.destination_preg, source, start, row_len, rows, row_events, carry_live, row_count),
+        operation == |machine_forms|::OP_MOV_IMM64 -> push_x86_mov_imm64_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
         (operation == |machine_forms|::OP_LOAD_MEM || operation == |machine_forms|::OP_STORE_MEM) && !|machine_forms|::packed_memory(operation, inst.memory_width_bytes) && row_len >= 2u64 && row_len <= 15u64 ->
             push_x86_row(rows, row_events, carry_live, row_count, source, start, row_len, |flags|::FLAG_EVENT_NONE, mem_barrier),
         _ -> INVALID_X86_ROW_COUNT

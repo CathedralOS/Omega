@@ -4094,7 +4094,11 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
     bufs.bf_instructions[1] = immediate_instruction(|machine_forms|::OP_MUL_RI, 8u8, 9u8, 5u64);
     bufs.bf_instructions[2] = immediate_instruction(|machine_forms|::OP_MUL_RI, 0u8, 5u8, 9u64);
     bufs.bf_terminators[0] = return_register(0u8);
-    let x64_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    let x64_img: |emitter|::EmittedNativeImage = emit_program_with_selections(
+        bufs,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        |selections|::opt_selections_empty()
+    );
     require_ok(x64_img.admitted && x64_img.text_byte_length == 14u64);
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 141u8 && bufs.workspace.text_bytes[2] == 4u8 && bufs.workspace.text_bytes[3] == 127u8);
     require_ok(bufs.workspace.text_bytes[4] == 79u8 && bufs.workspace.text_bytes[5] == 141u8 && bufs.workspace.text_bytes[6] == 4u8 && bufs.workspace.text_bytes[7] == 137u8);
@@ -9530,4 +9534,229 @@ public machine test_live_emit_x86_sar_neg_and_not_row_admission_twins(
     let base_not_dead: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
     let opt_not_dead: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
     require_ok(base_not_dead.admitted && opt_not_dead.admitted && base_not_dead.text_byte_length >= 3u64 && opt_not_dead.text_byte_length == base_not_dead.text_byte_length - 3u64);
+}
+
+public machine test_live_emit_x86_inc_dec_ext_test_csel_and_mul_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bf_terminators[0] = return_register(1u8);
+
+    // 1a. Negative twin: `INC` (`OP_ADD_RI` imm=1) preserves CF, so it uses
+    //     FLAG_EVENT_READ_OR_BARRIER and blocks Pass 1c across `inc rax` (0B saved).
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ADD_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 1u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = materialize_boolean(2u8, 0u8);
+    let base_inc_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_inc_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_inc_live.admitted && opt_inc_live.admitted && opt_inc_live.text_byte_length == base_inc_live.text_byte_length);
+
+    // 1b. Positive twin: `INC r13` (`OP_SUB_RI` imm=u64::MAX) and `DEC r13` (`OP_SUB_RI` imm=1)
+    //     are admitted without aborting the block, so `mov ecx, 0; cmp rax, rax; inc/dec r13; sete dl`
+    //     still rewrites `mov ecx, 0 -> xor ecx, ecx` (saves 3B).
+    bufs.bound.instruction_count = 4u64;
+    bufs.bf_blocks[0].instructions_len = 4u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0u8,
+        source_right_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SUB_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        destination_preg: 13u8,
+        source_left_preg: 13u8,
+        immediate_value: 18446744073709551615u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[3] = materialize_boolean(2u8, 0u8);
+    let base_inc_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_inc_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_inc_blk.admitted && opt_inc_blk.admitted && base_inc_blk.text_byte_length >= 3u64 && opt_inc_blk.text_byte_length == base_inc_blk.text_byte_length - 3u64);
+
+    bufs.bf_instructions[2].immediate_value = 1u64;
+    let base_dec_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_dec_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_dec_blk.admitted && opt_dec_blk.admitted && base_dec_blk.text_byte_length >= 3u64 && opt_dec_blk.text_byte_length == base_dec_blk.text_byte_length - 3u64);
+
+    // 2. `OP_ZEXT_U8` (4B REX `movzx eax, sil` and 3B `movzx eax, dl`), `OP_ZEXT_U32` (2B/3B),
+    //    and `OP_SEXT_I32` (3B): FLAG_EVENT_NONE preserves live flags and sees through to `cmp`.
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZEXT_U8,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 6u8, // sil -> REX 0x40 prefix (4B)
+        ..
+    };
+    bufs.bf_instructions[2] = materialize_boolean(2u8, 0u8);
+    let base_ext_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_ext_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    // Block-exit GPR liveness is conservatively `0xffff`, so `movzx eax, sil` stays live and FLAG_EVENT_NONE blocks Pass 1c (0B saved).
+    require_ok(base_ext_live.admitted && opt_ext_live.admitted && opt_ext_live.text_byte_length == base_ext_live.text_byte_length);
+
+    bufs.bound.instruction_count = 4u64;
+    bufs.bf_blocks[0].instructions_len = 4u64;
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0u8,
+        source_right_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[3] = materialize_boolean(2u8, 0u8);
+    let base_zx8_dead: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_zx8_dead: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_zx8_dead.admitted && opt_zx8_dead.admitted && base_zx8_dead.text_byte_length >= 3u64 && opt_zx8_dead.text_byte_length == base_zx8_dead.text_byte_length - 3u64);
+
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZEXT_U32,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 1u8, // 2B `mov eax, ecx`
+        ..
+    };
+    let base_zx32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_zx32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_zx32.admitted && opt_zx32.admitted && base_zx32.text_byte_length >= 3u64 && opt_zx32.text_byte_length == base_zx32.text_byte_length - 3u64);
+
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SEXT_I32,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 1u8, // 3B `movslq rax, ecx`
+        ..
+    };
+    let base_sx32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_sx32: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_sx32.admitted && opt_sx32.admitted && base_sx32.text_byte_length >= 3u64 && opt_sx32.text_byte_length == base_sx32.text_byte_length - 3u64);
+
+    // 3. 2-byte `TEST AL, imm8` (`OP_TEST_RI`, lhs=rax, imm=1) admits as FLAG_EVENT_WRITE (saves 3B via Pass 1c).
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_TEST_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0u8,
+        immediate_value: 1u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = materialize_boolean(2u8, 0u8);
+    let base_test_al: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_test_al: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_test_al.admitted && opt_test_al.admitted && base_test_al.text_byte_length >= 3u64 && opt_test_al.text_byte_length == base_test_al.text_byte_length - 3u64);
+
+    // 4a. Negative twin: `OP_CSEL` (`CMOVcc`) reads flags (FLAG_EVENT_READ_OR_BARRIER), blocking Pass 1c.
+    bufs.bound.instruction_count = 2u64;
+    bufs.bf_blocks[0].instructions_len = 2u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CSEL,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        auxiliary_kind: 2u8,
+        shift_amount: |machine_forms|::CSEL_PLAIN,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 6u8,
+        reads_flags: true,
+        ..
+    };
+    let base_csel_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_csel_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_csel_live.admitted && opt_csel_live.admitted && opt_csel_live.text_byte_length == base_csel_live.text_byte_length);
+
+    // 4b. Positive twin: `mov ecx, 0; cmp rdi, rsi; csel r8, r9, r10` (7B `mov+cmov`) admits cleanly,
+    //     allowing Pass 1c to rewrite `mov ecx, 0 -> xor ecx, ecx` (saves 3B).
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 7u8,
+        source_right_preg: 6u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CSEL,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        auxiliary_kind: 2u8,
+        shift_amount: |machine_forms|::CSEL_PLAIN,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        source_right_preg: 10u8,
+        reads_flags: true,
+        ..
+    };
+    let base_csel_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_csel_blk: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_csel_blk.admitted && opt_csel_blk.admitted && base_csel_blk.text_byte_length >= 3u64 && opt_csel_blk.text_byte_length == base_csel_blk.text_byte_length - 3u64);
+
+    // 5a. `OP_MUL_RI` imm=3 (`!writes_flags`, `LEA` 4B, FLAG_EVENT_NONE):
+    //     block-exit GPR liveness is conservatively `0xffff`, so `lea` stays live and live `sete dl` blocks Pass 1c (0B saved).
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MUL_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        immediate_value: 3u64,
+        ..
+    };
+    bufs.bf_instructions[2] = materialize_boolean(2u8, 0u8);
+    let base_mul_lea_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_mul_lea_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_mul_lea_live.admitted && opt_mul_lea_live.admitted && opt_mul_lea_live.text_byte_length == base_mul_lea_live.text_byte_length);
+
+    // 5b. `OP_MUL_RI` imm=7 (`IMUL` 4B, FLAG_EVENT_WRITE): kills flags, allowing Pass 1c (saves 3B).
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MUL_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        immediate_value: 7u64,
+        writes_flags: true,
+        ..
+    };
+    let base_mul_imm: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_mul_imm: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_mul_imm.admitted && opt_mul_imm.admitted && base_mul_imm.text_byte_length >= 3u64 && opt_mul_imm.text_byte_length == base_mul_imm.text_byte_length - 3u64);
 }
