@@ -427,3 +427,272 @@ fn control_only_projection_preserves_constant_branch_feasibility() {
     assert_eq!(compact, summary(&catalog()));
     assert_eq!(compact.reached_machines, vec![machine(1), machine(2)]);
 }
+
+#[test]
+fn callable_projection_preserves_transitive_callee_descriptor_flows() {
+    use abstract_operations::{InstantiatedFieldTypes, StructuralScalarStoreDestination};
+    use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, RecordFieldInitializer, RecordFieldValue, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+    };
+    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
+    use terminal_semantics::descriptor_results::{
+        DescriptorAnalysis, DescriptorContentsQuery, DescriptorPayloadTarget,
+    };
+
+    let record_ty = StructuralTypeId::new(1).unwrap();
+    let apply_field = StructuralFieldId::new(1).unwrap();
+    let bias_field = StructuralFieldId::new(2).unwrap();
+    let apply_ident = TerminalIdentityIndex(10);
+    let bias_ident = TerminalIdentityIndex(11);
+    let record_decl = StructuralTypeDeclaration {
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: record_ty,
+        identity: TerminalIdentityIndex(9),
+        declaration_identity: TerminalIdentityIndex(9),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::Record {
+            fields: vec![
+                StructuralFieldDeclaration {
+                    id: apply_field,
+                    identity: apply_ident,
+                    declaration_identity: apply_ident,
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                    field_type: StructuralFieldType::Scalar(ScalarType::Callable(contract())),
+                    inline_carrier: None,
+                },
+                StructuralFieldDeclaration {
+                    id: bias_field,
+                    identity: bias_ident,
+                    declaration_identity: bias_ident,
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    inline_carrier: None,
+                },
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+        scalar_restriction: None,
+    };
+    let record_place = PlaceId::new(1).unwrap();
+    let record_result = StructuralOperationResult {
+        place: record_place,
+        structural_type: record_ty,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    };
+    let successor = |edge_id, target_block| abstract_operations::AbstractSuccessor {
+        psi_edge: EdgeId::new(edge_id).unwrap(),
+        target: BlockId::new(target_block).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+
+    // Callable-bearing caller (m=1) mutates a sibling scalar field and calls a
+    // callable-free intermediate (m=5, constant-boolean branch -> LocalFull)
+    // which in turn calls a callable-free leaf (m=4, Minimal). An unrelated
+    // callable-free leaf (m=6) stays minimal.
+    let mut caller = function(
+        1,
+        Vec::new(),
+        vec![
+            O::SelectMachine {
+                psi_operation: operation(1),
+                result: AbstractResult {
+                    value: value(1),
+                    scalar_type: ScalarType::Callable(contract()),
+                },
+                descriptor: descriptor(1),
+            },
+            boolean(2),
+            O::EstablishRecord {
+                psi_operation: operation(3),
+                result: record_result.clone(),
+                instantiated: InstantiatedFieldTypes::default(),
+                fields: vec![
+                    RecordFieldInitializer {
+                        field: apply_field,
+                        value: RecordFieldValue::Scalar {
+                            value: value(1),
+                            range_obligation: None,
+                        },
+                    },
+                    RecordFieldInitializer {
+                        field: bias_field,
+                        value: RecordFieldValue::Scalar {
+                            value: value(2),
+                            range_obligation: None,
+                        },
+                    },
+                ],
+            },
+            boolean(4),
+            O::StructuralScalarFieldStore {
+                psi_operation: operation(5),
+                destination: StructuralScalarStoreDestination::OwnedResult {
+                    producer: operation(3),
+                    result: record_result,
+                },
+                path: Vec::new(),
+                field: bias_field,
+                opened_callable: None,
+                value: AbstractResult {
+                    value: value(4),
+                    scalar_type: ScalarType::Boolean,
+                },
+                range_obligation: None,
+            },
+        ],
+    );
+    *caller.blocks[0].operations.last_mut().unwrap() = O::Conditional {
+        condition: value(4),
+        when_true: successor(1, 2),
+        when_false: successor(2, 3),
+    };
+    caller.blocks.push(AbstractBlock {
+        block: BlockId::new(2).unwrap(),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![O::ReturnUnit {
+            psi_edge: EdgeId::new(3).unwrap(),
+            cleanup_actions: Vec::new(),
+        }],
+    });
+    caller.blocks.push(AbstractBlock {
+        block: BlockId::new(3).unwrap(),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![
+            call(6, AbstractCallTarget::Machine(machine(5)), Vec::new()),
+            O::ReturnUnit {
+                psi_edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        ],
+    });
+
+    let mut local_full_bridge = function(5, Vec::new(), vec![boolean(1)]);
+    *local_full_bridge.blocks[0].operations.last_mut().unwrap() = O::Conditional {
+        condition: value(1),
+        when_true: successor(1, 2),
+        when_false: successor(2, 3),
+    };
+    local_full_bridge.blocks.push(AbstractBlock {
+        block: BlockId::new(2).unwrap(),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![
+            call(2, AbstractCallTarget::Machine(machine(4)), Vec::new()),
+            O::ReturnUnit {
+                psi_edge: EdgeId::new(3).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        ],
+    });
+    local_full_bridge.blocks.push(AbstractBlock {
+        block: BlockId::new(3).unwrap(),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![O::ReturnUnit {
+            psi_edge: EdgeId::new(4).unwrap(),
+            cleanup_actions: Vec::new(),
+        }],
+    });
+
+    let functions = [
+        seed(caller),
+        seed(function(4, Vec::new(), Vec::new())),
+        seed(local_full_bridge),
+        seed(function(6, Vec::new(), Vec::new())),
+    ];
+    let types = [record_decl];
+    let catalog = catalog();
+    let program = project(&catalog, &types, &[], &functions, None, &[]).unwrap();
+
+    // Transitive callees (m=5 and m=4) retain full flows so DescriptorAnalysis
+    // on m=1 can summarize them and resolve payload_targets at the sibling store.
+    assert!(
+        !program
+            .graph
+            .iter()
+            .find(|row| row.id == machine(4))
+            .unwrap()
+            .flow
+            .is_empty()
+    );
+    assert!(
+        !program
+            .graph
+            .iter()
+            .find(|row| row.id == machine(5))
+            .unwrap()
+            .flow
+            .is_empty()
+    );
+    // Unreachable callable-free leaf (m=6) stays minimal.
+    assert!(
+        program
+            .graph
+            .iter()
+            .find(|row| row.id == machine(6))
+            .unwrap()
+            .flow
+            .is_empty()
+    );
+
+    let store_pos = (BlockId::new(1).unwrap(), 4);
+    let query = DescriptorContentsQuery::from_location(&DescriptorLocation {
+        root: record_place,
+        path: vec![DescriptorPathSegment::Field(bias_field)],
+    });
+    let mut analysis = DescriptorAnalysis::with_reference_slots(&types, &program.graph);
+    let targets = analysis.payload_targets(machine(1), store_pos, &query);
+    assert_eq!(
+        targets,
+        Some(vec![DescriptorPayloadTarget::Storage {
+            location: DescriptorLocation {
+                root: record_place,
+                path: vec![DescriptorPathSegment::Field(bias_field)],
+            },
+            completed: None,
+        }])
+    );
+
+    // Without callable contracts, no storage queries can run, so callable-free
+    // callees remain minimal.
+    let empty_catalog = TerminalCallableCatalog::default();
+    let compact = project(&empty_catalog, &types, &[], &functions, None, &[]).unwrap();
+    assert!(
+        compact
+            .graph
+            .iter()
+            .find(|row| row.id == machine(4))
+            .unwrap()
+            .flow
+            .is_empty()
+    );
+    assert!(
+        compact
+            .graph
+            .iter()
+            .find(|row| row.id == machine(6))
+            .unwrap()
+            .flow
+            .is_empty()
+    );
+}
