@@ -271,6 +271,32 @@ pub(super) const FIRST_PREFIX_MASK_128: [u8; 128] = {
     table
 };
 
+// A length group is a necessary condition for a prefix match. Both lookups
+// use the low six bits of the lane, so collisions only add candidates.
+#[cfg(target_arch = "x86_64")]
+pub(super) const LENGTH_GROUPS: [u8; 64] = {
+    let mut groups = [0; 64];
+    let mut width = 2;
+    while width <= MAX_KEYWORD_LEN {
+        groups[width] = 1 << (width % 8);
+        width += 1;
+    }
+    groups
+};
+
+#[cfg(target_arch = "x86_64")]
+pub(super) const PREFIX_LENGTHS: [u8; 64] = {
+    let mut lengths = [0; 64];
+    let mut prefixes = PREFIXES.as_slice();
+    while let [slot, rest @ ..] = prefixes {
+        if slot.width != 0 {
+            lengths[slot.word as usize & 63] |= LENGTH_GROUPS[slot.width as usize];
+        }
+        prefixes = rest;
+    }
+    lengths
+};
+
 /// Paired 8-bit group mask per ASCII second byte for `vptestmb` against `FIRST_PREFIX_MASK_128`.
 pub(super) const SECOND_PREFIX_MASK_128: [u8; 128] = {
     let mut table = [0u8; 128];
