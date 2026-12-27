@@ -151,14 +151,10 @@ machine walk_structural_domains(
                     let subj_id: u32 = match spec.has_subject_identity {
                         false -> 0u32,
                         true ->
-                            match spec.subject_name_start <= input.name_len && spec.subject_name_len <= input.name_len - spec.subject_name_start {
-                                true ->
-                                    |identity_table|::intern_identity(
-                                        scratch,
-                                        @input.name_pool[spec.subject_name_start..spec.subject_name_start + spec.subject_name_len]
-                                    ),
-                                false -> 0u32
-                            }
+                            |identity_table|::intern_identity(
+                                scratch,
+                                @input.name_pool[spec.subject_name_start..spec.subject_name_start + spec.subject_name_len]
+                            )
                     };
                     scratch.structural_domain_subject_idx[domain_index] = subj_id;
                     let prereqs_ok: bool8 = match spec.has_required_memberships {

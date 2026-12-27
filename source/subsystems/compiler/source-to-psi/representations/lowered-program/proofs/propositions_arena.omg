@@ -1622,23 +1622,18 @@ public machine pa_postorder_sum(
                 false -> 0u64,
                 true -> {
                     let visited: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.visited);
-                    match nlen <= visited.length {
+                    zero_u8_slice(@mutable visited[..nlen], 0u64);
+                    let root_job: PostorderWork = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
+                    match po_push_work(scratch, root_job) {
                         false -> 0u64,
                         true -> {
-                            zero_u8_slice(@mutable visited[..nlen], 0u64);
-                            let root_job: PostorderWork = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
-                            match po_push_work(scratch, root_job) {
-                                false -> 0u64,
-                                true -> {
-                                    // Each node is visited at most once and finishes at most once, plus at most clen edge pops.
-                                    let budget: u64 = nlen + nlen + clen + 1u64;
-                                    let ok: bool8 = po_loop(nodes, nlen, children, clen, scratch, budget);
-                                    let results: @[u64] = |dyn|::as_slice::<u64>(@scratch.results);
-                                    match ok && scratch.results_len > 0u64 && scratch.results_len <= results.length {
-                                        true -> results[scratch.results_len - 1u64],
-                                        _ -> 0u64
-                                    }
-                                }
+                            // Each node is visited at most once and finishes at most once, plus at most clen edge pops.
+                            let budget: u64 = nlen + nlen + clen + 1u64;
+                            let ok: bool8 = po_loop(nodes, nlen, children, clen, scratch, budget);
+                            let results: @[u64] = |dyn|::as_slice::<u64>(@scratch.results);
+                            match ok && scratch.results_len > 0u64 && scratch.results_len <= results.length {
+                                true -> results[scratch.results_len - 1u64],
+                                _ -> 0u64
                             }
                         }
                     }
