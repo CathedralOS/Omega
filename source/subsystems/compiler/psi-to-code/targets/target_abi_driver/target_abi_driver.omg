@@ -2,9 +2,9 @@ use {backend_register_model}/register_vocabulary.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 // Entry point for `source/subsystems/compiler/psi-to-code/targets/target_abi_driver`.
-// Composes all 12 `psi-to-code/targets/*` subpackages across the 6 hosted native targets
+// Composes all 13 `psi-to-code/targets/*` subpackages across the 6 hosted native targets
 // (`linux_x86_64`, `windows_x86_64`, `macos_x86_64`, `linux_arm64`, `windows_arm64`,
-// `macos_arm64`).
+// `macos_arm64`) plus `linux_riscv64` via `plan_and_verify_target_abi`.
 //
 // Directory map:
 // - `target_abi_driver.omg` — package entry point, cross-target driver, and unified stage entrypoints
@@ -1315,6 +1315,36 @@ public machine driver_aarch64_encode_table_lookup_raw_u8x16_reg(
     output: @mutable [u8]
 ) -> bool8 {
     |arch_lowering_and_isa|::arch_aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output).ok
+}
+
+public machine driver_riscv64_binary_word(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |arch_lowering_and_isa|::arch_riscv64_binary_word(operator, destination, left, right)
+}
+
+public machine driver_riscv64_syscall_expected_arguments(
+    number: i64
+) -> u8 {
+    |arch_lowering_and_isa|::arch_riscv64_syscall_expected_arguments(number)
+}
+
+public machine driver_riscv64_patch_call_pair_ok(
+    offset: i64
+) -> bool8 {
+    |arch_lowering_and_isa|::arch_riscv64_patch_call_pair_ok(offset)
+}
+
+public machine driver_riscv64_scalar_location_kind(
+    loc_kind: u8,
+    reg_num: u8,
+    stack_byte_offset: u32,
+    value_byte_offset: u32
+) -> u8 {
+    |arch_lowering_and_isa|::arch_riscv64_scalar_location(loc_kind, reg_num, stack_byte_offset, value_byte_offset).kind
 }
 
 public machine is_hosted_native_profile(

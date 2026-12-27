@@ -24,5 +24,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../isa-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../x86_64-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../isa-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../isa-riscv64" }));
     _ = builder.tests.group::<|driver_tests|::TargetAbiDriverTests::run, |driver_tests|::with_target_abi_driver_workspace>();
 }

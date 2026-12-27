@@ -15,6 +15,9 @@ use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;
 use refusals.omg;
 use stages/abi_and_layout.omg;
 use stages/register_and_call_abi.omg as reg_abi;
+use stages/arch_lowering_and_isa.omg as arch_isa;
+use {backend_isa_riscv64}/encoding.omg as rv_enc;
+use {backend_isa_riscv64}/selection/call.omg as rv_call;
 use target_abi_driver.omg as driver;
 
 public trait TargetAbiDriverTests {
@@ -29,7 +32,8 @@ public data TargetAbiDriverTestFn = machine(workspace: @mutable |driver|::Target
 
 public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable workspace);
 }
@@ -37,7 +41,8 @@ public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestF
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> ok(),
         _ -> fail()
@@ -47,7 +52,8 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -58,7 +64,8 @@ public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // x86-64 port-in intrinsic + allocatable rax (unit 0) + 8192-byte probed frame.
     mutable x64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     x64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
@@ -264,7 +271,8 @@ machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
     results: @[|driver|::TargetAbiDriverReport; 16]
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let x64_rep: |driver|::TargetAbiDriverReport = results[0];
     assert_true(x64_rep.ok && x64_rep.intrinsic_identity_length == 8u64 && x64_rep.prologue_bytes_len > 0u64);
     let a64_rep: |driver|::TargetAbiDriverReport = results[1];
@@ -280,7 +288,8 @@ public machine test_target_layout_and_runtime_abi_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown target profile ID (99).
     mutable bad_unknown: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     bad_unknown.profile = 99u8;
@@ -356,7 +365,8 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Retired intrinsic tag (`TAG_RETIRED_6`).
     mutable bad_retired: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     bad_retired.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
@@ -447,7 +457,8 @@ public machine test_wired_isa_x86_64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins across wired isa_x86_64 facade entrypoints.
     let iret: [u8; 2] = |driver|::driver_x86_interrupt_return_bytes();
     assert_true(iret[0u64] == 72u8 && iret[1u64] == 207u8);
@@ -476,7 +487,8 @@ public machine test_wired_isa_aarch64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive & negative twins for AArch64 pairable registers (X29+X30 vs X0+X1).
     assert_true(|driver|::driver_aarch64_pairable_registers(0u8, 29u8, 0u8, 30u8));
     assert_true(!|driver|::driver_aarch64_pairable_registers(0u8, 0u8, 0u8, 1u8));
@@ -497,7 +509,8 @@ public machine test_wired_isa_aarch64_driver_facade(
 
 public machine test_target_abi_driver_entrypoints()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // abi_and_layout
     assert_true(|driver|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
     assert_true(!|driver|::is_hosted_native_profile(|target_profile|::PROFILE_NONE));
@@ -535,9 +548,231 @@ public machine test_target_abi_driver_entrypoints()
 
 machine run_subtest_with_workspace<const Test: TargetAbiDriverTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ws: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable ws);
+}
+
+public machine test_linux_riscv64_end_to_end_and_negative_twins(
+    workspace: @mutable |driver|::TargetAbiDriverWorkspace
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    assert_true(|driver|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_RISCV64));
+
+    // Positive twin: end-to-end linux_riscv64 across Stages 1, 2, and 3.
+    let rv_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_RISCV64);
+    let rv_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, rv_req);
+    assert_true(rv_rep.ok && rv_rep.refusal == |refusals|::ABI_DRIVER_OK);
+    assert_true(rv_rep.profile == |target_profile|::PROFILE_LINUX_RISCV64);
+    assert_true(rv_rep.architecture == |target_profile|::ARCH_RISCV64 && rv_rep.object_format == |target_profile|::FMT_ELF);
+    assert_true(rv_rep.calling_policy == |calling_vocabulary|::POLICY_RISCV_LP64D);
+    assert_true(rv_rep.frame_abi_tag == |reg_abi|::FRAME_ABI_RISCV_LP64D);
+    assert_true(rv_rep.pointer_size == 8u64 && rv_rep.fat_descriptor_size == 16u64);
+    assert_true(rv_rep.boundary_record_size == 24u32 && rv_rep.boundary_record_alignment == 8u16);
+    assert_true(rv_rep.owner_bytes == 8u32 && rv_rep.descriptor_abi == |descriptor_io|::DESC_ABI_LINUX_KERNEL);
+    assert_true(rv_rep.physical_unit_count == 64u64 && rv_rep.physical_view_count == 64u64 && rv_rep.physical_class_count == 2u64);
+    assert_true(rv_rep.preservation_group_count == 24u64 && rv_rep.reserved_unit_count == 5u64 && !rv_rep.reserves_platform_register);
+    assert_true(rv_rep.callback_predicted_bytes == 8u16 && rv_rep.callback_fragment_bytes == 8u64);
+    assert_true(rv_rep.prologue_bytes_len > 0u64 && rv_rep.epilogue_bytes_len > 0u64 && rv_rep.entry_instruction_count == 1u64);
+    assert_true(rv_rep.isa_round_trip_verified && |refusals|::digest32_is_nonzero(@rv_rep.environment_identity));
+    assert_true(|refusals|::digest32_is_nonzero(@rv_rep.boundary_contract_commitment));
+
+    // Distinct sealed register-environment identity vs linux_x86_64 and linux_arm64.
+    let x64_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(
+        workspace,
+        |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64)
+    );
+    let a64_rep: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(
+        workspace,
+        |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_ARM64)
+    );
+    assert_true(x64_rep.ok && a64_rep.ok);
+    assert_true(!|refusals|::digest32_equal(@rv_rep.environment_identity, @x64_rep.environment_identity));
+    assert_true(!|refusals|::digest32_equal(@rv_rep.environment_identity, @a64_rep.environment_identity));
+
+    // Positive twins: allocatable s1 (9) / fs0 (40), 8192-byte probed frame, and portable float intrinsic.
+    mutable rv_s1: |driver|::TargetAbiDriverRequest = rv_req;
+    rv_s1.check_allocatable_unit = true;
+    rv_s1.requested_unit_id = 9u16; // s1
+    rv_s1.arch_lowering.frame_size_bytes = 8192u64;
+    rv_s1.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_FLOAT_BINARY,
+        primary_code: |numeric_intrinsics|::PFLOAT_ADD,
+        secondary_code: |numeric_intrinsics|::FLOAT_FORMAT_F64
+    };
+    let rep_s1: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, rv_s1);
+    assert_true(rep_s1.ok && rep_s1.prologue_bytes_len > 0u64 && rep_s1.epilogue_bytes_len > 0u64);
+
+    mutable rv_fs0: |driver|::TargetAbiDriverRequest = rv_req;
+    rv_fs0.check_allocatable_unit = true;
+    rv_fs0.requested_unit_id = 40u16; // fs0 (f8)
+    assert_true(|driver|::plan_and_verify_target_abi(workspace, rv_fs0).ok);
+
+    // Negative twins 1: wrong calling policies (SysV AMD64, AAPCS64, syscall policy for ordinary entry).
+    mutable bad_sysv: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_sysv.enforce_policy_override = true;
+    bad_sysv.policy_override = |calling_vocabulary|::POLICY_SYSTEM_V_AMD64;
+    let rep_bad_sysv: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_sysv);
+    assert_true(!rep_bad_sysv.ok && rep_bad_sysv.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+
+    mutable bad_aapcs: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_aapcs.enforce_policy_override = true;
+    bad_aapcs.policy_override = |calling_vocabulary|::POLICY_AAPCS64;
+    let rep_bad_aapcs: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_aapcs);
+    assert_true(!rep_bad_aapcs.ok && rep_bad_aapcs.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+
+    mutable bad_syscall_pol: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_syscall_pol.enforce_policy_override = true;
+    bad_syscall_pol.policy_override = |calling_vocabulary|::POLICY_LINUX_SYSCALL_RISCV64;
+    let rep_bad_syscall_pol: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_syscall_pol);
+    assert_true(!rep_bad_syscall_pol.ok && rep_bad_syscall_pol.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+
+    // Negative twin 2: realization facts pointer-size mismatch on RV64.
+    mutable bad_facts: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_facts.realization_facts.pointer_size = 4u64;
+    let rep_bad_facts: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_facts);
+    assert_true(!rep_bad_facts.ok && rep_bad_facts.refusal == |refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH);
+
+    // Negative twins 3: cross-OS / cross-arch descriptor I/O mismatches in both directions.
+    mutable bad_desc_win: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_desc_win.descriptor_profile_override = |target_profile|::PROFILE_WINDOWS_X64;
+    let rep_bad_desc_win: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_desc_win);
+    assert_true(!rep_bad_desc_win.ok && rep_bad_desc_win.refusal == |refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH);
+
+    mutable bad_desc_x64: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_desc_x64.descriptor_profile_override = |target_profile|::PROFILE_LINUX_X64;
+    let rep_bad_desc_x64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_desc_x64);
+    assert_true(!rep_bad_desc_x64.ok && rep_bad_desc_x64.refusal == |refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH);
+
+    mutable bad_x64_rv_desc: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    bad_x64_rv_desc.descriptor_profile_override = |target_profile|::PROFILE_LINUX_RISCV64;
+    let rep_bad_x64_rv_desc: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_x64_rv_desc);
+    assert_true(!rep_bad_x64_rv_desc.ok && rep_bad_x64_rv_desc.refusal == |refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH);
+
+    // Negative twins 4: Wasm-only and foreign-arch register intrinsics fail closed on RV64.
+    mutable bad_wasm_int: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_wasm_int.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_SIMPLE,
+        primary_code: |native_intrinsics|::TAG_WASM_MEMORY_GROW,
+        secondary_code: 0u8
+    };
+    let rep_bad_wasm_int: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_wasm_int);
+    assert_true(!rep_bad_wasm_int.ok && rep_bad_wasm_int.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+
+    mutable bad_port_in: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_port_in.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 6u8, // BF_ASM_PORT_IN
+        secondary_code: 0u8
+    };
+    let rep_bad_port_in: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_port_in);
+    assert_true(!rep_bad_port_in.ok && rep_bad_port_in.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+
+    mutable bad_pause: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_pause.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 24u8,
+        secondary_code: 0u8
+    };
+    let rep_bad_pause: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_pause);
+    assert_true(!rep_bad_pause.ok && rep_bad_pause.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+
+    // Negative twin 5: inapplicable Darwin platform overlay on RV64.
+    mutable bad_overlay: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_overlay.force_darwin_platform_overlay = true;
+    let rep_bad_overlay: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_overlay);
+    assert_true(!rep_bad_overlay.ok && rep_bad_overlay.refusal == |refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID);
+
+    // Negative twins 6: reserved/frame-chain register conflicts (x0=0, sp=2, gp=3, tp=4, s0/fp=8).
+    mutable bad_sp: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_sp.check_allocatable_unit = true;
+    bad_sp.requested_unit_id = 2u16;
+    let rep_bad_sp: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_sp);
+    assert_true(!rep_bad_sp.ok && rep_bad_sp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+
+    mutable bad_fp: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_fp.check_allocatable_unit = true;
+    bad_fp.requested_unit_id = 8u16;
+    let rep_bad_fp: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_fp);
+    assert_true(!rep_bad_fp.ok && rep_bad_fp.refusal == |refusals|::ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT);
+
+    // Negative twins 7: callback geometry violations (x0, s0, t6, empty placements).
+    mutable bad_cb_zero: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_cb_zero.arch_lowering.callback_root_index = 0u8;
+    let rep_bad_cb_zero: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_cb_zero);
+    assert_true(!rep_bad_cb_zero.ok && rep_bad_cb_zero.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
+
+    mutable bad_cb_empty: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_cb_empty.arch_lowering.empty_callback_placements = true;
+    let rep_bad_cb_empty: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_cb_empty);
+    assert_true(!rep_bad_cb_empty.ok && rep_bad_cb_empty.refusal == |refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID);
+
+    // Negative twins 8: frame protocol violations & corrupted model identity & corrupted entry word.
+    mutable bad_frame_align: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_frame_align.arch_lowering.frame_size_bytes = 24u64;
+    let rep_bad_frame_align: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_frame_align);
+    assert_true(!rep_bad_frame_align.ok && rep_bad_frame_align.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+
+    mutable bad_slot_align: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_slot_align.arch_lowering.frame_slot_offset_bytes = 3u64;
+    let rep_bad_slot_align: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_slot_align);
+    assert_true(!rep_bad_slot_align.ok && rep_bad_slot_align.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+
+    mutable bad_probe: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_probe.arch_lowering.frame_size_bytes = 8192u64;
+    bad_probe.arch_lowering.use_probe_touches_override = true;
+    bad_probe.arch_lowering.frame_probe_touches_override = 0u32;
+    let rep_bad_probe: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_probe);
+    assert_true(!rep_bad_probe.ok && rep_bad_probe.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+
+    mutable bad_model_id: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_model_id.arch_lowering.corrupt_model_identity = true;
+    let rep_bad_model_id: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_model_id);
+    assert_true(!rep_bad_model_id.ok && rep_bad_model_id.refusal == |refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID);
+
+    mutable bad_entry: |driver|::TargetAbiDriverRequest = rv_req;
+    bad_entry.arch_lowering.corrupt_generated_entry = true;
+    let rep_bad_entry: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_entry);
+    assert_true(!rep_bad_entry.ok && rep_bad_entry.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
+
+    // Negative twins 9: invalid RV64 object formats (Mach-O, PE) and syscall policy in Stage 2/3.
+    let rv_macho: |target_profile|::NativeTarget = |target_profile|::native_target(|target_profile|::ARCH_RISCV64, |target_profile|::FMT_MACHO, 8u64, 8u64);
+    let rv_coff: |target_profile|::NativeTarget = |target_profile|::native_target(|target_profile|::ARCH_RISCV64, |target_profile|::FMT_COFF, 8u64, 8u64);
+    let bad_call_macho: |reg_abi|::BoundaryCallPlanReport = |reg_abi|::plan_and_verify_boundary_call(
+        @mutable workspace.plan_hasher,
+        rv_macho,
+        |calling_vocabulary|::POLICY_RISCV_LP64D
+    );
+    assert_true(!bad_call_macho.ok && bad_call_macho.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+    let bad_call_syscall: |reg_abi|::BoundaryCallPlanReport = |reg_abi|::plan_and_verify_boundary_call(
+        @mutable workspace.plan_hasher,
+        |target_profile|::target_linux_riscv64(),
+        |calling_vocabulary|::POLICY_LINUX_SYSCALL_RISCV64
+    );
+    assert_true(!bad_call_syscall.ok && bad_call_syscall.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+    mutable pro_buf: [u8; 128];
+    mutable epi_buf: [u8; 128];
+    let bad_arch_coff: |arch_isa|::ArchLoweringReport = |arch_isa|::verify_arch_lowering_and_isa(
+        @mutable workspace.isa_scratch,
+        @mutable pro_buf[..],
+        @mutable epi_buf[..],
+        rv_coff,
+        rv_rep.environment_identity,
+        |arch_isa|::default_arch_lowering_request(|target_profile|::ARCH_RISCV64)
+    );
+    assert_true(!bad_arch_coff.ok && bad_arch_coff.refusal == |refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
+
+    // Positive & negative twins for wired RV64 facade helpers.
+    assert_true(|driver|::driver_riscv64_binary_word(|rv_enc|::ALU_ADD, |rv_enc|::RV_A0, 11u8, 12u8) == 12944691u32);
+    assert_true(|driver|::driver_riscv64_syscall_expected_arguments(64i64) == 3u8);
+    assert_true(|driver|::driver_riscv64_syscall_expected_arguments(1i64) == 0u8);
+    assert_true(|driver|::driver_riscv64_patch_call_pair_ok(4096i64));
+    assert_true(!|driver|::driver_riscv64_patch_call_pair_ok(4294967296i64));
+    assert_true(|driver|::driver_riscv64_scalar_location_kind(0u8, |rv_enc|::RV_A0, 0u32, 0u32) == |rv_call|::SCALAR_LOC_INT_REG);
+    assert_true(|driver|::driver_riscv64_scalar_location_kind(0u8, 8u8, 0u32, 0u32) == |rv_call|::SCALAR_LOC_INVALID);
 }
 
 // The matrix and all variants share one validation of each physical model.
@@ -546,11 +781,13 @@ public machine test_target_abi_driver_cases(
 )
     satisfies TargetAbiDriverTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     test_all_six_hosted_targets_full_abi_and_isa_matrix(workspace);
     run_subtest_with_workspace::<test_target_layout_and_runtime_abi_negative_twins>();
     run_subtest_with_workspace::<test_intrinsics_registers_callbacks_and_frames_negative_twins>();
     run_subtest_with_workspace::<test_wired_isa_x86_64_driver_facade>();
     run_subtest_with_workspace::<test_wired_isa_aarch64_driver_facade>();
+    run_subtest_with_workspace::<test_linux_riscv64_end_to_end_and_negative_twins>();
     test_target_abi_driver_entrypoints();
 }

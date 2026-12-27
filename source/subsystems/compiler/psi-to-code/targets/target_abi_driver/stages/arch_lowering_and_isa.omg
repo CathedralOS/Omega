@@ -37,6 +37,10 @@ use {backend_isa_aarch64}/memory/frame_protocol.omg as aarch64_isa_frame;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as aarch64_immediate_offset;
 use {backend_isa_aarch64}/encoding/selected_form_encoding.omg as aarch64_selected_form;
 use {backend_isa_aarch64}/isa_aarch64.omg as aarch64_isa_entry;
+use {backend_isa_riscv64}/encoding.omg as rv_enc;
+use {backend_isa_riscv64}/binding.omg as rv_bnd;
+use {backend_isa_riscv64}/selection/call.omg as rv_call;
+use {backend_isa_riscv64}/isa_riscv64.omg as rv_isa_entry;
 use refusals.omg;
 
 public data IsaEncodingScratch {
@@ -101,7 +105,11 @@ public machine default_arch_lowering_request(
 ) -> ArchLoweringRequest {
     let default_root: u8 = match architecture == |target_profile|::ARCH_X86_64 {
         true -> 7u8, // rdi on x86-64
-        false -> 0u8 // x0 on AArch64
+        false ->
+            match architecture == |target_profile|::ARCH_RISCV64 {
+                true -> |rv_enc|::RV_A0, // a0 (x10) on RV64 LP64D
+                false -> 0u8 // x0 on AArch64
+            }
     };
     ArchLoweringRequest {
         callback_root_index: default_root,
@@ -130,7 +138,12 @@ public machine verify_arch_lowering_and_isa(
         false -> {
             match native_target.architecture == |target_profile|::ARCH_AARCH64 {
                 true -> verify_aarch64_lowering_and_isa(scratch, prologue_bytes, epilogue_bytes, native_target, physical_model_identity, request),
-                false -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
+                false -> {
+                    match native_target.architecture == |target_profile|::ARCH_RISCV64 {
+                        true -> verify_riscv64_lowering_and_isa(scratch, prologue_bytes, epilogue_bytes, native_target, physical_model_identity, request),
+                        false -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
+                    }
+                }
             }
         }
     };
@@ -606,4 +619,337 @@ public machine arch_aarch64_encode_table_lookup_raw_u8x16_reg(
     ensures result.next_len <= output.length
 {
     |aarch64_isa_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
+}
+
+machine decode_rv_imm12_sext(
+    word: u32
+) -> i64 {
+    let raw: u32 = word >> 20u32;
+    transition raw >= 2048u32 {
+        true -> (raw as i64) - 4096i64,
+        false -> raw as i64
+    }
+}
+
+machine write_rv_word_if_room(
+    output: @mutable [u8],
+    offset: u64,
+    word: u32
+) -> u64
+    requires offset <= output.length
+    ensures result <= output.length
+{
+    let outcome: u64 = match output.length - offset >= 4u64 {
+        true -> {
+            _ = |codec_bytes|::write_u32(output, offset, word);
+            offset + 4u64
+        },
+        false -> offset
+    };
+    outcome
+}
+
+machine encode_rv_words_slice(
+    output: @mutable [u8],
+    offset: u64,
+    words: @[u32],
+    word_index: u64,
+    word_count: u64
+) -> u64
+    requires offset <= output.length && word_count <= words.length && word_index <= word_count
+    ensures result <= output.length
+    terminates by word_count - word_index
+{
+    let outcome: u64 = match word_index >= word_count {
+        true -> offset,
+        false -> {
+            match output.length - offset < 4u64 {
+                true -> offset,
+                false -> {
+                    let next_offset: u64 = write_rv_word_if_room(output, offset, words[word_index]);
+                    encode_rv_words_slice(output, next_offset, words, word_index + 1u64, word_count)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data RvEncodeSequenceResult [copy] {
+    ok: bool8;
+    byte_len: u64;
+}
+
+machine encode_rv_bound_words_into(
+    bound: @[|rv_bnd|::RvBoundInst],
+    bound_count: u64,
+    output: @mutable [u8]
+) -> RvEncodeSequenceResult
+    requires bound_count <= bound.length
+{
+    step(bound, bound_count, output, 0u64, 0u64)
+
+    machine step(
+        insts: @[|rv_bnd|::RvBoundInst],
+        total: u64,
+        out: @mutable [u8],
+        inst_index: u64,
+        byte_offset: u64
+    ) -> RvEncodeSequenceResult
+        requires total <= insts.length && inst_index <= total && byte_offset <= out.length
+        terminates by total - inst_index
+    {
+        let outcome: RvEncodeSequenceResult = match inst_index >= total {
+            true -> RvEncodeSequenceResult { ok: true, byte_len: byte_offset },
+            false -> {
+                let inst: |rv_bnd|::RvBoundInst = insts[inst_index];
+                match inst.op == |rv_bnd|::OP_CONSTANT {
+                    true -> {
+                        mutable const_words: [u32; 8];
+                        let word_count: u64 = |rv_isa_entry|::riscv64_constant_into(@mutable const_words[..], 0u64, inst.dest, inst.imm);
+                        match word_count == 0u64 || out.length - byte_offset < word_count * 4u64 {
+                            true -> RvEncodeSequenceResult { ok: false, byte_len: byte_offset },
+                            false -> {
+                                let next_off: u64 = encode_rv_words_slice(out, byte_offset, @const_words[..], 0u64, word_count);
+                                step(insts, total, out, inst_index + 1u64, next_off)
+                            }
+                        }
+                    },
+                    false -> {
+                        let word_ok: bool8 = inst.op == |rv_bnd|::OP_ADD_IMM || inst.op == |rv_bnd|::OP_BINARY_ADD || inst.op == |rv_bnd|::OP_LOAD
+                            || inst.op == |rv_bnd|::OP_STORE;
+                        match !word_ok || out.length - byte_offset < 4u64 {
+                            true -> RvEncodeSequenceResult { ok: false, byte_len: byte_offset },
+                            false -> {
+                                let word: u32 = match inst.op == |rv_bnd|::OP_ADD_IMM {
+                                    true -> |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 0u32, inst.dest, inst.left, 0u8), inst.imm),
+                                    false ->
+                                        match inst.op == |rv_bnd|::OP_BINARY_ADD {
+                                            true -> |rv_isa_entry|::riscv64_binary_word(inst.aux0, inst.dest, inst.left, inst.right),
+                                            false ->
+                                                match inst.op == |rv_bnd|::OP_LOAD {
+                                                    true -> |rv_enc|::rv_load(inst.aux0, inst.dest, inst.left, inst.imm),
+                                                    false -> |rv_enc|::rv_store(inst.aux0, inst.left, inst.right, inst.imm)
+                                                }
+                                        }
+                                };
+                                let next_off: u64 = write_rv_word_if_room(out, byte_offset, word);
+                                step(insts, total, out, inst_index + 1u64, next_off)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine verify_riscv64_lowering_and_isa(
+    scratch: @mutable IsaEncodingScratch,
+    prologue_bytes: @mutable [u8],
+    epilogue_bytes: @mutable [u8],
+    native_target: |target_profile|::NativeTarget,
+    physical_model_identity: [u8; 32],
+    request: ArchLoweringRequest
+) -> ArchLoweringReport
+    requires prologue_bytes.length == 128u64 && epilogue_bytes.length == 128u64
+{
+    // 1. Linux RV64 ELF target and syscall arity agreement (`write`=64, `exit`=93, `exit_group`=94).
+    let syscall_ok: bool8 = native_target.object_format == |target_profile|::FMT_ELF && |rv_isa_entry|::riscv64_syscall_expected_arguments(64i64) == 3u8
+        && |rv_isa_entry|::riscv64_syscall_expected_arguments(93i64) == 1u8 && |rv_isa_entry|::riscv64_syscall_expected_arguments(94i64) == 1u8
+        && |rv_isa_entry|::riscv64_syscall_expected_arguments(1i64) == 0u8;
+    let outcome: ArchLoweringReport = match !syscall_ok {
+        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 11u8),
+        false -> {
+            // 2. LP64D callback root (`a0..a7`) and PC-relative data-address pair agreement (8 bytes).
+            let valid_root: bool8 = request.callback_root_index >= |rv_enc|::RV_A0 && request.callback_root_index <= |rv_enc|::RV_A7;
+            match request.empty_callback_placements || !valid_root {
+                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, request.callback_root_index),
+                false -> {
+                    let data_pair: |rv_enc|::EncodePairResult = |rv_isa_entry|::riscv64_patch_data_address_pair(request.callback_root_index, 16i64);
+                    let rd0: u8 = ((data_pair.word0 >> 7u32) & 31u32) as u8;
+                    let rd1: u8 = ((data_pair.word1 >> 7u32) & 31u32) as u8;
+                    let rs1_1: u8 = ((data_pair.word1 >> 15u32) & 31u32) as u8;
+                    let cb_ok: bool8 = data_pair.ok && (data_pair.word0 & 127u32) == 23u32 && (data_pair.word1 & 127u32) == 19u32 && rd0 == request.callback_root_index
+                        && rd1 == request.callback_root_index && rs1_1 == request.callback_root_index && decode_rv_imm12_sext(data_pair.word1) == 16i64;
+                    match !cb_ok {
+                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, 253u8),
+                        false -> {
+                            _ = |codec_bytes|::write_u32(@mutable scratch.callback_bytes[..], 0u64, data_pair.word0);
+                            _ = |codec_bytes|::write_u32(@mutable scratch.callback_bytes[..], 4u64, data_pair.word1);
+                            // 3. LP64D frame protocol validation (16-byte stack align, 8-byte slot align) & real prologue/epilogue binding.
+                            let bad_probe: bool8 = request.use_probe_touches_override && request.frame_size_bytes > 4096u64 && request.frame_probe_touches_override == 0u32;
+                            mutable supplied_identity: [u8; 32] = physical_model_identity;
+                            match request.corrupt_model_identity {
+                                true -> {
+                                    supplied_identity[0u64] = supplied_identity[0u64] ^ 1u8;
+                                },
+                                false -> {}
+                            };
+                            let model_matches: bool8 = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
+                            let bad_frame: bool8 = !model_matches || bad_probe || request.frame_size_bytes == 0u64 || request.frame_size_bytes > 1073741824u64
+                                || (request.frame_size_bytes % 16u64) != 0u64 || (request.frame_slot_offset_bytes % 8u64) != 0u64 || request.frame_slot_offset_bytes >= request.frame_size_bytes;
+                            match bad_frame {
+                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, 1u8),
+                                false -> {
+                                    let saved_int: [|rv_bnd|::RvSavedSlot; 1] = [|rv_bnd|::RvSavedSlot { offset: request.frame_slot_offset_bytes as i64, reg_num: 9u8 // s1
+                                    }];
+                                    let empty_float: [|rv_bnd|::RvSavedSlot; 0] = [];
+                                    mutable pro_bound: [|rv_bnd|::RvBoundInst; 16];
+                                    mutable epi_bound: [|rv_bnd|::RvBoundInst; 16];
+                                    let pro_count: u64 = |rv_isa_entry|::riscv64_bind_enter_leave_into(
+                                        @mutable pro_bound[..],
+                                        0u64,
+                                        true,
+                                        request.frame_size_bytes as i64,
+                                        @saved_int[..],
+                                        @empty_float[..]
+                                    );
+                                    let epi_count: u64 = |rv_isa_entry|::riscv64_bind_enter_leave_into(
+                                        @mutable epi_bound[..],
+                                        0u64,
+                                        false,
+                                        request.frame_size_bytes as i64,
+                                        @saved_int[..],
+                                        @empty_float[..]
+                                    );
+                                    let pro_enc: RvEncodeSequenceResult = encode_rv_bound_words_into(@pro_bound[..], pro_count, prologue_bytes);
+                                    let epi_enc: RvEncodeSequenceResult = encode_rv_bound_words_into(@epi_bound[..], epi_count, epilogue_bytes);
+                                    match pro_count == 0u64 || epi_count == 0u64 || !pro_enc.ok || !epi_enc.ok || pro_enc.byte_len == 0u64 || epi_enc.byte_len == 0u64 {
+                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, 2u8),
+                                        false -> {
+                                            // 4. Generated entry return word (`jalr x0, ra, 0` = 32871u32).
+                                            let expected_ret: u32 = |rv_enc|::rv_return_word();
+                                            let entry_word: u32 = match request.corrupt_generated_entry {
+                                                true -> 0u32,
+                                                false -> expected_ret
+                                            };
+                                            _ = |codec_bytes|::write_u32(@mutable scratch.entry_bytes[..], 0u64, entry_word);
+                                            let decoded_word: u32 = |codec_bytes|::u32_from_le_bytes(
+                                                scratch.entry_bytes[0u64],
+                                                scratch.entry_bytes[1u64],
+                                                scratch.entry_bytes[2u64],
+                                                scratch.entry_bytes[3u64]
+                                            );
+                                            match decoded_word != expected_ret || expected_ret != 32871u32 {
+                                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID, 1u8),
+                                                false -> {
+                                                    // 5. Real RV64IM, RV64FD, control, trap, and LP64D call selection checks.
+                                                    let add_ok: bool8 = |rv_isa_entry|::riscv64_binary_word(|rv_enc|::ALU_ADD, |rv_enc|::RV_A0, 11u8, 12u8) == 12944691u32;
+                                                    let fadd_ok: bool8 = |rv_isa_entry|::riscv64_float_binary_word(
+                                                        |rv_enc|::FP_DOUBLE,
+                                                        |rv_enc|::FP_BIN_ADD,
+                                                        |rv_enc|::RM_NEAREST_EVEN,
+                                                        |rv_enc|::RV_FA0,
+                                                        11u8,
+                                                        12u8
+                                                    ) == 46499155u32;
+                                                    let branch_ok: bool8 = |rv_isa_entry|::riscv64_branch_word(|rv_enc|::COND_EQ, |rv_enc|::RV_A0, 11u8, 16i64).ok
+                                                        && !|rv_isa_entry|::riscv64_branch_word(|rv_enc|::COND_EQ, |rv_enc|::RV_A0, 11u8, 3i64).ok;
+                                                    let jal_ok: bool8 = |rv_isa_entry|::riscv64_jal_word(|rv_enc|::RV_RA, 16i64).ok && !|rv_isa_entry|::riscv64_jal_word(
+                                                        |rv_enc|::RV_RA,
+                                                        3i64
+                                                    ).ok;
+                                                    let call_pair_ok: bool8 = |rv_isa_entry|::riscv64_patch_call_pair(4096i64).ok && !|rv_isa_entry|::riscv64_patch_call_pair(4294967296i64).ok;
+                                                    let sys_words_ok: bool8 = |rv_enc|::rv_ecall_word() == 115u32 && |rv_enc|::rv_trap_word() == 1048691u32;
+                                                    let loc_ok: bool8 = |rv_isa_entry|::riscv64_scalar_location(0u8, |rv_enc|::RV_A0, 0u32, 0u32).kind == |rv_call|::SCALAR_LOC_INT_REG
+                                                        && |rv_isa_entry|::riscv64_scalar_location(0u8, 8u8, 0u32, 0u32).kind == |rv_call|::SCALAR_LOC_INVALID;
+                                                    mutable const_words: [u32; 8];
+                                                    let const_count: u64 = |rv_isa_entry|::riscv64_constant_into(
+                                                        @mutable const_words[..],
+                                                        0u64,
+                                                        |rv_enc|::RV_A0,
+                                                        0x1234_5678_9abc_def0i64
+                                                    );
+                                                    mutable sel_insts: [|rv_bnd|::RvSelectedInst; 16];
+                                                    let call_sel_count: u64 = |rv_isa_entry|::riscv64_select_call_site_into(
+                                                        @mutable sel_insts[..],
+                                                        0u64,
+                                                        1u64,
+                                                        16i64,
+                                                        false,
+                                                        0u64
+                                                    );
+                                                    let ret_sel_count: u64 = |rv_isa_entry|::riscv64_select_return_scalar_into(
+                                                        @mutable sel_insts[..],
+                                                        call_sel_count,
+                                                        |rv_call|::RET_INT,
+                                                        1u64,
+                                                        64u8,
+                                                        true
+                                                    );
+                                                    let exit_sel_count: u64 = |rv_isa_entry|::riscv64_select_hosted_exit_into(
+                                                        @mutable sel_insts[..],
+                                                        ret_sel_count,
+                                                        |rv_bnd|::RvRegSpec {
+                                                            value_id: 0u64,
+                                                            kind: |rv_bnd|::REG_FIXED_INT,
+                                                            reg_num: |rv_enc|::RV_A0
+                                                        }
+                                                    );
+                                                    let isa_ok: bool8 = add_ok && fadd_ok && branch_ok && jal_ok && call_pair_ok && sys_words_ok
+                                                        && loc_ok && const_count > 0u64 && call_sel_count > 0u64 && ret_sel_count > call_sel_count
+                                                        && exit_sel_count > ret_sel_count;
+                                                    match !isa_ok {
+                                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 3u8),
+                                                        false ->
+                                                            ArchLoweringReport {
+                                                                ok: true,
+                                                                refusal: |refusals|::ABI_DRIVER_OK,
+                                                                detail: 0u8,
+                                                                has_direct_exit_syscall: true,
+                                                                exit_syscall_number: 94u32,
+                                                                callback_predicted_bytes: 8u16,
+                                                                callback_fragment_bytes: 8u64,
+                                                                prologue_bytes_len: pro_enc.byte_len,
+                                                                epilogue_bytes_len: epi_enc.byte_len,
+                                                                entry_instruction_count: 1u64,
+                                                                float_arith_min_bytes: 4u16,
+                                                                isa_round_trip_verified: true
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine arch_riscv64_binary_word(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |rv_isa_entry|::riscv64_binary_word(operator, destination, left, right)
+}
+
+public machine arch_riscv64_syscall_expected_arguments(
+    number: i64
+) -> u8 {
+    |rv_isa_entry|::riscv64_syscall_expected_arguments(number)
+}
+
+public machine arch_riscv64_patch_call_pair_ok(
+    offset: i64
+) -> bool8 {
+    |rv_isa_entry|::riscv64_patch_call_pair(offset).ok
+}
+
+public machine arch_riscv64_scalar_location(
+    loc_kind: u8,
+    reg_num: u8,
+    stack_byte_offset: u32,
+    value_byte_offset: u32
+) -> |rv_call|::RvScalarLocation {
+    |rv_isa_entry|::riscv64_scalar_location(loc_kind, reg_num, stack_byte_offset, value_byte_offset)
 }
