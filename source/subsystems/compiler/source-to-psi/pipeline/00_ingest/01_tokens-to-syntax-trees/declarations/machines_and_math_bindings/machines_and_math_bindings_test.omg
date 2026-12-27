@@ -1,10 +1,14 @@
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
 use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use clauses/effects.omg;
+use clauses/facts.omg;
 use machines_and_math_bindings.omg as bindings;
 
 public data Trap {}
@@ -151,4 +155,104 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
             |tokens|::compact_token_stream_release(move stream);
         }
     };
+}
+
+machine parse_outcome_group_probe(
+    kind: |declarations|::ClauseKind
+) -> |facts|::Result
+    crashes? Trap {
+    let source: @[u8] = "x->{y}";
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
+            |tokens|::stream_init(@mutable stream, 6u32);
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW, 1u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE, 3u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE, 5u32));
+            |tokens|::stream_finish(@mutable stream);
+            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            let label: |input|::OptionalLabel = |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: cursor };
+            let outcome: |facts|::Result = run_with_tables(source, @stream, label, kind);
+            |tokens|::compact_token_stream_release(move stream);
+            outcome
+        }
+    }
+
+    machine run_with_tables(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        label: |input|::OptionalLabel,
+        kind: |declarations|::ClauseKind
+    ) -> |facts|::Result
+        crashes? Trap {
+        match |trees|::syntax_tree_tables_create() {
+            |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
+                mutable table: |trees|::SyntaxTreeTables = move table_init;
+                let outcome: |facts|::Result = run_with_clause_page(source, stream, label, kind, @mutable table);
+                |trees|::syntax_tree_tables_release(move table);
+                outcome
+            }
+        }
+    }
+
+    machine run_with_clause_page(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        label: |input|::OptionalLabel,
+        kind: |declarations|::ClauseKind,
+        table: @mutable |trees|::SyntaxTreeTables
+    ) -> |facts|::Result
+        crashes? Trap {
+        match |declarations|::clause_page_create() {
+            |declarations|::ClausePageCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |declarations|::ClausePageCreateOutcome::Ok { value as page_init } -> {
+                mutable page: |declarations|::ClausePage = move page_init;
+                let outcome: |facts|::Result = run_with_stack(source, stream, label, kind, @mutable page, table);
+                |declarations|::clause_page_release(move page);
+                outcome
+            }
+        }
+    }
+
+    machine run_with_stack(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        label: |input|::OptionalLabel,
+        kind: |declarations|::ClauseKind,
+        page: @mutable |declarations|::ClausePage,
+        table: @mutable |trees|::SyntaxTreeTables
+    ) -> |facts|::Result
+        crashes? Trap {
+        match |refs|::stack_create() {
+            |refs|::StackCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                mutable stack: |refs|::Stack = move stack_init;
+                let outcome: |facts|::Result = |facts|::parse_machine_facts(source, stream, label, kind, 1u32, false, false, page, table, @mutable stack);
+                |refs|::stack_release(move stack);
+                outcome
+            }
+        }
+    }
+}
+
+public machine test_outcome_group_restricted_to_ensures_clauses()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap {
+    // Positive twin: `ensures x->{y}` parses as an outcome-group clause.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures) in |facts|::Result::Parsed);
+    // Negative twins: `requires x->{y}` and `crashes Trap x->{y}` must fail closed instead of dropping `x`.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Requires) in |facts|::Result::ExpectedSeparator);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Crashes { cause: 1u32, modality: 1u8 }) in |facts|::Result::ExpectedSeparator);
 }
