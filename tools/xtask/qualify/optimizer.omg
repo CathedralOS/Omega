@@ -18,6 +18,17 @@ use arithmetic.omg;
 use dag_reports.omg;
 use producer_pin.omg;
 
+machine close_two_arenas(
+    first_arena: |page_arena|::PageArena,
+    second_arena: |page_arena|::PageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move first_arena);
+    |page_arena|::arena_close(move second_arena);
+}
+
 // Optimizer qualification runner (`tools/xtask/src/qualification/optimizer.rs`)
 // and sample execution loop over `{xtask_samples}/application.omg`.
 
@@ -517,39 +528,77 @@ public machine run_rust_optimizer_suites(
         }
     }
 
-    machine build_static_wire_roster(
+    machine build_static_roster(
+        roster_tag: u64,
+        count: u64
     ) -> |dag_reports|::RosterOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        build_wire_step(|page_arena|::text_list_open(), 0u64)
+        build_step(|page_arena|::text_list_open(), roster_tag, 0u64, count)
 
-        machine build_wire_step(
+        machine build_step(
             opened: |page_arena|::TextListOpenOutcome,
-            index: u64
+            roster_tag: u64,
+            index: u64,
+            count: u64
         ) -> |dag_reports|::RosterOutcome
-            requires index <= |dag_reports|::WIRE_TEST_COUNT
-            terminates by |dag_reports|::WIRE_TEST_COUNT - index
+            requires index <= count
+            terminates by count - index
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
             transition move opened {
                 |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
                 |page_arena|::TextListOpenOutcome::Ready { list } ->
-                    match index >= |dag_reports|::WIRE_TEST_COUNT {
+                    match index >= count {
                         true -> |dag_reports|::RosterOutcome::Ready { list: move list },
-                        false ->
-                            match |page_arena|::text_list_push(move list, |dag_reports|::wire_test_at(index)) {
-                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                    |page_arena|::text_list_close(move kept);
+                        false -> {
+                            let item: @[u8] = match roster_tag {
+                                0u64 ->
+                                    match index < |dag_reports|::WIRE_TEST_COUNT {
+                                        true -> |dag_reports|::wire_test_at(index),
+                                        false -> ""
+                                    },
+                                1u64 ->
+                                    match index < |dag_reports|::SHIFT_PROOF_COUNT {
+                                        true -> |dag_reports|::shift_proof_at(index),
+                                        false -> ""
+                                    },
+                                2u64 ->
+                                    match index < |dag_reports|::PUBLISHED_OBJECT_COUNT {
+                                        true -> |dag_reports|::published_object_at(index),
+                                        false -> ""
+                                    },
+                                unexpected_roster_tag -> ""
+                            };
+                            match roster_tag > 2u64 {
+                                true -> {
+                                    |page_arena|::text_list_close(move list);
                                     |dag_reports|::RosterOutcome::Failed
                                 },
-                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
-                                    build_wire_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
+                                false ->
+                                    match |page_arena|::text_list_push(move list, item) {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            |dag_reports|::RosterOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                            build_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, roster_tag, index + 1u64, count)
+                                    }
                             }
+                        }
                     }
             }
         }
+    }
+
+    machine build_static_wire_roster(
+    ) -> |dag_reports|::RosterOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        build_static_roster(0u64, |dag_reports|::WIRE_TEST_COUNT)
     }
 
     machine build_static_shift_roster(
@@ -557,34 +606,7 @@ public machine run_rust_optimizer_suites(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        build_shift_step(|page_arena|::text_list_open(), 0u64)
-
-        machine build_shift_step(
-            opened: |page_arena|::TextListOpenOutcome,
-            index: u64
-        ) -> |dag_reports|::RosterOutcome
-            requires index <= |dag_reports|::SHIFT_PROOF_COUNT
-            terminates by |dag_reports|::SHIFT_PROOF_COUNT - index
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition move opened {
-                |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
-                |page_arena|::TextListOpenOutcome::Ready { list } ->
-                    match index >= |dag_reports|::SHIFT_PROOF_COUNT {
-                        true -> |dag_reports|::RosterOutcome::Ready { list: move list },
-                        false ->
-                            match |page_arena|::text_list_push(move list, |dag_reports|::shift_proof_at(index)) {
-                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                    |page_arena|::text_list_close(move kept);
-                                    |dag_reports|::RosterOutcome::Failed
-                                },
-                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
-                                    build_shift_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
-                            }
-                    }
-            }
-        }
+        build_static_roster(1u64, |dag_reports|::SHIFT_PROOF_COUNT)
     }
 
     machine build_static_published_roster(
@@ -592,34 +614,7 @@ public machine run_rust_optimizer_suites(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        build_published_step(|page_arena|::text_list_open(), 0u64)
-
-        machine build_published_step(
-            opened: |page_arena|::TextListOpenOutcome,
-            index: u64
-        ) -> |dag_reports|::RosterOutcome
-            requires index <= |dag_reports|::PUBLISHED_OBJECT_COUNT
-            terminates by |dag_reports|::PUBLISHED_OBJECT_COUNT - index
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition move opened {
-                |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
-                |page_arena|::TextListOpenOutcome::Ready { list } ->
-                    match index >= |dag_reports|::PUBLISHED_OBJECT_COUNT {
-                        true -> |dag_reports|::RosterOutcome::Ready { list: move list },
-                        false ->
-                            match |page_arena|::text_list_push(move list, |dag_reports|::published_object_at(index)) {
-                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                    |page_arena|::text_list_close(move kept);
-                                    |dag_reports|::RosterOutcome::Failed
-                                },
-                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
-                                    build_published_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
-                            }
-                    }
-            }
-        }
+        build_static_roster(2u64, |dag_reports|::PUBLISHED_OBJECT_COUNT)
     }
 
     machine build_static_positive_roster(
@@ -829,8 +824,7 @@ public machine verify_selected_samples_with_producer(
                 |page_arena|::ArenaOpenOutcome::Ready { arena as initial_errors } ->
                     match |page_arena|::arena_push_slice(move initial_rows, "[\n") {
                         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            |page_arena|::arena_close(move initial_errors);
+                            close_two_arenas(move kept, move initial_errors);
                             make_failed_batch("qualify: failed starting sample rows buffer")
                         },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as open_rows } ->
@@ -920,8 +914,7 @@ public machine verify_selected_samples_with_producer(
                 let producer_ok: bool8 = blocks? |producer_pin|::verify_prepared_producer(producer);
                 match !producer_ok {
                     true -> {
-                        |page_arena|::arena_close(move rows_arena);
-                        |page_arena|::arena_close(move errors_arena);
+                        close_two_arenas(move rows_arena, move errors_arena);
                         make_failed_batch("producer integrity check failed during sample verification")
                     },
                     false -> {
@@ -937,8 +930,7 @@ public machine verify_selected_samples_with_producer(
                         );
                         match outcome_text_out {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move rows_arena);
-                                |page_arena|::arena_close(move errors_arena);
+                                close_two_arenas(move rows_arena, move errors_arena);
                                 make_failed_batch("sample verification allocation failed")
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as result_arena } -> {
@@ -970,8 +962,7 @@ public machine verify_selected_samples_with_producer(
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_rows } ->
                                         match next_errors {
                                             |page_arena|::ArenaGrowOutcome::Failed { arena as kept_err } -> {
-                                                |page_arena|::arena_close(move ready_rows);
-                                                |page_arena|::arena_close(move kept_err);
+                                                close_two_arenas(move ready_rows, move kept_err);
                                                 make_failed_batch("qualify: out of memory appending sample error")
                                             },
                                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready_errors } ->
@@ -1077,8 +1068,7 @@ public machine verify_selected_samples_with_producer(
                             |page_arena|::ArenaOpenOutcome::Ready { arena as evidence_base } ->
                                 match join_path_checked(|host_io|::path_join_into(move evidence_base, output_directory, "samples"), sample_relative_path) {
                                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::arena_close(move sample_dir_arena);
+                                        close_two_arenas(move kept, move sample_dir_arena);
                                         |page_arena|::ArenaOpenOutcome::Failed
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as evidence_dir_arena } -> {
@@ -1099,8 +1089,7 @@ public machine verify_selected_samples_with_producer(
                                                     evidence_dir
                                                 )
                                         };
-                                        |page_arena|::arena_close(move evidence_dir_arena);
-                                        |page_arena|::arena_close(move sample_dir_arena);
+                                        close_two_arenas(move evidence_dir_arena, move sample_dir_arena);
                                         evidence_outcome
                                     }
                                 }
@@ -1360,15 +1349,13 @@ public machine verify_selected_samples_with_producer(
                     |page_arena|::ArenaOpenOutcome::Ready { arena as host_sha256_arena } ->
                         match |page_arena|::text_list_open() {
                             |page_arena|::TextListOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move host_binary_arena);
-                                |page_arena|::arena_close(move host_sha256_arena);
+                                close_two_arenas(move host_binary_arena, move host_sha256_arena);
                                 QualifyFixtureOutcome::Failed
                             },
                             |page_arena|::TextListOpenOutcome::Ready { list as library_paths_list } ->
                                 match |page_arena|::text_list_open() {
                                     |page_arena|::TextListOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move host_binary_arena);
-                                        |page_arena|::arena_close(move host_sha256_arena);
+                                        close_two_arenas(move host_binary_arena, move host_sha256_arena);
                                         |page_arena|::text_list_close(move library_paths_list);
                                         QualifyFixtureOutcome::Failed
                                     },
@@ -1646,8 +1633,7 @@ public machine verify_selected_samples_with_producer(
             |foreign_fixture|::PreparedLibraryOutcome::Ready { library_path as host_bin, sha256_hex as host_sha } ->
                 match |page_arena|::open_arena(1u64) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move host_bin);
-                        |page_arena|::arena_close(move host_sha);
+                        close_two_arenas(move host_bin, move host_sha);
                         |foreign_fixture|::prepared_fixture_close(move fixture);
                         QualifyFixtureOutcome::Failed
                     },
@@ -1965,14 +1951,12 @@ public machine verify_selected_samples_with_producer(
                     let push_lib_outcome: QualifyFixtureOutcome = push_lib_to_fixture(move cur_fix, arena_slice(@library_path), arena_slice(@sha256_hex));
                     match push_lib_outcome {
                         QualifyFixtureOutcome::Failed -> {
-                            |page_arena|::arena_close(move library_path);
-                            |page_arena|::arena_close(move sha256_hex);
+                            close_two_arenas(move library_path, move sha256_hex);
                             |page_arena|::arena_close(move prep_tool_arena);
                             QualifyFixtureOutcome::Failed
                         },
                         QualifyFixtureOutcome::Ready { fixture as next_fix } -> {
-                            |page_arena|::arena_close(move library_path);
-                            |page_arena|::arena_close(move sha256_hex);
+                            close_two_arenas(move library_path, move sha256_hex);
                             blocks? apply_fixture_kinds_loop(
                                 repo_root,
                                 fixture_base,
@@ -2092,8 +2076,7 @@ public machine verify_selected_samples_with_producer(
                                                     is_windows_host,
                                                     is_macos
                                                 );
-                                                |page_arena|::arena_close(move cc_arena);
-                                                |page_arena|::arena_close(move family_dir);
+                                                close_two_arenas(move cc_arena, move family_dir);
                                                 compiled
                                             }
                                         }
@@ -2285,15 +2268,13 @@ public machine verify_selected_samples_with_producer(
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as stem_initial } ->
                                     match |foreign_fixture|::push_prepare_spec_stem(move stem_initial, kind) {
                                         |page_arena|::ArenaGrowOutcome::Failed { arena as kept_stem } -> {
-                                            |page_arena|::arena_close(move kept_stem);
-                                            |page_arena|::arena_close(move def_arena);
+                                            close_two_arenas(move kept_stem, move def_arena);
                                             |foreign_fixture|::PreparedLibraryOutcome::Failed
                                         },
                                         |page_arena|::ArenaGrowOutcome::Ready { arena as stem_arena } ->
                                             match blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host) {
                                                 |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                    |page_arena|::arena_close(move def_arena);
-                                                    |page_arena|::arena_close(move stem_arena);
+                                                    close_two_arenas(move def_arena, move stem_arena);
                                                     |foreign_fixture|::PreparedLibraryOutcome::Failed
                                                 },
                                                 |page_arena|::ArenaOpenOutcome::Ready { arena as cc_arena } -> {
@@ -2309,8 +2290,7 @@ public machine verify_selected_samples_with_producer(
                                                         |foreign_fixture|::prepare_spec_darwin_stat(kind),
                                                         is_windows_host
                                                     );
-                                                    |page_arena|::arena_close(move cc_arena);
-                                                    |page_arena|::arena_close(move stem_arena);
+                                                    close_two_arenas(move cc_arena, move stem_arena);
                                                     |page_arena|::arena_close(move def_arena);
                                                     fixture_result
                                                 }

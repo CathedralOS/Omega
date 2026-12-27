@@ -18,6 +18,21 @@ use bridge.omg;
 use optimizer.omg;
 use producer_pin.omg;
 
+machine finish_arena_grow(
+    outcome: |page_arena|::ArenaGrowOutcome
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            |page_arena|::arena_close(move kept);
+            |page_arena|::ArenaOpenOutcome::Failed
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+    }
+}
+
 // Top-level CLI entry for `./target/release/xtask qualify` matching `tools/xtask/src/qualification.rs`:
 //   usage: ./target/release/xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]
 //          ./target/release/xtask qualify arithmetic <omega-path> <new-directory> [decimal-seed]
@@ -309,13 +324,7 @@ public machine run_qualify_cli(
                         match |page_arena|::open_arena(|page_arena|::checked_add_u64(requested_output_directory.length, 1u64)) {
                             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                                match |page_arena|::arena_push_slice(move arena, requested_output_directory) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::ArenaOpenOutcome::Failed
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                                }
+                                finish_arena_grow(|page_arena|::arena_push_slice(move arena, requested_output_directory))
                         },
                     false ->
                         match blocks? |host_io|::canonicalize_exact(".") {
@@ -353,13 +362,7 @@ public machine run_qualify_cli(
         transition |page_arena|::open_arena(join_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as target_arena } ->
-                match |host_io|::path_join_into(move target_arena, clean_cwd, requested_output_directory) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+                finish_arena_grow(|host_io|::path_join_into(move target_arena, clean_cwd, requested_output_directory))
         }
     }
 
@@ -415,47 +418,18 @@ public machine run_qualify_cli(
         terminates by argument_count - position
         reaches |process_authority|::StandardError {
         transition position >= argument_count {
-            true ->
-                QualifyFlagParse {
-                    valid: true,
-                    help_requested: false,
-                    has_samples: has_samples,
-                    samples_index: samples_index,
-                    has_output: has_output,
-                    output_index: output_index,
-                    has_target: has_target,
-                    target_index: target_index
-                },
+            true -> make_flag_parse(true, false, has_samples, samples_index, has_output, output_index, has_target, target_index),
             false -> {
                 let flag: @[u8] = list_item(command_arguments, position);
                 match |byte_text|::bytes_equal(flag, "--help") || |byte_text|::bytes_equal(flag, "-h") {
-                    true ->
-                        QualifyFlagParse {
-                            valid: true,
-                            help_requested: true,
-                            has_samples: has_samples,
-                            samples_index: samples_index,
-                            has_output: has_output,
-                            output_index: output_index,
-                            has_target: has_target,
-                            target_index: target_index
-                        },
+                    true -> make_flag_parse(true, true, has_samples, samples_index, has_output, output_index, has_target, target_index),
                     false ->
                         match position + 1u64 >= argument_count {
                             true -> {
                                 |stderr|::ErrorConsole::write("qualify: ");
                                 |stderr|::ErrorConsole::write(flag);
                                 |stderr|::ErrorConsole::write_line(" requires a value");
-                                QualifyFlagParse {
-                                    valid: false,
-                                    help_requested: false,
-                                    has_samples: has_samples,
-                                    samples_index: samples_index,
-                                    has_output: has_output,
-                                    output_index: output_index,
-                                    has_target: has_target,
-                                    target_index: target_index
-                                }
+                                invalid_flag_parse(has_samples, samples_index, has_output, output_index, has_target, target_index)
                             },
                             false -> {
                                 let value_index: u64 = position + 1u64;
@@ -464,16 +438,7 @@ public machine run_qualify_cli(
                                         match has_samples {
                                             true -> {
                                                 |stderr|::ErrorConsole::write_line("qualify: duplicate qualification option: --samples");
-                                                QualifyFlagParse {
-                                                    valid: false,
-                                                    help_requested: false,
-                                                    has_samples: has_samples,
-                                                    samples_index: samples_index,
-                                                    has_output: has_output,
-                                                    output_index: output_index,
-                                                    has_target: has_target,
-                                                    target_index: target_index
-                                                }
+                                                invalid_flag_parse(has_samples, samples_index, has_output, output_index, has_target, target_index)
                                             },
                                             false ->
                                                 parse_flag_pairs(
@@ -494,16 +459,7 @@ public machine run_qualify_cli(
                                                 match has_output {
                                                     true -> {
                                                         |stderr|::ErrorConsole::write_line("qualify: duplicate qualification option: --output");
-                                                        QualifyFlagParse {
-                                                            valid: false,
-                                                            help_requested: false,
-                                                            has_samples: has_samples,
-                                                            samples_index: samples_index,
-                                                            has_output: has_output,
-                                                            output_index: output_index,
-                                                            has_target: has_target,
-                                                            target_index: target_index
-                                                        }
+                                                        invalid_flag_parse(has_samples, samples_index, has_output, output_index, has_target, target_index)
                                                     },
                                                     false ->
                                                         parse_flag_pairs(
@@ -524,16 +480,14 @@ public machine run_qualify_cli(
                                                         match has_target {
                                                             true -> {
                                                                 |stderr|::ErrorConsole::write_line("qualify: duplicate qualification option: --target");
-                                                                QualifyFlagParse {
-                                                                    valid: false,
-                                                                    help_requested: false,
-                                                                    has_samples: has_samples,
-                                                                    samples_index: samples_index,
-                                                                    has_output: has_output,
-                                                                    output_index: output_index,
-                                                                    has_target: has_target,
-                                                                    target_index: target_index
-                                                                }
+                                                                invalid_flag_parse(
+                                                                    has_samples,
+                                                                    samples_index,
+                                                                    has_output,
+                                                                    output_index,
+                                                                    has_target,
+                                                                    target_index
+                                                                )
                                                             },
                                                             false ->
                                                                 parse_flag_pairs(
@@ -551,16 +505,7 @@ public machine run_qualify_cli(
                                                     false -> {
                                                         |stderr|::ErrorConsole::write("qualify: unknown qualification option: ");
                                                         |stderr|::ErrorConsole::write_line(flag);
-                                                        QualifyFlagParse {
-                                                            valid: false,
-                                                            help_requested: false,
-                                                            has_samples: has_samples,
-                                                            samples_index: samples_index,
-                                                            has_output: has_output,
-                                                            output_index: output_index,
-                                                            has_target: has_target,
-                                                            target_index: target_index
-                                                        }
+                                                        invalid_flag_parse(has_samples, samples_index, has_output, output_index, has_target, target_index)
                                                     }
                                                 }
                                         }
@@ -569,6 +514,41 @@ public machine run_qualify_cli(
                         }
                 }
             }
+        }
+
+        machine make_flag_parse(
+            valid: bool8,
+            help_requested: bool8,
+            has_samples: bool8,
+            samples_index: u64,
+            has_output: bool8,
+            output_index: u64,
+            has_target: bool8,
+            target_index: u64
+        ) -> QualifyFlagParse
+            reaches none {
+            QualifyFlagParse {
+                valid: valid,
+                help_requested: help_requested,
+                has_samples: has_samples,
+                samples_index: samples_index,
+                has_output: has_output,
+                output_index: output_index,
+                has_target: has_target,
+                target_index: target_index
+            }
+        }
+
+        machine invalid_flag_parse(
+            has_samples: bool8,
+            samples_index: u64,
+            has_output: bool8,
+            output_index: u64,
+            has_target: bool8,
+            target_index: u64
+        ) -> QualifyFlagParse
+            reaches none {
+            make_flag_parse(false, false, has_samples, samples_index, has_output, output_index, has_target, target_index)
         }
     }
 
@@ -705,14 +685,7 @@ public machine run_qualify_cli(
                     true ->
                         match |page_arena|::open_arena(|page_arena|::checked_add_u64(output_directory.length, 1u64)) {
                             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-                            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                                match |page_arena|::arena_push_slice(move arena, output_directory) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::ArenaOpenOutcome::Failed
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                                }
+                            |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|page_arena|::arena_push_slice(move arena, output_directory))
                         },
                     false ->
                         match |page_arena|::open_arena(|page_arena|::checked_add_u64(
@@ -721,13 +694,7 @@ public machine run_qualify_cli(
                             )) {
                             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                                match |host_io|::path_join_into(move arena, repo_root, output_directory) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::ArenaOpenOutcome::Failed
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                                }
+                                finish_arena_grow(|host_io|::path_join_into(move arena, repo_root, output_directory))
                         }
                 }
         }
@@ -1942,14 +1909,7 @@ public machine resolve_effective_target(
         let reserve: u64 = |page_arena|::checked_add_u64(text_slice.length, 1u64);
         transition |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match |page_arena|::arena_push_slice(move arena, text_slice) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|page_arena|::arena_push_slice(move arena, text_slice))
         }
     }
 }
@@ -2012,14 +1972,7 @@ machine resolve_library_root_path(
         let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, 32u64);
         transition |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match |host_io|::path_join_into(move arena, repo_root, "source/library") {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|host_io|::path_join_into(move arena, repo_root, "source/library"))
         }
     }
 }
