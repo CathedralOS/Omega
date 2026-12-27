@@ -1148,6 +1148,12 @@ provider-established view, or else the storage owner. Its access must be the
 callee formal's declared access. A row the lowered form does not owe, or owes
 differently, is `ForeignIdentity`.
 
+A loop may swap two mutable inputs before forwarding them together. Every
+edge checks its arguments as a group, so two distinct input slots of the
+same dominating block can supply separate inline storage to one call.
+Passing the same slot twice still conflicts. The check follows the original
+backings across calls, through stored references and for view payloads.
+
 A write-only loan permits replacing its referent or lending it with the same
 access. The checker validates the access used by each storage observation,
 including field selections that cross another reference. It can use the

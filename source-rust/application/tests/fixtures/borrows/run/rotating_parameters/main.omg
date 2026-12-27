@@ -1,0 +1,44 @@
+data Slot [copy] {
+    value: u64;
+}
+
+public machine main()
+    crashes? Trap
+{
+    mutable left: Slot;
+    mutable right: Slot;
+    left.value = 5;
+    right.value = 7;
+    rotate(@mutable left, @mutable right, 2);
+    let swapped: bool8 = left.value == 12 && right.value == 42;
+    rotate(@mutable left, @mutable right, 3);
+    let restored: bool8 = left.value == 42 && right.value == 54;
+    transition swapped && restored {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine rotate(
+    previous: @mutable Slot,
+    current: @mutable Slot,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> finish(previous, current),
+        remaining % 2 == 1 -> rotate(current, previous, remaining - 1),
+        _ -> rotate(previous, current, remaining - 1)
+    }
+}
+
+machine finish(
+    previous: @mutable Slot,
+    current: @mutable Slot
+) {
+    current.value = current.value +% previous.value;
+    previous.value = 42;
+}

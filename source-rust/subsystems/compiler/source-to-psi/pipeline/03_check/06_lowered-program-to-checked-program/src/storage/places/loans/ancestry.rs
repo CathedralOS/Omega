@@ -1291,6 +1291,7 @@ impl<'a> super::super::Storage<'a> {
                     }
 
                     formed.push(Formed {
+                        call_input: None,
                         upgrades_shared: false,
                         obligation,
                         invocation: None,

@@ -156,6 +156,9 @@ pub struct ConflictingLoan {
 
 /// One loan the lowered form forms, as recomputed from its actual occurrence.
 struct Formed {
+    /// Storage permission carried directly from a dominating block input
+    /// into this invocation. Only comparable within that same call.
+    call_input: Option<(semantic_vocabulary::BlockId, PlaceId)>,
     obligation: ObligationId,
     invocation: Option<InvocationId>,
     position: usize,
@@ -386,6 +389,15 @@ struct BorrowedHeaderEnd {
     edge: EdgeId,
     target: DescriptorPosition,
     places: Vec<PlaceId>,
+}
+
+// An edge checks its arguments together. Two inline storage inputs
+// from one entry remain separate even when back edges permute them.
+fn separate_inputs(
+    left: Option<(semantic_vocabulary::BlockId, PlaceId)>,
+    right: Option<(semantic_vocabulary::BlockId, PlaceId)>,
+) -> bool {
+    matches!((left, right), (Some((block, a)), Some((other, b))) if block == other && a != b)
 }
 
 #[derive(Clone, Copy)]
@@ -1253,6 +1265,12 @@ impl<'a> super::Storage<'a> {
                     }
                     if self.descends(loan, earlier, &formed, post_loans.by_obligation)?
                         || self.descends(earlier, loan, &formed, post_loans.by_obligation)?
+                    {
+                        continue;
+                    }
+                    if loan.invocation.is_some()
+                        && loan.invocation == earlier.invocation
+                        && separate_inputs(loan.call_input, earlier.call_input)
                     {
                         continue;
                     }

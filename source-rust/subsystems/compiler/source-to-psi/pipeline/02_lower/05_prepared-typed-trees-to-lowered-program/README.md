@@ -1554,6 +1554,9 @@ call forms for it.
   formation captures a place, not a live selector expression." A scalar
   local that is an SSA value gets a home holding its current value first
   (`EstablishPrimitiveLocal`), and the slot names that home from then on.
+  A whole borrowed loop parameter supplies one incoming lender on each
+  arrival. When a back edge swaps parameters, lowering checks the type and
+  access of every possible original input before recording that lender.
 - **Data predicates stay owed through a loan.** Shared and exclusive formals
   may both refer to established data with `requires`, nested data included.
   A store through an exclusive reference owes the same data obligations as a
