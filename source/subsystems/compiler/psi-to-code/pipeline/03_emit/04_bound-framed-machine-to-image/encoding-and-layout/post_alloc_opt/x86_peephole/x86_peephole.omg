@@ -2255,6 +2255,28 @@ machine match_xor_r32_self(
     outcome
 }
 
+// Matches `lea r64, [mem]` (`REX.W 0x8d modrm ...`, excluding RIP-relative via `parse_mem_addr`).
+machine match_lea64_dst(
+    bytes: @[u8]
+) -> RegMatch {
+    let no_match: RegMatch = RegMatch { matched: false, reg: 0u8 };
+    let outcome: RegMatch = match bytes.length < 3u64 || (bytes[0u64] & 0xf8u8) != 0x48u8 || bytes[1u64] != 0x8du8 {
+        true -> no_match,
+        false -> {
+            let rex: u8 = bytes[0u64];
+            let rex_r: u8 = (rex >> 2u8) & 1u8;
+            let rex_x: u8 = (rex >> 1u8) & 1u8;
+            let rex_b: u8 = rex & 1u8;
+            let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, 2u64, rex_x, rex_b);
+            match parsed.valid && parsed.end_idx == bytes.length {
+                true -> RegMatch { matched: true, reg: (parsed.reg_low & 7u8) | (rex_r <<% 3u8) },
+                false -> no_match
+            }
+        }
+    };
+    outcome
+}
+
 // Matches pure full-width non-memory, non-flag-writing single-GPR writes:
 // `lea r64, [mem]`, `movslq r64, r32`, and non-0x66 reg-reg `movzx`/`movsx`.
 machine match_pure_gpr_write_dst(
@@ -2274,16 +2296,8 @@ machine match_pure_gpr_write_dst(
                 false -> 0u64
             };
             let rex_r: u8 = (rex >> 2u8) & 1u8;
-            let rex_x: u8 = (rex >> 1u8) & 1u8;
-            let rex_b: u8 = rex & 1u8;
             match {
-                has_rex && (rex & 0x08u8) != 0u8 && op_idx < bytes.length && bytes[op_idx] == 0x8du8 -> {
-                    let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, op_idx + 1u64, rex_x, rex_b);
-                    match parsed.valid && parsed.end_idx == bytes.length {
-                        true -> RegMatch { matched: true, reg: (parsed.reg_low & 7u8) | (rex_r <<% 3u8) },
-                        false -> no_match
-                    }
-                },
+                has_rex && (rex & 0x08u8) != 0u8 && op_idx < bytes.length && bytes[op_idx] == 0x8du8 -> match_lea64_dst(bytes),
                 bytes.length == 3u64 && has_rex && (rex & 0xfau8) == 0x48u8 && bytes[1u64] == 0x63u8 && (bytes[2u64] >> 6u8) == 3u8 ->
                     RegMatch {
                         matched: true,
@@ -2526,13 +2540,50 @@ machine run_region_pass1b3(
     outcome
 }
 
+// Post-fold dead-LEA cleanup (`peephole.rs:508-518`): Pass 1d (`mov + alu -> lea`)
+// or address/operand folding can leave a pure `lea` whose destination is dead.
+machine run_region_dead_lea_pass(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    live_gpr_after: @[u16],
+    remaining: u64,
+    changed: bool8
+) -> bool8
+    requires region.length <= live_gpr_after.length && remaining <= region.length
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> changed,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let row: |codec|::PeepholeSpanRow = region[idx];
+            let step_changed: bool8 = match row.len < 3u8 || row.len > 16u8 {
+                true -> false,
+                false -> {
+                    let raw: @[u8] = @row.bytes[..row.len as u64];
+                    let lea_m: RegMatch = match_lea64_dst(raw);
+                    match lea_m.matched && lea_m.reg != 4u8 && lea_m.reg < 16u8 && (live_gpr_after[idx] & pass1b3_bit(lea_m.reg)) == 0u16 {
+                        true -> {
+                            clear_row(region, idx);
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            run_region_dead_lea_pass(region, live_gpr_after, idx, changed || step_changed)
+        }
+    };
+    outcome
+}
+
 // Region-level x86-64 post-allocation peephole driver mirroring the core passes of
 // `peephole/peephole.rs::optimize_with_branch`: double-negation collapse, redundant
 // `test r64, r64` elision after logical ops and BMI1 `blsr`, `mov 0 -> xor` when
 // flags are dead, Pass 1b `mov+and`/`and imm8 -> test`, Pass 1b2 `mov` copy-forwarding,
 // Pass 1b3 redundant `mov $imm` / dead pure GPR write elimination,
 // Pass 1d `mov+alu -> lea` when flags are dead, stack load-modify-store folding
-// (`memory_folds.omg`), and Rule C load folding (`memory_folding.omg`).
+// (`memory_folds.omg`), Rule C load folding (`memory_folding.omg`), and post-fold
+// dead-LEA cleanup.
 public machine optimize_x86_64_region_core(
     region: @mutable [|codec|::PeepholeSpanRow],
     flag_events: @[u8],
@@ -2549,7 +2600,8 @@ public machine optimize_x86_64_region_core(
             let c1b3: bool8 = run_region_pass1b3(region, live_gpr_after, 0u16, @mutable known_val[..], 0u64, false);
             let c1d: bool8 = run_region_pass1d(region, flag_events, 0u64, flags_dead_at_end, false);
             let c2: bool8 = run_region_fold_pass(region, live_gpr_after, 0u64, false);
-            c1 || c1b || c1b2 || c1b3 || c1d || c2
+            let c3: bool8 = run_region_dead_lea_pass(region, live_gpr_after, region.length, false);
+            c1 || c1b || c1b2 || c1b3 || c1d || c2 || c3
         }
     };
     outcome
