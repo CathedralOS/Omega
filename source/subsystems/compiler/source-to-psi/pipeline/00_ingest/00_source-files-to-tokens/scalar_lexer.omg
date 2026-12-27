@@ -6,6 +6,7 @@
 use {omega_source_text}/source_text.omg as src;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {source_lexer_literals}/byte_words.omg as words;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as scan_cc;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
 use {source_lexer_literals}/window_scans.omg as windows;
@@ -236,7 +237,7 @@ machine fill_fast(
                         false -> {
                             let stops: u64 = |words|::identifier_stops(word);
                             let end: u64 = match stops == 0u64 {
-                                true -> |identifiers|::identifier_end(source, position + 8u64),
+                                true -> |scan_cc|::identifier_end(source, position + 8u64, source.length),
                                 false -> |words|::first_offset(position, source.length, stops)
                             };
                             let width: u64 = end -% position;
@@ -345,7 +346,7 @@ machine fill_fast(
                     }
                 },
                 byte_class == CLASS_WORD -> {
-                    let end: u64 = |identifiers|::identifier_end(source, position + 1u64);
+                    let end: u64 = |scan_cc|::identifier_end(source, position + 1u64, source.length);
                     let raw: bool8 = first == 114u8 && position + 1u64 < source.length && (source[position + 1u64] == 34u8 || source[position + 1u64] == 35u8);
                     transition raw {
                         true -> position | (index <<% 32u64),
@@ -528,7 +529,7 @@ public machine ordinary_token(
                         span_end: raw
                     },
                 false -> {
-                    let end: u64 = |identifiers|::identifier_end(source, position);
+                    let end: u64 = |scan_cc|::identifier_end(source, position, source.length);
                     let code: u8 = identifier_kind(@source[start..end]);
                     push(tokens, code, start, end)
                 }

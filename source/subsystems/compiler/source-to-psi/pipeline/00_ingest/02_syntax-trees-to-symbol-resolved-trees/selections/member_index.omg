@@ -8,6 +8,7 @@ sorted `DynamicBuffer` keyed by `(owner_index, owner_generation, name_slice)`
 where duplicate `(owner, name)` rows compact in-place to `MEMBER_SLOT_AMBIGUOUS`.
 */
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -86,40 +87,24 @@ machine mi_empty_member(
     }
 }
 
-machine mi_bytes_cmp_loop(
-    a_buf: @[u8],
-    sa: u64,
-    ea: u64,
-    b_buf: @[u8],
-    sb: u64,
-    eb: u64
+// Skip complete equal blocks before resolving the first unequal word.
+// A prefix sorts before the longer spelling even at an exact block boundary.
+machine compare_names(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
 ) -> i8
-    requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
+    requires offset <= left.length && offset <= right.length
     reaches none
-    terminates by ea - sa {
-    transition sa < ea && sb < eb {
+    terminates by left.length - offset {
+    transition left.length - offset >= 64u64 && right.length - offset >= 64u64 {
+        false -> |slice_ops|::bytes_compare(@left[offset..], @right[offset..]),
         true -> {
-            let ba: u8 = a_buf[sa];
-            let bb: u8 = b_buf[sb];
-            transition ba < bb {
-                true -> -1i8,
-                _ -> {
-                    transition ba > bb {
-                        true -> 1i8,
-                        _ -> mi_bytes_cmp_loop(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
-                    }
-                }
-            }
-        },
-        _ -> {
-            transition sa < ea {
-                true -> 1i8,
-                _ -> {
-                    transition sb < eb {
-                        true -> -1i8,
-                        _ -> 0i8
-                    }
-                }
+            let first: @[u8] = @left[offset..offset + 64u64];
+            let second: @[u8] = @right[offset..offset + 64u64];
+            transition |slice_ops|::bytes_equal(first, second) {
+                true -> compare_names(left, right, offset + 64u64),
+                false -> |slice_ops|::bytes_compare(first, second)
             }
         }
     }
@@ -153,7 +138,7 @@ machine mi_key_cmp_slices(
                                     let a_ok: bool8 = a_start <= a_buf.length && a_len <= a_buf.length - a_start;
                                     let b_ok: bool8 = b_start <= b_buf.length && b_len <= b_buf.length - b_start;
                                     transition a_ok && b_ok {
-                                        true -> mi_bytes_cmp_loop(a_buf, a_start, a_start + a_len, b_buf, b_start, b_start + b_len),
+                                        true -> compare_names(@a_buf[a_start..a_start + a_len], @b_buf[b_start..b_start + b_len], 0u64),
                                         _ -> 0i8
                                     }
                                 }

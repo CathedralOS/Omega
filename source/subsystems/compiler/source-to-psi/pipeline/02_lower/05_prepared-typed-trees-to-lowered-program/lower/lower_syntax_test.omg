@@ -14238,7 +14238,7 @@ public machine test_generic_field_write_substitutes_rhs_type()
                                                     set_sym_type(@mutable typed, u64_sym, |tside|::TYPE_U64);
                                                     let type_syms: [u32; 1] = [u64_sym];
                                                     let structures: [u32; 1] = [0u32];
-                                                    require_ok(|pside|::register_application(
+                                                    let spec: u32 = |pside|::register_application(
                                                         @mutable prepared,
                                                         fn_sym,
                                                         0u32,
@@ -14246,7 +14246,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
                                                         1u64,
                                                         @type_syms[..],
                                                         @structures[..]
-                                                    ) != |pside|::SPEC_NONE);
+                                                    );
+                                                    require_ok(spec != |pside|::SPEC_NONE);
 
                                                     mutable program: |lpir|::LoweredProgram = test_make_program();
                                                     |lowerer|::init_lowered_program(@mutable program);
@@ -14266,6 +14267,17 @@ public machine test_generic_field_write_substitutes_rhs_type()
                                                     require_ok(|lowerer|::is_ok(@program));
                                                     require_ok(scan_writes(@program, 0u64, program.inst_count as u64, false));
 
+                                                    // Repeated arguments fit the small reachable set but
+                                                    // exceed the former 32-word mapping window.
+                                                    let wide: u32 = wide_instance(@mutable typed.pool, box_sym, t_ty);
+                                                    let concrete: u32 = wide_instance(@mutable typed.pool, box_sym, |tside|::TYPE_U64);
+                                                    require_ok(wide != 0u32 && concrete != 0u32 && wide != concrete);
+                                                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, wide) == concrete);
+                                                    mutable bindings: |instance_types|::Substitution = test_make_substitution();
+                                                    |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
+                                                    require_ok(|instance_types|::lookup(@bindings, wide) == concrete);
+                                                    require_ok(|instance_types|::lookup(@bindings, box_t_ty) == box_u64_ty);
+                                                    |instance_types|::substitution_release(move bindings);
                                                     |pside|::prepared_syntax_side_table_release(move prepared);
                                                     |lpir|::lowered_program_release(move program);
                                                 }
@@ -14285,6 +14297,33 @@ public machine test_generic_field_write_substitutes_rhs_type()
             |rside|::resolved_syntax_side_table_release(move resolved);
         }
     };
+
+    machine wide_instance(
+        pool: @mutable |tside|::TypePool,
+        owner: u32,
+        argument: u32
+    ) -> u32
+        crashes? Trap {
+        let start: u32 = pool.args_count;
+        append_arguments(pool, argument, 33u64);
+        |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, owner, start, 33u32)
+    }
+
+    machine append_arguments(
+        pool: @mutable |tside|::TypePool,
+        argument: u32,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                require_ok(|tside|::append_type_arg(pool, argument));
+                append_arguments(pool, argument, remaining - 1u64)
+            }
+        }
+    }
 
     machine make_ident(
         start: u64,

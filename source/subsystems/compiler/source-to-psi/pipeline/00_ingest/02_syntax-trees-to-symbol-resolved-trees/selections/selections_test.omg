@@ -235,6 +235,16 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         && r_miss_name.status == |mi|::MEMBER_LOOKUP_NOT_FOUND && r_miss_owner.status == |mi|::MEMBER_LOOKUP_NOT_FOUND;
 
     require_true(ok);
+
+    let names: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefz0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefa";
+    |mi|::mi_reset(@mutable bufs.members);
+    require_true(|mi|::mi_push_raw(@mutable bufs.members, |mi|::MemberKey { owner_index: 1, owner_generation: 1, name_start: 0, name_len: 65 }, m_step));
+    require_true(|mi|::mi_push_raw(@mutable bufs.members, |mi|::MemberKey { owner_index: 1, owner_generation: 1, name_start: 65, name_len: 65 }, m_run_a));
+    |mi|::mi_finalize(@mutable bufs.members, names);
+    let later: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..65]);
+    let earlier: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[65..]);
+    let prefix: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..64]);
+    require_true(later.member.machine_index == 20 && earlier.member.machine_index == 10 && prefix.status == |mi|::MEMBER_LOOKUP_NOT_FOUND);
 }
 
 public machine test_conformance_retention_discards_unselected_subtrees(

@@ -41,12 +41,62 @@ public machine register_boundary_contract(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         requirement.invokes.count > 0 && (first == 0 || requirement.invokes.start.generation != tables.text.sources[0].generation || limit > tables.type_references.argument_count || limit > tables.type_references.arguments.length) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        !requirement.bodyless || (requirement.invokes.count == 0 && parameters.count == 0) || requirement.generics.lifetime_parameters.count != 0 || requirement.native_callback_parameters.count != 0 || requirement.service_reach_is_installation_bound -> {},
+        // Native callback slots consume static binders. Only the ordinary
+        // parameters contribute to the runtime arity of the contract.
+        !requirement.bodyless || (requirement.invokes.count == 0 && parameters.count == 0) || requirement.generics.lifetime_parameters.count != 0 || requirement.service_reach_is_installation_bound -> {},
         parameters.count > 0 && (parameters.start.arena_index != |rside|::type_parameters_get(resolved, member - 1).start.arena_index || parameters.start.generation != |rside|::type_parameters_get(resolved, member - 1).start.generation || !constant_parameters(tables, parameters, parameters.count)) -> {},
+        requirement.native_callback_parameters.count != 0 && prepared.forwarded_callback.length < (resolved.symbol_count as u64) && !|pside|::ensure_sym_len(prepared, resolved.symbol_count as u64) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol),
+        requirement.native_callback_parameters.count != 0 && !register_callbacks(tables, resolved, symbol, parameters, parameters.count, false, prepared) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol),
         _ -> {
             |pside|::set_sym_param_count(prepared, symbol, requirement.parameters.count);
             |pside|::set_sym_generic_param_count(prepared, symbol, parameters.count);
             |pside|::set_sym_flag_bits(prepared, symbol, |pside|::SYM_FLAG_BOUNDARY_CONTRACT);
+        }
+    }
+
+    // Preserve the requirement on the binder while its declaration page
+    // is available. The call can be in another file.
+    machine register_callbacks(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        remaining: u32,
+        found: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> bool8
+        terminates by remaining {
+        let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
+        transition {
+            remaining == 0 -> found,
+            end < 2 || end - 2 >= tables.generics.types.length || end - 2 > |ps_root|::MAX_U32_U64 -> false,
+            _ ->
+                match |decl|::gen_types_get(@tables.generics, end - 2).kind {
+                    |decl|::TypeParameterKind::Const { type_reference } -> {
+                        let index: u64 = type_reference.arena_index as u64;
+                        transition {
+                            index == 0 || index > resolved.type_syms.length || type_reference.generation != parameters.start.generation -> false,
+                            _ -> {
+                                let target: u32 = |rside|::type_syms_get(resolved, index - 1);
+                                let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (end - 2) as u32, |rside|::KIND_GENERIC_PARAM);
+                                transition {
+                                    target == 0 || (target as u64) > resolved.symbol_kind.length || binder == 0 || (binder as u64) > prepared.forwarded_callback.length ->
+                                        false,
+                                    |rside|::symbol_kind_get(resolved, (target -1) as u64) != |rside|::KIND_STATE ->
+                                        register_callbacks(tables, resolved, owner, parameters, remaining - 1, found, prepared),
+                                    |rside|::overloaded(resolved, target) -> false,
+                                    _ -> {
+                                        |pside|::forwarded_callback_set(prepared, (binder - 1) as u64, target);
+                                        register_callbacks(tables, resolved, owner, parameters, remaining - 1, true, prepared)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
         }
     }
 
@@ -228,7 +278,7 @@ machine bind_contract(
                             true -> |pside|::OpenArgument::Constant { value: const_vals[offset] },
                             false -> |pside|::OpenArgument::Symbol { symbol: |tside|::type_data_a(@typed.pool, type_args[offset]) }
                         };
-                        transition contract_operand(resolved, typed, caller, parameter, operand) {
+                        transition boundary_operand(resolved, typed, prepared, caller, parameter, operand) {
                             false -> {
                                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol);
                                 false
@@ -305,7 +355,7 @@ machine bind_contract(
                         },
                     _ -> |pside|::OpenArgument::Symbol { symbol: 0 }
                 };
-                transition contract_operand(resolved, typed, caller, parameter, operand) {
+                transition boundary_operand(resolved, typed, prepared, caller, parameter, operand) {
                     false -> {
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol);
                         false
@@ -329,6 +379,45 @@ machine bind_contract(
                 }
             }
         }
+    }
+}
+
+machine boundary_operand(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    caller: u32,
+    parameter: u32,
+    operand: |pside|::OpenArgument
+) -> bool8 {
+    let requirement: u32 = |pside|::forwarded_callback_get(prepared, (parameter as u64) -| 1);
+    let member: u64 = requirement as u64;
+    transition {
+        parameter == 0 -> false,
+        member == 0 -> contract_operand(resolved, typed, caller, parameter, operand),
+        member > resolved.symbol_parent.length || member > resolved.symbol_name.length || member > typed.waiting.length -> false,
+        _ ->
+            match operand {
+                |pside|::OpenArgument::Symbol { symbol } -> {
+                    let actual: u64 = symbol as u64;
+                    transition {
+                        actual == 0 || actual > resolved.symbol_parent.length || actual > resolved.symbol_name.length || actual > typed.waiting.length -> false,
+                        caller != 0 && |static_args|::caller_binder(resolved, caller, symbol) -> contract_operand(resolved, typed, caller, parameter, operand),
+                        _ -> {
+                            let provider: u32 = |rside|::symbol_parent_get(resolved, actual - 1);
+                            let owner: u32 = |rside|::symbol_parent_get(resolved, member - 1);
+                            transition {
+                                owner == 0 || provider == 0 || (provider as u64) > resolved.symbol_kind.length -> false,
+                                |rside|::symbol_kind_get(resolved, (provider - 1) as u64) != |rside|::KIND_CONFORMANCE -> false,
+                                |ps_body|::conformance_trait(resolved, provider) != owner -> false,
+                                |rside|::symbol_name_get(resolved, actual - 1) != |rside|::symbol_name_get(resolved, member - 1) -> false,
+                                _ -> contract_operand(resolved, typed, 0, requirement, operand)
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
     }
 }
 
@@ -449,7 +538,7 @@ public machine close_contract(
                     },
                     _ -> written
                 };
-                transition contract_operand(resolved, typed, 0, binder, operand) {
+                transition boundary_operand(resolved, typed, prepared, 0, binder, operand) {
                     false -> false,
                     true -> {
                         |pside|::open_arguments_set(prepared, destination, operand);

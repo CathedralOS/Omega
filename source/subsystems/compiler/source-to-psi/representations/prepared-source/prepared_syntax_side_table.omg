@@ -5414,6 +5414,7 @@ public machine forwarded_callback_set(
     transition slot < rows.length {
         true -> {
             rows[slot] = value;
+            prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_FORWARDED_CALLBACK;
         },
         false -> {}
     }

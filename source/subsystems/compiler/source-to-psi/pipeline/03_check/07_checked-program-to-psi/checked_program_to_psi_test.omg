@@ -1581,6 +1581,22 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
             cycle_pending(@mutable pending, 0u64, 1600u64);
             require_ok(pending.count == 0u64 && pending.entries.length == 0u64);
 
+            // Keep the whole batch live, then consume in insertion order.
+            // The second half of the batch moves during swap-removal.
+            batch(@mutable pending, 0u64, 1600u64, true);
+            require_ok(pending.count == 1600u64);
+            batch(@mutable pending, 0u64, 1600u64, false);
+            require_ok(pending.count == 0u64);
+
+            // Reset leaves stale positions. Reusing the same dense position
+            // must neither revive the old slot nor hide a live duplicate.
+            require_ok(|roots|::remember(100u64, 2500u64, @mutable pending));
+            |roots|::reset(@mutable pending);
+            require_ok(|roots|::remember(200u64, 2501u64, @mutable pending));
+            require_ok(!|roots|::consume(101u64, @mutable pending));
+            require_ok(!|roots|::remember(200u64, 2502u64, @mutable pending));
+            require_ok(|roots|::consume(201u64, @mutable pending));
+
             // Positive twin 2: out-of-order swap-remove preserves remaining live entries.
             require_ok(|roots|::remember(100u64, 2500u64, @mutable pending));
             require_ok(|roots|::remember(200u64, 2502u64, @mutable pending));
@@ -1620,6 +1636,34 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
             let ok_lu: bool8 = |roots|::lookup_name_id(@names, "system_bind_native_514") == 514u32;
             |roots|::companion_names_release(move names);
             require_ok(ok513 && ok_dup && ok_m1 && ok_m2 && ok_lu);
+        }
+    }
+
+    machine batch(
+        pending: @mutable |roots|::Pending,
+        index: u64,
+        limit: u64,
+        prepare: bool8
+    )
+        requires index <= limit && limit <= 1600u64
+        reaches |vm|::OsPageMemory
+        terminates by limit - index
+        crashes? Trap {
+        transition index < limit {
+            false -> {},
+            true -> {
+                match prepare {
+                    true -> {
+                        require_ok(|roots|::remember(index, index, pending));
+                    },
+                    false -> {
+                        require_ok(!|roots|::remember(index, limit, pending));
+                        require_ok(|roots|::consume(index + 1u64, pending));
+                        require_ok(!|roots|::consume(index + 1u64, pending));
+                    }
+                };
+                batch(pending, index + 1u64, limit, prepare)
+            }
         }
     }
 

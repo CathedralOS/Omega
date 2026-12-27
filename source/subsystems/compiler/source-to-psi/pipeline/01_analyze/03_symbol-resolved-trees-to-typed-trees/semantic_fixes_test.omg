@@ -4,6 +4,12 @@
 // - `9cfc7564`: `check_bool_condition` skips `Never` and preserves peeled sized boolean carrier on refusal
 // - `94a2ada0`: `complete_arguments` propagates concrete boolean-family return destinations for fresh Boolean/Binary args
 
+use expressions/walk/finish_expression.omg as finish;
+use expressions/walk/work_stack.omg as work;
+use types/type_declarations.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use expressions/walk/member_resolution.omg as members;
 use expressions/walk/pattern_checks.omg as patterns;
 use expressions/walk/statement_and_expression_worklist.omg as worklist;
@@ -291,4 +297,68 @@ public machine test_generic_return_propagates_bool_family_for_fresh_literal()
     |tside|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
     |rside|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_borrowed_record_collection_members()
+    satisfies SemanticFixesTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
+    mutable context: |work|::LocalTypeContext;
+    |work|::init_local_type_context(@mutable context);
+    |fixtures|::prepare(@mutable tables.spellings, "input.rows.length.capacity.len");
+    let record_name: u32 = |rside|::intern_name(@mutable resolved.names, "Input");
+    let record: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, record_name, true, 0, 0, 0);
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "rows");
+    let field: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, record, field_name, true, 0, 0, 0);
+    assert_ok(record != 0 && field != 0);
+    let owner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, record, 0, 0);
+    let borrowed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, owner, |tside|::REF_ACCESS_MUTABLE, 0);
+    let rows: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U32, |tside|::FixedArrayLength::Literal { value: 4 });
+    |type_declarations|::set_sym_type(@mutable typed, field, rows);
+    tables.expressions.count = 1;
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Name { .. });
+    |tside|::expr_types_set(@mutable typed, 0, borrowed);
+    project(@mutable tables, @resolved, @context, 1, 6, 10, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed) && |tside|::member_fields_get(@typed, 1) == field && |tside|::expr_types_get(@typed, 1) == rows);
+    project(@mutable tables, @resolved, @context, 2, 11, 17, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed) && |tside|::expr_types_get(@typed, 2) == |tside|::TYPE_U64);
+    project(@mutable tables, @resolved, @context, 2, 18, 26, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed) && |tside|::expr_types_get(@typed, 3) == |tside|::TYPE_U64);
+    |tside|::expr_types_set(@mutable typed, 0, |tside|::TYPE_STR);
+    project(@mutable tables, @resolved, @context, 1, 11, 17, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed) && |tside|::expr_types_get(@typed, 4) == |tside|::TYPE_U64);
+    // Both platform argument readers compare an index with name.length on @[u8].
+    let bytes: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let name: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, bytes, |tside|::REF_ACCESS_SHARED, 0);
+    |tside|::expr_types_set(@mutable typed, 0, name);
+    project(@mutable tables, @resolved, @context, 1, 11, 17, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed) && |tside|::expr_types_get(@typed, 5) == |tside|::TYPE_U64);
+    project(@mutable tables, @resolved, @context, 2, 27, 30, @mutable typed);
+    assert_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    |tside|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |rside|::resolved_syntax_side_table_release(move resolved);
+
+    machine project(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        context: @|work|::LocalTypeContext,
+        receiver: u32,
+        start: u32,
+        end: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: start, end: end }, .. };
+        let member: |exprs|::TableMemberExpression = |exprs|::TableMemberExpression {
+            receiver: |rel|::PageHandle { generation: 1, arena_index: receiver },
+            member: |ids|::ident_source_backed(1, location),
+            ..
+        };
+        let handle: |rel|::PageHandle = |exprs|::insert_member(@mutable tables.expressions, 1, location, member);
+        let parameters: [|machines|::StateParameterNode; 0] = [];
+        |finish|::finish_expression_type(@tables.spellings, tables, resolved, @parameters[..], |work|::ExprWorkItem { handle: handle,.. }, context, typed);
+    }
 }
