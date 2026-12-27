@@ -91,7 +91,7 @@ pub(crate) fn settle<'execution>(
     let multiple_rows = retained.rows.len() > 1;
     if multiple_rows {
         let mut seen_boundaries = arena::IdSet::default();
-        for row in &retained.rows {
+        for row in retained.rows.iter() {
             if !seen_boundaries.insert(row.boundary) {
                 return Err(refuse("duplicate exact boundary supply".into()));
             }
@@ -112,7 +112,7 @@ pub(crate) fn settle<'execution>(
     let target_syscall_policy =
         calling_conventions::CallingPolicy::native_syscall_for_target(request.target());
     let module = input.module();
-    for row in &retained.rows {
+    for row in retained.rows.iter() {
         let contract =
             CheckedNativeBinding::admit(row, retained, module, request.profile).map_err(refuse)?;
         let requirement = module

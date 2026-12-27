@@ -343,7 +343,7 @@ impl NativeImageArchive {
             crate::native_artifact_error("physical publication", "missing admitted boundary calls")
         })?;
         if calls.native_digest != providers.native_bindings.identity_digest()
-            || calls.calling.as_ref() != providers.native_calling.as_slice()
+            || calls.calling.as_ref() != providers.native_calling.as_ref()
         {
             return Err(crate::native_artifact_error(
                 "native image providers",
@@ -444,7 +444,7 @@ pub struct NativeImageProviders {
     selected_provider_closure_digest: NativeSelectedProviderClosureDigest,
     provider_executions: Vec<NativeProviderExecution>,
     native_bindings: native_binding_admission::RetainedNativeBindings,
-    native_calling: Vec<calling_conventions::BoundaryCallingApplication>,
+    native_calling: std::sync::Arc<[calling_conventions::BoundaryCallingApplication]>,
     terminal_authority_policy_identity: TerminalAuthorityPolicyIdentity,
     terminal_authority_permission_policy_identity:
         Option<TerminalAuthorityPermissionPolicyIdentity>,
@@ -472,7 +472,7 @@ impl NativeImageProviders {
             .require(psi, profile, selected)
             .map_err(|reason| crate::native_artifact_error("native image providers", reason))?;
         let native_bindings = providers.native_bindings().clone();
-        let native_calling = providers.native_calling().to_vec();
+        let native_calling = providers.native_calling_shared();
         let terminal_authority_closure_review =
             providers.terminal_authority_closure_review().clone();
         Ok(Self {
@@ -559,7 +559,7 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub selected_provider_plans: std::sync::Arc<[NativeSelectedProviderPlan]>, // Sorted strictly by `report_identity` with deduplicated `requirement_identities`.
     pub provider_executions: Vec<NativeProviderExecution>, // Canonical order by `(requirement_identity, plan_report_identity, exec_report_identity)`.
     pub native_bindings: native_binding_admission::RetainedNativeBindings,
-    pub native_calling: Vec<calling_conventions::BoundaryCallingApplication>,
+    pub native_calling: std::sync::Arc<[calling_conventions::BoundaryCallingApplication]>,
     pub terminal_authority_policy_identity: TerminalAuthorityPolicyIdentity,
     pub terminal_authority_permission_policy_identity:
         Option<TerminalAuthorityPermissionPolicyIdentity>,

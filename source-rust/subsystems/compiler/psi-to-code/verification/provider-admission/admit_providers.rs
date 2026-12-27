@@ -71,7 +71,7 @@ impl AdmittedNativeCallableAuthority {
 
 pub struct AdmittedNativeProviders<'execution> {
     native_bindings: native_binding_admission::RetainedNativeBindings,
-    native_calling: Vec<calling_conventions::BoundaryCallingApplication>,
+    native_calling: std::sync::Arc<[calling_conventions::BoundaryCallingApplication]>,
     pub settlements: Vec<AdmittedBoundarySettlement<'execution>>,
     pub(crate) native_callbacks: crate::AdmittedNativeCallbackCohort, // Scoped to this executable occurrence scope, never the full retained catalog.
     pub(crate) installed_interrupts: crate::AdmittedInstalledInterruptCohort,
@@ -91,6 +91,11 @@ impl AdmittedNativeProviders<'_> {
     }
     pub fn native_calling(&self) -> &[calling_conventions::BoundaryCallingApplication] {
         &self.native_calling
+    }
+    pub fn native_calling_shared(
+        &self,
+    ) -> std::sync::Arc<[calling_conventions::BoundaryCallingApplication]> {
+        std::sync::Arc::clone(&self.native_calling)
     }
     pub const fn program_provider_context(
         &self,
@@ -511,7 +516,7 @@ fn admit_native_providers_inner<'request>(
     }
     Ok(AdmittedNativeProviders {
         native_bindings: request.native_bindings.clone(),
-        native_calling,
+        native_calling: native_calling.into(),
         installed_interrupts,
         settlements,
         native_callbacks: crate::AdmittedNativeCallbackCohort::issue(

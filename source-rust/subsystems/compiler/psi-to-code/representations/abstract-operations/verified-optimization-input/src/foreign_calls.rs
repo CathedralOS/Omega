@@ -208,7 +208,7 @@ impl super::VerifiedPsiOptimizationInput {
         self.boundary_calls = std::sync::Arc::new(BoundaryCalls::new(
             self.plan.structural_types.clone(),
             providers.native_bindings().identity_digest(),
-            providers.native_calling(),
+            providers.native_calling_shared(),
             operations,
             plans,
             sites,
