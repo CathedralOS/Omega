@@ -106,7 +106,7 @@ pub(crate) fn prepare_shim(
         (HostedEntryMode::LoaderStack, HostedStackBacking::Loader)
             if artifact.target.object_format != target::ObjectFormat::Elf =>
         {
-            (artifact.object.clone(), None)
+            ((*artifact.object).clone(), None)
         }
         (
             HostedEntryMode::LinuxArguments,
@@ -141,7 +141,7 @@ pub(crate) fn prepare_shim(
             {
                 return Err(invalid());
             }
-            (artifact.object.clone(), None)
+            ((*artifact.object).clone(), None)
         }
         (HostedEntryMode::OwnedStack, HostedStackBacking::Owned(layout))
         | (HostedEntryMode::Receiver, HostedStackBacking::Receiver { layout, .. }) => {
@@ -224,7 +224,7 @@ pub(crate) fn prepare_shim(
         name,
         &invalid,
     )?;
-    let mut relocations = artifact.relocations.clone();
+    let mut relocations = (*artifact.relocations).clone();
     for (fixup, kind) in binding.relocations() {
         // These calls were internal displacements before the migration. Resolve
         // only their declared fields after body placement; retain object relocation

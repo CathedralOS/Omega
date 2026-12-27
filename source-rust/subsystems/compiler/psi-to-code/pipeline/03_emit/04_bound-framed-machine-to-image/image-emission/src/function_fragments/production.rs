@@ -190,7 +190,8 @@ pub fn prepare_object_for_image(
         Ok((function, attributions))
     };
     let projected = locations
-        .into_iter()
+        .iter()
+        .cloned()
         .map(project)
         .collect::<Result<Vec<_>, Error>>();
     let image_data = super::image_data::ObjectImageData::prepare(source);
@@ -250,7 +251,7 @@ pub fn prepare_object_for_image(
         text_relocation_spans,
         port_effects: port_effects?.into(),
         boundary_settlements: boundary_settlements?.into(),
-        foreign_calls: foreign_calls.into(),
+        foreign_calls,
         byte_literal_pool,
         code_descriptor_pool,
         native_code_layout_pool,

@@ -199,7 +199,7 @@ fn prepare_shim(
     }
     let encoded =
         encode_dispatch_shim(artifact.target, start, &entry_offsets, dispatch.linux_stack)?;
-    let mut object = artifact.object.clone();
+    let mut object = (*artifact.object).clone();
     let import_symbols = if artifact.target.object_format == ObjectFormat::Coff {
         let locators = windows_cohort_import_locators(artifact.target).map_err(invalid)?;
         locators
@@ -216,7 +216,7 @@ fn prepare_shim(
         ENTRY_SYMBOL_NAME,
         &|| invalid("entry text section is missing"),
     )?;
-    let mut relocations = artifact.relocations.clone();
+    let mut relocations = (*artifact.relocations).clone();
     for call in &encoded.import_calls {
         let destination = *import_symbols
             .get(call.import_slot)

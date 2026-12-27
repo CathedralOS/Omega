@@ -401,7 +401,7 @@ pub fn compose_private_function_objects_with_retention(
             ));
         }
         private_symbol(
-            &mut linked.object,
+            Arc::make_mut(&mut linked.object),
             &mut symbol_names,
             &mut function_symbols,
             private.identity,
@@ -440,8 +440,9 @@ pub fn compose_private_function_objects_with_retention(
         .iter()
         .map(|(handle, _)| handle)
         .collect::<Vec<_>>();
+    let linked_object = Arc::make_mut(&mut linked.object);
     for handle in sections {
-        let section = linked.object.layout.sections.get_mut(handle);
+        let section = linked_object.layout.sections.get_mut(handle);
         section.size = match section.kind {
             SectionKind::Text => linked.text_bytes.len(),
             SectionKind::Data => linked.data_bytes.len(),
@@ -558,13 +559,14 @@ fn append_body(
         let linked_symbol = if local == body.object.layout.entry_symbol
             && private.entry_bridge.is_none()
         {
+            let linked_object = Arc::make_mut(&mut linked.object);
             let handle = private_symbol(
-                &mut linked.object,
+                linked_object,
                 symbol_names,
                 function_symbols,
                 private.identity,
             )?;
-            let destination = linked.object.layout.symbols.get_mut(handle);
+            let destination = linked_object.layout.symbols.get_mut(handle);
             if destination.section != SymbolSection::None {
                 return Err(Error::Mismatch("duplicate private function definition"));
             }
@@ -577,14 +579,20 @@ fn append_body(
             handle
         } else if local == body.retained_entry_storage {
             if !linked.retained_entry_storage.is_valid() {
+                let linked_object = Arc::make_mut(&mut linked.object);
                 linked.retained_entry_storage =
-                    published_object::declare_image_residence_symbol(&mut linked.object)?;
+                    published_object::declare_image_residence_symbol(linked_object)?;
                 symbol_names
-                    .record_inserted(&linked.object.layout.symbols, linked.retained_entry_storage);
+                    .record_inserted(&linked_object.layout.symbols, linked.retained_entry_storage);
             }
             linked.retained_entry_storage
         } else if let Some(identity) = private_reference {
-            private_symbol(&mut linked.object, symbol_names, function_symbols, identity)?
+            private_symbol(
+                Arc::make_mut(&mut linked.object),
+                symbol_names,
+                function_symbols,
+                identity,
+            )?
         } else if symbol.kind == SymbolKind::Import {
             let direct_import = import_by_slot
                 .get(local_slot)
@@ -606,15 +614,15 @@ fn append_body(
                 symbol
             } else {
                 let name = native_object::normalized_import_symbol_name(locator.locator.as_ref());
-                if symbol_names.contains(&linked.object.layout.symbols, &name) {
+                let linked_object = Arc::make_mut(&mut linked.object);
+                if symbol_names.contains(&linked_object.layout.symbols, &name) {
                     return Err(Error::Mismatch("private import symbol name collision"));
                 }
-                let symbol = linked
-                    .object
+                let symbol = linked_object
                     .layout
                     .insert_normalized_import(name, locator.locator.as_ref());
-                symbol_names.record_inserted(&linked.object.layout.symbols, symbol);
-                normalized_import_index.record_inserted(&linked.object.layout.normalized_imports);
+                symbol_names.record_inserted(&linked_object.layout.symbols, symbol);
+                normalized_import_index.record_inserted(&linked_object.layout.normalized_imports);
                 symbol
             }
         } else {
@@ -624,11 +632,12 @@ fn append_body(
                 .offset
                 .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
                 .ok_or(Error::Overflow)?;
-            if symbol_names.contains(&linked.object.layout.symbols, &relocated.name) {
+            let linked_object = Arc::make_mut(&mut linked.object);
+            if symbol_names.contains(&linked_object.layout.symbols, &relocated.name) {
                 return Err(Error::Mismatch("private body symbol collision"));
             }
-            let handle = linked.object.layout.symbols.insert(relocated);
-            symbol_names.record_inserted(&linked.object.layout.symbols, handle);
+            let handle = linked_object.layout.symbols.insert(relocated);
+            symbol_names.record_inserted(&linked_object.layout.symbols, handle);
             handle
         };
         bindings.insert(PrivateObjectSymbolBinding {
@@ -636,62 +645,66 @@ fn append_body(
             linked: linked_symbol,
         });
     }
-    for (_, relocation) in body.relocations.records() {
-        let mut relocated = relocation.clone();
-        relocated.symbol_handle = remap(&bindings, relocation.symbol_handle)?;
-        let origin_symbol = remap(&bindings, relocation.origin.symbol_handle())?;
-        relocated.origin = match relocation.origin {
-            RelocationOrigin::Instruction {
-                selected_instruction_index,
-                ..
-            } => RelocationOrigin::Instruction {
-                function_symbol_handle: origin_symbol,
-                selected_instruction_index,
-            },
-            RelocationOrigin::SemanticOperation {
-                operation_identity, ..
-            } => RelocationOrigin::SemanticOperation {
-                function_symbol_handle: origin_symbol,
-                operation_identity,
-            },
-            RelocationOrigin::SemanticEdge { edge_identity, .. } => {
-                RelocationOrigin::SemanticEdge {
+    {
+        let linked_relocations = Arc::make_mut(&mut linked.relocations);
+        for (_, relocation) in body.relocations.records() {
+            let mut relocated = relocation.clone();
+            relocated.symbol_handle = remap(&bindings, relocation.symbol_handle)?;
+            let origin_symbol = remap(&bindings, relocation.origin.symbol_handle())?;
+            relocated.origin = match relocation.origin {
+                RelocationOrigin::Instruction {
+                    selected_instruction_index,
+                    ..
+                } => RelocationOrigin::Instruction {
                     function_symbol_handle: origin_symbol,
-                    edge_identity,
+                    selected_instruction_index,
+                },
+                RelocationOrigin::SemanticOperation {
+                    operation_identity, ..
+                } => RelocationOrigin::SemanticOperation {
+                    function_symbol_handle: origin_symbol,
+                    operation_identity,
+                },
+                RelocationOrigin::SemanticEdge { edge_identity, .. } => {
+                    RelocationOrigin::SemanticEdge {
+                        function_symbol_handle: origin_symbol,
+                        edge_identity,
+                    }
                 }
-            }
-            RelocationOrigin::Materialization { .. } => RelocationOrigin::Materialization {
-                object_symbol_handle: origin_symbol,
-            },
-        };
-        relocated.offset = relocation
-            .offset
-            .checked_add(section_offset(
-                SymbolSection::Section(relocation.section),
-                text_offset,
-                data_offset,
-            )?)
-            .ok_or(Error::Overflow)?;
-        linked.relocations.push_record(relocated);
+                RelocationOrigin::Materialization { .. } => RelocationOrigin::Materialization {
+                    object_symbol_handle: origin_symbol,
+                },
+            };
+            relocated.offset = relocation
+                .offset
+                .checked_add(section_offset(
+                    SymbolSection::Section(relocation.section),
+                    text_offset,
+                    data_offset,
+                )?)
+                .ok_or(Error::Overflow)?;
+            linked_relocations.push_record(relocated);
+        }
     }
     // Unwind rows are function-relative, so composition only renames their symbol.
-    linked
-        .object
-        .layout
-        .function_unwinds
-        .reserve(body.object.layout.function_unwinds.len());
-    for unwind in &body.object.layout.function_unwinds {
-        linked
-            .object
+    {
+        let linked_object = Arc::make_mut(&mut linked.object);
+        linked_object
             .layout
             .function_unwinds
-            .push(native_object::FunctionUnwindPlan {
-                symbol: remap(&bindings, unwind.symbol)?,
-                frame: unwind.frame.clone(),
-            });
+            .reserve(body.object.layout.function_unwinds.len());
+        for unwind in &body.object.layout.function_unwinds {
+            linked_object
+                .layout
+                .function_unwinds
+                .push(native_object::FunctionUnwindPlan {
+                    symbol: remap(&bindings, unwind.symbol)?,
+                    frame: unwind.frame.clone(),
+                });
+        }
     }
-    linked.text_bytes.extend_from_slice(&body.text_bytes);
-    linked.data_bytes.extend_from_slice(&body.data_bytes);
+    Arc::make_mut(&mut linked.text_bytes).extend_from_slice(&body.text_bytes);
+    Arc::make_mut(&mut linked.data_bytes).extend_from_slice(&body.data_bytes);
     if !linked.data_bytes.is_empty()
         && !linked
             .object
@@ -700,11 +713,14 @@ fn append_body(
             .iter()
             .any(|(_, section)| section.kind == SectionKind::Data)
     {
-        linked.object.layout.sections.insert(SectionPlan {
-            kind: SectionKind::Data,
-            size: linked.data_bytes.len(),
-            alignment: 16,
-        });
+        Arc::make_mut(&mut linked.object)
+            .layout
+            .sections
+            .insert(SectionPlan {
+                kind: SectionKind::Data,
+                size: linked.data_bytes.len(),
+                alignment: 16,
+            });
     }
     let function = body
         .function_on_machine(body.entry)
@@ -725,35 +741,34 @@ fn append_body(
             SectionKind::Text,
             &format!("{prefix}_entry"),
         )?;
+        let linked_object = Arc::make_mut(&mut linked.object);
         let symbol = private_symbol(
-            &mut linked.object,
+            linked_object,
             symbol_names,
             function_symbols,
             private.identity,
         )?;
-        let destination = linked.object.layout.symbols.get_mut(symbol);
+        let destination = linked_object.layout.symbols.get_mut(symbol);
         if destination.section != SymbolSection::None {
             return Err(Error::Mismatch("duplicate private entry definition"));
         }
         destination.section = SymbolSection::Section(SectionKind::Text);
         destination.offset = bridge_offset;
         destination.size = bridge.bytes().len();
-        linked.text_bytes.extend_from_slice(bridge.bytes());
-        linked
-            .relocations
-            .push_record(native_object::RelocationRecord {
-                origin: RelocationOrigin::Materialization {
-                    object_symbol_handle: symbol,
-                },
-                section: SectionKind::Text,
-                offset: bridge_offset
-                    .checked_add(bridge.call_relocation().offset)
-                    .ok_or(Error::Overflow)?,
-                byte_width: 4,
-                symbol_handle: body_symbol,
-                addend: 0,
-                kind: bridge.call_relocation().kind,
-            });
+        Arc::make_mut(&mut linked.text_bytes).extend_from_slice(bridge.bytes());
+        Arc::make_mut(&mut linked.relocations).push_record(native_object::RelocationRecord {
+            origin: RelocationOrigin::Materialization {
+                object_symbol_handle: symbol,
+            },
+            section: SectionKind::Text,
+            offset: bridge_offset
+                .checked_add(bridge.call_relocation().offset)
+                .ok_or(Error::Overflow)?,
+            byte_width: 4,
+            symbol_handle: body_symbol,
+            addend: 0,
+            kind: bridge.call_relocation().kind,
+        });
         function.scalar_abi = None;
         function.symbol = symbol;
         function.text_offset = bridge_offset;
@@ -786,25 +801,32 @@ fn align_section(
     section: SectionKind,
     prefix: &str,
 ) -> Result<usize, Error> {
-    let bytes = match section {
-        SectionKind::Text => &mut linked.text_bytes,
-        SectionKind::Data => &mut linked.data_bytes,
+    let current_len = match section {
+        SectionKind::Text => linked.text_bytes.len(),
+        SectionKind::Data => linked.data_bytes.len(),
         _ => return Err(Error::Unsupported("private object section kind")),
     };
-    let padding = (16 - bytes.len() % 16) % 16;
+    let padding = (16 - current_len % 16) % 16;
     if padding != 0 {
         let name = format!("{prefix}_{section:?}_alignment");
-        let handle = linked.object.layout.symbols.insert(SymbolPlan {
+        let linked_object = Arc::make_mut(&mut linked.object);
+        let handle = linked_object.layout.symbols.insert(SymbolPlan {
             name: name.into(),
             section: SymbolSection::Section(section),
-            offset: bytes.len(),
+            offset: current_len,
             size: padding,
             kind: SymbolKind::Object,
         });
-        symbol_names.record_inserted(&linked.object.layout.symbols, handle);
-        bytes.resize(bytes.len().checked_add(padding).ok_or(Error::Overflow)?, 0);
+        symbol_names.record_inserted(&linked_object.layout.symbols, handle);
+        let bytes = match section {
+            SectionKind::Text => Arc::make_mut(&mut linked.text_bytes),
+            SectionKind::Data => Arc::make_mut(&mut linked.data_bytes),
+            _ => return Err(Error::Unsupported("private object section kind")),
+        };
+        bytes.resize(current_len.checked_add(padding).ok_or(Error::Overflow)?, 0);
+        return Ok(bytes.len());
     }
-    Ok(bytes.len())
+    Ok(current_len)
 }
 
 fn section_offset(section: SymbolSection, text: usize, data: usize) -> Result<usize, Error> {

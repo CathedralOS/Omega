@@ -137,16 +137,49 @@ pub fn declare_image_residence_symbol(
     }))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct FunctionObjectSections {
-    pub object: ObjectPlan,
-    pub relocations: RelocationPlan,
-    pub text_bytes: Vec<u8>, // Object-relative executable code bytes; rebased by stage 15.
-    pub data_bytes: Vec<u8>, // Object-relative read-only/data bytes (descriptors, layouts); rebased by stage 15.
-    pub functions: Vec<ObjectFunctionLocation>,
-    pub foreign_calls: Vec<ObjectForeignCall>,
+    pub object: std::sync::Arc<ObjectPlan>,
+    pub relocations: std::sync::Arc<RelocationPlan>,
+    pub text_bytes: std::sync::Arc<Vec<u8>>, // Object-relative executable code bytes; rebased by stage 15.
+    pub data_bytes: std::sync::Arc<Vec<u8>>, // Object-relative read-only/data bytes (descriptors, layouts); rebased by stage 15.
+    pub functions: std::sync::Arc<[ObjectFunctionLocation]>,
+    pub foreign_calls: std::sync::Arc<[ObjectForeignCall]>,
     pub retained_entry_storage: ObjectSymbolHandle, // Undefined image-residence symbol resolved during image composition.
-    pub byte_literal_pool: Option<ObjectByteLiteralPool>,
-    pub code_descriptor_pool: Option<ObjectCodeDescriptorPool>,
-    pub native_code_layout_pool: Option<NativeCodeLayoutPool>,
+    pub byte_literal_pool: Option<std::sync::Arc<ObjectByteLiteralPool>>,
+    pub code_descriptor_pool: Option<std::sync::Arc<ObjectCodeDescriptorPool>>,
+    pub native_code_layout_pool: Option<std::sync::Arc<NativeCodeLayoutPool>>,
+}
+
+fn arc_eq<T: ?Sized + PartialEq>(left: &std::sync::Arc<T>, right: &std::sync::Arc<T>) -> bool {
+    std::sync::Arc::ptr_eq(left, right) || **left == **right
+}
+
+fn opt_arc_eq<T: PartialEq>(
+    left: &Option<std::sync::Arc<T>>,
+    right: &Option<std::sync::Arc<T>>,
+) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => arc_eq(left, right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl PartialEq for FunctionObjectSections {
+    fn eq(&self, other: &Self) -> bool {
+        self.retained_entry_storage == other.retained_entry_storage
+            && arc_eq(&self.object, &other.object)
+            && arc_eq(&self.relocations, &other.relocations)
+            && arc_eq(&self.text_bytes, &other.text_bytes)
+            && arc_eq(&self.data_bytes, &other.data_bytes)
+            && arc_eq(&self.functions, &other.functions)
+            && arc_eq(&self.foreign_calls, &other.foreign_calls)
+            && opt_arc_eq(&self.byte_literal_pool, &other.byte_literal_pool)
+            && opt_arc_eq(&self.code_descriptor_pool, &other.code_descriptor_pool)
+            && opt_arc_eq(
+                &self.native_code_layout_pool,
+                &other.native_code_layout_pool,
+            )
+    }
 }

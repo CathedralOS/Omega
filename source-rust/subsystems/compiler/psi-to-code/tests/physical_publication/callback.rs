@@ -653,15 +653,15 @@ fn check_callback_publication(retain_body_source: bool) {
             )
         };
         assert_eq!(
-            inspect(&sections.relocations).unwrap(),
-            sections.foreign_calls
+            inspect(&sections.relocations).unwrap().as_slice(),
+            sections.foreign_calls.as_ref()
         );
         let (field, _) = sections
             .relocations
             .records()
             .find(|(_, row)| row.symbol_handle == symbol)
             .expect("the body materializes its callback address");
-        let mut redirected = sections.relocations.clone();
+        let mut redirected = (*sections.relocations).clone();
         let registrar = sections
             .object
             .layout
@@ -676,9 +676,9 @@ fn check_callback_publication(retain_body_source: bool) {
                 "fragment import callback relocation differs"
             ))
         ));
-        assert_eq!(sections.relocations, *object.relocations());
-        assert_eq!(sections.text_bytes, object.text_bytes());
-        assert_eq!(sections.foreign_calls, object.foreign_calls());
+        assert_eq!(*sections.relocations, *object.relocations());
+        assert_eq!(sections.text_bytes.as_slice(), object.text_bytes());
+        assert_eq!(sections.foreign_calls.as_ref(), object.foreign_calls());
         assert!(sections.object.check_bindings(&missing_private).is_err());
         assert!(sections.object.check_bindings(&changed_import).is_err());
     }

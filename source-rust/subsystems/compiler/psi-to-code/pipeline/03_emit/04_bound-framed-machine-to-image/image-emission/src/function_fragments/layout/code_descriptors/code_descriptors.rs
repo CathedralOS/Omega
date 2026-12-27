@@ -92,10 +92,26 @@ pub(crate) fn validate_image_data_relocations(
     for namespace in crate::object::private_object_composition::namespaces(artifact) {
         let local = namespace.artifact;
         let issued = local.emission_input.sections();
-        if local.code_descriptor_pool != issued.code_descriptor_pool
-            || local.native_code_layout_pool != issued.native_code_layout_pool
-            || local.data_bytes != issued.data_bytes
-            || local.relocations != issued.relocations
+        fn arc_eq<T: PartialEq>(left: &std::sync::Arc<T>, right: &std::sync::Arc<T>) -> bool {
+            std::sync::Arc::ptr_eq(left, right) || **left == **right
+        }
+        fn opt_arc_eq<T: PartialEq>(
+            left: &Option<std::sync::Arc<T>>,
+            right: &Option<std::sync::Arc<T>>,
+        ) -> bool {
+            match (left, right) {
+                (Some(left), Some(right)) => arc_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        if !opt_arc_eq(&local.code_descriptor_pool, &issued.code_descriptor_pool)
+            || !opt_arc_eq(
+                &local.native_code_layout_pool,
+                &issued.native_code_layout_pool,
+            )
+            || !arc_eq(&local.data_bytes, &issued.data_bytes)
+            || !arc_eq(&local.relocations, &issued.relocations)
         {
             return Err(Error::Mismatch(
                 "initialized image data differs from stage 14 publication",

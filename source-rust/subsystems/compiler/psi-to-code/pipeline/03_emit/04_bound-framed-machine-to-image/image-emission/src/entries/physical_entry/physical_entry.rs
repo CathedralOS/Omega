@@ -261,7 +261,7 @@ fn prepare_metadata(
         "omega_physical_entry",
         &|| invalid("object has no text section"),
     )?;
-    let mut relocations = artifact.relocations.clone();
+    let mut relocations = (*artifact.relocations).clone();
     for (_, fixup) in binding.stack_switch.fixups.iter() {
         let (destination, addend) = match fixup.destination {
             Destination::SavedStack => (saved_state, 0),
@@ -484,7 +484,7 @@ fn provision_stack(
     let size = usize::try_from(partitions.end_offset)
         .map_err(|_| invalid("private stack exceeds host object coordinates"))?;
     let alignment = usize::from(binding.plan.call.stack_alignment);
-    let mut object = artifact.object.clone();
+    let mut object = (*artifact.object).clone();
     if let Some((handle, _, previous_alignment)) = existing {
         let section = object.layout.sections.get_mut(handle);
         section.size = size;

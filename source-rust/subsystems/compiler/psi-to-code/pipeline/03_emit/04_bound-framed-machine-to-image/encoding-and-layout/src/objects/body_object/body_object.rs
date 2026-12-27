@@ -240,16 +240,16 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
         bindings.windows_internet.is_some(),
     )?;
     Ok(FunctionObjectSections {
-        object,
-        relocations,
-        text_bytes,
-        data_bytes,
-        functions,
-        foreign_calls,
+        object: std::sync::Arc::new(object),
+        relocations: std::sync::Arc::new(relocations),
+        text_bytes: std::sync::Arc::new(text_bytes),
+        data_bytes: std::sync::Arc::new(data_bytes),
+        functions: functions.into(),
+        foreign_calls: foreign_calls.into(),
         retained_entry_storage,
-        byte_literal_pool,
-        code_descriptor_pool,
-        native_code_layout_pool,
+        byte_literal_pool: byte_literal_pool.map(std::sync::Arc::new),
+        code_descriptor_pool: code_descriptor_pool.map(std::sync::Arc::new),
+        native_code_layout_pool: native_code_layout_pool.map(std::sync::Arc::new),
     })
 }
 
