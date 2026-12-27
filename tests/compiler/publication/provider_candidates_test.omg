@@ -12,6 +12,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as lowered;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -264,7 +265,9 @@ machine check_selected_publication(
     |fixtures|::require_ok(envelope.status == |artifact|::ENV_OK);
     |fixtures|::require_ok(start <= bytes.length);
     |fixtures|::require_ok(length <= bytes.length - start);
-    let semantic: @[u8] = @bytes[start..start + length];
+    let expanded_len: u64 = bufs.workspace.reopen.tables.expanded.layout.length;
+    |fixtures|::require_ok(expanded_len <= bufs.workspace.reopen.tables.expanded.bytes.length);
+    let semantic: @[u8] = @bufs.workspace.reopen.tables.expanded.bytes[..expanded_len];
     let names: @[|prefix|::IdentitySlot] = @bufs.workspace.scratch.identity_slots[..];
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_requirement_identity, "Console::read"));
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_candidate_identity, "Actual::read"));
@@ -363,6 +366,9 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     blk0.term_val_a = 0u32;
     |fixtures|::require_ok(|ir|::set_blocks_at(@mutable program, 0, blk0));
 
+    let host_io_file: u32 = |symbols|::intern_name(@mutable resolved.names, "host_io.omg");
+    |fixtures|::require_ok(resolved.module_filename.length > 0u64);
+    |symbols|::module_filename_set(@mutable resolved, 0u64, host_io_file);
     let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "HostIo");
     |fixtures|::require_ok(owner > 0);
     |fixtures|::require_ok((owner as u64) <= resolved.symbol_is_boundary_trait.length);
@@ -408,6 +414,20 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         ""
     ));
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(member > 0u32);
+    let result_spelling: |facts|::Range = |lowered|::append_boundary_bytes(@mutable program.types.boundary_types, "u64");
+    |fixtures|::require_ok(|lowered|::set_boundary_method(
+        @mutable program.types.boundary_types,
+        (member - 1u32) as u64,
+        |lowered|::DeclaredBoundary::Method {
+            first: 0u32,
+            count: 0u32,
+            reach_count: 0u32,
+            admitted_same_stack_bytes: 0u64,
+            result: result_spelling,
+            terminates_guarantee: true
+        }
+    ));
     let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
         @program,
         @verdict,
@@ -472,6 +492,13 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     let application: u32 = |types|::retain_boundary_application(@mutable typed, 1, 0, 0, signature, 0, 0);
     |fixtures|::require_ok(application == 1);
     let applications: [u32; 1] = [application];
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
+    bufs.workspace.input.boundary_machine_count = 1;
+    bufs.workspace.input.service_count = 1;
+    bufs.workspace.input.boundary_machines[0].id = 1;
+    bufs.workspace.input.boundary_machines[0].has_owning_service = true;
+    bufs.workspace.input.boundary_machines[0].owning_service = 1;
+    bufs.workspace.input.boundary_machines[0].source.service = |codec|::ServiceDeclaration::Native { .. };
     mutable imports: [|build_bindings|::Published; 1];
     mutable bytes: [u8; 21];
     mutable count: u64 = 0;
@@ -480,6 +507,9 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     |fixtures|::require_ok(|native_imports|::collect_published_native_bindings(
         @program,
         @program.types,
+        @program.types.publication,
+        @mutable bufs.workspace.input,
+        @mutable bufs.workspace.providers.encoded[..],
         @applications[..],
         @mutable imports[..],
         @mutable count,
@@ -499,6 +529,9 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     |fixtures|::require_ok(!|native_imports|::collect_published_native_bindings(
         @program,
         @program.types,
+        @program.types.publication,
+        @mutable bufs.workspace.input,
+        @mutable bufs.workspace.providers.encoded[..],
         @applications[..],
         @mutable imports[..],
         @mutable count,
