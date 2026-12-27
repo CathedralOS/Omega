@@ -1641,3 +1641,107 @@ public machine test_admission_finds_entry_after_first_128_functions(
         };
     }
 }
+
+public machine test_alpha_cpu_pause_through_front_half_pipeline(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_base_header(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
+    bufs.input_program.function_count = 1u64;
+    bufs.input_program.block_count = 1u64;
+    bufs.input_program.operation_count = 1u64;
+    bufs.input_program.arguments.count = 0u64;
+    bufs.input_program.scalar_types.count = 0u64;
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        result_kind: 0u8,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+        ..
+    };
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 99u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
+    let blk_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(outcome.admitted && outcome.failed_stage == |driver|::FRONT_HALF_STAGE_NONE && bufs.selected_program.admitted && bufs.si_blocks[0u64].instructions_len == 1u64
+        && blk_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[blk_start].opcode == |selected_ir|::SEL_OP_CPU_PAUSE);
+
+    // Negative twin: malformed ADMIT_OP_CPU_PAUSE with a result operand is refused during admission.
+    bufs.ad_ops[0u64].result_value_id = 1u64;
+    let bad: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
+    require_ok(!bad.admitted && bad.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+}

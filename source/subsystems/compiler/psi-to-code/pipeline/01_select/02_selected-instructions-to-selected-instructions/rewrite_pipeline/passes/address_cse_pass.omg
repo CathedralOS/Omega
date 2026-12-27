@@ -715,7 +715,7 @@ machine encode_fallback_inst(
     let src_r: u64 = inst.source_right_vreg as u64;
     let dst: u64 = inst.destination_vreg as u64;
     let mem_barrier: bool8 = is_call || opc == |selected_ir|::SEL_OP_COPY_BYTES || opc == |selected_ir|::SEL_OP_ZERO_BYTES || opc == |selected_ir|::SEL_OP_RESULT_POINTER
-        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS;
+        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS || opc == |selected_ir|::SEL_OP_CPU_PAUSE;
     let kind: u8 = match is_call {
         true -> |regs|::INST_CALL_LIKE,
         false -> |regs|::INST_OTHER

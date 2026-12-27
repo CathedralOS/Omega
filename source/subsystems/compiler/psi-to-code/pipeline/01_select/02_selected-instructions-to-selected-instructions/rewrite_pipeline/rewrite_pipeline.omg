@@ -2478,7 +2478,8 @@ machine rewrite_block_instructions_loop(
                                     },
                                 false -> {}
                             };
-                            match (final_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL) {
+                            match (final_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+                                    || final_inst.opcode == |selected_ir|::SEL_OP_CPU_PAUSE) {
                                 true -> {
                                     constants.block_values.barrier = (cursor + 1) as u16;
                                 },
