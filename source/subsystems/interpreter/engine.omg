@@ -4254,9 +4254,20 @@ machine execute_selected(
     );
     let dispatch: |report|::ExecutionCalls = review.dispatch;
     let needs_providers: bool8 = review.can_exit || dispatch in |report|::ExecutionCalls::NeedsProviders;
+    // Only the Linux CLI contract takes process arguments. Embedded
+    // record calls carry their own sequence through these same views.
+    let plain_process: bool8 = input.isolated_process && !input.linux_cli;
+    let span_count: u64 = match plain_process {
+        true -> 0,
+        false -> spans.length
+    };
+    let byte_count: u64 = match plain_process {
+        true -> 0,
+        false -> bytes.length
+    };
     let init_status: u8 = match dispatch in |report|::ExecutionCalls::Refused {
         true -> INIT_ERR_MALFORMED,
-        false -> init_with_requests(semantic, selected, tables, catalog_bufs, work_budget, input, spans, bytes, calls, vm)
+        false -> init_with_requests(semantic, selected, tables, catalog_bufs, work_budget, input, @spans[..span_count], @bytes[..byte_count], calls, vm)
     };
     let first: RunEvent = match {
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
@@ -4462,14 +4473,6 @@ public machine execute_artifact(
                                     selected.entry = |prefix|::CallableEntry::Machine { id: contract.entry };
                                     mutable input: EntryInput = saved_entry_input(semantic, names, contract.schema_application, cli_schema);
                                     input.isolated_process = true;
-                                    let span_count: u64 = match input.linux_cli {
-                                        true -> spans.length,
-                                        false -> 0
-                                    };
-                                    let byte_count: u64 = match input.linux_cli {
-                                        true -> bytes.length,
-                                        false -> 0
-                                    };
                                     let calls: [|requests|::Site; 0] = [];
                                     first_event(execute_selected(
                                         semantic,
@@ -4479,8 +4482,8 @@ public machine execute_artifact(
                                         target,
                                         work_budget,
                                         @mutable input,
-                                        @spans[..span_count],
-                                        @bytes[..byte_count],
+                                        spans,
+                                        bytes,
                                         @calls[..],
                                         vm
                                     ))
