@@ -52,7 +52,60 @@ fn boundary_primitive_sources_match_the_authenticated_library() {
 
 // Each provider returns the complete source as one escaped literal.
 fn check_provider(declarations: &str, provider: &str, file: BundledFile) {
-    let library = std::str::from_utf8(bytes(file)).unwrap();
+    check_source_literal(
+        declarations,
+        provider,
+        std::str::from_utf8(bytes(file)).unwrap(),
+    );
+}
+
+#[test]
+fn installed_wire_and_crypto_sources_match_the_library() {
+    macro_rules! check_source {
+        ($page:literal, $provider:literal, $path:literal) => {
+            check_source_literal(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/",
+                    $page
+                )),
+                $provider,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../../source/library/core/",
+                    $path
+                )),
+            )
+        };
+    }
+    check_source!(
+        "installed_blake3.omg",
+        "blake3_bytes",
+        "cryptography/blake3.omg"
+    );
+    check_source!(
+        "installed_wire_and_crypto.omg",
+        "compact_binary_bytes",
+        "wire/compact_binary.omg"
+    );
+    check_source!(
+        "installed_wire_and_crypto.omg",
+        "wire_bytes",
+        "wire/wire.omg"
+    );
+    check_source!(
+        "installed_wire_and_crypto.omg",
+        "sha256_bytes",
+        "cryptography/sha256.omg"
+    );
+    check_source!(
+        "installed_wire_and_crypto.omg",
+        "siphash_bytes",
+        "cryptography/siphash.omg"
+    );
+}
+
+fn check_source_literal(declarations: &str, provider: &str, library: &str) {
     let (_, body) = declarations
         .split_once(&format!("public machine {provider}("))
         .unwrap();
@@ -61,11 +114,9 @@ fn check_provider(declarations: &str, provider: &str, file: BundledFile) {
         .map(str::trim)
         .find(|line| line.starts_with('"'))
         .unwrap();
-    assert_eq!(
-        literal,
-        format!("{library:?}"),
-        "{}",
-        file.core_relative_path()
+    assert!(
+        literal == format!("{library:?}"),
+        "installed {provider} differs from its library source"
     );
 }
 
