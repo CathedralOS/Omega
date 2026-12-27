@@ -872,53 +872,48 @@ machine build_lock_targets_loop(
                     false -> {
                         pool_writer.len = cmp_off + cmp_len;
                         let dec_off: u64 = pool_writer.len;
-                        transition dec_off > pool.length {
+                        let dec_len: u64 = render_policy_review_document(
+                            package_digest,
+                            has_baseline,
+                            baseline_digest,
+                            package_digest,
+                            true,
+                            @mutable pool[dec_off..]
+                        );
+                        transition dec_len == 0u64 || dec_len > pool.length - dec_off {
                             true -> false,
                             false -> {
-                                let dec_len: u64 = render_policy_review_document(
+                                pool_writer.len = dec_off + dec_len;
+                                occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
+                                    package_index: 0u64,
+                                    purpose: |lfw|::PURPOSE_PRODUCT,
+                                    execution_target_id: |lfw|::TARGET_NONE,
+                                    checked_target_id: target_id,
+                                    acceptance_offset: acc_off,
+                                    acceptance_length: acc_len,
+                                    compilation_offset: cmp_off,
+                                    compilation_length: cmp_len
+                                };
+                                targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
+                                    target_id: target_id,
+                                    source_offset: src_off,
+                                    source_length: src_len,
+                                    occurrence_offset: target_cursor,
+                                    occurrence_count: 1u64,
+                                    decisions_offset: dec_off,
+                                    decisions_length: dec_len
+                                };
+                                build_lock_targets_loop(
+                                    target_ids,
+                                    target_cursor + 1u64,
                                     package_digest,
                                     has_baseline,
                                     baseline_digest,
-                                    package_digest,
-                                    true,
-                                    @mutable pool[dec_off..]
-                                );
-                                transition dec_len == 0u64 || dec_len > pool.length - dec_off {
-                                    true -> false,
-                                    false -> {
-                                        pool_writer.len = dec_off + dec_len;
-                                        occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
-                                            package_index: 0u64,
-                                            purpose: |lfw|::PURPOSE_PRODUCT,
-                                            execution_target_id: |lfw|::TARGET_NONE,
-                                            checked_target_id: target_id,
-                                            acceptance_offset: acc_off,
-                                            acceptance_length: acc_len,
-                                            compilation_offset: cmp_off,
-                                            compilation_length: cmp_len
-                                        };
-                                        targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
-                                            target_id: target_id,
-                                            source_offset: src_off,
-                                            source_length: src_len,
-                                            occurrence_offset: target_cursor,
-                                            occurrence_count: 1u64,
-                                            decisions_offset: dec_off,
-                                            decisions_length: dec_len
-                                        };
-                                        build_lock_targets_loop(
-                                            target_ids,
-                                            target_cursor + 1u64,
-                                            package_digest,
-                                            has_baseline,
-                                            baseline_digest,
-                                            pool,
-                                            pool_writer,
-                                            targets_out,
-                                            occs_out
-                                        )
-                                    }
-                                }
+                                    pool,
+                                    pool_writer,
+                                    targets_out,
+                                    occs_out
+                                )
                             }
                         }
                     }
