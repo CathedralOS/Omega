@@ -75,12 +75,12 @@ fn mem_footprint(
     }
 }
 
-fn resolve_vec_reg(
+fn resolve_fp_reg(
+    bank: target_aarch64::Aarch64RegisterBank,
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    target_aarch64::Aarch64RegisterBank::Q
-        .encoding(physical, id)
+    bank.encoding(physical, id)
         .filter(|_| {
             physical
                 .model()
@@ -90,24 +90,53 @@ fn resolve_vec_reg(
         .ok_or(Error::EncodedFormMismatch)
 }
 
-fn resolve_float64_reg(
+fn resolve_vec_reg(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    target_aarch64::Aarch64RegisterBank::D
-        .encoding(physical, id)
-        .filter(|_| {
-            physical
-                .model()
-                .view(id)
-                .is_some_and(|view| view.allocatable)
-        })
-        .ok_or(Error::EncodedFormMismatch)
+    resolve_fp_reg(target_aarch64::Aarch64RegisterBank::Q, physical, id)
+}
+
+#[derive(Clone, Copy)]
+enum FrameAccessKind {
+    GprLoad,
+    GprStore,
+    Fp(target_aarch64::Aarch64RegisterBank, bool),
+}
+
+fn frame_ldst_encoded(
+    physical: &ValidatedPhysicalRegisterModel,
+    bytes: Vec<u8>,
+    operands: &[RegisterViewId],
+    reads: Vec<u16>,
+    writes: Vec<u16>,
+    is_load: Option<bool>,
+    byte_count: u16,
+    trap: Trap,
+) -> Encoded {
+    let (sp_id, sp_units) = canonical_sp_view(physical);
+    let stack_pointer = *sp_id;
+    let memory = match is_load {
+        Some(true) => MemEff::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count,
+        },
+        Some(false) => MemEff::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count,
+        },
+        None => MemEff::NoneV1,
+    };
+    Encoded {
+        bytes,
+        footprint: mem_footprint(operands, reads, writes, sp_units.clone(), memory, trap),
+    }
 }
 
 // Selects the shortest valid sp-relative addressing tier: dynamic alignment
 // masking, single scaled immediate (<= 4095*scale), single unscaled ldur/stur
 // (<= 255), page-stepped `add` + scaled immediate, or general materialization.
+#[allow(clippy::too_many_arguments)]
 fn encode_frame_ldst_bytes(
     scaled_op: u32,
     unscaled_op: u32,
@@ -160,325 +189,154 @@ pub fn encode_aarch64_selected_frame_form(
     displacement: u32,
     alignment_bytes: u16,
 ) -> Result<Encoded, Error> {
+    use FrameAccessKind as Access;
+    use target_aarch64::Aarch64RegisterBank as Bank;
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::EncodedFormMismatch);
     }
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[rustfmt::skip]
     #[allow(clippy::wildcard_enum_match_arm)]
-    match kind {
-        Kind::Load8Frame { slot, byte_offset }
-        | Kind::Load16Frame { slot, byte_offset }
-        | Kind::Load32Frame { slot, byte_offset }
-        | Kind::Load64Frame { slot, byte_offset } => {
-            if matches!(slot, FrameStorageSlotId::ActivationBase) {
-                return Err(Error::EncodedFormMismatch);
+    let frame_spec = match kind {
+        Kind::Load8Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Load8Frame, 1_u32, 0x3940_0000_u32, 0x3840_0000_u32, Access::GprLoad)),
+        Kind::Load16Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Load16Frame, 2, 0x7940_0000, 0x7840_0000, Access::GprLoad)),
+        Kind::Load32Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Load32Frame, 4, 0xb940_0000, 0xb840_0000, Access::GprLoad)),
+        Kind::Load64Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Load64Frame, 8, 0xf940_0000, 0xf840_0000, Access::GprLoad)),
+        Kind::Store8Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Store8Frame, 1, 0x3900_0000, 0x3800_0000, Access::GprStore)),
+        Kind::Store16Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Store16Frame, 2, 0x7900_0000, 0x7800_0000, Access::GprStore)),
+        Kind::Store32Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::Store32Frame, 4, 0xb900_0000, 0xb800_0000, Access::GprStore)),
+        Kind::LoadFloat64Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::LoadFloat64Frame, 8, 0xfd40_0000, 0xfc40_0000, Access::Fp(Bank::D, true))),
+        Kind::StoreFloat64Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::StoreFloat64Frame, 8, 0xfd00_0000, 0xfc00_0000, Access::Fp(Bank::D, false))),
+        Kind::PackedLoad128Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::PackedLoad128Frame, 16, 0x3dc0_0000, 0x3cc0_0000, Access::Fp(Bank::Q, true))),
+        Kind::PackedStore128Frame { slot, byte_offset } => Some((slot, byte_offset, Fam::PackedStore128Frame, 16, 0x3d80_0000, 0x3c80_0000, Access::Fp(Bank::Q, false))),
+        _ => None,
+    };
+    if let Some((slot, byte_offset, family, scale, scaled_op, unscaled_op, access)) = frame_spec {
+        let is_load = matches!(access, Access::GprLoad | Access::Fp(_, true));
+        if matches!(slot, FrameStorageSlotId::ActivationBase)
+            || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+            || alternative != (MachineAlternativeKey { family, variant: 0 })
+        {
+            return Err(Error::EncodedFormMismatch);
+        }
+        let (rt, addr_reg, reads, writes) = match access {
+            Access::GprLoad => {
+                let [dst] = resolve_exact_gprs::<1>(physical, operands)?;
+                (dst, dst, vec![], vec![0])
             }
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, scale, scaled_op, unscaled_op) = match kind {
-                Kind::Load8Frame { .. } => {
-                    (Fam::Load8Frame, 1_u32, 0x3940_0000_u32, 0x3840_0000_u32)
+            Access::GprStore => {
+                let [value, scratch] = resolve_exact_gprs::<2>(physical, operands)?;
+                if value == scratch {
+                    return Err(Error::EncodedFormMismatch);
                 }
-                Kind::Load16Frame { .. } => (Fam::Load16Frame, 2, 0x7940_0000, 0x7840_0000),
-                Kind::Load32Frame { .. } => (Fam::Load32Frame, 4, 0xb940_0000, 0xb840_0000),
-                Kind::Load64Frame { .. } => (Fam::Load64Frame, 8, 0xf940_0000, 0xf840_0000),
-                _ => unreachable!(),
-            };
-            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
-                return Err(Error::EncodedFormMismatch);
+                (value, scratch, vec![0], vec![1])
             }
-            let [destination] = resolve_exact_gprs::<1>(physical, operands)?;
-            let bytes = encode_frame_ldst_bytes(
-                scaled_op,
-                unscaled_op,
-                scale,
-                destination,
-                destination,
-                displacement,
-                alignment_bytes,
-                byte_offset,
-            )?;
-            let (sp_id, sp_units) = canonical_sp_view(physical);
-            return Ok(Encoded {
-                bytes,
-                footprint: mem_footprint(
-                    operands,
-                    vec![],
-                    vec![0],
-                    sp_units.clone(),
-                    MemEff::ReadFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: scale as u16,
-                    },
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            });
-        }
-        Kind::Store8Frame { slot, byte_offset }
-        | Kind::Store16Frame { slot, byte_offset }
-        | Kind::Store32Frame { slot, byte_offset } => {
-            if matches!(
-                slot,
-                FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
-            ) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, scale, scaled_op, unscaled_op) = match kind {
-                Kind::Store8Frame { .. } => {
-                    (Fam::Store8Frame, 1_u32, 0x3900_0000_u32, 0x3800_0000_u32)
-                }
-                Kind::Store16Frame { .. } => (Fam::Store16Frame, 2, 0x7900_0000, 0x7800_0000),
-                Kind::Store32Frame { .. } => (Fam::Store32Frame, 4, 0xb900_0000, 0xb800_0000),
-                _ => unreachable!(),
-            };
-            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let [value_register, scratch] = resolve_exact_gprs::<2>(physical, operands)?;
-            if value_register == scratch {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let bytes = encode_frame_ldst_bytes(
-                scaled_op,
-                unscaled_op,
-                scale,
-                value_register,
-                scratch,
-                displacement,
-                alignment_bytes,
-                byte_offset,
-            )?;
-            let (sp_id, sp_units) = canonical_sp_view(physical);
-            return Ok(Encoded {
-                bytes,
-                footprint: mem_footprint(
-                    operands,
-                    vec![0],
-                    vec![1],
-                    sp_units.clone(),
-                    MemEff::WriteFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: scale as u16,
-                    },
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            });
-        }
-        Kind::LoadFloat64Frame { slot, byte_offset }
-        | Kind::StoreFloat64Frame { slot, byte_offset } => {
-            let is_load = matches!(kind, Kind::LoadFloat64Frame { .. });
-            if matches!(slot, FrameStorageSlotId::ActivationBase)
-                || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let (family, scaled_op, unscaled_op) = if is_load {
-                (Fam::LoadFloat64Frame, 0xfd40_0000_u32, 0xfc40_0000_u32)
-            } else {
-                (Fam::StoreFloat64Frame, 0xfd00_0000_u32, 0xfc00_0000_u32)
-            };
-            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let &[fp_id, scratch_id] = operands else {
-                return Err(Error::EncodedFormMismatch);
-            };
-            let fp_reg = resolve_float64_reg(physical, fp_id)?;
-            let scratch = resolve_gpr64(physical, scratch_id)?;
-            let bytes = encode_frame_ldst_bytes(
-                scaled_op,
-                unscaled_op,
-                8,
-                fp_reg,
-                scratch,
-                displacement,
-                alignment_bytes,
-                byte_offset,
-            )?;
-            let (sp_id, sp_units) = canonical_sp_view(physical);
-            let (reads, writes, mem) = if is_load {
+            Access::Fp(bank, true) => {
+                let &[fp_id, scratch_id] = operands else {
+                    return Err(Error::EncodedFormMismatch);
+                };
                 (
+                    resolve_fp_reg(bank, physical, fp_id)?,
+                    resolve_gpr64(physical, scratch_id)?,
                     vec![],
                     vec![0, 1],
-                    MemEff::ReadFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 8,
-                    },
                 )
-            } else {
+            }
+            Access::Fp(bank, false) => {
+                let &[fp_id, scratch_id] = operands else {
+                    return Err(Error::EncodedFormMismatch);
+                };
                 (
+                    resolve_fp_reg(bank, physical, fp_id)?,
+                    resolve_gpr64(physical, scratch_id)?,
                     vec![0],
                     vec![1],
-                    MemEff::WriteFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 8,
-                    },
                 )
-            };
-            return Ok(Encoded {
-                bytes,
-                footprint: mem_footprint(
-                    operands,
-                    reads,
-                    writes,
-                    sp_units.clone(),
-                    mem,
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            });
+            }
+        };
+        let bytes = encode_frame_ldst_bytes(
+            scaled_op,
+            unscaled_op,
+            scale,
+            rt,
+            addr_reg,
+            displacement,
+            alignment_bytes,
+            byte_offset,
+        )?;
+        return Ok(frame_ldst_encoded(
+            physical,
+            bytes,
+            operands,
+            reads,
+            writes,
+            Some(is_load),
+            scale as u16,
+            Trap::MayArchitecturalFaultV1,
+        ));
+    }
+    if let Kind::PackedLoad128FramePair { slot, byte_offset }
+    | Kind::PackedStore128FramePair { slot, byte_offset } = kind
+    {
+        let is_load = matches!(kind, Kind::PackedLoad128FramePair { .. });
+        let (family, pair_op) = if is_load {
+            (Fam::PackedLoad128FramePair, 0xad40_0000_u32)
+        } else {
+            (Fam::PackedStore128FramePair, 0xad00_0000_u32)
+        };
+        if matches!(slot, FrameStorageSlotId::ActivationBase)
+            || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+            || alternative != (MachineAlternativeKey { family, variant: 0 })
+        {
+            return Err(Error::EncodedFormMismatch);
         }
-        Kind::PackedLoad128Frame { slot, byte_offset }
-        | Kind::PackedStore128Frame { slot, byte_offset } => {
-            let is_load = matches!(kind, Kind::PackedLoad128Frame { .. });
-            if matches!(slot, FrameStorageSlotId::ActivationBase)
-                || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let (family, scaled_op, unscaled_op) = if is_load {
-                (Fam::PackedLoad128Frame, 0x3dc0_0000_u32, 0x3cc0_0000_u32)
-            } else {
-                (Fam::PackedStore128Frame, 0x3d80_0000_u32, 0x3c80_0000_u32)
-            };
-            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let &[vec_id, scratch_id] = operands else {
-                return Err(Error::EncodedFormMismatch);
-            };
-            let vec_reg = resolve_vec_reg(physical, vec_id)?;
-            let scratch = resolve_gpr64(physical, scratch_id)?;
-            let bytes = encode_frame_ldst_bytes(
-                scaled_op,
-                unscaled_op,
-                16,
-                vec_reg,
-                scratch,
-                displacement,
-                alignment_bytes,
-                byte_offset,
-            )?;
-            let (sp_id, sp_units) = canonical_sp_view(physical);
-            let (reads, writes, mem) = if is_load {
-                (
-                    vec![],
-                    vec![0, 1],
-                    MemEff::ReadFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 16,
-                    },
-                )
-            } else {
-                (
-                    vec![0],
-                    vec![1],
-                    MemEff::WriteFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 16,
-                    },
-                )
-            };
-            return Ok(Encoded {
-                bytes,
-                footprint: mem_footprint(
-                    operands,
-                    reads,
-                    writes,
-                    sp_units.clone(),
-                    mem,
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            });
+        let &[vec0_id, vec1_id, scratch_id] = operands else {
+            return Err(Error::EncodedFormMismatch);
+        };
+        let vec0 = resolve_vec_reg(physical, vec0_id)?;
+        let vec1 = resolve_vec_reg(physical, vec1_id)?;
+        // AArch64 `ldp Qt1, Qt2` with `t1 == t2` is UNPREDICTABLE.
+        if is_load && vec0 == vec1 {
+            return Err(Error::EncodedFormMismatch);
         }
-        Kind::PackedLoad128FramePair { slot, byte_offset }
-        | Kind::PackedStore128FramePair { slot, byte_offset } => {
-            let is_load = matches!(kind, Kind::PackedLoad128FramePair { .. });
-            if matches!(slot, FrameStorageSlotId::ActivationBase)
-                || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let (family, pair_op) = if is_load {
-                (Fam::PackedLoad128FramePair, 0xad40_0000_u32)
-            } else {
-                (Fam::PackedStore128FramePair, 0xad00_0000_u32)
-            };
-            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let &[vec0_id, vec1_id, scratch_id] = operands else {
-                return Err(Error::EncodedFormMismatch);
-            };
-            let vec0 = resolve_vec_reg(physical, vec0_id)?;
-            let vec1 = resolve_vec_reg(physical, vec1_id)?;
-            // AArch64 `ldp Qt1, Qt2` with `t1 == t2` is UNPREDICTABLE.
-            if is_load && vec0 == vec1 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let scratch = resolve_gpr64(physical, scratch_id)?;
-            let pair_word = |rn: u8, offset: u32| -> u32 {
-                let imm7 = (offset / 16) & 0x7f;
-                pair_op
-                    | (imm7 << 15)
-                    | (u32::from(vec1) << 10)
-                    | (u32::from(rn) << 5)
-                    | u32::from(vec0)
-            };
-            let bytes = if alignment_bytes != 1 {
-                let mut out = aligned_frame_address_bytes(
-                    scratch,
-                    displacement,
-                    alignment_bytes,
-                    byte_offset,
-                )
-                .ok_or(Error::EncodedFormMismatch)?;
-                out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
-                out
-            } else if displacement.is_multiple_of(16) && displacement <= 1008 {
-                pair_word(31, displacement).to_le_bytes().to_vec()
-            } else {
-                let mut out = Vec::with_capacity(
-                    (address_word_count_for(scratch, 31, u64::from(displacement)) as usize + 1) * 4,
-                );
-                append_address_bytes(&mut out, scratch, 31, u64::from(displacement));
-                out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
-                out
-            };
-            let (sp_id, sp_units) = canonical_sp_view(physical);
-            let (reads, writes, mem) = if is_load {
-                (
-                    vec![],
-                    vec![0, 1, 2],
-                    MemEff::ReadFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 32,
-                    },
-                )
-            } else {
-                (
-                    vec![0, 1],
-                    vec![2],
-                    MemEff::WriteFrameStorageV1 {
-                        stack_pointer: *sp_id,
-                        byte_count: 32,
-                    },
-                )
-            };
-            return Ok(Encoded {
-                bytes,
-                footprint: mem_footprint(
-                    operands,
-                    reads,
-                    writes,
-                    sp_units.clone(),
-                    mem,
-                    Trap::MayArchitecturalFaultV1,
-                ),
-            });
-        }
-        _ => {}
+        let scratch = resolve_gpr64(physical, scratch_id)?;
+        let pair_word = |rn: u8, offset: u32| -> u32 {
+            pair_op
+                | (((offset / 16) & 0x7f) << 15)
+                | (u32::from(vec1) << 10)
+                | (u32::from(rn) << 5)
+                | u32::from(vec0)
+        };
+        let bytes = if alignment_bytes != 1 {
+            let mut out =
+                aligned_frame_address_bytes(scratch, displacement, alignment_bytes, byte_offset)
+                    .ok_or(Error::EncodedFormMismatch)?;
+            out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
+            out
+        } else if displacement.is_multiple_of(16) && displacement <= 1008 {
+            pair_word(31, displacement).to_le_bytes().to_vec()
+        } else {
+            let mut out = Vec::with_capacity(
+                (address_word_count_for(scratch, 31, u64::from(displacement)) as usize + 1) * 4,
+            );
+            append_address_bytes(&mut out, scratch, 31, u64::from(displacement));
+            out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
+            out
+        };
+        let (reads, writes) = if is_load {
+            (vec![], vec![0, 1, 2])
+        } else {
+            (vec![0, 1], vec![2])
+        };
+        return Ok(frame_ldst_encoded(
+            physical,
+            bytes,
+            operands,
+            reads,
+            writes,
+            Some(is_load),
+            32,
+            Trap::MayArchitecturalFaultV1,
+        ));
     }
     let store = matches!(kind, Kind::Store64 { .. });
     let family = if store {
@@ -553,24 +411,20 @@ pub fn encode_aarch64_selected_frame_form(
         append_address_bytes(&mut out, reg, 31, u64::from(displacement));
         out
     };
-    let (sp_id, sp_units) = canonical_sp_view(physical);
-    let (reads, writes, mem, trap) = if store {
-        (
-            vec![0],
-            vec![1],
-            MemEff::WriteFrameStorageV1 {
-                stack_pointer: *sp_id,
-                byte_count: 8,
-            },
-            Trap::MayArchitecturalFaultV1,
-        )
-    } else {
-        (vec![], vec![0], MemEff::NoneV1, Trap::NeverV1)
-    };
-    Ok(Encoded {
+    Ok(frame_ldst_encoded(
+        physical,
         bytes,
-        footprint: mem_footprint(operands, reads, writes, sp_units.clone(), mem, trap),
-    })
+        operands,
+        if store { vec![0] } else { vec![] },
+        if store { vec![1] } else { vec![0] },
+        store.then_some(false),
+        8,
+        if store {
+            Trap::MayArchitecturalFaultV1
+        } else {
+            Trap::NeverV1
+        },
+    ))
 }
 
 pub fn validate_aarch64_selected_frame_form(
@@ -643,6 +497,41 @@ pub fn encode_aarch64_selected_memory_form(
     let disp = u32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
+    if let Some((byte_offset, family, width, opcode)) = match kind {
+        Kind::Load8 { byte_offset } => Some((byte_offset, Fam::Load8, 1_u32, 0x3940_0000_u32)),
+        Kind::Load16 { byte_offset } => Some((byte_offset, Fam::Load16, 2, 0x7940_0000)),
+        Kind::Load32 { byte_offset } => Some((byte_offset, Fam::Load32, 4, 0xb940_0000)),
+        Kind::Load64 { byte_offset } => Some((byte_offset, Fam::Load64, 8, 0xf940_0000)),
+        _ => None,
+    } {
+        if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
+            || byte_offset != disp
+            || alternative != (MachineAlternativeKey { family, variant: 0 })
+            || !disp.is_multiple_of(width)
+            || disp / width > 4095
+        {
+            return Err(Error::EncodedFormMismatch);
+        }
+        let [base, destination] = resolve_exact_gprs::<2>(physical, operands)?;
+        return Ok(Encoded {
+            bytes: enc::ldst_imm(opcode, destination, base, disp / width)
+                .to_le_bytes()
+                .to_vec(),
+            footprint: mem_footprint(
+                operands,
+                vec![0],
+                vec![1],
+                vec![],
+                MemEff::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: width as u16,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ),
+        });
+    }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::Store64 { .. }
         | Kind::FrameAddress { .. }
@@ -673,9 +562,8 @@ pub fn encode_aarch64_selected_memory_form(
             }
             let is_store = access.is_store();
             let sign_extend = access.signed;
-            let family = access.family;
             let [base, index_register, value_register] =
-                request_registers::<3>(physical, alternative, family, operands, 3)?;
+                request_registers::<3>(physical, alternative, access.family, operands, 3)?;
             let size_bits = match byte_size {
                 1 => 0x0000_0000_u32,
                 2 => 0x4000_0000_u32,
@@ -858,45 +746,6 @@ pub fn encode_aarch64_selected_memory_form(
                     vec![],
                     MemEff::NoneV1,
                     Trap::NeverV1,
-                ),
-            })
-        }
-        Kind::Load8 { byte_offset }
-        | Kind::Load16 { byte_offset }
-        | Kind::Load32 { byte_offset }
-        | Kind::Load64 { byte_offset } => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, width, opcode) = match kind {
-                Kind::Load8 { .. } => (Fam::Load8, 1_u32, 0x3940_0000_u32),
-                Kind::Load16 { .. } => (Fam::Load16, 2, 0x7940_0000),
-                Kind::Load32 { .. } => (Fam::Load32, 4, 0xb940_0000),
-                Kind::Load64 { .. } => (Fam::Load64, 8, 0xf940_0000),
-                _ => unreachable!(),
-            };
-            if physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
-                || byte_offset != disp
-                || alternative != (MachineAlternativeKey { family, variant: 0 })
-                || !disp.is_multiple_of(width)
-                || disp / width > 4095
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let [base, destination] = resolve_exact_gprs::<2>(physical, operands)?;
-            Ok(Encoded {
-                bytes: enc::ldst_imm(opcode, destination, base, disp / width)
-                    .to_le_bytes()
-                    .to_vec(),
-                footprint: mem_footprint(
-                    operands,
-                    vec![0],
-                    vec![1],
-                    vec![],
-                    MemEff::ReadPointerV1 {
-                        pointer_operand: 0,
-                        byte_count: width as u16,
-                    },
-                    Trap::MayArchitecturalFaultV1,
                 ),
             })
         }

@@ -61,10 +61,8 @@ pub fn encode_aarch64_selected_form(
     let regs = &regs_buf[..regs_len];
     validate_return_home(kind, regs)?;
     let bytes = encode_words(kind, regs)?;
-    Ok(Encoded {
-        bytes,
-        footprint: footprint(kind, operands),
-    })
+    let footprint = try_footprint(kind, operands).ok_or(Error::LayoutDependentForm)?;
+    Ok(Encoded { bytes, footprint })
 }
 
 pub fn validate_aarch64_selected_form_encoding(
@@ -104,8 +102,7 @@ enum SimpleForm {
     Cset(u8),
     Csel(u8, u32),
     Rr(u32),
-    Ror(u8),
-    Ror32(u8),
+    Ror(u32, u8),
     Rr2(u32, u32),
     Copy,
     RmRd(u32),
@@ -126,8 +123,7 @@ impl SimpleForm {
             Self::Fixed(_) => 0,
             Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) | Self::CcmpImm(_, _, _) => 1,
             Self::Rr(_)
-            | Self::Ror(_)
-            | Self::Ror32(_)
+            | Self::Ror(..)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
@@ -145,8 +141,7 @@ impl SimpleForm {
             Self::Cset(_) => (vec![], vec![0], false, true),
             Self::Csel(..) => (vec![0, 1], vec![2], false, true),
             Self::Rr(_)
-            | Self::Ror(_)
-            | Self::Ror32(_)
+            | Self::Ror(..)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
@@ -170,16 +165,8 @@ impl SimpleForm {
             }
             Self::Csel(cond, bits) => words.push(enc::csel(regs[2], regs[0], regs[1], cond) | bits),
             Self::Rr(opcode) => words.push(enc::rr(opcode, regs[1], regs[0])),
-            Self::Ror(shift) => words.push(
-                0x93c0_0000
-                    | (u32::from(regs[0]) << 16)
-                    | (u32::from(shift) << 10)
-                    | (u32::from(regs[0]) << 5)
-                    | u32::from(regs[1]),
-            ),
-            Self::Ror32(shift) => words.push(
-                0x1380_0000
-                    | (u32::from(regs[0]) << 16)
+            Self::Ror(base, shift) => words.push(
+                base | (u32::from(regs[0]) << 16)
                     | (u32::from(shift) << 10)
                     | (u32::from(regs[0]) << 5)
                     | u32::from(regs[1]),
@@ -200,25 +187,20 @@ impl SimpleForm {
             Self::Cmp0 => words.push(enc::cmp_imm(true, regs[0], 0)),
             Self::CmpImm(imm) => words.push(enc::cmp_imm(true, regs[0], add_sub_field(imm)?)),
             Self::CmpReg(bits) => words.push(enc::rrr(bits, 31, regs[0], regs[1])),
-            Self::CcmpReg(cond, nzcv) => {
+            Self::CcmpReg(cond, nzcv) | Self::CcmpImm(_, cond, nzcv) => {
+                let (base, rhs) = if let Self::CcmpImm(imm5, ..) = self {
+                    if imm5 > 31 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    (0xfa40_0800_u32, imm5)
+                } else {
+                    (0xfa40_0000_u32, regs[1])
+                };
                 if nzcv > 15 {
                     return Err(Error::EncodedFormMismatch);
                 }
                 words.push(
-                    0xfa40_0000
-                        | (u32::from(regs[1]) << 16)
-                        | (u32::from(cond) << 12)
-                        | (u32::from(regs[0]) << 5)
-                        | u32::from(nzcv),
-                );
-            }
-            Self::CcmpImm(imm5, cond, nzcv) => {
-                if imm5 > 31 || nzcv > 15 {
-                    return Err(Error::EncodedFormMismatch);
-                }
-                words.push(
-                    0xfa40_0800
-                        | (u32::from(imm5) << 16)
+                    base | (u32::from(rhs) << 16)
                         | (u32::from(cond) << 12)
                         | (u32::from(regs[0]) << 5)
                         | u32::from(nzcv),
@@ -363,10 +345,10 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
             (Fam::ShiftRightI64Immediate, S::Rr(0x9340_fc00 | (u32::from(shift) << 16)))
         }
         Kind::RotateRightI64Immediate { shift } if (1..=63).contains(&shift) => {
-            (Fam::RotateRightI64Immediate, S::Ror(shift))
+            (Fam::RotateRightI64Immediate, S::Ror(0x93c0_0000, shift))
         }
         Kind::RotateRightI32Immediate { shift } if (1..=31).contains(&shift) => {
-            (Fam::RotateRightI32Immediate, S::Ror32(shift))
+            (Fam::RotateRightI32Immediate, S::Ror(0x1380_0000, shift))
         }
         Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
             (Fam::BitwiseAndI64Mask, S::Rr(0x9240_0000 | (u32::from(width - 1) << 10)))
@@ -381,20 +363,18 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
                 S::Rr(0xd340_0000 | (immr << 16) | (imms << 10)),
             )
         }
-        Kind::BitwiseAndI64Immediate { mask } => {
+        Kind::BitwiseAndI64Immediate { mask }
+        | Kind::BitwiseOrI64Immediate { mask }
+        | Kind::BitwiseXorI64Immediate { mask } => {
             let imm13 =
                 selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
-            (Fam::BitwiseAndI64Immediate, S::Rr(0x9200_0000 | (imm13 << 10)))
-        }
-        Kind::BitwiseOrI64Immediate { mask } => {
-            let imm13 =
-                selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
-            (Fam::BitwiseOrI64Immediate, S::Rr(0xb200_0000 | (imm13 << 10)))
-        }
-        Kind::BitwiseXorI64Immediate { mask } => {
-            let imm13 =
-                selected_instructions::instructions::aarch64_logical_immediate_encoding(mask)?;
-            (Fam::BitwiseXorI64Immediate, S::Rr(0xd200_0000 | (imm13 << 10)))
+            let (family, base) = match kind {
+                Kind::BitwiseAndI64Immediate { .. } => (Fam::BitwiseAndI64Immediate, 0x9200_0000),
+                Kind::BitwiseOrI64Immediate { .. } => (Fam::BitwiseOrI64Immediate, 0xb200_0000),
+                Kind::BitwiseXorI64Immediate { .. } => (Fam::BitwiseXorI64Immediate, 0xd200_0000),
+                _ => return None,
+            };
+            (family, S::Rr(base | (imm13 << 10)))
         }
         Kind::ByteViewAddress => (Fam::ByteViewAddress, S::Rrr(0x8b00_0000)),
         Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(&shift) => {
@@ -442,6 +422,20 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::ExactShiftRightI64 { .. } => (Fam::ExactShiftRightI64, S::Rrr(0x9ac0_2800)),
         _ => return None,
     })
+}
+
+fn is_conditional_branch(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::ConditionalBranchNonZero
+            | Kind::ConditionalBranchZero
+            | Kind::ConditionalBranchU64LessThan
+            | Kind::ConditionalBranchI64LessThan
+            | Kind::ConditionalBranchU64GreaterOrEqual
+            | Kind::ConditionalBranchI64GreaterOrEqual
+            | Kind::ConditionalBranchU64LessOrEqual
+            | Kind::ConditionalBranchU64GreaterThan
+    )
 }
 
 fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
@@ -543,18 +537,17 @@ fn resolve_scalar_registers(
     kind: Kind,
     operands: &[RegisterViewId],
 ) -> Result<([u8; 8], usize), Error> {
-    if kind == Kind::ReturnScalar
+    let fixed_view = if kind == Kind::ReturnScalar {
+        Some("d0")
+    } else if kind == (Kind::ReturnAggregate { fragment_count: 1 }) {
+        Some("q0")
+    } else {
+        None
+    };
+    if let Some(name) = fixed_view
         && physical
             .model()
-            .view_named("d0")
-            .is_some_and(|view| operands == [view.id])
-    {
-        return Ok(([0; 8], 1));
-    }
-    if kind == (Kind::ReturnAggregate { fragment_count: 1 })
-        && physical
-            .model()
-            .view_named("q0")
+            .view_named(name)
             .is_some_and(|view| operands == [view.id])
     {
         return Ok(([0; 8], 1));
@@ -706,29 +699,14 @@ fn encode_words(kind: Kind, regs: &[u8]) -> Result<Vec<u8>, Error> {
         | Kind::SaturatingDivide { .. }
         | Kind::SaturatingRemainder { .. }
         | Kind::SaturatingMultiply { .. } => append_saturating(&mut words, kind, regs)?,
-        Kind::Load64Pair { byte_offset } => {
-            if byte_offset % 8 != 0 || byte_offset > 504 || regs[1] == regs[2] {
+        Kind::Load64Pair { byte_offset } | Kind::Store64Pair { byte_offset } => {
+            let is_load = matches!(kind, Kind::Load64Pair { .. });
+            if byte_offset % 8 != 0 || byte_offset > 504 || (is_load && regs[1] == regs[2]) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let imm7 = byte_offset / 8;
-            // LDP Xt1, Xt2, [Xn, #imm]
+            let base = if is_load { 0xa940_0000 } else { 0xa900_0000 };
             words.push(
-                0xa940_0000
-                    | (imm7 << 15)
-                    | (u32::from(regs[2]) << 10)
-                    | (u32::from(regs[0]) << 5)
-                    | u32::from(regs[1]),
-            );
-        }
-        Kind::Store64Pair { byte_offset } => {
-            if byte_offset % 8 != 0 || byte_offset > 504 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let imm7 = byte_offset / 8;
-            // STP Xt1, Xt2, [Xn, #imm]
-            words.push(
-                0xa900_0000
-                    | (imm7 << 15)
+                base | ((byte_offset / 8) << 15)
                     | (u32::from(regs[2]) << 10)
                     | (u32::from(regs[0]) << 5)
                     | u32::from(regs[1]),
@@ -791,7 +769,9 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
                 selected_instructions::SaturatingOperation::Subtract => 0xcb00_0000,
                 selected_instructions::SaturatingOperation::Divide => 0x9ac0_0c00,
                 selected_instructions::SaturatingOperation::Multiply => 0x9b00_7c00,
-                selected_instructions::SaturatingOperation::Remainder => unreachable!(),
+                selected_instructions::SaturatingOperation::Remainder => {
+                    return Err(Error::EncodedFormMismatch);
+                }
             };
             words.push(enc::rrr(opcode, result_register, left, right));
             for (bound_index, bound) in real.clamp_bounds().into_iter().enumerate() {
@@ -868,21 +848,31 @@ fn append_saturating(words: &mut enc::WordBuf<16>, kind: Kind, regs: &[u8]) -> R
 }
 
 pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
+    try_footprint(kind, operands).expect("non-scalar forms have dedicated footprints")
+}
+
+fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
-        Kind::AtomicAccess { form } => return super::super::atomic::footprint(form, operands),
+        Kind::AtomicAccess { form } => {
+            return Some(super::super::atomic::footprint(form, operands));
+        }
         Kind::NearestIeeeFloatArithmetic { form } => {
-            return super::super::ieee_float_arithmetic::footprint(form, operands);
+            return Some(super::super::ieee_float_arithmetic::footprint(
+                form, operands,
+            ));
         }
         Kind::FloatResultPolicy { form } => {
-            return super::super::float_result_policy::footprint(form, operands);
+            return Some(super::super::float_result_policy::footprint(form, operands));
         }
         _ => {}
     }
     let (read_idx, write_idx, writes_nzcv, reads_nzcv) = if let Some((_, form)) = simple_form(kind)
     {
         form.io()
+    } else if is_conditional_branch(kind) {
+        (vec![], vec![], false, false)
     } else {
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
@@ -899,15 +889,7 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             }
             | Kind::ReturnScalar
             | Kind::ReturnAggregate { .. }
-            | Kind::ReturnUnit
-            | Kind::ConditionalBranchNonZero
-            | Kind::ConditionalBranchZero
-            | Kind::ConditionalBranchU64LessThan
-            | Kind::ConditionalBranchI64LessThan
-            | Kind::ConditionalBranchU64GreaterOrEqual
-            | Kind::ConditionalBranchI64GreaterOrEqual
-            | Kind::ConditionalBranchU64LessOrEqual
-            | Kind::ConditionalBranchU64GreaterThan => (vec![], vec![], false),
+            | Kind::ReturnUnit => (vec![], vec![], false),
             Kind::RegisterAccess {
                 operation: RegisterOperation::PrefetchRead { .. },
             } => (vec![0], vec![], false),
@@ -932,15 +914,14 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             | Kind::SaturatingDivide { .. }
             | Kind::SaturatingRemainder { .. }
             | Kind::SaturatingMultiply { .. } => {
-                let realization =
-                    SaturatingRealization::of_kind(kind).expect("saturating realization");
+                let realization = SaturatingRealization::of_kind(kind)?;
                 (
                     vec![0, 1],
                     (2..realization.operand_count() as u16).collect(),
                     realization.defines_nzcv(),
                 )
             }
-            _ => unreachable!("non-scalar forms have dedicated footprints"),
+            _ => return None,
         };
         (read_indices, write_indices, writes_nzcv, false)
     };
@@ -977,49 +958,8 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
     });
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let encoded = match kind {
-        Kind::RegisterAccess {
-            operation: RegisterOperation::PrefetchRead { .. },
-        } => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
-        Kind::RegisterAccess {
-            operation: RegisterOperation::CpuPause,
-        } => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
-        Kind::RegisterAccess {
-            operation: RegisterOperation::MemoryFence(_),
-        } => MachineEncodedEffects::catalog_fence_v1(),
-        Kind::RegisterAccess {
-            operation: RegisterOperation::CpuFeatureProbe(_),
-        } => target_aarch64::form_effects::register_access::probe_effects(),
-        Kind::RegisterAccess { operation } => {
-            super::super::register_access::effects(operation.produces_value())
-        }
-        Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
-        Kind::Crash => MachineEncodedEffects::crash_v1(&static_units.pc),
-        Kind::TrappingInteger { .. } => super::super::trapping_forms::effects(read_idx, write_idx),
-        Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
-            MachineEncodedEffects {
-                external_operand_reads: vec![],
-                external_operand_writes: vec![],
-                implicit_state: selected_instructions::ImplicitMachineState::None,
-                implicit_unit_uses: static_units.x30.clone(),
-                implicit_unit_defs: static_units.pc.clone(),
-                implicit_unit_clobbers: vec![],
-                memory: MachineEncodedMemoryEffect::NoneV1,
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-                control: MachineEncodedControlEffect::ReturnIndirectRegisterV1 {
-                    target: static_units.x30_view,
-                },
-            }
-        }
-        Kind::ConditionalBranchNonZero
-        | Kind::ConditionalBranchZero
-        | Kind::ConditionalBranchU64LessThan
-        | Kind::ConditionalBranchI64LessThan
-        | Kind::ConditionalBranchU64GreaterOrEqual
-        | Kind::ConditionalBranchI64GreaterOrEqual
-        | Kind::ConditionalBranchU64LessOrEqual
-        | Kind::ConditionalBranchU64GreaterThan => MachineEncodedEffects {
+    let encoded = if is_conditional_branch(kind) {
+        MachineEncodedEffects {
             external_operand_reads: vec![],
             external_operand_writes: vec![],
             implicit_state: selected_instructions::ImplicitMachineState::None,
@@ -1030,37 +970,76 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             stack: MachineEncodedStackEffect::UnchangedV1,
             trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
             control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
-        },
-        Kind::Load64Pair { .. } => {
-            let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
-            eff.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count: 16,
-            };
-            eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-            eff
         }
-        Kind::Store64Pair { .. } => {
-            let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
-            eff.memory = MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 };
-            eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-            eff
-        }
-        _ => {
-            let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
-            if writes_nzcv {
-                eff.implicit_unit_defs = static_units.nzcv.clone();
+    } else {
+        match kind {
+            Kind::RegisterAccess {
+                operation: RegisterOperation::PrefetchRead { .. },
+            } => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
+            Kind::RegisterAccess {
+                operation: RegisterOperation::CpuPause,
+            } => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+            Kind::RegisterAccess {
+                operation: RegisterOperation::MemoryFence(_),
+            } => MachineEncodedEffects::catalog_fence_v1(),
+            Kind::RegisterAccess {
+                operation: RegisterOperation::CpuFeatureProbe(_),
+            } => target_aarch64::form_effects::register_access::probe_effects(),
+            Kind::RegisterAccess { operation } => {
+                super::super::register_access::effects(operation.produces_value())
             }
-            if reads_nzcv {
-                eff.implicit_unit_uses = static_units.nzcv.clone();
+            Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
+            Kind::Crash => MachineEncodedEffects::crash_v1(&static_units.pc),
+            Kind::TrappingInteger { .. } => {
+                super::super::trapping_forms::effects(read_idx, write_idx)
             }
-            eff
+            Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
+                MachineEncodedEffects {
+                    external_operand_reads: vec![],
+                    external_operand_writes: vec![],
+                    implicit_state: selected_instructions::ImplicitMachineState::None,
+                    implicit_unit_uses: static_units.x30.clone(),
+                    implicit_unit_defs: static_units.pc.clone(),
+                    implicit_unit_clobbers: vec![],
+                    memory: MachineEncodedMemoryEffect::NoneV1,
+                    stack: MachineEncodedStackEffect::UnchangedV1,
+                    trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+                    control: MachineEncodedControlEffect::ReturnIndirectRegisterV1 {
+                        target: static_units.x30_view,
+                    },
+                }
+            }
+            Kind::Load64Pair { .. } => {
+                let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
+                eff.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: 16,
+                };
+                eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                eff
+            }
+            Kind::Store64Pair { .. } => {
+                let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
+                eff.memory = MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 };
+                eff.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                eff
+            }
+            _ => {
+                let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
+                if writes_nzcv {
+                    eff.implicit_unit_defs = static_units.nzcv.clone();
+                }
+                if reads_nzcv {
+                    eff.implicit_unit_uses = static_units.nzcv.clone();
+                }
+                eff
+            }
         }
     };
-    Footprint {
+    Some(Footprint {
         register_reads,
         register_writes,
         writes_nzcv,
         encoded,
-    }
+    })
 }
