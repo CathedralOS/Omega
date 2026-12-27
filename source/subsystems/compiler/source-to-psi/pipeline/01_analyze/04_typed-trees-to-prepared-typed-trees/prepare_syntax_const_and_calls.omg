@@ -1244,7 +1244,11 @@ public machine value_arguments(
                             false -> false
                         },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        !value.negative && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && literal_landing_matches_carrier(
+                        let is_signed_carrier: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                            @typed.pool,
+                            carrier
+                        ) == 1u32;
+                        (!value.negative || is_signed_carrier) && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && literal_landing_matches_carrier(
                             @typed.pool,
                             carrier,
                             value
