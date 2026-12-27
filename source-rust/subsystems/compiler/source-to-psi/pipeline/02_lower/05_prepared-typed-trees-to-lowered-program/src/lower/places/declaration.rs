@@ -65,6 +65,9 @@ pub(crate) struct Records<'a> {
     /// carries intrinsic qualifications, a qualified primitive referent, a
     /// missing field/payload identity, or a cycle.
     pub(super) has_intrinsic_qualifications: IdTable<StructuralTypeId, bool>,
+    // The unqualified structural type has the same intrinsic field paths at
+    // every use in this declaration set. Qualified roots add their own domains.
+    intrinsic_memberships: IdTable<StructuralTypeId, std::sync::OnceLock<Memberships>>,
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// Scalar storage types keep their exact type identity and qualification;
     /// array elements of the same width may have different storage types.
@@ -1042,6 +1045,7 @@ pub(crate) fn declare<'a, 'b>(
             field_openings: Default::default(),
             types,
             zero_eligibility: zero_eligibility(types),
+            intrinsic_memberships: types.map(|_, _| std::sync::OnceLock::new()),
             has_intrinsic_qualifications,
             inhabitation: terminal_semantics::inhabitation::Inhabitation::prepare(
                 &crate::body::inhabitation::SourceContracts(types),
@@ -1438,6 +1442,14 @@ impl Records<'_> {
         {
             return Ok(Memberships::default());
         }
+        let intrinsic = if qualification.is_none() {
+            self.intrinsic_memberships.get(record)
+        } else {
+            None
+        };
+        if let Some(memberships) = intrinsic.and_then(std::sync::OnceLock::get) {
+            return Ok(memberships.clone());
+        }
         let mut memberships = Memberships::default();
         self.collect_memberships(
             record,
@@ -1452,6 +1464,11 @@ impl Records<'_> {
                 memberships.1.sort_unstable();
             }
             memberships.1.dedup();
+        }
+        // A failure belongs to the machine that asked. Only share complete,
+        // successfully formed paths, including the winning allocation in a race.
+        if let Some(intrinsic) = intrinsic {
+            return Ok(intrinsic.get_or_init(|| memberships).clone());
         }
         Ok(memberships)
     }

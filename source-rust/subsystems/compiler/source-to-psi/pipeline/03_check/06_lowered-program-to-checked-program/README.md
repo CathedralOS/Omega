@@ -389,6 +389,20 @@ proof evidence records without searching for proofs. A declaration changes only 
 a function that forms the new contract first, and no caller can change the
 module while the checker holds it.
 
+## What survives discharge
+
+Contract inference constructs the control flow and storage boundaries of a
+machine when it first inspects that body. [Discharge](src/discharge/discharge.rs)
+releases checking tables after their last consumer. The optimizer keeps an
+accepted result and a snapshot for each machine. A changed body or affected
+control flow requires a fresh check. The first pass leaves no reusable premise
+trees, body storage analysis or machine graphs for that check.
+
+[Publication](src/publication/publication.rs) computes the original module's
+identity alongside optimization and rechecking. After withholding guarantees,
+the checker closes the optimized output once. Publication and native demand
+share that image and its identity.
+
 ## What it decides
 
 | Kind | Goal | Hypotheses available at its point |

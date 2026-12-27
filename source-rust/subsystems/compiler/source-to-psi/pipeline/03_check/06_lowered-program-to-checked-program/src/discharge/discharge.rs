@@ -46,9 +46,9 @@ mod verification;
 
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, ObligationTarget,
-    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, contract_covers_goal,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals,
-    split_mixed_identity_conjunction, unproved_conservation,
+    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, decide_identity,
+    decide_indexed, decide_indexed_with_arrivals, split_mixed_identity_conjunction,
+    unproved_conservation,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use goals::{GoalBuildContext, goal};
@@ -62,8 +62,8 @@ use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
-    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures,
-    ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
+    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructures, ModuleCheckContext,
+    prepare_inhabitation, with_prepared_machine,
 };
 pub(crate) use substitution::{
     Bindings, CallClauseMode, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
@@ -97,7 +97,7 @@ use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, Refusal, RefusalReason,
 };
 use terminal_codec::ObligationEvidenceSeal;
 use terminal_psi::{TerminalMachine, TerminalModule};
@@ -120,25 +120,6 @@ pub(crate) struct PassOneMachineSnapshot {
     pub(crate) call_witnesses: std::sync::Arc<[prove::CallResultWitness]>,
     pub(crate) borrow_ends: std::sync::Arc<[(EdgeId, PlaceId)]>,
     pub(crate) claims: std::sync::Arc<terminal_semantics::plain_affine::ClaimsPlan>,
-}
-
-/// Payload carried by one Pass 1 proof hint.
-pub(crate) enum PassOneProofPayload {
-    /// Non-sealed obligation or join arrival already kernel-accepted in Pass 1
-    /// under an identical `PropositionContext`. Reused in Pass 2 only when
-    /// `context`, `goal`, `used_assumptions`, and `used_axioms` all match
-    /// Pass 2's freshly-built dominating facts identically (same contract as
-    /// `VerifiedArrivalEvidence` across weakening rounds).
-    VerifiedOnly,
-    /// `OperationSafety` obligation already kernel-accepted and sealed into
-    /// Pass 1's `ObligationEvidenceSeal` under an identical `PropositionContext`.
-    /// Reused in Pass 2 only when `context`, `goal`, `seal.goal`, `used_assumptions`,
-    /// and `used_axioms` all match Pass 2's freshly-built dominating facts identically.
-    Sealed,
-    /// Retained-evidence obligation (`CollectionRequirement`, `RetainAll`, or
-    /// `AccountPublicationBoundary`): carries the compacted `ProofEvidenceEnvelope`
-    /// and re-verifies it independently through the proof kernel in Pass 2.
-    WithProof(ProofEvidenceEnvelope),
 }
 
 /// Compacted assumption and axiom propositions paired with their non-zero
@@ -189,234 +170,6 @@ impl HashedPremises {
     }
 }
 
-/// Compacted Pass 1 proof certificate or proof-evidence hint for one obligation.
-pub(crate) struct PassOneProofHint {
-    pub(crate) goal: Proposition,
-    pub(super) premises: HashedPremises,
-    pub(crate) payload: PassOneProofPayload,
-}
-
-impl PassOneProofHint {
-    #[inline]
-    pub(crate) fn used_assumptions(&self) -> &[Proposition] {
-        self.premises.assumptions()
-    }
-
-    #[inline]
-    pub(crate) fn used_axioms(&self) -> &[Proposition] {
-        self.premises.axioms()
-    }
-
-    #[inline]
-    pub(crate) fn used_assumption_hashes(&self) -> &[u64] {
-        self.premises.assumption_hashes()
-    }
-
-    #[inline]
-    pub(crate) fn used_axiom_hashes(&self) -> &[u64] {
-        self.premises.axiom_hashes()
-    }
-
-    pub(crate) fn with_proof(
-        goal: Proposition,
-        used_assumptions: Vec<Proposition>,
-        used_axioms: Vec<Proposition>,
-        proof_evidence: ProofEvidenceEnvelope,
-    ) -> Self {
-        Self::build(
-            goal,
-            used_assumptions,
-            used_axioms,
-            PassOneProofPayload::WithProof(proof_evidence),
-        )
-    }
-
-    pub(crate) fn verified_only(
-        goal: Proposition,
-        used_assumptions: Vec<Proposition>,
-        used_axioms: Vec<Proposition>,
-    ) -> Self {
-        Self::build(
-            goal,
-            used_assumptions,
-            used_axioms,
-            PassOneProofPayload::VerifiedOnly,
-        )
-    }
-
-    pub(crate) fn sealed(
-        goal: Proposition,
-        used_assumptions: Vec<Proposition>,
-        used_axioms: Vec<Proposition>,
-    ) -> Self {
-        Self::build(
-            goal,
-            used_assumptions,
-            used_axioms,
-            PassOneProofPayload::Sealed,
-        )
-    }
-
-    fn build(
-        goal: Proposition,
-        used_assumptions: Vec<Proposition>,
-        used_axioms: Vec<Proposition>,
-        payload: PassOneProofPayload,
-    ) -> Self {
-        Self {
-            goal,
-            premises: HashedPremises::new(used_assumptions, used_axioms),
-            payload,
-        }
-    }
-}
-
-/// Pass 1 capture accumulator for one machine: proof certificates/hints,
-/// machine `PropositionContext`, and final settled inferred join predicates.
-#[derive(Default)]
-pub(crate) struct PassOneCapturedMachineHints {
-    pub(crate) context: Option<semantic_vocabulary::PropositionContext>,
-    pub(crate) proof_hints: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
-    pub(crate) settled_joins: Option<std::sync::Arc<[(BlockId, Proposition)]>>,
-    pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
-}
-
-/// Proof hints and settled inferred join predicates captured for one machine
-/// during Pass 1. Proof hints are sorted by `(ObligationId, ProgramPoint)`
-/// while preserving distinct goals and keeping the latest entry per `(id, point, goal)`.
-pub(crate) struct PassOneMachineHints {
-    context: Option<semantic_vocabulary::PropositionContext>,
-    entries: std::sync::Arc<[(ObligationId, ProgramPoint, PassOneProofHint)]>,
-    /// Secondary index `(goal_hash, entry_index)` sorted by `(goal_hash, entry_index)`
-    /// so Pass 2 obligations whose `ObligationId` or `ProgramPoint` shifted after
-    /// optimization still find exact-goal Pass 1 proofs in O(log N) when
-    /// `context_matches(context)` holds.
-    by_goal: std::sync::Arc<[(u64, usize)]>,
-    pub(crate) settled_joins: Option<std::sync::Arc<[(BlockId, Proposition)]>>,
-    pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
-}
-
-impl PassOneMachineHints {
-    pub(crate) fn context_matches(
-        &self,
-        context: &semantic_vocabulary::PropositionContext,
-    ) -> bool {
-        self.context.as_ref() == Some(context)
-    }
-
-    pub(crate) fn from_captured(captured: PassOneCapturedMachineHints) -> Option<Self> {
-        let PassOneCapturedMachineHints {
-            context,
-            mut proof_hints,
-            settled_joins,
-            settled_preserving,
-        } = captured;
-        if proof_hints.is_empty() && settled_joins.is_none() && settled_preserving.is_none() {
-            return None;
-        }
-        proof_hints.sort_by_key(|(obligation, point, _)| (*obligation, *point));
-        let mut compacted: Vec<(ObligationId, ProgramPoint, PassOneProofHint)> =
-            Vec::with_capacity(proof_hints.len());
-        for (obligation, point, hint) in proof_hints {
-            let group_start = compacted
-                .iter()
-                .rposition(|(existing_id, existing_point, _)| {
-                    *existing_id != obligation || *existing_point != point
-                })
-                .map_or(0, |index| index + 1);
-            if let Some(existing) = compacted[group_start..]
-                .iter_mut()
-                .find(|(_, _, entry)| entry.goal == hint.goal)
-            {
-                // Keep a `WithProof` payload if one is already present unless replaced by another `WithProof`.
-                let keep_existing = matches!(existing.2.payload, PassOneProofPayload::WithProof(_))
-                    && matches!(
-                        hint.payload,
-                        PassOneProofPayload::VerifiedOnly | PassOneProofPayload::Sealed
-                    );
-                if !keep_existing {
-                    existing.2 = hint;
-                }
-            } else {
-                compacted.push((obligation, point, hint));
-            }
-        }
-        use std::hash::BuildHasher as _;
-        let hasher = arena::BuildIndexHasher;
-        let mut by_goal: Vec<(u64, usize)> = compacted
-            .iter()
-            .enumerate()
-            .map(|(index, (_, _, hint))| (hasher.hash_one(&hint.goal), index))
-            .collect();
-        if by_goal.len() > 1 && !by_goal.is_sorted() {
-            by_goal.sort_unstable();
-        }
-        Some(Self {
-            context,
-            entries: std::sync::Arc::from(compacted),
-            by_goal: std::sync::Arc::from(by_goal),
-            settled_joins,
-            settled_preserving,
-        })
-    }
-
-    pub(crate) fn find(
-        &self,
-        obligation: ObligationId,
-        point: ProgramPoint,
-        goal: &Proposition,
-    ) -> Option<&PassOneProofHint> {
-        let start = self.entries.partition_point(|(id, existing_point, _)| {
-            (*id, *existing_point) < (obligation, point)
-        });
-        for (id, existing_point, hint) in &self.entries[start..] {
-            if *id != obligation || *existing_point != point {
-                break;
-            }
-            if &hint.goal == goal {
-                return Some(hint);
-            }
-        }
-        None
-    }
-
-    /// Visits every Pass 1 hint with `hint.goal == *goal`,
-    /// stopping early as soon as `visit` returns `true`. Callers must verify
-    /// `self.context_matches(context)` and re-admit every cited assumption and
-    /// axiom at the Pass 2 program point.
-    pub(crate) fn for_each_by_goal<'a>(
-        &'a self,
-        goal: &Proposition,
-        mut visit: impl FnMut(&'a PassOneProofHint) -> bool,
-    ) {
-        use std::hash::BuildHasher as _;
-        let key = arena::BuildIndexHasher.hash_one(goal);
-        let start = self.by_goal.partition_point(|&(hash, _)| hash < key);
-        for &(hash, index) in &self.by_goal[start..] {
-            if hash != key {
-                break;
-            }
-            let hint = &self.entries[index].2;
-            if &hint.goal == goal && visit(hint) {
-                return;
-            }
-        }
-    }
-}
-
-/// Per-machine Pass 1 proof-hint channel passed through `machine`, `joins`,
-/// and `DecisionContext`.
-#[derive(Clone, Copy)]
-pub(crate) enum MachineProofHints<'a> {
-    Capture(&'a std::sync::Mutex<PassOneCapturedMachineHints>),
-    Reuse {
-        hints: &'a PassOneMachineHints,
-        pass1_seals: &'a [ObligationEvidenceSeal],
-        allow_collection_seal_reuse: bool,
-        use_settled_joins: bool,
-    },
-}
-
 /// Pass 1 affine verification result for one machine whose `reference_ends`
 /// candidate set was empty. Reused in Pass 2 only when the machine is untouched,
 /// no transitive callee changed CFG/non-scalar ops, and Pass 2's fresh
@@ -426,71 +179,14 @@ pub(crate) struct PassOneAffineEntry {
     pub(crate) claims: minted::ReceivedClaims,
 }
 
-/// Precomputed per-machine layout & content-return conditions shared between
-/// `finish_discharge` Pass 1/Pass 2 snapshot checks and `machine::check_prepared_machine`
-/// so each machine computes them at most once.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) struct PrecomputedMachineConditions {
-    pub(crate) layout_calls:
-        std::sync::Arc<[(ObligationId, terminal_psi::ScalarPredicateCondition)]>,
-    pub(crate) layout_returns:
-        std::sync::Arc<[(EdgeId, u32, terminal_psi::ScalarPredicateCondition)]>,
-    pub(crate) content_returns:
-        std::sync::Arc<[(usize, std::sync::Arc<[semantic_vocabulary::ClaimId]>)]>,
-}
-
-impl PrecomputedMachineConditions {
-    pub(crate) fn new(
-        layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
-        layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
-        content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
-    ) -> Self {
-        Self {
-            layout_calls: std::sync::Arc::from(layout_calls),
-            layout_returns: std::sync::Arc::from(layout_returns),
-            content_returns: content_returns
-                .into_iter()
-                .map(|(ordinal, claims)| (ordinal, std::sync::Arc::from(claims)))
-                .collect(),
-        }
-    }
-}
-
-/// Pass 1 immutable `StoragePlan` and storage-only body knowledge captured for
-/// pure-scalar-only Pass 2 reuse when no overlay literal or runtime index exists.
-pub(crate) struct PassOneBodyStorage {
-    pub(crate) storage: std::sync::Arc<places::StoragePlan>,
-    pub(crate) facts: terminal_check_tables::MachineKnowledge,
-    pub(crate) propositions: terminal_check_tables::MachinePropositions,
-    pub(crate) places_len: usize,
-    pub(crate) values_len: usize,
-    pub(crate) edges_len: usize,
-    pub(crate) invocations_len: usize,
-    pub(crate) obligations_len: usize,
-    pub(crate) conditions: PrecomputedMachineConditions,
-}
-
-pub(crate) enum PassOneBodyStorageFlow<'a> {
-    Capture(&'a mut Option<PassOneBodyStorage>),
-    Reuse {
-        saved: &'a PassOneBodyStorage,
-        allow_body_facts: bool,
-    },
-}
-
-/// Per-machine Pass 1 snapshot, hints, affine summary, structure, and body
-/// storage captured before optimization runs.
+/// The two accepted summaries that survive until the optimizer reports changes.
 #[derive(Default)]
 pub(crate) struct PassOneSnapshotSlot {
     pub(crate) machine: Option<PassOneMachineSnapshot>,
-    pub(crate) hints: Option<PassOneMachineHints>,
     pub(crate) affine: Option<PassOneAffineEntry>,
-    pub(crate) structure: Option<std::sync::Arc<MachineStructure>>,
-    pub(crate) body_storage: Option<PassOneBodyStorage>,
 }
 
-/// Pass 1 snapshots, hints, and affine entries captured for all root machines
-/// before optimization runs.
+/// Captured in dense machine order, before optimization runs.
 pub(crate) struct PassOneSnapshots {
     pub(crate) slots: Vec<PassOneSnapshotSlot>,
 }
@@ -503,16 +199,6 @@ pub(crate) struct PassOneMachineEntry {
     pub(crate) facts: Option<checked_program::CheckedSemanticFacts>,
 }
 
-const REUSE_FLAG_CHANGED_MACHINE: u8 = 1 << 0;
-const REUSE_FLAG_CHANGED_STRUCTURE: u8 = 1 << 1;
-const REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND: u8 = 1 << 2;
-const REUSE_FLAG_HAS_RUNTIME_INDEX: u8 = 1 << 3;
-/// True for scalar-only changed machines without runtime indices
-/// (`changed_structure == false && changed_cfg_or_non_scalar == false && !has_runtime_index`)
-/// whose Pass 1 loan check succeeded with zero conflicts, so Pass 2 can mark
-/// `ObligationKind::Loan` rows as `Discharged::Lent` without re-running `loans_with_index_proof`.
-const REUSE_FLAG_LOANS_REUSABLE: u8 = 1 << 4;
-
 #[derive(Default)]
 pub(crate) struct PassOneReusePending {
     pub(crate) entry: Option<PassOneMachineEntry>,
@@ -520,13 +206,8 @@ pub(crate) struct PassOneReusePending {
 }
 
 pub(crate) struct PassOneReuseSlot {
-    flags: u8,
-    seals_start: u32,
-    seals_end: u32,
+    changed: bool,
     pub(crate) pending: std::sync::Mutex<PassOneReusePending>,
-    pub(crate) hints: Option<PassOneMachineHints>,
-    pub(crate) structure: Option<std::sync::Arc<MachineStructure>>,
-    pub(crate) body_storage: Option<PassOneBodyStorage>,
 }
 
 /// Pass 1 reusable outputs + optimization change masks passed into Pass 2's
@@ -536,9 +217,6 @@ pub(crate) struct PassOneMachineReuse {
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
     pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
-    /// Flat CSR pool of Pass 1 seals for changed machines, indexed by
-    /// `slots[slot].seals_start..slots[slot].seals_end`.
-    pub(crate) machine_seals: std::sync::Arc<[ObligationEvidenceSeal]>,
 }
 
 impl PassOneMachineReuse {
@@ -549,55 +227,7 @@ impl PassOneMachineReuse {
 
     #[inline]
     pub(crate) fn machine_changed(&self, slot: usize) -> Option<bool> {
-        self.slots
-            .get(slot)
-            .map(|row| (row.flags & REUSE_FLAG_CHANGED_MACHINE) != 0)
-    }
-
-    #[inline]
-    pub(crate) fn cfg_or_non_scalar_changed(&self, slot: usize) -> Option<bool> {
-        self.changed_cfg_or_non_scalar.get(slot).copied()
-    }
-
-    #[inline]
-    pub(crate) fn structure_changed(&self, slot: usize) -> Option<bool> {
-        self.slots
-            .get(slot)
-            .map(|row| (row.flags & REUSE_FLAG_CHANGED_STRUCTURE) != 0)
-    }
-
-    #[inline]
-    pub(crate) fn storage_scalar_operand_changed(&self, slot: usize) -> Option<bool> {
-        self.slots
-            .get(slot)
-            .map(|row| (row.flags & REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND) != 0)
-    }
-
-    #[inline]
-    pub(crate) fn has_runtime_index(&self, slot: usize) -> Option<bool> {
-        self.slots
-            .get(slot)
-            .map(|row| (row.flags & REUSE_FLAG_HAS_RUNTIME_INDEX) != 0)
-    }
-
-    #[inline]
-    pub(crate) fn loans_reusable(&self, slot: usize) -> bool {
-        self.slots
-            .get(slot)
-            .is_some_and(|row| (row.flags & REUSE_FLAG_LOANS_REUSABLE) != 0)
-    }
-
-    #[inline]
-    pub(crate) fn seals_for(&self, slot: usize) -> &[ObligationEvidenceSeal] {
-        let Some(row) = self.slots.get(slot) else {
-            return &[];
-        };
-        &self.machine_seals[row.seals_start as usize..row.seals_end as usize]
-    }
-
-    #[inline]
-    pub(crate) fn structure_for(&self, slot: usize) -> Option<&std::sync::Arc<MachineStructure>> {
-        self.slots.get(slot).and_then(|row| row.structure.as_ref())
+        self.slots.get(slot).map(|row| row.changed)
     }
 
     #[inline]
@@ -614,17 +244,6 @@ impl PassOneMachineReuse {
         guard.affine.take()
     }
 
-    pub(crate) fn drop_parallel(self) {
-        let Self {
-            changed_cfg_or_non_scalar,
-            slots,
-            machine_seals,
-        } = self;
-        drop(changed_cfg_or_non_scalar);
-        drop(slots);
-        drop(machine_seals);
-    }
-
     pub(crate) fn build(
         snapshots: PassOneSnapshots,
         discharge: Discharge,
@@ -632,42 +251,17 @@ impl PassOneMachineReuse {
         semantic_facts: Option<checked_program::CheckedSemanticFacts>,
         changed_machines: &[bool],
         changed_cfg_or_non_scalar: Vec<bool>,
-        changed_structure: &[bool],
-        changed_storage_scalar_operand: &[bool],
-        has_runtime_index: &[bool],
     ) -> Self {
         let count = snapshots.slots.len();
         let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =
             (0..count).map(|_| Vec::new()).collect();
-        let mut changed_seals: Vec<(u32, ObligationEvidenceSeal)> = Vec::new();
-        let mut dropped_seals: Vec<ObligationEvidenceSeal> = Vec::new();
         for seal in seals {
-            let slot = usize::try_from(seal.machine.get() - 1).unwrap_or(usize::MAX);
-            if slot < count {
-                if changed_machines.get(slot).copied() == Some(false) {
-                    seals_by_slot[slot].push(seal);
-                } else {
-                    changed_seals
-                        .push((u32::try_from(slot).expect("machine slot fits in u32"), seal));
-                }
-            } else {
-                dropped_seals.push(seal);
+            let slot = (seal.machine.get() - 1) as usize;
+            if changed_machines.get(slot) == Some(&false)
+                && let Some(bucket) = seals_by_slot.get_mut(slot)
+            {
+                bucket.push(seal);
             }
-        }
-        drop(dropped_seals);
-        changed_seals.sort_by_key(|(slot, _)| *slot);
-        let mut seal_ranges: Vec<(u32, u32)> = vec![(0, 0); count];
-        let mut machine_seals: Vec<ObligationEvidenceSeal> =
-            Vec::with_capacity(changed_seals.len());
-        for (slot_u32, seal) in changed_seals {
-            let slot = slot_u32 as usize;
-            let pos = u32::try_from(machine_seals.len()).expect("seal index fits in u32");
-            let range = &mut seal_ranges[slot];
-            if range.0 == range.1 {
-                range.0 = pos;
-            }
-            machine_seals.push(seal);
-            range.1 = pos + 1;
         }
         let mut facts_by_slot: Option<Vec<checked_program::CheckedSemanticFacts>> =
             semantic_facts.as_ref().map(|_| {
@@ -709,83 +303,43 @@ impl PassOneMachineReuse {
             .into_iter()
             .zip(discharge_by_slot)
             .zip(seals_by_slot)
-            .zip(seal_ranges)
             .enumerate()
-            .map(
-                |(slot, (((captured, maybe_discharge), slot_seals), (seals_start, seals_end)))| {
-                    let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
-                    let machine_changed = changed_machines.get(slot).copied() != Some(false);
-                    let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
-                    let cfg_unchanged = changed_cfg_or_non_scalar.get(slot).copied() == Some(false);
-                    let structure_changed = changed_structure.get(slot).copied() != Some(false);
-                    let structure_unchanged = changed_structure.get(slot).copied() == Some(false);
-                    let scalar_op_changed =
-                        changed_storage_scalar_operand.get(slot).copied() != Some(false);
-                    let runtime_index = has_runtime_index.get(slot).copied() != Some(false);
-                    let no_runtime_index = has_runtime_index.get(slot).copied() == Some(false);
-                    let mut flags = 0u8;
-                    if machine_changed {
-                        flags |= REUSE_FLAG_CHANGED_MACHINE;
-                    }
-                    if structure_changed {
-                        flags |= REUSE_FLAG_CHANGED_STRUCTURE;
-                    }
-                    if scalar_op_changed {
-                        flags |= REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND;
-                    }
-                    if runtime_index {
-                        flags |= REUSE_FLAG_HAS_RUNTIME_INDEX;
-                    }
-                    if machine_changed
-                        && structure_unchanged
-                        && cfg_unchanged
-                        && no_runtime_index
-                        && let Some(taken) = &maybe_discharge
-                        && taken.conflicts.is_empty()
-                        && taken.verdicts.values().all(Result::is_ok)
-                    {
-                        flags |= REUSE_FLAG_LOANS_REUSABLE;
-                    }
-                    let entry = if machine_unchanged
-                        && let Some(snapshot) = captured.machine
-                        && let Some(mut taken) = maybe_discharge
-                    {
-                        // Pass 2 never materializes source warnings; release any deferred handle.
-                        taken.branch_warnings = branch_warnings::Deferred::default();
-                        let all_ok = taken.verdicts.values().all(Result::is_ok)
-                            && taken.uses.iter().all(|used| used.verdict.is_ok())
-                            && taken.windows.iter().all(|window| window.verdict.is_ok())
-                            && taken.conflicts.is_empty();
-                        all_ok.then_some(PassOneMachineEntry {
-                            snapshot,
-                            discharge: taken,
-                            seals: slot_seals,
-                            facts: slot_facts,
-                        })
-                    } else {
-                        None
-                    };
-                    let affine = if machine_unchanged || (cfg_unchanged && no_runtime_index) {
-                        captured.affine
-                    } else {
-                        None
-                    };
-                    PassOneReuseSlot {
-                        flags,
-                        seals_start,
-                        seals_end,
-                        pending: std::sync::Mutex::new(PassOneReusePending { entry, affine }),
-                        hints: captured.hints,
-                        structure: structure_unchanged.then_some(captured.structure).flatten(),
-                        body_storage: cfg_unchanged.then_some(captured.body_storage).flatten(),
-                    }
-                },
-            )
+            .map(|(slot, ((captured, maybe_discharge), slot_seals))| {
+                let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
+                let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
+                let entry = if machine_unchanged
+                    && let Some(snapshot) = captured.machine
+                    && let Some(mut taken) = maybe_discharge
+                {
+                    // Pass 2 never materializes source warnings; release any deferred handle.
+                    taken.branch_warnings = branch_warnings::Deferred::default();
+                    let all_ok = taken.verdicts.values().all(Result::is_ok)
+                        && taken.uses.iter().all(|used| used.verdict.is_ok())
+                        && taken.windows.iter().all(|window| window.verdict.is_ok())
+                        && taken.conflicts.is_empty();
+                    all_ok.then_some(PassOneMachineEntry {
+                        snapshot,
+                        discharge: taken,
+                        seals: slot_seals,
+                        facts: slot_facts,
+                    })
+                } else {
+                    None
+                };
+                let affine = if machine_unchanged {
+                    captured.affine
+                } else {
+                    None
+                };
+                PassOneReuseSlot {
+                    changed: !machine_unchanged,
+                    pending: std::sync::Mutex::new(PassOneReusePending { entry, affine }),
+                }
+            })
             .collect();
         Self {
             changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots,
-            machine_seals: std::sync::Arc::from(machine_seals),
         }
     }
 }
@@ -813,9 +367,9 @@ impl PassOneDischargeReuse<'_> {
 
 #[cfg(test)]
 #[test]
-fn explicit_capture_reaches_the_first_machine_past_the_former_limit() {
-    const FORMER_BODY_STORAGE_CAPTURE_LIMIT: usize = 8_192;
-    let machine_count = FORMER_BODY_STORAGE_CAPTURE_LIMIT + 1;
+fn snapshot_slots_cover_every_machine_without_retaining_body_state() {
+    let machine_count = 8_193;
+
     let mut output = None;
     let request = PassOneDischargeReuse::Capture(&mut output);
     let capture = request
@@ -1103,8 +657,7 @@ pub struct MachineDischarge {
     /// Deferred warning inputs used only for accepted diagnostics; they never
     /// affect mandatory proofs or storage/loan checks.
     pub(crate) branch_warnings: branch_warnings::Deferred,
-    /// Pass 1 `OperationSafety` seals reused in Pass 2 after verifying identical
-    /// context, goal, and live Pass 2 premises.
+    /// Frozen prelude seals, moved into the batch when the verified prelude matches.
     pub(crate) reused_seals: Vec<ObligationEvidenceSeal>,
 }
 
@@ -1607,17 +1160,7 @@ fn build_machine_seals(
         })
     };
 
-    let mut built: Vec<ObligationEvidenceSeal> = seal_items
-        .into_iter()
-        .map(build_seal)
-        .collect::<Checked<Vec<_>>>()?;
-    if !result.reused_seals.is_empty() {
-        built.append(&mut result.reused_seals);
-        if built.len() > 1 && !built.is_sorted_by_key(|seal| seal.obligation) {
-            built.sort_unstable_by_key(|seal| seal.obligation);
-        }
-    }
-    Ok(built)
+    seal_items.into_iter().map(build_seal).collect()
 }
 
 fn release_machine_proof_evidence(result: &mut MachineDischarge) {
@@ -2224,13 +1767,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
-    struct PassOneMachineCapture {
-        slot: usize,
-        snapshot: Option<PassOneMachineSnapshot>,
-        hints: Option<PassOneMachineHints>,
-        structure: Option<std::sync::Arc<MachineStructure>>,
-        body_storage: Option<PassOneBodyStorage>,
-    }
     let mut captured = pass_one_reuse.begin_capture(module.machines.len());
     let capture_snapshots = captured.is_some();
     let reuse_ref = match &pass_one_reuse {
@@ -2348,107 +1884,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             } else {
                 None
             };
-            let mut pass1_conditions: Option<PrecomputedMachineConditions> = None;
-            if capture_snapshots
-                && machine_slot < module.machines.len()
-                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
-                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
-                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
-                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                        analyses, lowered,
-                    ),
-                )
-            {
-                pass1_conditions = Some(PrecomputedMachineConditions::new(
-                    layout_calls,
-                    layout_returns,
-                    content_returns,
-                ));
-            }
-            let captured_structure = if capture_snapshots
-                && machine_slot < module.machines.len()
-                && let Some(Ok(formed)) = &owned_formed
-            {
-                Some(std::sync::Arc::clone(&formed.structure))
-            } else {
-                None
-            };
-            let local_hint_sink = capture_snapshots
-                .then(|| std::sync::Mutex::new(PassOneCapturedMachineHints::default()));
-            let pass2_hints_ref = reuse_ref
-                .and_then(|reuse| reuse.slots.get(machine_slot))
-                .and_then(|slot| slot.hints.as_ref());
-            let machine_proof_hints = if let Some(sink) = local_hint_sink.as_ref() {
-                Some(MachineProofHints::Capture(sink))
-            } else if let Some(hints) = pass2_hints_ref {
-                let pass1_seals = reuse_ref.map_or(&[][..], |reuse| reuse.seals_for(machine_slot));
-                let allow_collection_seal_reuse = reuse_ref.is_some_and(|reuse| {
-                    reuse.cfg_or_non_scalar_changed(machine_slot) == Some(false)
-                });
-                Some(MachineProofHints::Reuse {
-                    hints,
-                    pass1_seals,
-                    allow_collection_seal_reuse,
-                    use_settled_joins: true,
-                })
-            } else {
-                None
-            };
-            let mut local_body_storage_sink: Option<PassOneBodyStorage> = None;
-            let mut precomputed_conditions: Option<PrecomputedMachineConditions> =
-                pass1_conditions.clone();
-            let unaffected_by_cfg = affected_by_cfg_change
-                .as_ref()
-                .and_then(|flags| flags.get(machine_slot).copied())
-                == Some(false);
-            let reused_body_storage_ref = reuse_ref
-                .and_then(|reuse| reuse.slots.get(machine_slot))
-                .and_then(|slot| slot.body_storage.as_ref())
-                .filter(|saved| {
-                    if unaffected_by_cfg {
-                        precomputed_conditions = Some(saved.conditions.clone());
-                        return true;
-                    }
-                    let Ok(layout_calls) =
-                        terminal_semantics::layout_call_conditions_in(analyses, lowered)
-                    else {
-                        return false;
-                    };
-                    let Ok(layout_returns) =
-                        terminal_semantics::layout_return_conditions_in(analyses, lowered)
-                    else {
-                        return false;
-                    };
-                    let Ok(content_returns) =
-                        terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                            analyses, lowered,
-                        )
-                    else {
-                        return false;
-                    };
-                    let cond = PrecomputedMachineConditions::new(
-                        layout_calls,
-                        layout_returns,
-                        content_returns,
-                    );
-                    let matched = cond == saved.conditions;
-                    precomputed_conditions = Some(cond);
-                    matched
-                });
-            let body_storage_flow = if capture_snapshots {
-                Some(PassOneBodyStorageFlow::Capture(
-                    &mut local_body_storage_sink,
-                ))
-            } else {
-                reused_body_storage_ref.map(|saved| PassOneBodyStorageFlow::Reuse {
-                    saved,
-                    allow_body_facts: reuse_ref.is_some_and(|reuse| {
-                        reuse.storage_scalar_operand_changed(machine_slot) == Some(false)
-                    }),
-                })
-            };
-            let reuse_loans = reused_body_storage_ref.is_some()
-                && reuse_ref.is_some_and(|reuse| reuse.loans_reusable(machine_slot));
+            // A changed body or a failed snapshot comparison goes through the
+            // ordinary checker once, with fresh joins, loans and evidence.
             let allow_nested_parallel = checking_single_machine
                 || (tables.obligations.len() >= machine::MIN_PARALLEL_OPERATIONS
                     && tables.obligations.len() > batch_obligations / 2);
@@ -2472,80 +1909,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 borrow_ends,
                 retention,
                 allow_nested_parallel,
-                machine_proof_hints,
-                body_storage_flow,
-                precomputed_conditions,
-                reuse_loans,
                 activity,
                 &mut guard,
             )?;
-            let captured_body_storage_entry = if capture_snapshots
-                && machine_slot < module.machines.len()
-            {
-                local_body_storage_sink.and_then(|mut saved| {
-                    let conditions = pass1_conditions.take().or_else(|| {
-                        Some(PrecomputedMachineConditions::new(
-                            terminal_semantics::layout_call_conditions_in(analyses, lowered)
-                                .ok()?,
-                            terminal_semantics::layout_return_conditions_in(analyses, lowered)
-                                .ok()?,
-                            terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                                analyses, lowered,
-                            )
-                            .ok()?,
-                        ))
-                    });
-                    saved.conditions = conditions?;
-                    Some(saved)
-                })
-            } else {
-                None
-            };
-            if reuse_ref.is_some() {
-                let proposed_ok = result.verdicts.values().all(Result::is_ok)
-                    && result.uses.iter().all(|used| used.verdict.is_ok())
-                    && result.windows.iter().all(|window| window.verdict.is_ok())
-                    && result.conflicts.is_empty();
-                if !proposed_ok {
-                    // Fail-closed completeness retry: re-check this machine from
-                    // scratch without Pass 1 join, storage, loan, or seal shortcuts.
-                    tables.knowledge = Default::default();
-                    result = machine(
-                        formed,
-                        None,
-                        &inhabitation,
-                        id,
-                        tables,
-                        &beyond,
-                        &call_witnesses,
-                        inputs.carried.map(|position| &carried[position]),
-                        inputs.branches,
-                        equality::LawScope {
-                            instances: &law_instances,
-                            identities: identities.as_ref(),
-                        },
-                        proved,
-                        &empty_contracts,
-                        &summaries,
-                        borrow_ends,
-                        retention,
-                        allow_nested_parallel,
-                        None,
-                        None,
-                        None,
-                        false,
-                        activity,
-                        &mut guard,
-                    )?;
-                }
-            }
-            let captured_hint = if capture_snapshots && machine_slot < module.machines.len() {
-                local_hint_sink
-                    .and_then(|sink| sink.into_inner().ok())
-                    .and_then(PassOneMachineHints::from_captured)
-            } else {
-                None
-            };
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
@@ -2598,48 +1964,10 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                             &mut advisory_activity,
                         );
                     }
-                    if !retain_branch_warnings
-                        || inputs.branches.is_empty()
-                        || eager_branch_warnings
-                    {
-                        tables.knowledge = Default::default();
-                        tables.propositions = Default::default();
-                        tables.places = Default::default();
-                        tables.roots = Default::default();
-                        // The final effect check resolves each selected call through
-                        // its operand declaration, even after discharge succeeds.
-                        if !tables
-                            .invocations
-                            .values()
-                            .any(|call| matches!(call.callee, Callee::Selected { .. }))
-                        {
-                            tables.values = Default::default();
-                        }
-                        tables.edges = Default::default();
-                        tables.collection_contracts = Default::default();
-                        tables.erased_field_terms = Vec::new();
-                        tables.mutable_omission_constructions = Vec::new();
-                        tables.mutable_omission_stores = Vec::new();
-                        tables.omitted_field_initializations = Vec::new();
-                        tables.omission_scope_exits = Vec::new();
-                        tables.quotient_soundness = Vec::new();
-                        tables.applied_operations = Vec::new();
-                        tables.restated_ensures = Vec::new();
-                        tables.realized_guarantees = Vec::new();
-                        tables.record_index_equalities = Vec::new();
-                        tables.index_arguments = None;
-                        tables.crash_summaries = Default::default();
-                        tables.forwarded_suppliers = Vec::new();
-                    }
+                    release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                 }
             }
-            let machine_capture = capture_snapshots.then_some(PassOneMachineCapture {
-                slot: machine_slot,
-                snapshot: captured_snapshot,
-                hints: captured_hint,
-                structure: captured_structure,
-                body_storage: captured_body_storage_entry,
-            });
+            let machine_capture = captured_snapshot.map(|snapshot| (machine_slot, snapshot));
             Ok((result, machine_seals, machine_facts, machine_capture))
         },
         |(machine, mut machine_seals, machine_facts, machine_capture)| {
@@ -2648,22 +1976,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 collected.facts.append(&mut extracted.facts);
                 collected.unresolved.append(&mut extracted.unresolved);
             }
-            if let (Some(capture), Some(snapshots)) = (machine_capture, &mut captured)
-                && let Some(target) = snapshots.slots.get_mut(capture.slot)
-            {
-                if let Some(snapshot) = capture.snapshot {
-                    target.machine = Some(snapshot);
-                }
-                if let Some(hints) = capture.hints {
-                    target.hints = Some(hints);
-                }
-                if let Some(structure) = capture.structure {
-                    structure.join_plan.release_caches();
-                    target.structure = Some(structure);
-                }
-                if let Some(body_storage) = capture.body_storage {
-                    target.body_storage = Some(body_storage);
-                }
+            if let (Some((slot, snapshot)), Some(snapshots)) = (machine_capture, &mut captured) {
+                snapshots.slots[slot].machine = Some(snapshot);
             }
             machine
         },

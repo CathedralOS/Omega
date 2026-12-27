@@ -174,24 +174,6 @@ impl PlaceRow {
             }
         })
     }
-
-    fn child_position(
-        &self,
-        places: &IdTable<ExactPlaceId, PlaceRow>,
-        segment: Segment,
-    ) -> Result<usize, usize> {
-        self.child_position_in_table(places, segment)
-    }
-
-    pub fn child(
-        &self,
-        places: &IdTable<ExactPlaceId, PlaceRow>,
-        segment: Segment,
-    ) -> Option<ExactPlaceId> {
-        self.child_position(places, segment)
-            .ok()
-            .map(|position| self.children[position])
-    }
 }
 
 /// Invariant: a projection's `parent` was minted before it, so every parent
@@ -274,7 +256,7 @@ pub enum Content {
 /// shared geometry until an entry needs to insert a new projection.
 pub fn intern_projection(
     machine: MachineId,
-    places: &mut super::CheckingRows<ExactPlaceId, PlaceRow>,
+    places: &mut super::PlaceRows,
     parent: ExactPlaceId,
     segment: Segment,
 ) -> crate::Checked<ExactPlaceId> {
@@ -285,42 +267,32 @@ pub fn intern_projection(
         detail: Box::from("place is past the end of this machine"),
         obligation: None,
     };
-    if let Some(table) = places.get_mut_if_unique() {
-        let row = table.get(parent).ok_or_else(missing)?;
-        return match row.child_position_in_table(table, segment) {
-            Ok(position) => Ok(row.children[position]),
-            Err(position) => {
-                let child = table.push(PlaceRow {
-                    origin: PlaceOrigin::Projection { parent, segment },
-                    children: Children::Empty,
-                });
-                let children = &mut table.get_mut(parent).ok_or_else(missing)?.children;
-                children.insert(position, child);
-                Ok(child)
-            }
-        };
+    if places.open().is_none()
+        && let Some(child) = places
+            .get(parent)
+            .ok_or_else(missing)?
+            .child(places, segment)
+    {
+        return Ok(child);
     }
-    let row = places.get(parent).ok_or_else(missing)?;
-    match row.child_position(places, segment) {
+    // Locate a hit without detaching shared geometry. Only a new projection
+    // needs the mutable construction form.
+    let table = match places.open() {
+        Some(table) => table,
+        None => places.edit(),
+    };
+    let row = table.get(parent).ok_or_else(missing)?;
+    match row.child_position_in_table(table, segment) {
         Ok(position) => Ok(row.children[position]),
         Err(position) => {
-            let child = places.push(PlaceRow {
+            let table = places.edit();
+            let child = table.push(PlaceRow {
                 origin: PlaceOrigin::Projection { parent, segment },
                 children: Children::Empty,
             });
-            let children = &mut places.get_mut(parent).ok_or_else(missing)?.children;
+            let children = &mut table.get_mut(parent).ok_or_else(missing)?.children;
             children.insert(position, child);
             Ok(child)
-        }
-    }
-}
-
-/// Release the spare capacity of a freshly grown table before the checker retains it.
-pub fn compact_projection_storage(places: &mut super::CheckingRows<ExactPlaceId, PlaceRow>) {
-    places.compact();
-    if let Some(table) = places.get_mut_if_unique() {
-        for (_, row) in table.iter_mut() {
-            row.children.compact();
         }
     }
 }
@@ -334,39 +306,48 @@ mod tests {
     fn full_array_keeps_place_ids_and_order_after_compaction() {
         use arena::NumericId;
 
-        let mut places = crate::CheckingRows::default();
+        let mut places = crate::PlaceRows::default();
         let root = places.push(PlaceRow {
             origin: PlaceOrigin::Root(PlaceId::new(1).unwrap()),
             children: Children::Empty,
         });
         let machine = MachineId::new(1).unwrap();
         let field = Segment::Field(StructuralFieldId::new(1).unwrap());
-        for index in 0..4096 {
+        for index in 0..32768 {
             let element =
                 intern_projection(machine, &mut places, root, Segment::FixedIndex(index)).unwrap();
             let leaf = intern_projection(machine, &mut places, element, field).unwrap();
             assert_eq!(leaf.get(), 3 + index * 2);
         }
-        compact_projection_storage(&mut places);
-        for index in 0..4096 {
+        places.compact();
+        for index in 0..32768 {
             let element =
                 intern_projection(machine, &mut places, root, Segment::FixedIndex(index)).unwrap();
             let leaf = intern_projection(machine, &mut places, element, field).unwrap();
             assert_eq!((element.get(), leaf.get()), (2 + index * 2, 3 + index * 2));
-            assert_eq!(places.get(root).unwrap().children[index as usize], element);
-            assert!(matches!(
-                places.get(element).unwrap().children,
-                Children::One(only) if only == leaf
-            ));
+            assert_eq!(
+                places
+                    .get(root)
+                    .unwrap()
+                    .children
+                    .iter()
+                    .nth(index as usize),
+                Some(element)
+            );
+            assert!(places.get(element).unwrap().children.iter().eq([leaf]));
         }
         let additional = intern_projection(machine, &mut places, root, Segment::Extent).unwrap();
-        assert_eq!(additional.get(), 8194);
+        assert_eq!(additional.get(), 65538);
+        assert_eq!(
+            places.get(root).unwrap().child(&places, Segment::Extent),
+            Some(additional)
+        );
     }
 
     #[test]
     fn children_are_interned_once_per_segment_by_binary_search() {
         let field = |raw| Segment::Field(StructuralFieldId::new(raw).unwrap());
-        let mut places = crate::CheckingRows::default();
+        let mut places = crate::PlaceRows::default();
         let root = places.push(PlaceRow {
             origin: PlaceOrigin::Root(PlaceId::new(1).unwrap()),
             children: Children::Empty,
@@ -375,7 +356,11 @@ mod tests {
         let children =
             [3, 1, 2].map(|raw| intern_projection(machine, &mut places, root, field(raw)).unwrap());
         let row = places.get(root).unwrap();
-        assert_eq!(row.children, [children[1], children[2], children[0]]);
+        assert!(
+            row.children
+                .iter()
+                .eq([children[1], children[2], children[0]])
+        );
         assert_eq!(row.child(&places, field(2)), Some(children[2]));
         assert_eq!(row.child(&places, field(4)), None);
         assert_eq!(

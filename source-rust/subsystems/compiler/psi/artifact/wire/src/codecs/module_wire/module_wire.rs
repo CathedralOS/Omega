@@ -86,10 +86,7 @@ macro_rules! module_wire_record {
                 let _ = $vocabulary;
                 $(<$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;)*
                 tables[MACHINES].len("machines", $machines.len())?;
-                for machine in $machines {
-                    crate::machine_wire::write_machine_row(tables, machine)?;
-                }
-                Ok(())
+                write_machines(tables, $machines)
             }
 
             // Exercise exactly the same field codecs for admission and integer
@@ -449,6 +446,36 @@ pub(crate) fn close_types(module: &TerminalModule) -> Result<crate::ClosedTypeCa
     Ok(crate::ClosedTypeCatalog::from_encoded_integers(integers))
 }
 
+// Each chunk owns its column writers, including the integer types
+// discovered by nested codecs. Neither lengths nor row offsets are emitted
+// at chunk boundaries.
+fn write_machines(
+    tables: &mut Tables<Writer>,
+    machines: &[terminal_psi::TerminalMachine],
+) -> Result<(), CodecError> {
+    const CHUNK: usize = 64;
+    if machines.len() <= CHUNK {
+        for machine in machines {
+            crate::machine_wire::write_machine_row(tables, machine)?;
+        }
+        return Ok(());
+    }
+    let chunks =
+        terminal_semantics::ordered_work::map_batches(machines.chunks(CHUNK).collect(), |chunk| {
+            let mut local = Tables::default();
+            for machine in chunk {
+                crate::machine_wire::write_machine_row(&mut local, machine)?;
+            }
+            Ok::<_, CodecError>(local.map(Writer::finish_with_integer_types))
+        });
+    for chunk in chunks {
+        for (table, (bytes, types)) in tables.iter_mut().zip(chunk?) {
+            table.append_encoded(&bytes, types);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
@@ -458,10 +485,9 @@ pub(crate) fn encode_raw_closed(
     Vocabulary::write(&mut writer, &module.vocabulary_marker)?;
     let mut tables = Tables::default();
     Module::write(&mut tables, module)?;
+    packed::write_tables(&mut writer, &tables.each_ref().map(Writer::as_bytes));
     for table in tables {
-        let (bytes, integers) = table.finish_with_integer_types();
-        packed::write(&mut writer, &bytes)?;
-        writer.append_encoded(&[], integers);
+        writer.append_encoded(&[], table.finish_with_integer_types().1);
     }
     let (bytes, integers) = writer.finish_with_integer_types();
     Ok((

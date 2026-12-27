@@ -38,8 +38,7 @@ pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, Co
     Ok(writer.finish())
 }
 
-/// Estimates encoded bytes for one evidence seal including its proof tree so
-/// parallel chunking avoids heavy stragglers and chunk buffers avoid reallocs.
+/// Verify the fingerprint of the exact row bytes before appending it.
 fn encode_and_verify_seal(
     out: &mut Writer,
     seal: &ObligationEvidenceSeal,
@@ -69,11 +68,29 @@ fn encode_operation_evidence_into(
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
-    let mut rows = Writer::default();
-    for seal in evidence.seals.as_slice() {
-        encode_and_verify_seal(&mut rows, seal)?;
+    // Fingerprints bind individual rows. Packing binds the concatenation,
+    // so chunk boundaries must disappear before the dictionary sees them.
+    let chunks = terminal_semantics::ordered_work::map_batches(
+        evidence.seals.as_slice().chunks(64).collect(),
+        |chunk| {
+            let mut rows = Writer::default();
+            for seal in chunk {
+                encode_and_verify_seal(&mut rows, seal)?;
+            }
+            Ok::<_, CodecError>(rows.finish())
+        },
+    );
+    let mut rows = Vec::with_capacity(
+        chunks
+            .iter()
+            .filter_map(|chunk| chunk.as_ref().ok())
+            .map(Vec::len)
+            .sum(),
+    );
+    for chunk in chunks {
+        rows.extend_from_slice(&chunk?);
     }
-    crate::packed::write(writer, rows.as_bytes())
+    crate::packed::write(writer, &rows)
 }
 
 /// Decodes canonical companion data and checks its recorded fingerprints.

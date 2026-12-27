@@ -33,6 +33,9 @@ pub use knowledge::MachineKnowledge;
 mod machine_values;
 mod propositions;
 pub use machine_values::MachineValues;
+mod indices;
+mod place_rows;
+pub use place_rows::PlaceRows;
 pub use propositions::{FactId, MachinePropositions, PropId};
 mod shared_rows;
 pub use shared_rows::{CheckingRows, LoopCheckingRows};
@@ -351,7 +354,7 @@ pub fn row<Id: NumericId, T>(
     checked_row(table.get(identity), machine, concerns)
 }
 
-fn checked_row<T>(value: Option<&T>, machine: MachineId, concerns: Construct) -> Checked<&T> {
+fn checked_row<T>(value: Option<T>, machine: MachineId, concerns: Construct) -> Checked<T> {
     value.ok_or_else(|| Refusal {
         reason: RefusalReason::ForeignIdentity,
         site: crate::RefusalSite::Machine(machine, concerns),
@@ -562,7 +565,7 @@ pub struct MachineTables {
     /// Propositions stored for knowledge rows, allocated by `push`. Terminal
     /// Psi stores contract propositions inline and has no separate table.
     pub propositions: MachinePropositions,
-    pub places: CheckingRows<ExactPlaceId, bindings::PlaceRow>,
+    pub places: PlaceRows,
     /// Maps each dense root `PlaceId` to its `ExactPlaceId` in O(1).
     pub roots: CheckingRows<PlaceId, ExactPlaceId>,
     pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
@@ -707,7 +710,7 @@ impl MachineTables {
     /// Reclaims excess backing-vector capacity across uniquely owned tables.
     pub fn compact_storage(&mut self) {
         self.values.compact();
-        bindings::compact_projection_storage(&mut self.places);
+        self.places.compact();
         self.roots.compact();
         self.obligations.compact();
         self.edges.compact();

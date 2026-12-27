@@ -112,7 +112,9 @@ pub(crate) struct FormedMachine {
     pub(crate) inputs: std::sync::OnceLock<MachineProofInputs>, // Populated on first real check; never populated for bodyless requirements.
 }
 
-pub(crate) type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
+// Inference borrows only machines it actually examines. Discharge takes
+// these slots by value, forming the rest on their owning workers.
+pub(crate) type MachineStructures = IdTable<MachineId, std::sync::OnceLock<Checked<FormedMachine>>>;
 
 impl MachineStructure {
     pub(crate) fn new(
@@ -210,7 +212,6 @@ impl PreparedMachine<'_, '_> {
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
         allow_nested_parallel: bool,
-        proof_hints: Option<super::MachineProofHints<'_>>,
         verified_goals: Option<&super::goals::VerifiedGoalTable>,
         activity: &mut ProofSearchActivity,
     ) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
@@ -227,7 +228,6 @@ impl PreparedMachine<'_, '_> {
                 context: self.context,
                 unreached,
                 law_instances,
-                proof_hints,
                 verified_goals,
             },
             tables,
@@ -265,7 +265,6 @@ pub(crate) fn prepare<'module>(
     let inhabitation = prepare_inhabitation(module, id)?;
     with_prepared_machine(
         formed,
-        None,
         None,
         None,
         id,
@@ -307,7 +306,6 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     formed: formation::FormedModule<'module>,
     owned_formed: Option<Checked<FormedMachine>>,
     inference_analyses: Option<&'r InferenceAnalyses<'module>>,
-    body_storage: Option<super::PassOneBodyStorageFlow<'_>>,
     id: MachineId,
     tables: &mut MachineTables,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -331,6 +329,14 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         None => match formed.structures {
             Some(rows) => {
                 let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                    .get_or_init(|| {
+                        MachineStructure::new(lowered, tables, &module.types.structural_types).map(
+                            |structure| FormedMachine {
+                                structure: std::sync::Arc::new(structure),
+                                inputs: Default::default(),
+                            },
+                        )
+                    })
                     .as_ref()
                     .map_err(Clone::clone)?;
                 (machine.structure.clone(), &machine.inputs)
@@ -419,36 +425,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )
             }
         };
-        let (reused_storage_plan, allow_reused_body_facts) = match body_storage {
-            Some(super::PassOneBodyStorageFlow::Reuse {
-                saved,
-                allow_body_facts: true,
-            }) if !saved.storage.uses_overlay_literal
-                && tables.places.len() == saved.places_len
-                && tables.edges.len() == saved.edges_len
-                && tables.invocations.len() == saved.invocations_len =>
-            {
-                (Some(saved), true)
-            }
-            Some(
-                super::PassOneBodyStorageFlow::Capture(_)
-                | super::PassOneBodyStorageFlow::Reuse { .. },
-            )
-            | None => (None, false),
-        };
-        let reused_body = reused_storage_plan.filter(|saved| {
-            allow_reused_body_facts
-                && tables.values.len() == saved.values_len
-                && tables.obligations.len() == saved.obligations_len
-        });
-        let capture_body = match body_storage {
-            Some(super::PassOneBodyStorageFlow::Capture(sink)) => Some(sink),
-            Some(super::PassOneBodyStorageFlow::Reuse { .. }) | None => None,
-        };
-        let mut storage = match reused_storage_plan
-            .map(|saved| &saved.storage)
-            .or_else(|| inputs.get().map(|input| &input.storage))
-        {
+        let mut storage = match inputs.get().map(|input| &input.storage) {
             Some(plan) => places::Storage::for_plan(
                 id,
                 lowered,
@@ -509,36 +486,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 .admit(&storage, &mut references, module)?;
         if fill {
             storage.owed_are_minted(tables)?;
-            if let Some(saved) = reused_body {
-                tables.knowledge.clone_from(&saved.facts);
-                tables.propositions.clone_from(&saved.propositions);
-                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
-            } else if let Some(input) = inputs.get() {
+            if let Some(input) = inputs.get() {
                 tables.knowledge.clone_from(&input.facts);
                 tables.propositions.clone_from(&input.propositions);
-            } else if let Some(sink) = capture_body
-                && !storage.uses_overlay_literal
-            {
-                super::machine::form_storage_facts(
-                    id,
-                    lowered,
-                    tables,
-                    (&storage, &mut references),
-                )?;
-                tables.knowledge.share_body();
-                tables.propositions.share_body();
-                *sink = Some(super::PassOneBodyStorage {
-                    storage: storage.shared_plan(),
-                    facts: tables.knowledge.clone(),
-                    propositions: tables.propositions.clone(),
-                    places_len: tables.places.len(),
-                    values_len: tables.values.len(),
-                    edges_len: tables.edges.len(),
-                    invocations_len: tables.invocations.len(),
-                    obligations_len: tables.obligations.len(),
-                    conditions: super::PrecomputedMachineConditions::default(),
-                });
-                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
             } else {
                 form_body_facts(
                     module,

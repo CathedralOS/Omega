@@ -182,12 +182,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
                 terminal_psi::TerminalModule::declarations(),
             );
             drop_elaboration_parallel(pass1_elaboration);
-            let input_res = terminal_codec::ClosedTerminalModule::new(original)
-                .map_err(optimization_publication_failure)
-                .map_err(PublicationRejection::non_witness);
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("original_released");
-            (input_res, advisories)
+            (original, advisories)
         };
         let run_optimize_and_recheck = || -> Result<_, PublicationRejection> {
             #[cfg(feature = "publication-profile")]
@@ -205,9 +200,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
                         pass1_facts,
                         &change_report.changed_machines,
                         change_report.changed_cfg_or_non_scalar,
-                        &change_report.changed_structure,
-                        &change_report.changed_storage_scalar_operand,
-                        &change_report.has_runtime_index,
                     ))
                 } else {
                     drop_discharge_parallel(pass1_discharge);
@@ -235,16 +227,21 @@ pub fn judge_publication<Input: CompilationForPublication>(
                     rejection.diagnostics,
                 ))
             })?;
-            if let Some(reuse_box) = machine_reuse {
-                reuse_box.drop_parallel();
-            }
             Ok(rechecked)
         };
-        // Drop checker tables before rechecking. Only the shared original
-        // semantic module is needed for the eventual optimization record.
-        let (input_res, advisories) = run_pass1_tail();
-        let rechecked_res = run_optimize_and_recheck();
-        let input = input_res?;
+        // The optimization receipt must name the original checked module.
+        // Release its tables first, then pack the immutable input alongside
+        // the independent recheck. No original IR survives into native demand.
+        let (original, advisories) = run_pass1_tail();
+        let (rechecked_res, input_res) = worker_budget::join(run_optimize_and_recheck, || {
+            let result = terminal_codec::PendingOptimization::new(selections.clone(), original);
+            #[cfg(feature = "publication-profile")]
+            crate::reports::profile::boundary("original_released");
+            result
+        });
+        let optimization = input_res
+            .map_err(optimization_publication_failure)
+            .map_err(PublicationRejection::non_witness)?;
         original_advisories = Some(advisories);
         let rechecked = rechecked_res?;
         let mut closure = rechecked.closure;
@@ -263,11 +260,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             existing.withheld_guarantees.extend(withheld);
             existing.sort_by_machine();
         }
-        closure.optimization = Some(
-            terminal_codec::PendingOptimization::new(selections, input)
-                .map_err(optimization_publication_failure)
-                .map_err(PublicationRejection::non_witness)?,
-        );
+        closure.optimization = Some(optimization);
         accepted = AcceptedCompilation {
             closure,
             additional,
@@ -284,21 +277,31 @@ pub fn judge_publication<Input: CompilationForPublication>(
         optimization: executed,
         semantic_facts,
     } = closure;
-    if original_advisories.is_some() {
-        drop_discharge_parallel(discharge);
-        discharge = crate::Discharge::default();
+    let issue_program = || {
+        CheckedProgram::from_judgment(
+            CHECKER,
+            CheckedProgramJudgment {
+                elaboration,
+                seals: terminal_codec::EvidenceSealList::new(seals),
+                optimization: executed,
+                semantic_facts: semantic_facts.map(Arc::new),
+            },
+        )
+    };
+    let (program, discharge) = if original_advisories.is_some() {
+        worker_budget::join(issue_program, || {
+            drop_discharge_parallel(discharge);
+            crate::Discharge::default()
+        })
     } else {
         discharge.release_accepted_proofs();
-    }
-    let program = Arc::new(CheckedProgram::from_judgment(
-        CHECKER,
-        CheckedProgramJudgment {
-            elaboration,
-            seals: terminal_codec::EvidenceSealList::new(seals),
-            optimization: executed,
-            semantic_facts: semantic_facts.map(Arc::new),
-        },
-    ));
+        (issue_program(), discharge)
+    };
+    let program = Arc::new(
+        program
+            .map_err(optimization_publication_failure)
+            .map_err(PublicationRejection::non_witness)?,
+    );
     let additional: Vec<_> = additional
         .into_iter()
         .map(|mut part| {

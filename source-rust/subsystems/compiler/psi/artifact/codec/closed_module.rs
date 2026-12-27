@@ -131,6 +131,14 @@ impl ClosedTerminalModule {
         Ok(Self::from_parts(module, None, types, None))
     }
 
+    /// Portable publication consumes the image immediately. The encoder
+    /// admits the same fields as close_execution_module and also returns the
+    /// integer catalogue, so there is no separate throwaway traversal.
+    pub fn for_publication(module: TerminalModule) -> Result<Self, CodecError> {
+        let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(&module)?;
+        Ok(Self::from_parts(module, Some(bytes), types, None))
+    }
+
     pub fn from_semantic_bytes(bytes: &[u8]) -> Result<Self, CodecError> {
         Self::from_semantic_bytes_within(bytes, terminal_wire::PsiLoadLimits::default())
     }

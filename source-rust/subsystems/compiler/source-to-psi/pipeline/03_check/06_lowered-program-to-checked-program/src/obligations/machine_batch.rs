@@ -97,7 +97,10 @@ pub(crate) fn check_with_formed<T: Send, Output>(
         let mut scratch = std::mem::take(&mut activity.scratch);
         for (id, tables) in tables.iter_mut() {
             let mut local = activity.independent_scope_with_scratch(scratch);
-            let row = formed_iter.as_mut().and_then(Iterator::next);
+            let row = formed_iter
+                .as_mut()
+                .and_then(Iterator::next)
+                .and_then(std::sync::OnceLock::into_inner);
             let checked = check(id, tables, row, &mut local);
             scratch = std::mem::take(&mut local.scratch);
             activity.merge(local);
@@ -123,7 +126,10 @@ pub(crate) fn check_with_formed<T: Send, Output>(
     // never the formed inputs or the discharge records produced by workers.
     let mut slots: Vec<_> = (0..count)
         .map(|_| MachineSlot {
-            formed: formed_iter.as_mut().and_then(Iterator::next),
+            formed: formed_iter
+                .as_mut()
+                .and_then(Iterator::next)
+                .and_then(std::sync::OnceLock::into_inner),
             completed: None,
         })
         .collect();
@@ -138,14 +144,19 @@ pub(crate) fn check_with_formed<T: Send, Output>(
                 formed.structure.join_plan.obligation_count(),
                 formed.structure.branch_inputs.graph.block_count(),
             ),
-            _ => (0, 0),
+            Some(Err(_)) | None => (0, 0),
         };
         let obligations = machine_tables.obligations.len();
         let knowledge = machine_tables.knowledge.len();
         let priority = obligations
             .saturating_add(join_obligations.saturating_mul(4))
             .saturating_add(block_count);
-        let weight = std::cmp::Reverse((priority, obligations, knowledge));
+        let weight = std::cmp::Reverse((
+            priority,
+            obligations,
+            knowledge,
+            machine_tables.values.len(),
+        ));
         jobs.push(((weight, id), machine_tables, slot));
     }
     if !jobs.is_sorted_by_key(|job| job.0) {

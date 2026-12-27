@@ -1347,7 +1347,7 @@ pub fn insert_invocation(
     call: DescriptorInvocation,
 ) -> Option<()> {
     let calls = calls
-        .entry_or_insert_with(position, || Some(Vec::new()))
+        .entry_or_insert_with(position, || Some(Vec::with_capacity(1)))
         .as_mut()?;
     if let Some(first) = calls.first()
         && (first.owner.is_direct() || call.owner.is_direct())

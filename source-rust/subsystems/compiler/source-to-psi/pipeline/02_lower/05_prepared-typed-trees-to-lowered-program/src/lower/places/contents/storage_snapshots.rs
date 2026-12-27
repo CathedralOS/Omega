@@ -167,7 +167,7 @@ impl Lowering<'_> {
             }
         }
         let mut calls_scratch: Vec<OperationId> = Vec::new();
-        let collect_calls_fast = |places: &CheckingRows<ExactPlaceId, PlaceRow>,
+        let collect_calls_fast = |places: &terminal_check_tables::PlaceRows,
                                   overwrite_ranges: &[(u32, u32)],
                                   has_overwrite_above: &[bool],
                                   overwrites: &[(ExactPlaceId, OperationId)],
@@ -338,7 +338,7 @@ impl Lowering<'_> {
 /// call order.
 fn snapshot_boundaries_in(
     machine: &TerminalMachine,
-    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    places: &terminal_check_tables::PlaceRows,
     values: &MachineValues,
     root_kind_of: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
     place: ExactPlaceId,
@@ -434,7 +434,7 @@ pub(super) fn retain_unique_snapshot_calls(calls: &mut Vec<OperationId>) {
 }
 
 pub(crate) fn interned_place(
-    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    places: &terminal_check_tables::PlaceRows,
     mut place: ExactPlaceId,
     segments: &[Segment],
 ) -> Option<ExactPlaceId> {
@@ -445,7 +445,7 @@ pub(crate) fn interned_place(
 }
 
 fn lineage_in(
-    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    places: &terminal_check_tables::PlaceRows,
     mut place: ExactPlaceId,
     internal: impl Fn(&'static str) -> terminal_check_tables::Refusal,
 ) -> Checked<(PlaceId, Vec<Segment>)> {
@@ -504,7 +504,7 @@ pub(crate) fn append_resolved_storage_contents(
                 if tail_start.is_none() {
                     tail_start = Some((value.get() - 1) as usize);
                 }
-                saved_cases.push(*row);
+                saved_cases.push(row);
             }
             _ => {
                 if tail_start.is_some() {
@@ -667,7 +667,7 @@ pub(crate) fn append_resolved_storage_contents(
     let keep = tail_start.unwrap_or(tables.values.len());
     let mut rebuilt = MachineValues::default();
     for row in tables.values.values().take(keep) {
-        rebuilt.push(*row);
+        rebuilt.push(row);
     }
     for (slot, scalar_type) in demanded_contents.iter().enumerate() {
         let Some(scalar_type) = *scalar_type else {

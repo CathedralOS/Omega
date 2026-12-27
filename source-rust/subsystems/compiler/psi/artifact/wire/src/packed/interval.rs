@@ -27,13 +27,14 @@ impl<'model> Interval<'model> {
     #[inline]
     fn narrow(&mut self, context: usize, node: usize, mid: u32, one: bool) {
         let probability = &mut self.probabilities[context][node];
-        if one {
-            self.low = mid + 1;
-            *probability -= *probability >> 5;
+        let previous = *probability;
+        self.low = if one { mid + 1 } else { self.low };
+        self.high = if one { self.high } else { mid };
+        *probability = if one {
+            previous - (previous >> 5)
         } else {
-            self.high = mid;
-            *probability += (4096 - *probability) >> 5;
-        }
+            previous + ((4096 - previous) >> 5)
+        };
     }
     #[inline]
     fn shift(&mut self) -> Option<u8> {

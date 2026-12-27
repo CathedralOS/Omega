@@ -186,20 +186,6 @@ impl KnowledgeIndex {
         std::sync::Arc::clone(&self.shared)
     }
 
-    pub(crate) fn save_kept_rows(&self) -> Vec<u32> {
-        self.scratch.kept_rows.clone()
-    }
-
-    pub(crate) fn restore_kept_rows_borrowed(
-        &mut self,
-        tables: &MachineTables,
-        saved: Vec<u32>,
-    ) -> BorrowedHypotheses<'_> {
-        self.scratch.kept_rows = saved;
-        self.shared
-            .materialize_borrowed(tables, &self.scratch.kept_rows)
-    }
-
     pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex>) -> Self {
         Self {
             shared,

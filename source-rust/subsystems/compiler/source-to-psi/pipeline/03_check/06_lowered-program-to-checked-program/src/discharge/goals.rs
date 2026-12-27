@@ -1,18 +1,13 @@
 // Forms concrete proof goals for each obligation kind, dispatches identity and storage/case checks, and caches verified join arrivals.
 
 use super::knowledge_index::{
-    KnowledgeIndex, NarrowedKnowledge, SharedKnowledgeIndex, formed_observation_axioms,
-    search_proof_evidence, search_proof_evidence_compact_fast_path,
-    search_proof_evidence_full_budget, search_proof_evidence_with_witnesses,
+    KnowledgeIndex, NarrowedKnowledge, SharedKnowledgeIndex, search_proof_evidence,
+    search_proof_evidence_compact_fast_path, search_proof_evidence_full_budget,
+    search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
-use super::verification::{
-    Hypotheses, verify_compacted, verify_compacted_only, verify_indexed,
-    verify_indexed_capturing_hint, verify_proof_evidence,
-};
-use super::{
-    Discharged, Evidence, MachineProofHints, PassOneProofHint, PassOneProofPayload, refusal,
-};
+use super::verification::{Hypotheses, verify_compacted, verify_compacted_only, verify_indexed};
+use super::{Discharged, Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
 use crate::control_flow::{graph::Graph, joins, rankings};
@@ -45,16 +40,14 @@ pub(crate) struct GoalBuildContext<'a, 'b> {
     pub(crate) join_predicates: Option<&'b joins::BlockPredicates<'b>>,
 }
 
-/// How an obligation's proof evidence is retained and cached across Pass 1 -> Pass 2.
+/// Evidence needed by the current judgment.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SealHintMode {
+pub(crate) enum EvidenceMode {
     /// Proof evidence is discarded after verification (`Discharged::Verified`).
     None,
     /// `OperationSafety` obligation sealed under `ReleaseProofEvidence { seal_operations: true, fact_accounting: Disabled }`.
-    /// Eligible for Pass 1 `ObligationEvidenceSeal` reuse when context, goal, and premises match identically.
     OperationSafety,
     /// Terminal `CollectionRequirement` obligation sealed under `ReleaseProofEvidence { seal_operations: true, fact_accounting: Disabled }`.
-    /// Eligible for Pass 1 `ObligationEvidenceSeal` reuse when context, goal, and premises match identically and either `seal.goal == goal` or no non-scalar/CFG operation in the machine changed.
     CollectionRequirement,
     /// Must retain full `Evidence` (`RetainAll` or `AccountPublicationBoundary`).
     Retained,
@@ -69,7 +62,7 @@ const VERIFIED_GOAL_SHARDS: usize = 16;
 
 /// Per-machine cache of kernel-verified `(goal, used_assumptions, used_axioms)`
 /// judgments sharing the machine's single immutable `PropositionContext`.
-/// Used only for `SealHintMode::None` / `ArrivalDisposition::VerifyOnly` calls
+/// Used only for `EvidenceMode::None` / `ArrivalDisposition::VerifyOnly` calls
 /// where every cited assumption and axiom is resolved in full against the
 /// query point's live dominating rows.
 pub(crate) struct VerifiedGoalTable {
@@ -178,7 +171,6 @@ pub(crate) struct DecisionContext<'a, 'b> {
     pub(crate) knowledge: &'b mut KnowledgeIndex,
     pub(crate) id: MachineId,
     pub(crate) activity: &'b mut ProofSearchActivity,
-    pub(crate) proof_hints: Option<MachineProofHints<'a>>,
     pub(crate) verified_goals: Option<&'a VerifiedGoalTable>,
 }
 
@@ -759,156 +751,6 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
         Some(self.rows[position])
     }
 }
-/// Checks that every needed proposition is admitted at the query point across
-/// either `assumptions` or `axioms`. Used only for verified-only / seal-reuse
-/// Pass 2 hits (never for retained `ProofEvidence` whose `ProofNode` embeds
-/// bucket-specific `Assumption(i)` vs `Axiom(j)` indices), so scalar-folded
-/// facts promoted from branch assumptions to operation-semantics axioms still
-/// reuse their Pass 1 verification or kernel seal.
-/// Checks whether `Equal(Value { id: a, scalar_type }, Boolean(b))` is directly
-/// entailed by a 1-hop value equality `a == c` (either orientation) plus
-/// `Equal(Value { id: c, scalar_type }, Boolean(b))` in `hypotheses.assumptions`.
-fn boolean_condition_entailed_by_alias(
-    target: &Proposition,
-    hypotheses: &Hypotheses<&Proposition>,
-) -> bool {
-    let Proposition::Equal(
-        semantic_vocabulary::ScalarTerm::Value {
-            id: target_id,
-            scalar_type: target_type,
-        },
-        semantic_vocabulary::ScalarTerm::Boolean(holds),
-    ) = target
-    else {
-        return false;
-    };
-    let has_matching_boolean = hypotheses.assumptions.iter().any(|&assumption| {
-        matches!(
-            assumption,
-            Proposition::Equal(
-                semantic_vocabulary::ScalarTerm::Value { scalar_type, .. },
-                semantic_vocabulary::ScalarTerm::Boolean(value),
-            ) if scalar_type == target_type && value == holds
-        )
-    });
-    if !has_matching_boolean {
-        return false;
-    }
-    for &assumption in &hypotheses.assumptions {
-        let Proposition::Equal(
-            semantic_vocabulary::ScalarTerm::Value {
-                id: left_id,
-                scalar_type: left_type,
-            },
-            semantic_vocabulary::ScalarTerm::Value {
-                id: right_id,
-                scalar_type: right_type,
-            },
-        ) = assumption
-        else {
-            continue;
-        };
-        if left_type != target_type || right_type != target_type {
-            continue;
-        }
-        let alias = if left_id == target_id {
-            *right_id
-        } else if right_id == target_id {
-            *left_id
-        } else {
-            continue;
-        };
-        let expected = Proposition::Equal(
-            semantic_vocabulary::ScalarTerm::Value {
-                id: alias,
-                scalar_type: *target_type,
-            },
-            semantic_vocabulary::ScalarTerm::Boolean(*holds),
-        );
-        if hypotheses.assumptions.contains(&&expected) {
-            return true;
-        }
-    }
-    false
-}
-
-fn admit_hint_propositions_pair(
-    knowledge: Option<&SharedKnowledgeIndex>,
-    needed_assumptions: &[Proposition],
-    needed_assumption_hashes: &[u64],
-    needed_axioms: &[Proposition],
-    needed_axiom_hashes: &[u64],
-    hypotheses: &Hypotheses<&Proposition>,
-    goal_for_observation_axioms: &Proposition,
-    allow_boolean_alias: bool,
-    collect_retained: bool,
-) -> Option<(Vec<Proposition>, Vec<Proposition>)> {
-    if needed_assumptions.len() != needed_assumption_hashes.len()
-        || needed_axioms.len() != needed_axiom_hashes.len()
-    {
-        return None;
-    }
-    let index_rows = needed_assumptions.len() + needed_axioms.len() >= 3;
-    let assumptions = HypothesisRows::new(
-        knowledge,
-        &hypotheses.assumptions,
-        &hypotheses.assumption_rows,
-        index_rows,
-    )?;
-    let axioms = HypothesisRows::new(
-        knowledge,
-        &hypotheses.axioms,
-        &hypotheses.axiom_rows,
-        index_rows,
-    )?;
-    let mut in_assumptions = if collect_retained {
-        Vec::with_capacity(needed_assumptions.len())
-    } else {
-        Vec::new()
-    };
-    let mut in_axioms = if collect_retained {
-        Vec::with_capacity(needed_axioms.len())
-    } else {
-        Vec::new()
-    };
-    let mut observation_axioms: Option<std::borrow::Cow<'_, [Proposition]>> = None;
-    for (needed, &hash) in needed_assumptions.iter().zip(needed_assumption_hashes) {
-        if assumptions.resolve(needed, hash).is_some() {
-            if collect_retained {
-                in_assumptions.push(needed.clone());
-            }
-        } else if axioms.resolve(needed, hash).is_some() {
-            if collect_retained {
-                in_axioms.push(needed.clone());
-            }
-        } else if collect_retained
-            || !allow_boolean_alias
-            || !boolean_condition_entailed_by_alias(needed, hypotheses)
-        {
-            return None;
-        }
-    }
-    for (needed, &hash) in needed_axioms.iter().zip(needed_axiom_hashes) {
-        if assumptions.resolve(needed, hash).is_some() {
-            if collect_retained {
-                in_assumptions.push(needed.clone());
-            }
-        } else if axioms.resolve(needed, hash).is_some()
-            || observation_axioms
-                .get_or_insert_with(|| {
-                    formed_observation_axioms(goal_for_observation_axioms, &[][..])
-                })
-                .contains(needed)
-        {
-            if collect_retained {
-                in_axioms.push(needed.clone());
-            }
-        } else {
-            return None;
-        }
-    }
-    Some((in_assumptions, in_axioms))
-}
 fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
     knowledge: Option<&SharedKnowledgeIndex>,
     needed_propositions: &[Proposition],
@@ -932,24 +774,6 @@ fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
         .collect()
 }
 impl VerifiedArrivalEvidence {
-    pub(crate) fn into_pass_one_hint(self) -> PassOneProofHint {
-        match self.proof {
-            ArrivalProof::Verified(goal) => PassOneProofHint {
-                goal,
-                premises: self.premises,
-                payload: PassOneProofPayload::VerifiedOnly,
-            },
-            ArrivalProof::Retained {
-                proof_evidence,
-                fact,
-            } => PassOneProofHint {
-                goal: fact.proposition,
-                premises: self.premises,
-                payload: PassOneProofPayload::WithProof(proof_evidence),
-            },
-        }
-    }
-
     fn resolve_rows(
         &self,
         knowledge: Option<&SharedKnowledgeIndex>,
@@ -1067,17 +891,10 @@ pub(crate) fn decide_indexed_with_arrivals(
         knowledge,
         id,
         activity,
-        proof_hints,
         verified_goals,
     } = decision;
-    let (context, graph, tables, id, proof_hints, verified_goals) = (
-        *context,
-        *graph,
-        *tables,
-        *id,
-        *proof_hints,
-        *verified_goals,
-    );
+    let (context, graph, tables, id, verified_goals) =
+        (*context, *graph, *tables, *id, *verified_goals);
     let ObligationTarget {
         obligation,
         point,
@@ -1196,10 +1013,6 @@ pub(crate) fn decide_indexed_with_arrivals(
             ArrivalDisposition::ReturnOnce => ArrivalOutcome::Evidence(evidence),
         }
     };
-    let capture_sink = match proof_hints {
-        Some(MachineProofHints::Capture(sink)) => Some(sink),
-        Some(MachineProofHints::Reuse { .. }) | None => None,
-    };
     let verify_and_finish = |goal: Proposition,
                              selected: Hypotheses<&Proposition>,
                              proof: ProofEvidenceEnvelope|
@@ -1211,145 +1024,23 @@ pub(crate) fn decide_indexed_with_arrivals(
                 verified_goals.insert(goal.clone(), used_assumptions.clone(), used_axioms.clone());
             }
             if cache && let Some(entry) = verified_arrivals.get(slot) {
-                if let Some(sink) = capture_sink
-                    && let Ok(mut guard) = sink.lock()
-                {
-                    guard.proof_hints.push((
-                        obligation,
-                        point,
-                        PassOneProofHint::verified_only(
-                            goal.clone(),
-                            used_assumptions.clone(),
-                            used_axioms.clone(),
-                        ),
-                    ));
-                }
                 let mut cell = entry.lock().expect("verified arrival");
                 *cell = Some(VerifiedArrivalEvidence::new(
                     used_assumptions,
                     used_axioms,
                     ArrivalProof::Verified(goal),
                 ));
-            } else if let Some(sink) = capture_sink
-                && let Ok(mut guard) = sink.lock()
-            {
-                guard.proof_hints.push((
-                    obligation,
-                    point,
-                    PassOneProofHint::verified_only(goal, used_assumptions, used_axioms),
-                ));
             }
             ArrivalOutcome::Verified
         } else {
             let (evidence, used_assumptions, used_axioms) =
                 verify_compacted(context, id, obligation, goal, selected, proof)?;
-            if let Some(sink) = capture_sink
-                && let Ok(mut guard) = sink.lock()
-            {
-                guard.proof_hints.push((
-                    obligation,
-                    point,
-                    PassOneProofHint::with_proof(
-                        evidence.goal.clone(),
-                        used_assumptions.clone(),
-                        used_axioms.clone(),
-                        evidence.proof_evidence.clone(),
-                    ),
-                ));
-            }
             finish(evidence, used_assumptions, used_axioms)
         };
         Ok(outcome)
     };
-    let try_hint = |knowledge: &SharedKnowledgeIndex,
-                    hint: &PassOneProofHint,
-                    goal: &Proposition,
-                    hypotheses: &Hypotheses<&Proposition>|
-     -> Option<ArrivalOutcome> {
-        if let ArrivalDisposition::VerifyOnly {
-            cache: retain_verified,
-        } = disposition
-        {
-            let (retained_assumptions, retained_axioms) = admit_hint_propositions_pair(
-                Some(knowledge),
-                hint.used_assumptions(),
-                hint.used_assumption_hashes(),
-                hint.used_axioms(),
-                hint.used_axiom_hashes(),
-                hypotheses,
-                goal,
-                !retain_verified,
-                retain_verified,
-            )?;
-            if retain_verified && let Some(entry) = verified_arrivals.get(slot) {
-                let mut cell = entry.lock().expect("verified arrival");
-                *cell = Some(VerifiedArrivalEvidence::new(
-                    retained_assumptions,
-                    retained_axioms,
-                    ArrivalProof::Verified(goal.clone()),
-                ));
-            }
-            return Some(ArrivalOutcome::Verified);
-        }
-        let assumption_rows = resolve_hypothesis_rows_hashed(
-            Some(knowledge),
-            hint.used_assumptions(),
-            hint.used_assumption_hashes(),
-            &hypotheses.assumptions,
-            &hypotheses.assumption_rows,
-        );
-        let axiom_rows = assumption_rows.and_then(|assumption_rows| {
-            let axiom_rows = resolve_hypothesis_rows_hashed(
-                Some(knowledge),
-                hint.used_axioms(),
-                hint.used_axiom_hashes(),
-                &hypotheses.axioms,
-                &hypotheses.axiom_rows,
-            )?;
-            Some((assumption_rows, axiom_rows))
-        });
-        let (assumption_rows, axiom_rows) = axiom_rows?;
-        if let ArrivalDisposition::VerifyOnly { cache } = disposition {
-            if cache && let Some(entry) = verified_arrivals.get(slot) {
-                let mut cell = entry.lock().expect("verified arrival");
-                *cell = Some(VerifiedArrivalEvidence::new(
-                    hint.used_assumptions().to_vec(),
-                    hint.used_axioms().to_vec(),
-                    ArrivalProof::Verified(goal.clone()),
-                ));
-            }
-            return Some(ArrivalOutcome::Verified);
-        }
-        let PassOneProofPayload::WithProof(proof_evidence) = &hint.payload else {
-            return None;
-        };
-        let axioms = formed_observation_axioms(goal, hint.used_axioms());
-        let fact = verify_proof_evidence(
-            context,
-            id,
-            obligation,
-            goal,
-            hint.used_assumptions(),
-            &axioms,
-            proof_evidence,
-        );
-        let fact = fact.ok()?;
-        let evidence = Evidence {
-            goal: goal.clone(),
-            assumptions: std::sync::Arc::from(assumption_rows),
-            axioms: std::sync::Arc::from(axiom_rows),
-            proof_evidence: proof_evidence.clone(),
-            fact,
-        };
-        Some(finish(
-            evidence,
-            hint.used_assumptions().to_vec(),
-            hint.used_axioms().to_vec(),
-        ))
-    };
     let concerns = Construct::Obligation(obligation);
-    let mut available = knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
-    let mut need_full_hint_check = None;
+    let available = knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
     {
         let hypotheses = match &available {
             NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
@@ -1359,77 +1050,21 @@ pub(crate) fn decide_indexed_with_arrivals(
         }
         if let ArrivalDisposition::VerifyOnly { cache } = disposition
             && let Some(verified_goals) = verified_goals
-            && let Some(matched) = verified_goals.lookup(
-                &shared_index,
-                &goal,
-                hypotheses,
-                cache || capture_sink.is_some(),
-            )
+            && let Some(matched) = verified_goals.lookup(&shared_index, &goal, hypotheses, cache)
         {
-            if let Some((used_assumptions, used_axioms)) = matched {
-                if cache && let Some(entry) = verified_arrivals.get(slot) {
-                    let mut cell = entry.lock().expect("verified arrival");
-                    *cell = Some(VerifiedArrivalEvidence::new(
-                        used_assumptions,
-                        used_axioms,
-                        ArrivalProof::Verified(goal),
-                    ));
-                } else if let Some(sink) = capture_sink
-                    && let Ok(mut guard) = sink.lock()
-                {
-                    guard.proof_hints.push((
-                        obligation,
-                        point,
-                        PassOneProofHint::verified_only(goal, used_assumptions, used_axioms),
-                    ));
-                }
+            if let Some((used_assumptions, used_axioms)) = matched
+                && cache
+                && let Some(entry) = verified_arrivals.get(slot)
+            {
+                let mut cell = entry.lock().expect("verified arrival");
+                *cell = Some(VerifiedArrivalEvidence::new(
+                    used_assumptions,
+                    used_axioms,
+                    ArrivalProof::Verified(goal),
+                ));
             }
             return Ok(ArrivalOutcome::Verified);
         }
-        if let Some(MachineProofHints::Reuse { hints, .. }) = proof_hints {
-            if let Some(hint) = hints.find(obligation, point, &goal) {
-                if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
-                    return Ok(outcome);
-                }
-                if matches!(available, NarrowedKnowledge::Narrowed(_)) {
-                    need_full_hint_check = Some(hint);
-                }
-            } else if hints.context_matches(context) {
-                let mut matched_outcome = None;
-                let mut fallback_hint = None;
-                hints.for_each_by_goal(&goal, |hint| {
-                    if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
-                        matched_outcome = Some(outcome);
-                        return true;
-                    }
-                    if fallback_hint.is_none() {
-                        fallback_hint = Some(hint);
-                    }
-                    false
-                });
-                if let Some(outcome) = matched_outcome {
-                    return Ok(outcome);
-                }
-                if matches!(available, NarrowedKnowledge::Narrowed(_)) {
-                    need_full_hint_check = fallback_hint;
-                }
-            }
-        }
-    }
-    if let Some(hint) = need_full_hint_check {
-        drop(available);
-        let saved_kept = knowledge.save_kept_rows();
-        {
-            let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
-            if let Some(outcome) = lookup(&shared_index, &goal, &full) {
-                return Ok(outcome);
-            }
-            if let Some(outcome) = try_hint(&shared_index, hint, &goal, &full) {
-                return Ok(outcome);
-            }
-        }
-        available =
-            NarrowedKnowledge::Narrowed(knowledge.restore_kept_rows_borrowed(tables, saved_kept));
     }
     let hypotheses = match &available {
         NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
@@ -1537,20 +1172,6 @@ pub(crate) fn decide_indexed_with_arrivals(
                     };
                     let (evidence, used_assumptions, used_axioms) =
                         verify_compacted(context, id, obligation, goal, disconnected, absurd)?;
-                    if let Some(sink) = capture_sink
-                        && let Ok(mut guard) = sink.lock()
-                    {
-                        guard.proof_hints.push((
-                            obligation,
-                            point,
-                            PassOneProofHint::with_proof(
-                                evidence.goal.clone(),
-                                used_assumptions.clone(),
-                                used_axioms.clone(),
-                                evidence.proof_evidence.clone(),
-                            ),
-                        ));
-                    }
                     return Ok(finish(evidence, used_assumptions, used_axioms));
                 }
                 if !diagnose {
@@ -1601,16 +1222,16 @@ pub(crate) fn decide_indexed(
     call_witnesses: &[prove::CallResultWitness],
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
-    if let (Discharged::ProofEvidence(evidence), None) = decide_indexed_discharged(
+    if let Discharged::ProofEvidence(evidence) = decide_indexed_discharged(
         decision,
         target,
         call_witnesses,
         counterexamples,
-        SealHintMode::Retained,
+        EvidenceMode::Retained,
     )? {
         return Ok(std::sync::Arc::unwrap_or_clone(evidence));
     }
-    unreachable!("decide_indexed with SealHintMode::Retained always returns ProofEvidence")
+    unreachable!("decide_indexed with EvidenceMode::Retained always returns ProofEvidence")
 }
 
 pub(crate) fn decide_indexed_discharged(
@@ -1618,8 +1239,8 @@ pub(crate) fn decide_indexed_discharged(
     target: ObligationTarget<'_>,
     call_witnesses: &[prove::CallResultWitness],
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
-    seal_mode: SealHintMode,
-) -> Checked<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
+    seal_mode: EvidenceMode,
+) -> Checked<Discharged> {
     let DecisionContext {
         context,
         graph,
@@ -1627,17 +1248,10 @@ pub(crate) fn decide_indexed_discharged(
         knowledge,
         id,
         activity,
-        proof_hints,
         verified_goals,
     } = decision;
-    let (context, graph, tables, id, proof_hints, verified_goals) = (
-        *context,
-        *graph,
-        *tables,
-        *id,
-        *proof_hints,
-        *verified_goals,
-    );
+    let (context, graph, tables, id, verified_goals) =
+        (*context, *graph, *tables, *id, *verified_goals);
     let ObligationTarget {
         obligation,
         point,
@@ -1646,288 +1260,51 @@ pub(crate) fn decide_indexed_discharged(
     } = target;
     let shared_index = knowledge.shared_handle();
     let concerns = Construct::Obligation(obligation);
-    let mut available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
-    let di_capture_sink = match proof_hints {
-        Some(MachineProofHints::Capture(sink)) => Some(sink),
-        Some(MachineProofHints::Reuse { .. }) | None => None,
-    };
-    if matches!(seal_mode, SealHintMode::None)
+    let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
+    if matches!(seal_mode, EvidenceMode::None)
         && let Some(verified_goals) = verified_goals
     {
         let initial = match &available {
             NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
         };
-        if let Some(matched) =
-            verified_goals.lookup(&shared_index, &goal, initial, di_capture_sink.is_some())
+        if verified_goals
+            .lookup(&shared_index, &goal, initial, false)
+            .is_some()
         {
-            if let (Some(sink), Some((used_assumptions, used_axioms))) = (di_capture_sink, matched)
-                && let Ok(mut guard) = sink.lock()
-            {
-                guard.proof_hints.push((
-                    obligation,
-                    point,
-                    PassOneProofHint::verified_only(goal, used_assumptions, used_axioms),
-                ));
-            }
-            return Ok((Discharged::Verified, None));
+            return Ok(Discharged::Verified);
         }
     }
-    if let Some(MachineProofHints::Reuse {
-        hints,
-        pass1_seals,
-        allow_collection_seal_reuse,
-        ..
-    }) = proof_hints
-    {
-        let exact_hint = hints.find(obligation, point, &goal);
-        let reusable_verified_or_seal = match seal_mode {
-            SealHintMode::None => Some(None),
-            SealHintMode::OperationSafety => pass1_seals
-                .binary_search_by_key(&obligation, |seal| seal.obligation)
-                .ok()
-                .and_then(|seal_index| pass1_seals.get(seal_index))
-                .filter(|seal| {
-                    seal.machine == id && seal.obligation == obligation && seal.goal == goal
-                })
-                .map(Some),
-            SealHintMode::CollectionRequirement => pass1_seals
-                .binary_search_by_key(&obligation, |seal| seal.obligation)
-                .ok()
-                .and_then(|seal_index| pass1_seals.get(seal_index))
-                .filter(|seal| {
-                    seal.machine == id
-                        && seal.obligation == obligation
-                        && (allow_collection_seal_reuse || seal.goal == goal)
-                })
-                .map(Some),
-            SealHintMode::Retained => None,
-        };
-        let try_single_hint =
-            |knowledge: &SharedKnowledgeIndex,
-             hint: &crate::discharge::PassOneProofHint,
-             hypotheses: &Hypotheses<&Proposition>|
-             -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
-                if let Some(maybe_seal) = reusable_verified_or_seal {
-                    if admit_hint_propositions_pair(
-                        Some(knowledge),
-                        hint.used_assumptions(),
-                        hint.used_assumption_hashes(),
-                        hint.used_axioms(),
-                        hint.used_axiom_hashes(),
-                        hypotheses,
-                        &goal,
-                        true,
-                        false,
-                    )
-                    .is_some()
-                    {
-                        return Some((Discharged::Verified, maybe_seal.cloned()));
-                    }
-                    return None;
-                }
-                let assumption_rows = resolve_hypothesis_rows_hashed(
-                    Some(knowledge),
-                    hint.used_assumptions(),
-                    hint.used_assumption_hashes(),
-                    &hypotheses.assumptions,
-                    &hypotheses.assumption_rows,
-                );
-                let axiom_rows = assumption_rows.as_ref().and_then(|_| {
-                    resolve_hypothesis_rows_hashed(
-                        Some(knowledge),
-                        hint.used_axioms(),
-                        hint.used_axiom_hashes(),
-                        &hypotheses.axioms,
-                        &hypotheses.axiom_rows,
-                    )
-                });
-                let assumption_rows = assumption_rows?;
-                let axiom_rows = axiom_rows?;
-                match seal_mode {
-                    SealHintMode::None => return Some((Discharged::Verified, None)),
-                    SealHintMode::OperationSafety => {
-                        if let Ok(seal_index) =
-                            pass1_seals.binary_search_by_key(&obligation, |seal| seal.obligation)
-                            && let Some(seal) = pass1_seals.get(seal_index)
-                            && seal.machine == id
-                            && seal.obligation == obligation
-                            && seal.goal == goal
-                        {
-                            return Some((Discharged::Verified, Some(seal.clone())));
-                        }
-                    }
-                    SealHintMode::CollectionRequirement => {
-                        if let Ok(seal_index) =
-                            pass1_seals.binary_search_by_key(&obligation, |seal| seal.obligation)
-                            && let Some(seal) = pass1_seals.get(seal_index)
-                            && seal.machine == id
-                            && seal.obligation == obligation
-                            && (allow_collection_seal_reuse || seal.goal == goal)
-                        {
-                            return Some((Discharged::Verified, Some(seal.clone())));
-                        }
-                    }
-                    SealHintMode::Retained => {}
-                }
-                let PassOneProofPayload::WithProof(proof_evidence) = &hint.payload else {
-                    return None;
-                };
-                let axioms = formed_observation_axioms(&goal, hint.used_axioms());
-                let fact = verify_proof_evidence(
+    let finish_verify = |goal: Proposition,
+                         selected: Hypotheses<&Proposition>,
+                         proof_evidence: ProofEvidenceEnvelope|
+     -> Checked<Discharged> {
+        match seal_mode {
+            EvidenceMode::None => {
+                let (used_assumptions, used_axioms, _proof_evidence) = verify_compacted_only(
                     context,
                     id,
                     obligation,
                     &goal,
-                    hint.used_assumptions(),
-                    &axioms,
+                    selected,
                     proof_evidence,
-                );
-                let fact = fact.ok()?;
-                Some((
-                    Discharged::ProofEvidence(std::sync::Arc::new(Evidence {
-                        goal: goal.clone(),
-                        assumptions: std::sync::Arc::from(assumption_rows),
-                        axioms: std::sync::Arc::from(axiom_rows),
-                        proof_evidence: proof_evidence.clone(),
-                        fact,
-                    })),
-                    None,
-                ))
-            };
-        let try_any_hint =
-            |knowledge: &SharedKnowledgeIndex,
-             hypotheses: &Hypotheses<&Proposition>|
-             -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
-                if let Some(hint) = exact_hint
-                    && let Some(discharged) = try_single_hint(knowledge, hint, hypotheses)
-                {
-                    return Some(discharged);
+                )?;
+                if let Some(verified_goals) = verified_goals {
+                    verified_goals.insert(goal, used_assumptions, used_axioms);
                 }
-                if hints.context_matches(context) {
-                    let mut matched = None;
-                    hints.for_each_by_goal(&goal, |hint| {
-                        if exact_hint.is_some_and(|exact| std::ptr::eq(exact, hint)) {
-                            return false;
-                        }
-                        if let Some(discharged) = try_single_hint(knowledge, hint, hypotheses) {
-                            matched = Some(discharged);
-                            return true;
-                        }
-                        false
-                    });
-                    if matched.is_some() {
-                        return matched;
-                    }
-                }
-                None
-            };
-        let initial = match &available {
-            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-        };
-        if let Some(discharged) = try_any_hint(&shared_index, initial) {
-            return Ok(discharged);
-        }
-        if matches!(available, NarrowedKnowledge::Narrowed(_))
-            && (exact_hint.is_some() || hints.context_matches(context))
-        {
-            drop(available);
-            let saved_kept = knowledge.save_kept_rows();
-            {
-                let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
-                if let Some(discharged) = try_any_hint(&shared_index, &full) {
-                    return Ok(discharged);
-                }
+                Ok(Discharged::Verified)
             }
-            available = NarrowedKnowledge::Narrowed(
-                knowledge.restore_kept_rows_borrowed(tables, saved_kept),
-            );
+            EvidenceMode::OperationSafety | EvidenceMode::CollectionRequirement => {
+                let (evidence, _, _) =
+                    verify_compacted(context, id, obligation, goal, selected, proof_evidence)?;
+                Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+            }
+            EvidenceMode::Retained => {
+                let evidence =
+                    verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
+                Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+            }
         }
-    }
-    let capture_sink = match proof_hints {
-        Some(MachineProofHints::Capture(sink)) => Some(sink),
-        Some(MachineProofHints::Reuse { .. }) | None => None,
     };
-    let finish_verify =
-        |goal: Proposition,
-         selected: Hypotheses<&Proposition>,
-         proof_evidence: ProofEvidenceEnvelope|
-         -> Checked<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
-            match seal_mode {
-                SealHintMode::None => {
-                    let (used_assumptions, used_axioms, _proof_evidence) = verify_compacted_only(
-                        context,
-                        id,
-                        obligation,
-                        &goal,
-                        selected,
-                        proof_evidence,
-                    )?;
-                    if let Some(verified_goals) = verified_goals {
-                        verified_goals.insert(
-                            goal.clone(),
-                            used_assumptions.clone(),
-                            used_axioms.clone(),
-                        );
-                    }
-                    if let Some(sink) = capture_sink
-                        && let Ok(mut guard) = sink.lock()
-                    {
-                        guard.proof_hints.push((
-                            obligation,
-                            point,
-                            PassOneProofHint::verified_only(goal, used_assumptions, used_axioms),
-                        ));
-                    }
-                    Ok((Discharged::Verified, None))
-                }
-                SealHintMode::OperationSafety | SealHintMode::CollectionRequirement => {
-                    let (evidence, used_assumptions, used_axioms) =
-                        verify_compacted(context, id, obligation, goal, selected, proof_evidence)?;
-                    if let Some(sink) = capture_sink
-                        && let Ok(mut guard) = sink.lock()
-                    {
-                        guard.proof_hints.push((
-                            obligation,
-                            point,
-                            PassOneProofHint::sealed(
-                                evidence.goal.clone(),
-                                used_assumptions,
-                                used_axioms,
-                            ),
-                        ));
-                    }
-                    Ok((
-                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
-                        None,
-                    ))
-                }
-                SealHintMode::Retained => {
-                    if let Some(sink) = capture_sink {
-                        let (evidence, hint) = verify_indexed_capturing_hint(
-                            context,
-                            id,
-                            obligation,
-                            goal,
-                            selected,
-                            proof_evidence,
-                        )?;
-                        if let Ok(mut guard) = sink.lock() {
-                            guard.proof_hints.push((obligation, point, hint));
-                        }
-                        return Ok((
-                            Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
-                            None,
-                        ));
-                    }
-                    let evidence =
-                        verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
-                    Ok((
-                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
-                        None,
-                    ))
-                }
-            }
-        };
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
             let mut narrowed_activity = activity.continuation();
@@ -2006,7 +1383,6 @@ pub(crate) fn decide_case_goal(
             knowledge,
             id,
             activity,
-            proof_hints: None,
             verified_goals: None,
         };
         let proved = decide_storage_predicate(&mut decision, goal.at, goal.point, &statement)?;
@@ -2068,7 +1444,6 @@ pub(super) fn decide_storage_predicate(
         knowledge,
         id,
         activity,
-        proof_hints: _,
         verified_goals,
     } = decision;
     let (context, graph, tables, id) = (*context, *graph, *tables, *id);
@@ -2254,7 +1629,6 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     knowledge: self.knowledge,
                     id: self.machine,
                     activity: self.activity,
-                    proof_hints: None,
                     verified_goals: self.verified_goals,
                 };
                 decide_storage_predicate(&mut decision, self.concerns, point, &statement)?
@@ -2376,7 +1750,6 @@ pub(super) fn index_proof(
             knowledge,
             id: machine,
             activity,
-            proof_hints: None,
             verified_goals: None,
         };
         decide_storage_predicate(&mut decision, concerns, point, &statement)
@@ -2666,81 +2039,5 @@ mod arrival_resolution_tests {
                 .lookup_with_optional_index(None, &goal, &missing_axiom, false)
                 .is_none()
         );
-    }
-
-    #[test]
-    fn pass_one_machine_hints_distinguish_program_points_and_reject_mismatched_context() {
-        use crate::discharge::{
-            PassOneCapturedMachineHints, PassOneMachineHints, PassOneProofHint,
-        };
-        use semantic_vocabulary::{EdgeId, ObligationId, PropositionContext, ScalarType, ValueId};
-        use terminal_check_tables::ProgramPoint;
-
-        let value_one = ValueId::new(1).unwrap();
-        let value_two = ValueId::new(2).unwrap();
-        let pass1_context = PropositionContext::from_value_types([
-            (value_one, ScalarType::Boolean),
-            (value_two, ScalarType::Boolean),
-        ])
-        .unwrap();
-        let altered_context =
-            PropositionContext::from_value_types([(value_one, ScalarType::Boolean)]).unwrap();
-
-        let obligation = ObligationId::new(7).unwrap();
-        let edge_one = ProgramPoint::Edge(EdgeId::new(1).unwrap());
-        let edge_two = ProgramPoint::Edge(EdgeId::new(2).unwrap());
-        let goal = atom(50);
-
-        let mut captured = PassOneCapturedMachineHints {
-            context: Some(pass1_context.clone()),
-            ..Default::default()
-        };
-        captured.proof_hints.push((
-            obligation,
-            edge_one,
-            PassOneProofHint::verified_only(goal.clone(), vec![atom(10)], vec![]),
-        ));
-        captured.proof_hints.push((
-            obligation,
-            edge_two,
-            PassOneProofHint::verified_only(goal.clone(), vec![atom(20)], vec![]),
-        ));
-        for number in 8..=23 {
-            captured.proof_hints.push((
-                ObligationId::new(number).unwrap(),
-                edge_one,
-                PassOneProofHint::verified_only(goal.clone(), vec![atom(number)], vec![]),
-            ));
-        }
-        let hints = PassOneMachineHints::from_captured(captured).expect("built hints");
-
-        assert!(hints.context_matches(&pass1_context));
-        assert!(!hints.context_matches(&altered_context));
-
-        let hint_one = hints
-            .find(obligation, edge_one, &goal)
-            .expect("edge one hint");
-        let hint_two = hints
-            .find(obligation, edge_two, &goal)
-            .expect("edge two hint");
-        assert_eq!(hint_one.used_assumptions(), &[atom(10)]);
-        assert_eq!(hint_two.used_assumptions(), &[atom(20)]);
-        assert!(hints.find(obligation, edge_one, &atom(99)).is_none());
-
-        // Positive: shifted ObligationId/ProgramPoint still finds exact-goal hints via `for_each_by_goal`.
-        let mut by_goal_hits = 0usize;
-        hints.for_each_by_goal(&goal, |_| {
-            by_goal_hits += 1;
-            false
-        });
-        assert_eq!(by_goal_hits, 18);
-
-        // Negative: unmatched goal returns zero candidates.
-        let mut unmatched_hits = 0usize;
-        hints.for_each_by_goal(&atom(99), |_| {
-            unmatched_hits += 1;
-            false
-        });
-        assert_eq!(unmatched_hits, 0);
     }
 }

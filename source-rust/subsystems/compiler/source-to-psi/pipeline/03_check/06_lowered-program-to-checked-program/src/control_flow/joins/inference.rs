@@ -1,7 +1,7 @@
 // Join invariant inference, authored join admission, and settled join installation.
 //
 // Directory map (`inference/`):
-// - `inference.rs`: entry points (`admit_authored`, `install_settled_inferred`, `prepare`, `infer`,
+// - `inference.rs`: entry points (`admit_authored`, `prepare`, `infer`,
 //   `fit_inferred_predicate`), shared structs, and unit tests.
 // - `forwarded_views.rs`: forwarded view root worklist, formal extent snapshots, and arrival helpers.
 // - `monotone_bounds.rs`: `MonotoneInputBounds` discovery across join predecessors.
@@ -71,56 +71,6 @@ pub(super) fn admit_authored<'a, 'proof>(
         predicates.record_authored(invariant);
     }
     Ok(())
-}
-
-pub(super) fn install_settled_inferred(
-    lowered: &TerminalMachine,
-    tables: &mut MachineTables,
-    settled: &[(BlockId, Proposition)],
-    predicates: &mut BlockPredicates<'_>,
-) -> bool {
-    for &(block_id, ref proposal) in settled {
-        let valid_block = usize::try_from(block_id.get() - 1)
-            .ok()
-            .and_then(|block_index| lowered.blocks.get(block_index))
-            .is_some_and(|row| row.id == block_id);
-        if !valid_block {
-            return false;
-        }
-        let has_missing_or_rigid = proposal.any_value_id(
-            |value| !matches!(tables.values.get(value), Some(row) if row.rigid.is_none()),
-        );
-        if has_missing_or_rigid {
-            return false;
-        }
-        if let Some(row) = predicates.row(block_id) {
-            let required_id = predicates.required(block_id);
-            let Some(required) = tables.propositions.get(required_id) else {
-                return false;
-            };
-            let combined = if crate::discharge::contract_covers_goal(proposal, &required) {
-                proposal.clone()
-            } else {
-                connective(vec![required, proposal.clone()], true)
-            };
-            if proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_err()
-            {
-                continue;
-            }
-            let interned = tables.propositions.intern(combined);
-            if let Some(entry) = tables.knowledge.get_mut(row) {
-                entry.proposition = interned;
-            }
-        } else {
-            if proof_admission::check_predicate_evaluation_size(std::iter::once(proposal)).is_err()
-            {
-                continue;
-            }
-            let interned = tables.propositions.intern(proposal.clone());
-            predicates.append(tables, block_id, interned);
-        }
-    }
-    true
 }
 
 /// Prepares declared and inferred block-entry predicates for both normal checking

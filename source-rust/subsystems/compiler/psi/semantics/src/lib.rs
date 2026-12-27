@@ -27,7 +27,7 @@ pub(crate) mod descriptors;
 mod execution;
 #[path = "invocations/invocations.rs"]
 mod invocations;
-mod ordered_work;
+pub mod ordered_work;
 #[path = "proofs/proofs.rs"]
 mod proofs;
 #[cfg(feature = "publication-profile")]

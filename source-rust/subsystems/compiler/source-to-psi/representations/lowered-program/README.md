@@ -32,6 +32,13 @@ indexing.
 | `edges` | `EdgeId` | Source, destination, and the fate of every conserved requirement crossing the edge. |
 | `invocations` | `InvocationId` | Entry operation for ordinary and terminal calls: callee, ordered actuals, and one requirement per callee clause. |
 
+During construction a machine can add projections to its place table. After
+lowering, [place rows](tables/place_rows.rs) share repeated path segments and
+store each parent's ordered children in a contiguous range. [Storage
+observations](tables/machine_values.rs) share descriptors while retaining each
+exact place and value ID. Both tables check every index before narrowing it.
+A later edit opens the affected table in its original ID order.
+
 The mutable omission tables name the literal constructor, generated structural
 defaults placed in its fields, and the store when the literal directly
 initializes a mutable destination. The checker follows those operation IDs to
