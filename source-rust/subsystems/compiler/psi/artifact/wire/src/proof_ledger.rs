@@ -25,9 +25,96 @@ pub struct ProofIndex {
 }
 
 #[derive(Debug)]
+struct LazyPublicationEvidence {
+    raw_psioevd: Box<[u8]>,
+    module: TerminalPsiIdentity,
+    decoded: std::sync::OnceLock<Option<Vec<Vec<ObligationEvidenceSeal>>>>,
+}
+
+impl LazyPublicationEvidence {
+    fn new(raw_psioevd: Box<[u8]>, module: TerminalPsiIdentity) -> Self {
+        Self {
+            raw_psioevd,
+            module,
+            decoded: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn machine_seals(
+        &self,
+        machine_slot: usize,
+        machine_count: usize,
+    ) -> Option<&[ObligationEvidenceSeal]> {
+        let buckets = self
+            .decoded
+            .get_or_init(|| {
+                let mut grouped: Vec<Vec<ObligationEvidenceSeal>> =
+                    (0..machine_count).map(|_| Vec::new()).collect();
+                let identity = crate::obligation_evidence::read_seals(&self.raw_psioevd, |seal| {
+                    let slot = usize::try_from(
+                        seal.machine
+                            .get()
+                            .checked_sub(1)
+                            .ok_or(CodecError::NonCanonicalEncoding)?,
+                    )
+                    .map_err(|_| CodecError::NonCanonicalEncoding)?;
+                    let bucket = grouped
+                        .get_mut(slot)
+                        .ok_or(CodecError::NonCanonicalEncoding)?;
+                    bucket.push(seal);
+                    Ok(())
+                })
+                .ok()?;
+                if identity != self.module {
+                    return None;
+                }
+                for (slot, seals) in grouped.iter_mut().enumerate() {
+                    seals.sort_unstable_by_key(|seal| seal.obligation);
+                    if !owned(slot, seals) {
+                        return None;
+                    }
+                }
+                Some(grouped)
+            })
+            .as_ref()?;
+        buckets.get(machine_slot).map(Vec::as_slice)
+    }
+}
+
+#[derive(Debug)]
 pub struct ProofLedger {
     pub index: ProofIndex,
     pub evidence: Vec<Vec<ObligationEvidenceSeal>>,
+    publication_evidence: Option<LazyPublicationEvidence>,
+}
+
+impl ProofLedger {
+    pub fn new(index: ProofIndex, evidence: Vec<Vec<ObligationEvidenceSeal>>) -> Self {
+        Self {
+            index,
+            evidence,
+            publication_evidence: None,
+        }
+    }
+
+    /// Attach raw, BLAKE3-verified Section 4 `PSIOEVD\0` bytes from the same
+    /// prior `.psi` artifact for lazy post-optimization candidate lookup.
+    pub fn with_publication_evidence(
+        mut self,
+        raw_psioevd: Box<[u8]>,
+        module: TerminalPsiIdentity,
+    ) -> Self {
+        self.publication_evidence = Some(LazyPublicationEvidence::new(raw_psioevd, module));
+        self
+    }
+
+    /// Lazily decodes and verifies the attached Section 4 `PSIOEVD\0` seals on
+    /// first demand and returns the sorted seals for `machine_slot`.
+    pub fn publication_evidence(&self, machine_slot: usize) -> Option<&[ObligationEvidenceSeal]> {
+        self.publication_evidence
+            .as_ref()?
+            .machine_seals(machine_slot, self.index.machines.len())
+    }
 }
 
 fn canonical_callers(callers: &[u32], count: usize) -> bool {
@@ -198,8 +285,8 @@ impl ProofLedger {
         {
             return None;
         }
-        Some(Self {
-            index: ProofIndex {
+        Some(Self::new(
+            ProofIndex {
                 compiler_binary_identity,
                 declarations_digest,
                 machines,
@@ -207,7 +294,7 @@ impl ProofLedger {
                 body_rev,
             },
             evidence,
-        })
+        ))
     }
 }
 
@@ -216,8 +303,8 @@ mod tests {
     use super::*;
 
     fn fixture() -> ProofLedger {
-        ProofLedger {
-            index: ProofIndex {
+        ProofLedger::new(
+            ProofIndex {
                 compiler_binary_identity: [1; 32],
                 declarations_digest: [2; 32],
                 machines: vec![
@@ -230,8 +317,8 @@ mod tests {
                 abi_rev: vec![vec![1], vec![]],
                 body_rev: vec![vec![], vec![0]],
             },
-            evidence: vec![Vec::new(), Vec::new()],
-        }
+            vec![Vec::new(), Vec::new()],
+        )
     }
 
     fn module() -> TerminalPsiIdentity {

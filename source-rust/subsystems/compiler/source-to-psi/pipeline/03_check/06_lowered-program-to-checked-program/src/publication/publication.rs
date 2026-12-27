@@ -186,6 +186,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             changes,
             policy,
             options.fact_accounting,
+            proof_session,
         ))
         .map_err(|rejection| {
             PublicationRejection::non_witness(optimization_recheck_errors(rejection.diagnostics))
@@ -1123,6 +1124,7 @@ machine pause() suspends? {}
             changes,
             policy,
             accounting,
+            None,
         );
         assert!(matches!(
             judgment.verdicts.first(),

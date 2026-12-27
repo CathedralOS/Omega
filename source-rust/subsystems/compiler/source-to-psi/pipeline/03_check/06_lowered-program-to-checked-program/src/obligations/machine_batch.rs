@@ -75,6 +75,7 @@ pub(crate) fn check_wave_with_scratch<T: Send, Output>(
     wave_entries: Vec<(MachineId, &mut MachineTables)>,
     wave_formed: Vec<Option<Checked<crate::FormedMachine>>>,
     lane_scratches: &mut Vec<crate::CheckingScratch>,
+    prefer_serial: bool,
     activity: &mut crate::ProofSearchActivity,
     check: impl Fn(
         MachineId,
@@ -91,7 +92,12 @@ pub(crate) fn check_wave_with_scratch<T: Send, Output>(
         return Ok(outputs);
     }
     let mut formed_iter = wave_formed.into_iter();
-    if worker_budget::current_workers() == 1 || count < 2 {
+    let total_obligations: usize = wave_entries
+        .iter()
+        .map(|(_, machine_tables)| machine_tables.obligations.len())
+        .sum();
+    let small_wave = prefer_serial || count < 2 || (count <= 32 && total_obligations < 64);
+    if worker_budget::current_workers() == 1 || small_wave {
         let mut scratch = std::mem::take(&mut activity.scratch);
         for (id, machine_tables) in wave_entries {
             let mut local = activity.independent_scope_with_scratch(scratch);

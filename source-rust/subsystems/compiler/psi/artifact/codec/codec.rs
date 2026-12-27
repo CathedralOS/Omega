@@ -620,7 +620,21 @@ impl CanonicalTerminalArtifact {
         let prefix = bytes.len() - remaining;
         let identity =
             terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-        let ledger = crate::proof_ledger::ProofLedger::decode(bytes, prefix, identity)?;
+        let mut ledger = crate::proof_ledger::ProofLedger::decode(bytes, prefix, identity)?;
+        // Section 6's whole-file BLAKE3 commitment already covers Section 4
+        // (`publication`). Retain its raw `PSIOEVD\0` slice lazily so Pass 2
+        // can reuse post-optimization operation seals on warm builds without
+        // paying any decode cost when Pass 1 certificates already match.
+        if let Some(publication) = sections.publication() {
+            let mut fields = Cursor::new(publication);
+            if let Ok(metadata_len) = section_len(&mut fields, "publication declarations")
+                && fields.take(metadata_len).is_ok()
+                && fields.remaining() != 0
+                && let Ok(psioevd_bytes) = fields.take(fields.remaining())
+            {
+                ledger = ledger.with_publication_evidence(Box::from(psioevd_bytes), identity);
+            }
+        }
         Some(std::sync::Arc::new(ledger))
     }
 
@@ -1944,8 +1958,8 @@ mod tests {
         let bare_bytes = base.to_bytes();
         assert!(CanonicalTerminalArtifact::decode_proof_ledger(&bare_bytes).is_none());
 
-        let ledger = crate::proof_ledger::ProofLedger {
-            index: crate::proof_ledger::ProofIndex {
+        let ledger = crate::proof_ledger::ProofLedger::new(
+            crate::proof_ledger::ProofIndex {
                 compiler_binary_identity: [0x11; 32],
                 declarations_digest: [0x22; 32],
                 machines: vec![crate::proof_ledger::MachineKey {
@@ -1955,8 +1969,8 @@ mod tests {
                 abi_rev: vec![Vec::new()],
                 body_rev: vec![Vec::new()],
             },
-            evidence: vec![Vec::new()],
-        };
+            vec![Vec::new()],
+        );
         let with_ledger = base.with_proof_ledger(ledger);
         let bytes = with_ledger.to_bytes();
 

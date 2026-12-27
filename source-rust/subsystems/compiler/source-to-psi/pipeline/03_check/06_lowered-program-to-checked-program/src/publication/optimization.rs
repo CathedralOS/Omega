@@ -80,10 +80,61 @@ use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Termina
 
 use crate::verdict::Recheck;
 
-/// A negation can move from a pure definition to the polarity of a branch.
-/// Recognize only a direct complement with both complete edge records intact.
+/// Build a dense lookup of Boolean inversion edges (`!x` and `x == const_bool`)
+/// across all blocks of `machine`, matching `cleanup_control_flow`.
+fn build_boolean_unwraps(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+) -> IdTable<ValueId, Option<(ValueId, bool)>> {
+    let mut boolean_constants: IdTable<ValueId, Option<bool>> =
+        runtime_value_table(machine, tables, None);
+    let mut boolean_unwraps: IdTable<ValueId, Option<(ValueId, bool)>> =
+        runtime_value_table(machine, tables, None);
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if let (Some(result), OperationKind::BooleanConstant { value }) =
+                (operation.result.scalar(), &operation.kind)
+                && let Some(slot) = boolean_constants.get_mut(result.id)
+            {
+                *slot = Some(*value);
+            }
+        }
+    }
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            let unwrap = if let OperationKind::BooleanNot { operand } = operation.kind {
+                Some((operand, true))
+            } else if let OperationKind::BooleanEqual { left, right } = operation.kind {
+                if let Some(Some(value)) = boolean_constants.get(right).copied() {
+                    Some((left, !value))
+                } else if let Some(Some(value)) = boolean_constants.get(left).copied() {
+                    Some((right, !value))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(slot) = boolean_unwraps.get_mut(result.id) {
+                *slot = unwrap;
+            }
+        }
+    }
+    boolean_unwraps
+}
+
+/// A negation (or chain of `BooleanNot` / `BooleanEqual(_, const_bool)`) can
+/// move from pure definitions to the polarity of a branch. Recognize only a
+/// proven complement chain with both complete edge records intact.
 /// The body still needs new branch proofs and its own affine walk.
-fn inverted_test(before: &Block, after: &Block) -> bool {
+fn inverted_test(
+    before: &Block,
+    after: &Block,
+    boolean_unwraps: &IdTable<ValueId, Option<(ValueId, bool)>>,
+) -> bool {
     let (
         Terminator::Conditional {
             condition,
@@ -99,7 +150,22 @@ fn inverted_test(before: &Block, after: &Block) -> bool {
     else {
         return false;
     };
-    when_true == otherwise && when_false == taken && before.operations.iter().any(|operation| {
+    if when_true != otherwise || when_false != taken {
+        return false;
+    }
+    let mut current = *condition;
+    let mut inverted = false;
+    for _ in 0..=boolean_unwraps.len().min(64) {
+        let Some(Some((next, flips))) = boolean_unwraps.get(current).copied() else {
+            break;
+        };
+        current = next;
+        inverted ^= flips;
+        if current == *test && inverted {
+            return true;
+        }
+    }
+    before.operations.iter().any(|operation| {
         operation
             .result
             .scalar()
@@ -175,7 +241,8 @@ fn arithmetic_inputs(before: &mut OperationKind, after: &OperationKind) -> bool 
 
 /// Plain computational scalars carry no package callable identity, native
 /// address authority, or structural ownership; substituting one in a scalar
-/// field initializer or store only changes scalar inputs and proof contents.
+/// field initializer, store, or call argument only changes scalar inputs and
+/// proof contents.
 fn is_plain_computational_scalar(tables: &MachineTables, value: ValueId) -> bool {
     tables.values.get(value).is_some_and(|row| {
         row.rigid.is_none()
@@ -187,15 +254,81 @@ fn is_plain_computational_scalar(tables: &MachineTables, value: ValueId) -> bool
     })
 }
 
-/// Replacing only plain computational scalar operands inside a structural
-/// field store or constructor leaves control flow, places, paths, fields,
-/// ownership moves, and package-callable sites identical. Pass 2 still
-/// revalidates scalar memberships (`validate_for_bodies_keeping_memberships`)
-/// and runs full proof and storage-content discharge on the edited body.
-fn scalar_storage_inputs(
+/// Build a dense lookup of declared `ScalarQualificationSetId` for runtime
+/// scalar values in `machine` so operand substitutions can require both
+/// values to be unqualified plain computational scalars.
+fn build_scalar_qualifications(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+) -> IdTable<ValueId, Option<ScalarQualificationSetId>> {
+    let mut qualifications = runtime_value_table(machine, tables, None);
+    for value in machine.scalar_values() {
+        if let Some(slot) = qualifications.get_mut(value.id) {
+            *slot = Some(value.qualifications);
+        }
+    }
+    qualifications
+}
+
+fn is_unqualified_plain_scalar(
+    tables: &MachineTables,
+    value_qualifications: &IdTable<ValueId, Option<ScalarQualificationSetId>>,
+    value: ValueId,
+) -> bool {
+    is_plain_computational_scalar(tables, value)
+        && value_qualifications
+            .get(value)
+            .copied()
+            .flatten()
+            .is_some_and(|set| set == ScalarQualificationSetId::ZERO)
+}
+
+fn replace_unqualified_plain_scalar(
+    old_value: &mut ValueId,
+    new_value: ValueId,
+    tables: &MachineTables,
+    value_qualifications: &IdTable<ValueId, Option<ScalarQualificationSetId>>,
+) -> bool {
+    if *old_value == new_value {
+        return true;
+    }
+    if !is_unqualified_plain_scalar(tables, value_qualifications, *old_value)
+        || !is_unqualified_plain_scalar(tables, value_qualifications, new_value)
+    {
+        return false;
+    }
+    *old_value = new_value;
+    true
+}
+
+fn replace_unqualified_plain_scalar_slice(
+    old_values: &mut [ValueId],
+    new_values: &[ValueId],
+    tables: &MachineTables,
+    value_qualifications: &IdTable<ValueId, Option<ScalarQualificationSetId>>,
+) -> bool {
+    if old_values.len() != new_values.len() {
+        return false;
+    }
+    for (old_value, &new_value) in old_values.iter_mut().zip(new_values) {
+        if !replace_unqualified_plain_scalar(old_value, new_value, tables, value_qualifications) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Replacing only unqualified plain computational scalar operands inside a
+/// call, structural field store, constructor, or indexed view operation leaves
+/// control flow, places, paths, fields, callees, ownership moves, and
+/// package-callable sites identical. Pass 2 still revalidates scalar
+/// memberships (`validate_for_bodies_keeping_memberships`) and runs full proof
+/// and storage-content discharge on the edited body.
+fn plain_scalar_operand_inputs(
     before: &mut OperationKind,
     after: &OperationKind,
     tables: &MachineTables,
+    value_qualifications: &IdTable<ValueId, Option<ScalarQualificationSetId>>,
 ) -> bool {
     match (before, after) {
         (
@@ -266,6 +399,574 @@ fn scalar_storage_inputs(
             }
             true
         }
+        (
+            OperationKind::Call {
+                callee: old_callee,
+                arguments: old_arguments,
+                erased_arguments: old_erased,
+                erased_proof_arguments: old_proof_args,
+                requirement_obligations: old_reqs,
+                crash_continuations: old_crashes,
+            },
+            OperationKind::Call {
+                callee: new_callee,
+                arguments: new_arguments,
+                erased_arguments: new_erased,
+                erased_proof_arguments: new_proof_args,
+                requirement_obligations: new_reqs,
+                crash_continuations: new_crashes,
+            },
+        ) if old_callee == new_callee
+            && old_erased == new_erased
+            && old_proof_args == new_proof_args
+            && old_reqs == new_reqs
+            && old_crashes == new_crashes =>
+        {
+            replace_unqualified_plain_scalar_slice(
+                old_arguments,
+                new_arguments,
+                tables,
+                value_qualifications,
+            )
+        }
+        (
+            OperationKind::CallUnit {
+                callee: old_callee,
+                arguments: old_arguments,
+                erased_arguments: old_erased,
+                erased_proof_arguments: old_proof_args,
+                structural_arguments: old_structural,
+                claim_transfers: old_claims,
+                requirement_obligations: old_reqs,
+                crash_continuations: old_crashes,
+            },
+            OperationKind::CallUnit {
+                callee: new_callee,
+                arguments: new_arguments,
+                erased_arguments: new_erased,
+                erased_proof_arguments: new_proof_args,
+                structural_arguments: new_structural,
+                claim_transfers: new_claims,
+                requirement_obligations: new_reqs,
+                crash_continuations: new_crashes,
+            },
+        ) if old_callee == new_callee
+            && old_erased == new_erased
+            && old_proof_args == new_proof_args
+            && old_structural == new_structural
+            && old_claims == new_claims
+            && old_reqs == new_reqs
+            && old_crashes == new_crashes =>
+        {
+            replace_unqualified_plain_scalar_slice(
+                old_arguments,
+                new_arguments,
+                tables,
+                value_qualifications,
+            )
+        }
+        (
+            OperationKind::CallStructuralScalar {
+                callee: old_callee,
+                arguments: old_arguments,
+                erased_arguments: old_erased,
+                erased_proof_arguments: old_proof_args,
+                structural_arguments: old_structural,
+                claim_transfers: old_claims,
+                requirement_obligations: old_reqs,
+                crash_continuations: old_crashes,
+            },
+            OperationKind::CallStructuralScalar {
+                callee: new_callee,
+                arguments: new_arguments,
+                erased_arguments: new_erased,
+                erased_proof_arguments: new_proof_args,
+                structural_arguments: new_structural,
+                claim_transfers: new_claims,
+                requirement_obligations: new_reqs,
+                crash_continuations: new_crashes,
+            },
+        ) if old_callee == new_callee
+            && old_erased == new_erased
+            && old_proof_args == new_proof_args
+            && old_structural == new_structural
+            && old_claims == new_claims
+            && old_reqs == new_reqs
+            && old_crashes == new_crashes =>
+        {
+            replace_unqualified_plain_scalar_slice(
+                old_arguments,
+                new_arguments,
+                tables,
+                value_qualifications,
+            )
+        }
+        (
+            OperationKind::CallStructuralWithScalarArguments {
+                callee: old_callee,
+                arguments: old_arguments,
+                erased_arguments: old_erased,
+                erased_proof_arguments: old_proof_args,
+                structural_arguments: old_structural,
+                claim_transfers: old_claims,
+                requirement_obligations: old_reqs,
+                crash_continuations: old_crashes,
+                selected_evidence: old_evidence,
+            },
+            OperationKind::CallStructuralWithScalarArguments {
+                callee: new_callee,
+                arguments: new_arguments,
+                erased_arguments: new_erased,
+                erased_proof_arguments: new_proof_args,
+                structural_arguments: new_structural,
+                claim_transfers: new_claims,
+                requirement_obligations: new_reqs,
+                crash_continuations: new_crashes,
+                selected_evidence: new_evidence,
+            },
+        ) if old_callee == new_callee
+            && old_erased == new_erased
+            && old_proof_args == new_proof_args
+            && old_structural == new_structural
+            && old_claims == new_claims
+            && old_reqs == new_reqs
+            && old_crashes == new_crashes
+            && old_evidence == new_evidence =>
+        {
+            replace_unqualified_plain_scalar_slice(
+                old_arguments,
+                new_arguments,
+                tables,
+                value_qualifications,
+            )
+        }
+        (
+            OperationKind::BoundaryCall {
+                boundary: old_boundary,
+                arguments: old_arguments,
+                structural_arguments: old_structural,
+                completion_receipts: old_receipts,
+                requirement_obligations: old_reqs,
+            },
+            OperationKind::BoundaryCall {
+                boundary: new_boundary,
+                arguments: new_arguments,
+                structural_arguments: new_structural,
+                completion_receipts: new_receipts,
+                requirement_obligations: new_reqs,
+            },
+        ) if old_boundary == new_boundary
+            && old_structural == new_structural
+            && old_receipts == new_receipts
+            && old_reqs == new_reqs =>
+        {
+            replace_unqualified_plain_scalar_slice(
+                old_arguments,
+                new_arguments,
+                tables,
+                value_qualifications,
+            )
+        }
+        (
+            OperationKind::EstablishScalarArray {
+                elements: old_elements,
+            },
+            OperationKind::EstablishScalarArray {
+                elements: new_elements,
+            },
+        ) => replace_unqualified_plain_scalar_slice(
+            old_elements,
+            new_elements,
+            tables,
+            value_qualifications,
+        ),
+        (
+            OperationKind::EstablishPrimitiveLocal {
+                value: old_value,
+                range_obligation: old_obligation,
+            },
+            OperationKind::EstablishPrimitiveLocal {
+                value: new_value,
+                range_obligation: new_obligation,
+            },
+        ) if old_obligation == new_obligation => {
+            replace_unqualified_plain_scalar(old_value, *new_value, tables, value_qualifications)
+        }
+        (
+            OperationKind::WriteOnlyPrimitiveStore {
+                destination: old_destination,
+                path: old_path,
+                value: old_value,
+                range_obligation: old_obligation,
+            },
+            OperationKind::WriteOnlyPrimitiveStore {
+                destination: new_destination,
+                path: new_path,
+                value: new_value,
+                range_obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_path == new_path
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_value, *new_value, tables, value_qualifications)
+        }
+        (
+            OperationKind::ByteSequenceRead {
+                source: old_source,
+                index: old_index,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ByteSequenceRead {
+                source: new_source,
+                index: new_index,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_source == new_source && old_obligation == new_obligation => {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ByteSequenceWrite {
+                destination: old_destination,
+                index: old_index,
+                value: old_value,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ByteSequenceWrite {
+                destination: new_destination,
+                index: new_index,
+                value: new_value,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_destination == new_destination && old_obligation == new_obligation => {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_value,
+                    *new_value,
+                    tables,
+                    value_qualifications,
+                )
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ByteSequenceSubslice {
+                source: old_source,
+                start: old_start,
+                end: old_end,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ByteSequenceSubslice {
+                source: new_source,
+                start: new_start,
+                end: new_end,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_source == new_source && old_obligation == new_obligation => {
+            replace_unqualified_plain_scalar(old_start, *new_start, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(old_end, *new_end, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ElementViewRead {
+                source: old_source,
+                index: old_index,
+                length: old_length,
+                obligation: old_obligation,
+                path: old_path,
+            },
+            OperationKind::ElementViewRead {
+                source: new_source,
+                index: new_index,
+                length: new_length,
+                obligation: new_obligation,
+                path: new_path,
+            },
+        ) if old_source == new_source
+            && old_obligation == new_obligation
+            && old_path == new_path =>
+        {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ElementViewWrite {
+                destination: old_destination,
+                path: old_path,
+                index: old_index,
+                value: old_value,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ElementViewWrite {
+                destination: new_destination,
+                path: new_path,
+                index: new_index,
+                value: new_value,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_path == new_path
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_value,
+                    *new_value,
+                    tables,
+                    value_qualifications,
+                )
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ElementViewSubslice {
+                source: old_source,
+                start: old_start,
+                end: old_end,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ElementViewSubslice {
+                source: new_source,
+                start: new_start,
+                end: new_end,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_source == new_source && old_obligation == new_obligation => {
+            replace_unqualified_plain_scalar(old_start, *new_start, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(old_end, *new_end, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ElementViewFixedArray {
+                source: old_source,
+                length: old_length,
+                extent: old_extent,
+                obligation: old_obligation,
+            },
+            OperationKind::ElementViewFixedArray {
+                source: new_source,
+                length: new_length,
+                extent: new_extent,
+                obligation: new_obligation,
+            },
+        ) if old_source == new_source
+            && old_extent == new_extent
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_length, *new_length, tables, value_qualifications)
+        }
+        (
+            OperationKind::StructuralByteSequenceFieldByteStore {
+                destination: old_destination,
+                path: old_path,
+                field: old_field,
+                index: old_index,
+                value: old_value,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::StructuralByteSequenceFieldByteStore {
+                destination: new_destination,
+                path: new_path,
+                field: new_field,
+                index: new_index,
+                value: new_value,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_path == new_path
+            && old_field == new_field
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_value,
+                    *new_value,
+                    tables,
+                    value_qualifications,
+                )
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::StructuralByteSequenceFieldRead {
+                source: old_source,
+                path: old_path,
+                field: old_field,
+                index: old_index,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::StructuralByteSequenceFieldRead {
+                source: new_source,
+                path: new_path,
+                field: new_field,
+                index: new_index,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_source == new_source
+            && old_path == new_path
+            && old_field == new_field
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_index, *new_index, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_length,
+                    *new_length,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ByteSequenceStore {
+                destination: old_destination,
+                source: old_source,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::ByteSequenceStore {
+                destination: new_destination,
+                source: new_source,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_source == new_source
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_length, *new_length, tables, value_qualifications)
+        }
+        (
+            OperationKind::StructuralByteSequenceFieldStore {
+                destination: old_destination,
+                path: old_path,
+                field: old_field,
+                source: old_source,
+                length: old_length,
+                obligation: old_obligation,
+            },
+            OperationKind::StructuralByteSequenceFieldStore {
+                destination: new_destination,
+                path: new_path,
+                field: new_field,
+                source: new_source,
+                length: new_length,
+                obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_path == new_path
+            && old_field == new_field
+            && old_source == new_source
+            && old_obligation == new_obligation =>
+        {
+            replace_unqualified_plain_scalar(old_length, *new_length, tables, value_qualifications)
+        }
+        (
+            OperationKind::IeeeFloatCompare {
+                comparison: old_cmp,
+                left: old_left,
+                right: old_right,
+            },
+            OperationKind::IeeeFloatCompare {
+                comparison: new_cmp,
+                left: new_left,
+                right: new_right,
+            },
+        ) if old_cmp == new_cmp => {
+            replace_unqualified_plain_scalar(old_left, *new_left, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_right,
+                    *new_right,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::NearestIeeeFloatFusedMultiplyAdd {
+                left: old_left,
+                right: old_right,
+                addend: old_addend,
+            },
+            OperationKind::NearestIeeeFloatFusedMultiplyAdd {
+                left: new_left,
+                right: new_right,
+                addend: new_addend,
+            },
+        ) => {
+            replace_unqualified_plain_scalar(old_left, *new_left, tables, value_qualifications)
+                && replace_unqualified_plain_scalar(
+                    old_right,
+                    *new_right,
+                    tables,
+                    value_qualifications,
+                )
+                && replace_unqualified_plain_scalar(
+                    old_addend,
+                    *new_addend,
+                    tables,
+                    value_qualifications,
+                )
+        }
+        (
+            OperationKind::ScalarRepresentationView {
+                operand: old_operand,
+                landing_obligation: old_obligation,
+            },
+            OperationKind::ScalarRepresentationView {
+                operand: new_operand,
+                landing_obligation: new_obligation,
+            },
+        ) if old_obligation == new_obligation => replace_unqualified_plain_scalar(
+            old_operand,
+            *new_operand,
+            tables,
+            value_qualifications,
+        ),
         _ => false,
     }
 }
@@ -317,13 +1018,15 @@ pub(super) fn classify_changes(
     if before == *after {
         return Recheck::None;
     }
+    let boolean_unwraps = build_boolean_unwraps(&before, tables);
+    let value_qualifications = build_scalar_qualifications(&before, tables);
     let mut replaced = IdSet::default();
     let mut folded_operations = IdSet::default();
     let mut changed_operands = false;
     let mut inverted = false;
     for (old_block, block) in before.blocks.iter_mut().zip(&after.blocks) {
         if old_block.terminator != block.terminator {
-            if inverted_test(old_block, block) {
+            if inverted_test(old_block, block, &boolean_unwraps) {
                 inverted = true;
                 old_block.terminator.clone_from(&block.terminator);
             } else if scalar_transfers(&mut old_block.terminator, &block.terminator) {
@@ -337,7 +1040,12 @@ pub(super) fn classify_changes(
                 continue;
             }
             let Some(result) = old.result.scalar() else {
-                if scalar_storage_inputs(&mut old.kind, &new.kind, tables) {
+                if plain_scalar_operand_inputs(
+                    &mut old.kind,
+                    &new.kind,
+                    tables,
+                    &value_qualifications,
+                ) {
                     changed_operands = true;
                     continue;
                 }
@@ -357,7 +1065,14 @@ pub(super) fn classify_changes(
                 return Recheck::Body;
             }
             if pure_expr_key(&old.kind, GvnOperand::Value).is_none() {
-                if !arithmetic_inputs(&mut old.kind, &new.kind) {
+                if !arithmetic_inputs(&mut old.kind, &new.kind)
+                    && !plain_scalar_operand_inputs(
+                        &mut old.kind,
+                        &new.kind,
+                        tables,
+                        &value_qualifications,
+                    )
+                {
                     return Recheck::Body;
                 }
                 changed_operands = true;
@@ -1079,5 +1794,65 @@ mod tests {
         }
         let ordered: Vec<BlockId> = state.readers.iter().collect();
         assert_eq!(ordered, vec![b1, b64, b65, b130]);
+    }
+
+    #[test]
+    fn classify_changes_plain_call_scalar_substitution_and_callee_edit_fail_closed() {
+        use super::{OperationKind, Recheck, classify_changes};
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine helper(input: u64) -> u64 { input }\n\
+             machine entry(first: u64, second: u64) -> u64 { helper(first) }",
+        );
+        let machine = lowered
+            .module
+            .machines
+            .iter()
+            .find(|machine| {
+                machine
+                    .operations()
+                    .any(|operation| matches!(operation.kind, OperationKind::Call { .. }))
+                    && machine.parameters.len() == 2
+            })
+            .expect("caller machine with two scalar parameters");
+        let tables = lowered.tables.machines.get(machine.id).unwrap();
+        let second_param = machine.parameters[1].id;
+
+        // Swapping one plain unqualified u64 call argument needs scalar + proof recheck only.
+        let mut scalar_arg_edit = machine.clone();
+        for block in &mut scalar_arg_edit.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::Call { arguments, .. } = &mut operation.kind {
+                    arguments[0] = second_param;
+                }
+            }
+        }
+        assert_eq!(
+            classify_changes(
+                machine.clone(),
+                &scalar_arg_edit,
+                tables,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::ScalarInputs
+        );
+
+        // Changing the call's callee identity must fail closed to a full Body recheck.
+        let mut callee_edit = machine.clone();
+        for block in &mut callee_edit.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::Call { callee, .. } = &mut operation.kind {
+                    *callee = semantic_vocabulary::MachineId::new(callee.get() + 1).unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            classify_changes(
+                machine.clone(),
+                &callee_edit,
+                tables,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::Body
+        );
     }
 }
