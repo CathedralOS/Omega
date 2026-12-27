@@ -551,9 +551,9 @@ machine posix_error_write_stderr_bytes<const Raw: PosixErrorRawOperations>(
         terminates by remaining
         reaches |process|::StandardError
     {
-        let outcome: |filesystem|::IoResult = match remaining == 0 || offset >= source.length {
-            true -> |filesystem|::IoResult::Ok { count: total_bytes },
-            false -> {
+        let outcome: |filesystem|::IoResult = match remaining > 0 && offset < source.length {
+            false -> |filesystem|::IoResult::Ok { count: total_bytes },
+            true -> {
                 let available_bytes: u64 = source.length - offset;
                 let requested_bytes: u64 = match remaining <= available_bytes {
                     true -> remaining,
@@ -611,9 +611,9 @@ machine windows_error_write_stderr_bytes<const Raw: WindowsErrorRawOperations>(
         reaches |process|::StandardError
         terminates by remaining
     {
-        let outcome: |filesystem|::IoResult = match remaining == 0 || offset >= source.length {
-            true -> |filesystem|::IoResult::Ok { count: total_bytes },
-            false -> {
+        let outcome: |filesystem|::IoResult = match remaining > 0 && offset < source.length {
+            false -> |filesystem|::IoResult::Ok { count: total_bytes },
+            true -> {
                 let available_bytes: u64 = source.length - offset;
                 let requested_bytes: u64 = match remaining <= available_bytes {
                     true -> remaining,
