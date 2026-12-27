@@ -10,6 +10,7 @@ public const SYNC_ROW_ATOMIC: u8 = 3u8;
 public const SYNC_ROW_CATALOG_CALL: u8 = 4u8;
 public const SYNC_ROW_BOUNDARY_CALL: u8 = 5u8;
 public const SYNC_ROW_PROCESS_EXIT: u8 = 6u8;
+public const SYNC_ROW_FENCE: u8 = 7u8;
 
 // Canonical compiler Psi synchronization row tags (never saved PSITERM opcodes).
 public const TAG_ORDINARY: u8 = 0u8;
@@ -61,6 +62,7 @@ public const TERM_POLICY_ALLOWED: u8 = 0u8;
 public const TERM_PROCESS_EXIT: u8 = 1u8;
 public const TERM_PRIVILEGE_EXIT: u8 = 2u8;
 public const TERM_INVOKE_NO_NORMAL: u8 = 3u8;
+public const TERM_INVALID: u8 = 255u8;
 
 // Policy review status codes.
 public const POLICY_OK: u8 = 0u8;
@@ -162,6 +164,13 @@ public data PolicyReviewResult [copy] {
     root_count: u64;
 }
 
+public data InventoryReviewOptions [copy] {
+    descriptors_empty: bool8;
+    has_fence: bool8;
+    prepared: bool8;
+    provider_crossings_ok: bool8;
+}
+
 machine sat_inc_u64(
     value: u64
 ) -> u64 {
@@ -201,6 +210,15 @@ public machine sync_row_atomic(
     SynchronizationRow { kind: SYNC_ROW_ATOMIC, tag: atomic_tag, boundary_id: 0u64 }
 }
 
+public machine sync_row_fence(
+) -> SynchronizationRow {
+    SynchronizationRow {
+        kind: SYNC_ROW_FENCE,
+        tag: TAG_ATOMIC_FENCE,
+        boundary_id: 0u64
+    }
+}
+
 public machine sync_row_catalog_call(
 ) -> SynchronizationRow {
     SynchronizationRow {
@@ -234,31 +252,259 @@ public machine sync_row_process_exit(
 public machine sync_row_tag(
     row: SynchronizationRow
 ) -> u8 {
-    let outcome: u8 = match row.kind == SYNC_ROW_OTHER {
-        true -> row.tag,
-        false ->
-            match row.kind == SYNC_ROW_MAY_BLOCK {
-                true -> TAG_SUSPENSION,
-                false ->
-                    match row.kind == SYNC_ROW_CALLER_TRANSFER {
-                        true -> TAG_CALLER_TRANSFER,
-                        false ->
-                            match row.kind == SYNC_ROW_CATALOG_CALL {
-                                true -> TAG_CATALOG_CALL,
-                                false ->
-                                    match row.kind == SYNC_ROW_ATOMIC {
-                                        true -> row.tag,
-                                        false ->
-                                            match row.kind == SYNC_ROW_BOUNDARY_CALL || row.kind == SYNC_ROW_PROCESS_EXIT {
-                                                true -> TAG_BOUNDARY_OR_EXIT,
-                                                false -> TAG_MISSING_ENTRY_OR_EMPTY
-                                            }
-                                    }
-                            }
-                    }
+    let outcome: u8 = match {
+        row.kind == SYNC_ROW_OTHER -> row.tag,
+        row.kind == SYNC_ROW_MAY_BLOCK -> TAG_SUSPENSION,
+        row.kind == SYNC_ROW_CALLER_TRANSFER -> TAG_CALLER_TRANSFER,
+        row.kind == SYNC_ROW_ATOMIC -> row.tag,
+        row.kind == SYNC_ROW_CATALOG_CALL -> TAG_CATALOG_CALL,
+        row.kind == SYNC_ROW_BOUNDARY_CALL -> TAG_BOUNDARY_OR_EXIT,
+        row.kind == SYNC_ROW_PROCESS_EXIT -> TAG_BOUNDARY_OR_EXIT,
+        row.kind == SYNC_ROW_FENCE -> TAG_ATOMIC_FENCE,
+        _ -> TAG_MISSING_ENTRY_OR_EMPTY
+    };
+    outcome
+}
+
+// Positive allowlist matching `synchronization/admission.rs::policy_operation`
+// and `wire/src/codecs/block_wire/block_wire.rs` (including `117u8`
+// `EstablishPrimitiveLocal` from `#29478`). Retired and unknown tags return false.
+public machine is_policy_wire_operation(
+    op_tag: u8
+) -> bool8 {
+    transition op_tag {
+        1u8 -> true, // IntegerConstant
+        2u8 -> true, // BooleanConstant
+        9u8 -> true, // BooleanNot
+        10u8 -> true, // BooleanEqual
+        11u8 -> true, // IntegerEqual
+        12u8 -> true, // IntegerLessThan
+        13u8 -> true, // IntegerLessOrEqual
+        24u8 -> true, // ExactIntegerAdd
+        25u8 -> true, // ExactIntegerSubtract
+        26u8 -> true, // ExactIntegerMultiply
+        27u8 -> true, // ExactIntegerDivide
+        28u8 -> true, // ExactIntegerRemainder
+        33u8 -> true, // Call
+        34u8 -> true, // CallUnit
+        39u8 -> true, // CallStructuralScalar
+        40u8 -> true, // EstablishByteSequenceLiteral
+        41u8 -> true, // CallStructural
+        42u8 -> true, // EstablishScalarCase
+        43u8 -> true, // WriteOnlyPrimitiveStore (root-only)
+        46u8 -> true, // StructuralScalarFieldStore (unchecked)
+        50u8 -> true, // CallStructuralWithScalarArguments
+        62u8 -> true, // PrimitiveScalarRead (root-only)
+        68u8 -> true, // EstablishRecord
+        69u8 -> true, // EstablishReference (no offset)
+        70u8 -> true, // ReleaseReference (root)
+        75u8 -> true, // StructuralScalarFieldStore (ranged)
+        78u8 -> true, // StoreStructuralField (vacant)
+        83u8 -> true, // EstablishStructuralCase
+        84u8 -> true, // StructuralLeafCopy
+        89u8 -> true, // PrimitiveScalarRead (projected)
+        90u8 -> true, // WriteOnlyPrimitiveStore (projected)
+        94u8 -> true, // EstablishZeroedStructural
+        103u8 -> true, // EstablishStructuralLocal
+        108u8 -> true, // ReleaseReference (projected)
+        111u8 -> true, // EstablishReference (storage view)
+        116u8 -> true, // WriteOnlyPrimitiveStore (restricted-endpoint)
+        117u8 -> true, // EstablishPrimitiveLocal (#29478)
+        118u8 -> true, // StoreStructuralField (replace discardable)
+        124u8 -> true, // MoveStructuralValue
+        157u8 -> true, // StoreStructuralField (streaming replace discardable)
+        _ -> false
+    }
+}
+
+// Exhaustive wire operation tag classifier matching `visit.rs::operation` and
+// `block_wire.rs`. Retired, unassigned, and unknown tags fail closed to 255.
+public machine sync_row_for_wire_op(
+    op_tag: u8,
+    atomic_tag: u8,
+    boundary_id: u64
+) -> SynchronizationRow {
+    let outcome: SynchronizationRow = match op_tag {
+        35u8 -> sync_row_boundary_call(boundary_id),
+        139u8 -> sync_row_catalog_call(),
+        93u8 ->
+            match atomic_tag >= TAG_ATOMIC_LOAD && atomic_tag <= TAG_ATOMIC_RMW {
+                true -> sync_row_atomic(atomic_tag),
+                false -> sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY)
+            },
+        131u8 ->
+            match atomic_tag >= TAG_ATOMIC_LOAD && atomic_tag <= TAG_ATOMIC_RMW {
+                true -> sync_row_atomic(atomic_tag),
+                false -> sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY)
+            },
+        119u8 -> sync_row_fence(),
+        127u8 -> sync_row_other(TAG_CLAIM_ESTABLISH_SPLIT_MERGE),
+        129u8 -> sync_row_other(TAG_CLAIM_ESTABLISH_SPLIT_MERGE),
+        130u8 -> sync_row_other(TAG_CLAIM_ESTABLISH_SPLIT_MERGE),
+        128u8 -> sync_row_other(TAG_CLAIM_RELEASE),
+        36u8 -> sync_row_other(TAG_HARDWARE_OP),
+        121u8 -> sync_row_other(TAG_HARDWARE_OP),
+        126u8 -> sync_row_other(TAG_HARDWARE_OP),
+        133u8 -> sync_row_other(TAG_HARDWARE_OP),
+        134u8 -> sync_row_other(TAG_HARDWARE_OP),
+        135u8 -> sync_row_other(TAG_HARDWARE_OP),
+        136u8 -> sync_row_other(TAG_HARDWARE_OP),
+        137u8 -> sync_row_other(TAG_HARDWARE_OP),
+        154u8 -> sync_row_other(TAG_HARDWARE_OP),
+        145u8 -> sync_row_other(TAG_BORROW_AT),
+        158u8 -> sync_row_other(TAG_BORROW_AT),
+        146u8 -> sync_row_other(TAG_UPGRADE_MUTABILITY),
+        _ ->
+            match is_ordinary_wire_op(op_tag) {
+                true -> sync_row_other(TAG_ORDINARY),
+                false -> sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY)
             }
     };
     outcome
+
+    machine is_ordinary_wire_op(
+        candidate: u8
+    ) -> bool8 {
+        transition candidate {
+            1u8 -> true,
+            2u8 -> true,
+            3u8 -> true,
+            4u8 -> true,
+            5u8 -> true,
+            6u8 -> true,
+            7u8 -> true,
+            8u8 -> true,
+            9u8 -> true,
+            10u8 -> true,
+            11u8 -> true,
+            12u8 -> true,
+            13u8 -> true,
+            14u8 -> true,
+            15u8 -> true,
+            16u8 -> true,
+            17u8 -> true,
+            18u8 -> true,
+            19u8 -> true,
+            20u8 -> true,
+            21u8 -> true,
+            22u8 -> true,
+            23u8 -> true,
+            24u8 -> true,
+            25u8 -> true,
+            26u8 -> true,
+            27u8 -> true,
+            28u8 -> true,
+            29u8 -> true,
+            30u8 -> true,
+            31u8 -> true,
+            32u8 -> true,
+            33u8 -> true,
+            34u8 -> true,
+            37u8 -> true,
+            38u8 -> true,
+            39u8 -> true,
+            40u8 -> true,
+            41u8 -> true,
+            42u8 -> true,
+            43u8 -> true,
+            44u8 -> true,
+            45u8 -> true,
+            46u8 -> true,
+            47u8 -> true,
+            50u8 -> true,
+            58u8 -> true,
+            59u8 -> true,
+            60u8 -> true,
+            62u8 -> true,
+            64u8 -> true,
+            65u8 -> true,
+            66u8 -> true,
+            68u8 -> true,
+            69u8 -> true,
+            70u8 -> true,
+            75u8 -> true,
+            77u8 -> true,
+            78u8 -> true,
+            79u8 -> true,
+            81u8 -> true,
+            83u8 -> true,
+            84u8 -> true,
+            85u8 -> true,
+            86u8 -> true,
+            89u8 -> true,
+            90u8 -> true,
+            91u8 -> true,
+            92u8 -> true,
+            94u8 -> true,
+            95u8 -> true,
+            96u8 -> true,
+            97u8 -> true,
+            98u8 -> true,
+            99u8 -> true,
+            100u8 -> true,
+            101u8 -> true,
+            102u8 -> true,
+            103u8 -> true,
+            104u8 -> true,
+            105u8 -> true,
+            106u8 -> true,
+            107u8 -> true,
+            108u8 -> true,
+            111u8 -> true,
+            112u8 -> true,
+            113u8 -> true,
+            114u8 -> true,
+            115u8 -> true,
+            116u8 -> true,
+            117u8 -> true,
+            118u8 -> true,
+            120u8 -> true,
+            122u8 -> true,
+            123u8 -> true,
+            124u8 -> true,
+            125u8 -> true,
+            132u8 -> true,
+            138u8 -> true,
+            140u8 -> true,
+            141u8 -> true,
+            142u8 -> true,
+            143u8 -> true,
+            144u8 -> true,
+            147u8 -> true,
+            148u8 -> true,
+            149u8 -> true,
+            150u8 -> true,
+            151u8 -> true,
+            152u8 -> true,
+            153u8 -> true,
+            155u8 -> true,
+            156u8 -> true,
+            157u8 -> true,
+            159u8 -> true,
+            _ -> false
+        }
+    }
+}
+
+// Exhaustive wire terminator tag classifier matching `admission.rs:404-414`,
+// `visit.rs:269-285`, and `encoding.md:1707-1725`.
+public machine sync_term_kind_for_wire_tag(
+    term_tag: u8
+) -> u8 {
+    transition term_tag {
+        2u8 -> TERM_POLICY_ALLOWED, // Return
+        4u8 -> TERM_POLICY_ALLOWED, // Crash
+        13u8 -> TERM_POLICY_ALLOWED, // ReturnUnit
+        14u8 -> TERM_POLICY_ALLOWED, // Jump
+        15u8 -> TERM_POLICY_ALLOWED, // Conditional
+        16u8 -> TERM_POLICY_ALLOWED, // StructuralCase
+        18u8 -> TERM_POLICY_ALLOWED, // ReturnStructural
+        20u8 -> TERM_POLICY_ALLOWED, // EliminateEmpty
+        17u8 -> TERM_PROCESS_EXIT, // ExternalCompletion
+        19u8 -> TERM_INVOKE_NO_NORMAL, // InvokeNoNormal
+        21u8 -> TERM_PRIVILEGE_EXIT, // PrivilegeExit
+        _ -> TERM_INVALID
+    }
 }
 
 public machine empty_sync_report(
@@ -432,7 +678,10 @@ machine row_admitted(
     mode: u8,
     interrupts: bool8,
     caller_transfers: bool8,
-    machines_empty: bool8
+    machines_empty: bool8,
+    descriptors_empty: bool8,
+    allow_susp_121: bool8,
+    allow_fence: bool8
 ) -> bool8 {
     let outcome: bool8 = match row.kind == SYNC_ROW_PROCESS_EXIT {
         true -> reviewed_boundary(boundaries, row.boundary_id, false),
@@ -442,31 +691,38 @@ machine row_admitted(
                     reviewed_boundary(boundaries, row.boundary_id, interrupts) || boundary_pending_provider_allowed(boundaries, row.boundary_id, mode)
                         || (caller_transfers && boundary_is_activation_op(boundaries, row.boundary_id)),
                 false ->
-                    match interrupts && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || row.tag == TAG_INTERRUPT_REGISTRATION) {
-                        true -> true,
+                    match row.kind == SYNC_ROW_FENCE {
+                        true -> mode == ADMISSION_INVENTORY && allow_fence,
                         false ->
-                            match mode == ADMISSION_PSI || mode == ADMISSION_PSI_DORMANT_PORTABLE {
-                                true ->
-                                    sync_row_reviewed(row) || (mode == ADMISSION_PSI_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
+                            match interrupts && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || row.tag == TAG_INTERRUPT_REGISTRATION) {
+                                true -> true,
                                 false ->
-                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION {
+                                    match mode == ADMISSION_PSI || mode == ADMISSION_PSI_DORMANT_PORTABLE {
                                         true ->
-                                            sync_row_reviewed_for_publication(row) || (mode == ADMISSION_NATIVE_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER
-                                                && row.tag == TAG_SUSPENSION),
+                                            sync_row_reviewed(row) || (mode == ADMISSION_PSI_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
                                         false ->
-                                            match mode == ADMISSION_INVENTORY {
+                                            match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION {
                                                 true ->
-                                                    sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_BORROW_AT
-                                                        || row.tag == TAG_CALLBACK_REGISTRATION)) || (machines_empty && row.kind == SYNC_ROW_OTHER
-                                                        && row.tag == TAG_MISSING_ENTRY_OR_EMPTY),
+                                                    sync_row_reviewed_for_publication(row) || (mode == ADMISSION_NATIVE_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER
+                                                        && row.tag == TAG_SUSPENSION),
                                                 false ->
-                                                    match mode == ADMISSION_BUILD_WAIT {
-                                                        true -> sync_row_reviewed(row) || (row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
+                                                    match mode == ADMISSION_INVENTORY {
+                                                        true ->
+                                                            sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_BORROW_AT
+                                                                || row.tag == TAG_CALLBACK_REGISTRATION)) || (machines_empty && row.kind == SYNC_ROW_OTHER
+                                                                && row.tag == TAG_MISSING_ENTRY_OR_EMPTY) || (descriptors_empty && row.kind == SYNC_ROW_OTHER
+                                                                && row.tag == TAG_CATALOG_CALL) || (allow_susp_121 && row.kind == SYNC_ROW_OTHER
+                                                                && row.tag == TAG_SUSPENSION),
                                                         false ->
-                                                            match mode == ADMISSION_PUBLICATION_PORTABLE {
-                                                                true ->
-                                                                    sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
-                                                                false -> false
+                                                            match mode == ADMISSION_BUILD_WAIT {
+                                                                true -> sync_row_reviewed(row) || (row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
+                                                                false ->
+                                                                    match mode == ADMISSION_PUBLICATION_PORTABLE {
+                                                                        true ->
+                                                                            sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER
+                                                                                && row.tag == TAG_SUSPENSION),
+                                                                        false -> false
+                                                                    }
                                                             }
                                                     }
                                             }
@@ -538,7 +794,10 @@ machine scan_block_ops(
     caller_transfers: bool8,
     transfer_closed: bool8,
     catalog_all_local: bool8,
-    machines_empty: bool8
+    machines_empty: bool8,
+    descriptors_empty: bool8,
+    allow_susp_121: bool8,
+    allow_fence: bool8
 ) -> SyncReviewResult
     requires op_end <= ops.length && op_index <= op_end
     terminates by op_end - op_index
@@ -564,7 +823,10 @@ machine scan_block_ops(
                         caller_transfers,
                         transfer_closed,
                         catalog_all_local,
-                        machines_empty
+                        machines_empty,
+                        descriptors_empty,
+                        allow_susp_121,
+                        allow_fence
                     ),
                 false -> {
                     let effective_row: SynchronizationRow = match operation.row.kind == SYNC_ROW_OTHER && (operation.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
@@ -576,7 +838,17 @@ machine scan_block_ops(
                                 false -> operation.row
                             }
                     };
-                    match !row_admitted(boundaries, effective_row, mode, interrupts, caller_transfers, machines_empty) {
+                    match !row_admitted(
+                            boundaries,
+                            effective_row,
+                            mode,
+                            interrupts,
+                            caller_transfers,
+                            machines_empty,
+                            descriptors_empty,
+                            allow_susp_121,
+                            allow_fence
+                        ) {
                         true -> SyncReviewResult {
                                 admitted: false,
                                 machine_id: machine_id,
@@ -589,7 +861,17 @@ machine scan_block_ops(
                                         true -> sync_row_caller_transfer(),
                                         false -> sync_row_other(TAG_SUSPENSION)
                                     };
-                                    match !row_admitted(boundaries, cross_row, mode, interrupts, caller_transfers, machines_empty) {
+                                    match !row_admitted(
+                                            boundaries,
+                                            cross_row,
+                                            mode,
+                                            interrupts,
+                                            caller_transfers,
+                                            machines_empty,
+                                            descriptors_empty,
+                                            allow_susp_121,
+                                            allow_fence
+                                        ) {
                                         true -> SyncReviewResult {
                                                 admitted: false,
                                                 machine_id: machine_id,
@@ -607,7 +889,10 @@ machine scan_block_ops(
                                                 caller_transfers,
                                                 transfer_closed,
                                                 catalog_all_local,
-                                                machines_empty
+                                                machines_empty,
+                                                descriptors_empty,
+                                                allow_susp_121,
+                                                allow_fence
                                             )
                                     }
                                 },
@@ -623,7 +908,10 @@ machine scan_block_ops(
                                         caller_transfers,
                                         transfer_closed,
                                         catalog_all_local,
-                                        machines_empty
+                                        machines_empty,
+                                        descriptors_empty,
+                                        allow_susp_121,
+                                        allow_fence
                                     )
                             }
                     }
@@ -646,7 +934,10 @@ machine scan_machine_blocks(
     caller_transfers: bool8,
     transfer_closed: bool8,
     catalog_all_local: bool8,
-    machines_empty: bool8
+    machines_empty: bool8,
+    descriptors_empty: bool8,
+    allow_susp_121: bool8,
+    allow_fence: bool8
 ) -> SyncReviewResult
     requires block_end <=
     blocks.length && block_index <= block_end
@@ -674,20 +965,32 @@ machine scan_machine_blocks(
                         caller_transfers,
                         transfer_closed,
                         catalog_all_local,
-                        machines_empty
+                        machines_empty,
+                        descriptors_empty,
+                        allow_susp_121,
+                        allow_fence
                     );
                     match !ops_res.admitted {
                         true -> ops_res,
                         false -> {
-                            let term_row: SynchronizationRow = match block.terminator_kind == TERM_PROCESS_EXIT {
-                                true -> sync_row_process_exit(block.exit_boundary_id),
-                                false ->
-                                    match block.terminator_kind == TERM_PRIVILEGE_EXIT {
-                                        true -> sync_row_other(TAG_PRIVILEGE_OR_ASM_EXIT),
-                                        false -> sync_row_other(TAG_ORDINARY)
-                                    }
+                            let term_row: SynchronizationRow = match {
+                                block.terminator_kind == TERM_PROCESS_EXIT -> sync_row_process_exit(block.exit_boundary_id),
+                                block.terminator_kind == TERM_PRIVILEGE_EXIT -> sync_row_other(TAG_PRIVILEGE_OR_ASM_EXIT),
+                                block.terminator_kind == TERM_POLICY_ALLOWED -> sync_row_other(TAG_ORDINARY),
+                                block.terminator_kind == TERM_INVOKE_NO_NORMAL -> sync_row_other(TAG_ORDINARY),
+                                _ -> sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY)
                             };
-                            match !row_admitted(boundaries, term_row, mode, interrupts, caller_transfers, machines_empty) {
+                            match !row_admitted(
+                                    boundaries,
+                                    term_row,
+                                    mode,
+                                    interrupts,
+                                    caller_transfers,
+                                    machines_empty,
+                                    descriptors_empty,
+                                    allow_susp_121,
+                                    allow_fence
+                                ) {
                                 true -> SyncReviewResult {
                                         admitted: false,
                                         machine_id: machine_id,
@@ -700,7 +1003,10 @@ machine scan_machine_blocks(
                                         mode,
                                         interrupts,
                                         caller_transfers,
-                                        machines_empty
+                                        machines_empty,
+                                        descriptors_empty,
+                                        allow_susp_121,
+                                        allow_fence
                                     );
                                     match !asm_ok {
                                         true -> SyncReviewResult {
@@ -721,7 +1027,10 @@ machine scan_machine_blocks(
                                                 caller_transfers,
                                                 transfer_closed,
                                                 catalog_all_local,
-                                                machines_empty
+                                                machines_empty,
+                                                descriptors_empty,
+                                                allow_susp_121,
+                                                allow_fence
                                             )
                                     }
                                 }
@@ -745,7 +1054,11 @@ machine scan_machines(
     interrupts: bool8,
     caller_transfers: bool8,
     transfer_closed: bool8,
-    catalog_all_local: bool8
+    catalog_all_local: bool8,
+    descriptors_empty: bool8,
+    allow_susp_121: bool8,
+    allow_fences: bool8,
+    fence_envelopes_ok: @[bool8]
 ) -> SyncReviewResult
     requires machine_index <= machines.length
     terminates by machines.length - machine_index
@@ -756,7 +1069,17 @@ machine scan_machines(
             let mach: SyncMachineRow = machines[machine_index];
             match mach.block_count == 0u64 {
                 true ->
-                    match !row_admitted(boundaries, sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY), mode, interrupts, caller_transfers, false) {
+                    match !row_admitted(
+                            boundaries,
+                            sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY),
+                            mode,
+                            interrupts,
+                            caller_transfers,
+                            false,
+                            descriptors_empty,
+                            allow_susp_121,
+                            false
+                        ) {
                         true -> SyncReviewResult {
                                 admitted: false,
                                 machine_id: mach.machine_id,
@@ -773,7 +1096,11 @@ machine scan_machines(
                                 interrupts,
                                 caller_transfers,
                                 transfer_closed,
-                                catalog_all_local
+                                catalog_all_local,
+                                descriptors_empty,
+                                allow_susp_121,
+                                allow_fences,
+                                fence_envelopes_ok
                             )
                     },
                 false ->
@@ -784,6 +1111,7 @@ machine scan_machines(
                                 tag: TAG_MISSING_ENTRY_OR_EMPTY
                             },
                         false -> {
+                            let machine_fence_ok: bool8 = allow_fences && machine_index < fence_envelopes_ok.length && fence_envelopes_ok[machine_index];
                             let blk_res: SyncReviewResult = scan_machine_blocks(
                                 boundaries,
                                 blocks,
@@ -796,7 +1124,10 @@ machine scan_machines(
                                 caller_transfers,
                                 transfer_closed,
                                 catalog_all_local,
-                                false
+                                false,
+                                descriptors_empty,
+                                allow_susp_121,
+                                machine_fence_ok
                             );
                             match !blk_res.admitted {
                                 true -> blk_res,
@@ -808,11 +1139,32 @@ machine scan_machines(
                                                 true -> sync_row_caller_transfer(),
                                                 false -> sync_row_other(TAG_SUSPENSION)
                                             };
-                                            row_admitted(boundaries, susp_row, mode, interrupts, caller_transfers, false)
+                                            row_admitted(
+                                                boundaries,
+                                                susp_row,
+                                                mode,
+                                                interrupts,
+                                                caller_transfers,
+                                                false,
+                                                descriptors_empty,
+                                                allow_susp_121,
+                                                false
+                                            )
                                         },
                                         false ->
                                             match mach.published_may_block {
-                                                true -> row_admitted(boundaries, sync_row_may_block(), mode, interrupts, caller_transfers, false),
+                                                true ->
+                                                    row_admitted(
+                                                        boundaries,
+                                                        sync_row_may_block(),
+                                                        mode,
+                                                        interrupts,
+                                                        caller_transfers,
+                                                        false,
+                                                        descriptors_empty,
+                                                        allow_susp_121,
+                                                        false
+                                                    ),
                                                 false -> true
                                             }
                                     };
@@ -837,7 +1189,11 @@ machine scan_machines(
                                                 interrupts,
                                                 caller_transfers,
                                                 transfer_closed,
-                                                catalog_all_local
+                                                catalog_all_local,
+                                                descriptors_empty,
+                                                allow_susp_121,
+                                                allow_fences,
+                                                fence_envelopes_ok
                                             )
                                     }
                                 }
@@ -850,8 +1206,7 @@ machine scan_machines(
     outcome
 }
 
-// Mirrors `synchronization.rs::first_unreviewed_with` / `visit_at`.
-public machine first_unreviewed_sync_row(
+machine first_unreviewed_sync_row_with_options(
     summary: @SyncModuleSummary,
     boundaries: @[BoundaryDeclRow],
     machines: @[SyncMachineRow],
@@ -859,7 +1214,11 @@ public machine first_unreviewed_sync_row(
     ops: @[SyncOperationRow],
     entry_kind: u8,
     entry_id: u64,
-    mode: u8
+    mode: u8,
+    descriptors_empty: bool8,
+    allow_susp_121: bool8,
+    allow_fences: bool8,
+    fence_envelopes_ok: @[bool8]
 ) -> SyncReviewResult {
     let interrupts: bool8 = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE)
         && summary.interrupts_reviewed;
@@ -869,11 +1228,33 @@ public machine first_unreviewed_sync_row(
 
     // 1. Entry obligation row.
     let entry_row_ok: bool8 = match entry_kind == ENTRY_BOUNDARY {
-        true -> row_admitted(boundaries, sync_row_other(TAG_BOUNDARY_OR_EXIT), mode, interrupts, caller_transfers, machines_empty),
+        true ->
+            row_admitted(
+                boundaries,
+                sync_row_other(TAG_BOUNDARY_OR_EXIT),
+                mode,
+                interrupts,
+                caller_transfers,
+                machines_empty,
+                descriptors_empty,
+                allow_susp_121,
+                false
+            ),
         false ->
             match entry_kind == ENTRY_MACHINE && find_machine_index(machines, 0u64, machines.length, entry_id) < machines.length {
                 true -> true,
-                false -> row_admitted(boundaries, sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY), mode, interrupts, caller_transfers, machines_empty)
+                false ->
+                    row_admitted(
+                        boundaries,
+                        sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY),
+                        mode,
+                        interrupts,
+                        caller_transfers,
+                        machines_empty,
+                        descriptors_empty,
+                        allow_susp_121,
+                        false
+                    )
             }
     };
     let outcome: SyncReviewResult = match !entry_row_ok {
@@ -894,7 +1275,10 @@ public machine first_unreviewed_sync_row(
                 mode,
                 interrupts,
                 caller_transfers,
-                machines_empty
+                machines_empty,
+                descriptors_empty,
+                allow_susp_121,
+                false
             );
             match !task_ok {
                 true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_TASK_ACTIVATION },
@@ -905,7 +1289,10 @@ public machine first_unreviewed_sync_row(
                         mode,
                         interrupts,
                         caller_transfers,
-                        machines_empty
+                        machines_empty,
+                        descriptors_empty,
+                        allow_susp_121,
+                        false
                     );
                     match !susp_ok {
                         true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
@@ -916,7 +1303,10 @@ public machine first_unreviewed_sync_row(
                                 mode,
                                 interrupts,
                                 caller_transfers,
-                                machines_empty
+                                machines_empty,
+                                descriptors_empty,
+                                allow_susp_121,
+                                false
                             );
                             match !cb_ok {
                                 true -> SyncReviewResult {
@@ -931,7 +1321,10 @@ public machine first_unreviewed_sync_row(
                                         mode,
                                         interrupts,
                                         caller_transfers,
-                                        machines_empty
+                                        machines_empty,
+                                        descriptors_empty,
+                                        allow_susp_121,
+                                        false
                                     );
                                     match !irq_ok {
                                         true -> SyncReviewResult {
@@ -950,7 +1343,11 @@ public machine first_unreviewed_sync_row(
                                                 interrupts,
                                                 caller_transfers,
                                                 transfer_closed,
-                                                summary.catalog_all_local
+                                                summary.catalog_all_local,
+                                                descriptors_empty,
+                                                allow_susp_121,
+                                                allow_fences,
+                                                fence_envelopes_ok
                                             )
                                     }
                                 }
@@ -962,6 +1359,21 @@ public machine first_unreviewed_sync_row(
         }
     };
     outcome
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_with` / `visit_at`.
+public machine first_unreviewed_sync_row(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    entry_kind: u8,
+    entry_id: u64,
+    mode: u8
+) -> SyncReviewResult {
+    let empty_fences: [bool8; 0] = [];
+    first_unreviewed_sync_row_with_options(summary, boundaries, machines, blocks, ops, entry_kind, entry_id, mode, false, false, false, @empty_fences[..])
 }
 
 // Mirrors `synchronization.rs::first_unreviewed_row`.
@@ -1547,9 +1959,80 @@ machine collect_declared_policy_roots(
     collect_declared_policy_roots_loop(declared, index, out_roots, count)
 }
 
+// Mirrors `synchronization/admission.rs::review_inventory`.
+// Reviews an entryless declaration inventory with explicit flags for empty
+// descriptor catalogs (`111`), verified suspending provider crossings (`121`),
+// and prepared per-machine checked fence envelopes (`76`).
+public machine review_inventory(
+    summary: @SyncModuleSummary,
+    boundaries: @[BoundaryDeclRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[SyncOperationRow],
+    options: InventoryReviewOptions,
+    fence_envelopes_ok: @[bool8]
+) -> PolicyReviewResult {
+    let outcome: PolicyReviewResult = match summary.entry_kind != ENTRY_NONE {
+        true -> PolicyReviewResult {
+                status: POLICY_ERR_REQUIRES_ENTRYLESS,
+                machine_id: 0u64,
+                tag: 0u8,
+                root_count: 0u64
+            },
+        false ->
+            match !summary.registrations_ok {
+                true -> PolicyReviewResult {
+                        status: POLICY_ERR_REGISTRATIONS_FAILED,
+                        machine_id: 0u64,
+                        tag: TAG_CALLBACK_REGISTRATION,
+                        root_count: 0u64
+                    },
+                false -> {
+                    let rep_kind: u8 = match machines.length > 0u64 {
+                        true -> ENTRY_MACHINE,
+                        false -> ENTRY_NONE
+                    };
+                    let rep_id: u64 = match machines.length > 0u64 {
+                        true -> machines[0u64].machine_id,
+                        false -> 0u64
+                    };
+                    let inv_res: SyncReviewResult = first_unreviewed_sync_row_with_options(
+                        summary,
+                        boundaries,
+                        machines,
+                        blocks,
+                        ops,
+                        rep_kind,
+                        rep_id,
+                        ADMISSION_INVENTORY,
+                        options.descriptors_empty,
+                        options.provider_crossings_ok && options.prepared,
+                        options.has_fence && options.prepared,
+                        fence_envelopes_ok
+                    );
+                    match !inv_res.admitted {
+                        true -> PolicyReviewResult {
+                                status: POLICY_ERR_INVENTORY_REFUSED,
+                                machine_id: inv_res.machine_id,
+                                tag: inv_res.tag,
+                                root_count: 0u64
+                            },
+                        false -> PolicyReviewResult {
+                                status: POLICY_OK,
+                                machine_id: 0u64,
+                                tag: 0u8,
+                                root_count: 0u64
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 // Mirrors `synchronization.rs::package_policies` (`#19349`).
 // Reviews an entryless package inventory first; when calling policy requests are
-// present and ordinary native publication cannot cover the inventory (for example
+// present and ordinary publication cannot cover the inventory (for example
 // due to pending callbacks or raw BorrowAt declarations), collects and reviews
 // all declared policy roots under direct calls.
 public machine package_policies(
@@ -1599,7 +2082,16 @@ public machine package_policies(
                                 root_count: 0u64
                             },
                         false -> {
-                            let pub_res: SyncReviewResult = first_unreviewed_publication_row(summary, boundaries, machines, blocks, ops, rep_kind, rep_id);
+                            let pub_res: SyncReviewResult = first_unreviewed_sync_row(
+                                summary,
+                                boundaries,
+                                machines,
+                                blocks,
+                                ops,
+                                rep_kind,
+                                rep_id,
+                                ADMISSION_PUBLICATION
+                            );
                             match !summary.has_calling_policy_requests || pub_res.admitted {
                                 true -> PolicyReviewResult {
                                         status: POLICY_OK,

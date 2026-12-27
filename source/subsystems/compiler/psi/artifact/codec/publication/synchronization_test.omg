@@ -1985,3 +1985,294 @@ public machine test_non_waiting_terminating_callback_admission()
         @services[..]
     ));
 }
+
+machine expected_policy_wire_op(
+    op_tag: u8
+) -> bool8 {
+    transition op_tag {
+        1u8 -> true,
+        2u8 -> true,
+        9u8 -> true,
+        10u8 -> true,
+        11u8 -> true,
+        12u8 -> true,
+        13u8 -> true,
+        24u8 -> true,
+        25u8 -> true,
+        26u8 -> true,
+        27u8 -> true,
+        28u8 -> true,
+        33u8 -> true,
+        34u8 -> true,
+        39u8 -> true,
+        40u8 -> true,
+        41u8 -> true,
+        42u8 -> true,
+        43u8 -> true,
+        46u8 -> true,
+        50u8 -> true,
+        62u8 -> true,
+        68u8 -> true,
+        69u8 -> true,
+        70u8 -> true,
+        75u8 -> true,
+        78u8 -> true,
+        83u8 -> true,
+        84u8 -> true,
+        89u8 -> true,
+        90u8 -> true,
+        94u8 -> true,
+        103u8 -> true,
+        108u8 -> true,
+        111u8 -> true,
+        116u8 -> true,
+        117u8 -> true,
+        118u8 -> true,
+        124u8 -> true,
+        157u8 -> true,
+        _ -> false
+    }
+}
+
+public machine test_wire_tag_policy_and_sync_classifiers()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // Mirrors `#29478` (`fc8865ec3`) positive/negative twins and `admission.rs:445-482`.
+    require_true(|sync|::is_policy_wire_operation(117u8)); // EstablishPrimitiveLocal
+    require_true(|sync|::is_policy_wire_operation(116u8)); // WriteOnlyPrimitiveStore (restricted)
+    require_true(|sync|::is_policy_wire_operation(124u8)); // MoveStructuralValue
+    require_true(|sync|::is_policy_wire_operation(157u8)); // StoreStructuralField (streaming)
+    require_true(!|sync|::is_policy_wire_operation(61u8)); // retired EstablishPrimitiveLocal
+    require_true(!|sync|::is_policy_wire_operation(121u8)); // RegisterAccess
+    require_true(!|sync|::is_policy_wire_operation(126u8)); // RegisterObservation / CpuPause
+    require_true(!|sync|::is_policy_wire_operation(93u8)); // AtomicAccess
+    require_true(!|sync|::is_policy_wire_operation(119u8)); // AtomicFence
+    require_true(!|sync|::is_policy_wire_operation(131u8)); // AtomicAccess (restricted)
+    require_true(!|sync|::is_policy_wire_operation(145u8)); // BorrowAt
+    require_true(!|sync|::is_policy_wire_operation(158u8)); // BorrowAt (bounded slice)
+    require_true(!|sync|::is_policy_wire_operation(146u8)); // UpgradeMutability
+    require_true(!|sync|::is_policy_wire_operation(154u8)); // FxState
+    require_true(!|sync|::is_policy_wire_operation(159u8)); // CpuSupports
+    require_true(!|sync|::is_policy_wire_operation(109u8)); // retired SelectImplementation
+    require_true(!|sync|::is_policy_wire_operation(110u8)); // retired CallDynamic
+
+    check_all_wire_tags(0u16);
+
+    // Explicit `sync_row_for_wire_op` spot checks matching `visit.rs` and `encoding.md`.
+    let b_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(35u8, 0u8, 9u64);
+    require_true(b_row.kind == |sync|::SYNC_ROW_BOUNDARY_CALL && b_row.boundary_id == 9u64 && |sync|::sync_row_tag(b_row) == 38u8);
+    let c_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(139u8, 0u8, 0u64);
+    require_true(c_row.kind == |sync|::SYNC_ROW_CATALOG_CALL && |sync|::sync_row_tag(c_row) == 111u8);
+    let a_ok: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(93u8, 74u8, 0u64);
+    require_true(a_ok.kind == |sync|::SYNC_ROW_ATOMIC && |sync|::sync_row_tag(a_ok) == 74u8);
+    let a_bad: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(131u8, 76u8, 0u64);
+    require_true(a_bad.kind == |sync|::SYNC_ROW_OTHER && a_bad.tag == 255u8);
+    let f_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(119u8, 0u8, 0u64);
+    require_true(f_row.kind == |sync|::SYNC_ROW_FENCE && |sync|::sync_row_tag(f_row) == 76u8);
+    require_true(!|sync|::sync_row_reviewed(f_row) && !|sync|::sync_row_reviewed_for_publication(f_row));
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(127u8, 0u8, 0u64)) == 125u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(129u8, 0u8, 0u64)) == 125u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(130u8, 0u8, 0u64)) == 125u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(128u8, 0u8, 0u64)) == 126u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(126u8, 0u8, 0u64)) == 141u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(154u8, 0u8, 0u64)) == 141u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(145u8, 0u8, 0u64)) == 77u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(158u8, 0u8, 0u64)) == 77u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(146u8, 0u8, 0u64)) == 78u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(159u8, 0u8, 0u64)) == 0u8);
+    // Retired and unassigned tags fail closed to 255.
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(0u8, 0u8, 0u64)) == 255u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(48u8, 0u8, 0u64)) == 255u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(55u8, 0u8, 0u64)) == 255u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(61u8, 0u8, 0u64)) == 255u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(109u8, 0u8, 0u64)) == 255u8);
+    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(160u8, 0u8, 0u64)) == 255u8);
+
+    machine check_all_wire_tags(
+        tag: u16
+    )
+        requires tag <= 256u16
+        terminates by 256u16 - tag
+        crashes? Trap
+    {
+        match tag < 256u16 {
+            false -> {},
+            true -> {
+                let op: u8 = tag as u8;
+                let admitted: bool8 = |sync|::is_policy_wire_operation(op);
+                require_true(admitted == expected_policy_wire_op(op));
+                match admitted {
+                    true -> {
+                        let row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(op, 0u8, 0u64);
+                        require_true(row.kind == |sync|::SYNC_ROW_OTHER && row.tag == |sync|::TAG_ORDINARY);
+                    },
+                    false -> {}
+                };
+                let term_kind: u8 = |sync|::sync_term_kind_for_wire_tag(op);
+                let expected_term: u8 = match op {
+                    2u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    4u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    13u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    14u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    15u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    16u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    18u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    20u8 -> |sync|::TERM_POLICY_ALLOWED,
+                    17u8 -> |sync|::TERM_PROCESS_EXIT,
+                    21u8 -> |sync|::TERM_PRIVILEGE_EXIT,
+                    19u8 -> |sync|::TERM_INVOKE_NO_NORMAL,
+                    _ -> |sync|::TERM_INVALID
+                };
+                require_true(term_kind == expected_term);
+                check_all_wire_tags(tag + 1u16)
+            }
+        };
+    }
+}
+
+public machine test_inventory_review_parity_and_terminator_fail_closed()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
+    let no_machines: [|sync|::SyncMachineRow; 0] = [];
+    let no_blocks: [|sync|::SyncBlockRow; 0] = [];
+    let no_ops: [|sync|::SyncOperationRow; 0] = [];
+    let no_envelopes: [bool8; 0] = [];
+    let default_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: false,
+        has_fence: false,
+        prepared: false,
+        provider_crossings_ok: false
+    };
+    let entryless: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_NONE,
+        entry_id: 0u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: false,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+
+    // 1. Empty declaration-only inventory passes, while global 121/122/153 fail closed.
+    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).status == |sync|::POLICY_OK);
+
+    mutable with_susp: |sync|::SyncModuleSummary = entryless;
+    with_susp.has_suspension_tables = true;
+    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).tag == 121u8);
+
+    mutable with_irq: |sync|::SyncModuleSummary = entryless;
+    with_irq.has_installed_interrupts = true;
+    with_irq.interrupts_reviewed = true;
+    require_true(|sync|::review_inventory(@with_irq, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).tag == 153u8);
+
+    // 2. Open callable parameter (`CallMachine`, 111) admitted only when descriptors_empty.
+    let mach: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
+    let blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let cat_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_catalog_call(), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let open_desc_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: true,
+        has_fence: false,
+        prepared: false,
+        provider_crossings_ok: false
+    };
+    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @cat_op[..], open_desc_opts, @no_envelopes[..]).status == |sync|::POLICY_OK);
+    let foreign_desc: |sync|::PolicyReviewResult = |sync|::review_inventory(
+        @entryless,
+        @no_boundaries[..],
+        @mach[..],
+        @blk[..],
+        @cat_op[..],
+        default_opts,
+        @no_envelopes[..]
+    );
+    require_true(foreign_desc.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && foreign_desc.machine_id == 1u64 && foreign_desc.tag == 111u8);
+
+    // 3. AtomicFence (76) requires has_fence && prepared && per-machine envelope in inventory,
+    //    and remains refused by executable publication.
+    let fence_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_fence(), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let fence_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: false,
+        has_fence: true,
+        prepared: true,
+        provider_crossings_ok: false
+    };
+    let env_ok: [bool8; 1] = [true];
+    let env_bad: [bool8; 1] = [false];
+    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..], fence_opts, @env_ok[..]).status == |sync|::POLICY_OK);
+    let fence_no_env: |sync|::PolicyReviewResult = |sync|::review_inventory(
+        @entryless,
+        @no_boundaries[..],
+        @mach[..],
+        @blk[..],
+        @fence_op[..],
+        fence_opts,
+        @env_bad[..]
+    );
+    require_true(fence_no_env.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && fence_no_env.machine_id == 1u64 && fence_no_env.tag == 76u8);
+    let fence_short_env: |sync|::PolicyReviewResult = |sync|::review_inventory(
+        @entryless,
+        @no_boundaries[..],
+        @mach[..],
+        @blk[..],
+        @fence_op[..],
+        fence_opts,
+        @no_envelopes[..]
+    );
+    require_true(fence_short_env.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && fence_short_env.tag == 76u8);
+    let fence_unprepared: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: false,
+        has_fence: true,
+        prepared: false,
+        provider_crossings_ok: false
+    };
+    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..], fence_unprepared, @env_ok[..]).tag == 76u8);
+    let fence_pub: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..]);
+    require_true(!fence_pub.admitted && fence_pub.machine_id == 1u64 && fence_pub.tag == 76u8);
+
+    // 4. Suspension (121) in inventory admitted only with provider_crossings_ok && prepared.
+    let susp_opts_ok: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: false,
+        has_fence: false,
+        prepared: true,
+        provider_crossings_ok: true
+    };
+    let susp_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(121u8), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
+    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @mach[..], @blk[..], @susp_op[..], susp_opts_ok, @no_envelopes[..]).status == |sync|::POLICY_OK);
+    let susp_opts_unprepared: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
+        descriptors_empty: false,
+        has_fence: false,
+        prepared: false,
+        provider_crossings_ok: true
+    };
+    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @mach[..], @blk[..], @susp_op[..], susp_opts_unprepared, @no_envelopes[..]).tag == 121u8);
+
+    // 5. Terminator fail-closed checks: TERM_INVALID fails closed (255), while
+    //    TERM_INVOKE_NO_NORMAL passes ordinary inventory/publication yet is refused in policy review.
+    let ord_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(|sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let bad_term_blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_INVALID, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let bad_term_res: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @bad_term_blk[..], @ord_op[..]);
+    require_true(!bad_term_res.admitted && bad_term_res.machine_id == 1u64 && bad_term_res.tag == 255u8);
+
+    let invoke_term_blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_INVOKE_NO_NORMAL, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    require_true(|sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @invoke_term_blk[..], @ord_op[..]).admitted);
+    let single_root: [u64; 1] = [1u64];
+    mutable seen: [bool8; 1] = [false];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+    require_true(|sync|::review_policy_bodies(@mach[..], @invoke_term_blk[..], @ord_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_ERR_UNSUPPORTED_EXIT);
+
+    // 6. Calling-policy package review twin driven by wire op classification:
+    //    EstablishPrimitiveLocal (117u8) is admitted; RegisterAccess (121u8) is refused.
+    let prim_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_for_wire_op(117u8, 0u8, 0u64), has_suspension_crossing: false, is_policy_allowed: |sync|::is_policy_wire_operation(117u8), has_direct_callee: false, direct_callee_id: 0u64 }];
+    require_true(|sync|::review_policy_bodies(@mach[..], @blk[..], @prim_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_OK);
+
+    let reg_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_for_wire_op(121u8, 0u8, 0u64), has_suspension_crossing: false, is_policy_allowed: |sync|::is_policy_wire_operation(121u8), has_direct_callee: false, direct_callee_id: 0u64 }];
+    require_true(|sync|::review_policy_bodies(@mach[..], @blk[..], @reg_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_ERR_UNSUPPORTED_OPERATION);
+}
