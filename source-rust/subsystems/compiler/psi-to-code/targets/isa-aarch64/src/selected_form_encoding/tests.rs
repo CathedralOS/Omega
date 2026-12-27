@@ -1274,1113 +1274,226 @@ fn call_templates_and_callback_fields_cover_linux_macos_and_windows_arm64() {
     }
 }
 
+// Pair a selected kind with the same-named family. The expected words
+// and physical register names are independent of the encoder's tables.
+macro_rules! golden_words {
+    ($( $kind:ident $({ $($fields:tt)* })? [$($register:literal),*] => $words:expr; )+) => {
+        &[$((
+            Kind::$kind $({ $($fields)* })?,
+            Fam::$kind,
+            &[$($register),*],
+            &$words,
+        ),)+]
+    };
+}
+
 #[test]
 fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
     let p = phys();
-    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
-        (
-            Kind::PackedCmpEqU8x16,
-            Fam::PackedCmpEqU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_8c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpGtI8x16,
-            Fam::PackedCmpGtI8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_3400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedBitAndU8x16,
-            Fam::PackedBitAndU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMovemaskU8x16,
-            Fam::PackedMovemaskU8x16,
-            &["x0", "x1", "x9"],
-            &[
-                0x3dc0_0000,
-                0x4f09_0400,
-                0xd280_4029,
-                0xf2a1_0089,
-                0xf2c4_0209,
-                0xf2f0_0809,
-                0x4e08_0d21,
-                0x4e21_1c00,
-                0x4f00_0401,
-                0x4e21_bc00,
-                0x4e21_bc00,
-                0x4e21_bc00,
-                0xbd00_0020,
-            ],
-        ),
-        (
-            Kind::PackedCmpEqU8x16Reg,
-            Fam::PackedCmpEqU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_8c20],
-        ),
-        (
-            Kind::PackedCmpGtI8x16Reg,
-            Fam::PackedCmpGtI8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_3420],
-        ),
-        (
-            Kind::PackedAddI16x8Reg,
-            Fam::PackedAddI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_8420],
-        ),
-        (
-            Kind::PackedSubI16x8Reg,
-            Fam::PackedSubI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_8420],
-        ),
-        (
-            Kind::PackedMulI16x8Reg,
-            Fam::PackedMulI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_9c20],
-        ),
-        (
-            Kind::PackedAddU8x16Reg,
-            Fam::PackedAddU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_8420],
-        ),
-        (
-            Kind::PackedBitXorU64x2Reg,
-            Fam::PackedBitXorU64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_1c20],
-        ),
-        (
-            Kind::PackedBitOrU8x16Reg,
-            Fam::PackedBitOrU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_1c20],
-        ),
-        (
-            Kind::PackedBitAndU8x16Reg,
-            Fam::PackedBitAndU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_1c20],
-        ),
-        (
-            Kind::PackedSubU8x16,
-            Fam::PackedSubU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_8400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinU8x16,
-            Fam::PackedMinU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_6c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxU8x16,
-            Fam::PackedMaxU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpEqU32x4,
-            Fam::PackedCmpEqU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_8c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpGtI32x4,
-            Fam::PackedCmpGtI32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_3400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSubU8x16Reg,
-            Fam::PackedSubU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_8420],
-        ),
-        (
-            Kind::PackedMinU8x16Reg,
-            Fam::PackedMinU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_6c20],
-        ),
-        (
-            Kind::PackedTblU8x16RawReg,
-            Fam::PackedTblU8x16RawReg,
-            &["q1", "q2", "q0"],
-            &[0x4f04_e5ff, 0x4e3f_1c5f, 0x4e1f_0020],
-        ),
-        (
-            Kind::PackedMaxU8x16Reg,
-            Fam::PackedMaxU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_6420],
-        ),
-        (
-            Kind::PackedCmpEqU32x4Reg,
-            Fam::PackedCmpEqU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ea2_8c20],
-        ),
-        (
-            Kind::PackedCmpGtI32x4Reg,
-            Fam::PackedCmpGtI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_3420],
-        ),
-        (
-            Kind::PackedDivF32x4,
-            Fam::PackedDivF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_fc00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedAddF64x2,
-            Fam::PackedAddF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_d400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSubF64x2,
-            Fam::PackedSubF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_d400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMulF64x2,
-            Fam::PackedMulF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_dc00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedDivF64x2,
-            Fam::PackedDivF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_fc00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinF32x4,
-            Fam::PackedMinF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_c400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxF32x4,
-            Fam::PackedMaxF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_c400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinF64x2,
-            Fam::PackedMinF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_c400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxF64x2,
-            Fam::PackedMaxF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_c400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinF32x4Reg,
-            Fam::PackedMinF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_c420],
-        ),
-        (
-            Kind::PackedMaxF32x4Reg,
-            Fam::PackedMaxF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_c420],
-        ),
-        (
-            Kind::PackedMinF64x2Reg,
-            Fam::PackedMinF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ee2_c420],
-        ),
-        (
-            Kind::PackedMaxF64x2Reg,
-            Fam::PackedMaxF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_c420],
-        ),
-        (
-            Kind::PackedDivF32x4Reg,
-            Fam::PackedDivF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_fc20],
-        ),
-        (
-            Kind::PackedAddF64x2Reg,
-            Fam::PackedAddF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_d420],
-        ),
-        (
-            Kind::PackedSubF64x2Reg,
-            Fam::PackedSubF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ee2_d420],
-        ),
-        (
-            Kind::PackedMulF64x2Reg,
-            Fam::PackedMulF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_dc20],
-        ),
-        (
-            Kind::PackedDivF64x2Reg,
-            Fam::PackedDivF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_fc20],
-        ),
-        (
-            Kind::PackedCmpEqF32x4,
-            Fam::PackedCmpEqF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_e400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpLtF32x4,
-            Fam::PackedCmpLtF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea0_e420, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpLeF32x4,
-            Fam::PackedCmpLeF32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e20_e420, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpEqF64x2,
-            Fam::PackedCmpEqF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_e400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpLtF64x2,
-            Fam::PackedCmpLtF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ee0_e420, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpLeF64x2,
-            Fam::PackedCmpLeF64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e60_e420, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpEqF32x4Reg,
-            Fam::PackedCmpEqF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_e420],
-        ),
-        (
-            Kind::PackedCmpLtF32x4Reg,
-            Fam::PackedCmpLtF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ea1_e440],
-        ),
-        (
-            Kind::PackedCmpLeF32x4Reg,
-            Fam::PackedCmpLeF32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e21_e440],
-        ),
-        (
-            Kind::PackedCmpEqF64x2Reg,
-            Fam::PackedCmpEqF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_e420],
-        ),
-        (
-            Kind::PackedCmpLtF64x2Reg,
-            Fam::PackedCmpLtF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ee1_e440],
-        ),
-        (
-            Kind::PackedCmpLeF64x2Reg,
-            Fam::PackedCmpLeF64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e61_e440],
-        ),
-        (
-            Kind::PackedMulHighI16x8,
-            Fam::PackedMulHighI16x8,
-            &["x0", "x1", "x2"],
-            &[
-                0x3dc0_0000,
-                0x3dc0_0021,
-                0x0e61_c002,
-                0x4e61_c003,
-                0x4e43_5840,
-                0x3d80_0040,
-            ],
-        ),
-        (
-            Kind::PackedMulHighI16x8Reg,
-            Fam::PackedMulHighI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x0e62_c03c, 0x4e62_c03d, 0x4e5d_5b80],
-        ),
-        (
-            Kind::PackedMulHighRoundScaleI16x8,
-            Fam::PackedMulHighRoundScaleI16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_b400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMulHighRoundScaleI16x8Reg,
-            Fam::PackedMulHighRoundScaleI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_b420],
-        ),
-        (
-            Kind::PackedAddU64x2,
-            Fam::PackedAddU64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_8400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSubU64x2,
-            Fam::PackedSubU64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ee1_8400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxI16x8,
-            Fam::PackedMaxI16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpEqI16x8,
-            Fam::PackedCmpEqI16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_8c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedAddU64x2Reg,
-            Fam::PackedAddU64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ee2_8420],
-        ),
-        (
-            Kind::PackedSubU64x2Reg,
-            Fam::PackedSubU64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ee2_8420],
-        ),
-        (
-            Kind::PackedMaxI16x8Reg,
-            Fam::PackedMaxI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_6420],
-        ),
-        (
-            Kind::PackedCmpEqI16x8Reg,
-            Fam::PackedCmpEqI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_8c20],
-        ),
-        (
-            Kind::PackedSaturatingAddU8x16,
-            Fam::PackedSaturatingAddU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_0c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingSubU8x16,
-            Fam::PackedSaturatingSubU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_2c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingAddI8x16,
-            Fam::PackedSaturatingAddI8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_0c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingSubI8x16,
-            Fam::PackedSaturatingSubI8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_2c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingAddI16x8,
-            Fam::PackedSaturatingAddI16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_0c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingSubI16x8,
-            Fam::PackedSaturatingSubI16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_2c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingAddU16x8,
-            Fam::PackedSaturatingAddU16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_0c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingSubU16x8,
-            Fam::PackedSaturatingSubU16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_2c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedSaturatingAddU8x16Reg,
-            Fam::PackedSaturatingAddU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_0c20],
-        ),
-        (
-            Kind::PackedSaturatingSubU8x16Reg,
-            Fam::PackedSaturatingSubU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_2c20],
-        ),
-        (
-            Kind::PackedSaturatingAddI8x16Reg,
-            Fam::PackedSaturatingAddI8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_0c20],
-        ),
-        (
-            Kind::PackedSaturatingSubI8x16Reg,
-            Fam::PackedSaturatingSubI8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_2c20],
-        ),
-        (
-            Kind::PackedSaturatingAddI16x8Reg,
-            Fam::PackedSaturatingAddI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_0c20],
-        ),
-        (
-            Kind::PackedSaturatingSubI16x8Reg,
-            Fam::PackedSaturatingSubI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_2c20],
-        ),
-        (
-            Kind::PackedSaturatingAddU16x8Reg,
-            Fam::PackedSaturatingAddU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_0c20],
-        ),
-        (
-            Kind::PackedSaturatingSubU16x8Reg,
-            Fam::PackedSaturatingSubU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_2c20],
-        ),
-        (
-            Kind::PackedMinI8x16,
-            Fam::PackedMinI8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_6c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxI8x16,
-            Fam::PackedMaxI8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinU16x8,
-            Fam::PackedMinU16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_6c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxU16x8,
-            Fam::PackedMaxU16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinI32x4,
-            Fam::PackedMinI32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxI32x4,
-            Fam::PackedMaxI32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinU32x4,
-            Fam::PackedMinU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMaxU32x4,
-            Fam::PackedMaxU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMinI8x16Reg,
-            Fam::PackedMinI8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_6c20],
-        ),
-        (
-            Kind::PackedMaxI8x16Reg,
-            Fam::PackedMaxI8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_6420],
-        ),
-        (
-            Kind::PackedMinU16x8Reg,
-            Fam::PackedMinU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_6c20],
-        ),
-        (
-            Kind::PackedMaxU16x8Reg,
-            Fam::PackedMaxU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_6420],
-        ),
-        (
-            Kind::PackedMinI32x4Reg,
-            Fam::PackedMinI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_6c20],
-        ),
-        (
-            Kind::PackedMaxI32x4Reg,
-            Fam::PackedMaxI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_6420],
-        ),
-        (
-            Kind::PackedMinU32x4Reg,
-            Fam::PackedMinU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ea2_6c20],
-        ),
-        (
-            Kind::PackedMaxU32x4Reg,
-            Fam::PackedMaxU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ea2_6420],
-        ),
-        (
-            Kind::PackedAvgU8x16,
-            Fam::PackedAvgU8x16,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_1400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedAvgU16x8,
-            Fam::PackedAvgU16x8,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_1400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedMulHighU16x8,
-            Fam::PackedMulHighU16x8,
-            &["x0", "x1", "x2"],
-            &[
-                0x3dc0_0000,
-                0x3dc0_0021,
-                0x2e61_c002,
-                0x6e61_c003,
-                0x4e43_5840,
-                0x3d80_0040,
-            ],
-        ),
-        (
-            Kind::PackedMulAddWordsToI32x4,
-            Fam::PackedMulAddWordsToI32x4,
-            &["x0", "x1", "x2"],
-            &[
-                0x3dc0_0000,
-                0x3dc0_0021,
-                0x0e61_c002,
-                0x4e61_c003,
-                0x4ea3_bc40,
-                0x3d80_0040,
-            ],
-        ),
-        (
-            Kind::PackedMulAddBytesU8I8SatToI16x8,
-            Fam::PackedMulAddBytesU8I8SatToI16x8,
-            &["x0", "x1", "x2"],
-            &[
-                0x3dc0_0000,
-                0x3dc0_0021,
-                0x2f08_a402,
-                0x0f08_a423,
-                0x4e63_9c42,
-                0x6f08_a403,
-                0x4f08_a420,
-                0x4e60_9c63,
-                0x4e43_1840,
-                0x4e43_5841,
-                0x4e61_0c00,
-                0x3d80_0040,
-            ],
-        ),
-        (
-            Kind::PackedCmpEqU64x2,
-            Fam::PackedCmpEqU64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6ee1_8c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedCmpGtI64x2,
-            Fam::PackedCmpGtI64x2,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_3400, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedAvgU8x16Reg,
-            Fam::PackedAvgU8x16Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_1420],
-        ),
-        (
-            Kind::PackedAvgU16x8Reg,
-            Fam::PackedAvgU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e62_1420],
-        ),
-        (
-            Kind::PackedMulHighU16x8Reg,
-            Fam::PackedMulHighU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x2e62_c03c, 0x6e62_c03d, 0x4e5d_5b80],
-        ),
-        (
-            Kind::PackedMulAddWordsToI32x4Reg,
-            Fam::PackedMulAddWordsToI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x0e62_c03c, 0x4e62_c03d, 0x4ebd_bf80],
-        ),
-        (
-            Kind::PackedMulAddBytesU8I8SatToI16x8Reg,
-            Fam::PackedMulAddBytesU8I8SatToI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[
-                0x2f08_a43c,
-                0x0f08_a45d,
-                0x4e7d_9f9c,
-                0x6f08_a43d,
-                0x4f08_a45e,
-                0x4e7e_9fbd,
-                0x4e5d_1b9e,
-                0x4e5d_5b9d,
-                0x4e7d_0fc0,
-            ],
-        ),
-        (
-            Kind::PackedCmpEqU64x2Reg,
-            Fam::PackedCmpEqU64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x6ee2_8c20],
-        ),
-        (
-            Kind::PackedCmpGtI64x2Reg,
-            Fam::PackedCmpGtI64x2Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ee2_3420],
-        ),
-        (
-            Kind::PackedSqrtF32x4,
-            Fam::PackedSqrtF32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6ea1_f800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedSqrtF64x2,
-            Fam::PackedSqrtF64x2,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6ee1_f800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedSqrtF32x4Reg,
-            Fam::PackedSqrtF32x4Reg,
-            &["q1", "q0"],
-            &[0x6ea1_f820],
-        ),
-        (
-            Kind::PackedNegF32x4,
-            Fam::PackedNegF32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6ea0_f800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedNegF32x4Reg,
-            Fam::PackedNegF32x4Reg,
-            &["q1", "q0"],
-            &[0x6ea0_f820],
-        ),
-        (
-            Kind::PackedBitSelectF32x4,
-            Fam::PackedBitSelectF32x4,
-            &["x0", "x1", "x2", "x3"],
-            &[
-                0x3dc0_0000,
-                0x3dc0_0021,
-                0x3dc0_0042,
-                0x6e62_1c20,
-                0x3d80_0060,
-            ],
-        ),
-        (
-            Kind::PackedBitSelectF32x4Reg,
-            Fam::PackedBitSelectF32x4Reg,
-            &["q0", "q1", "q2", "q0"],
-            &[0x6e62_1c20],
-        ),
-        (
-            Kind::PackedBitSelectF32x4Reg,
-            Fam::PackedBitSelectF32x4Reg,
-            &["q2", "q1", "q0", "q0"],
-            &[0x6ea2_1c20],
-        ),
-        (
-            Kind::PackedBitSelectF32x4Reg,
-            Fam::PackedBitSelectF32x4Reg,
-            &["q2", "q0", "q1", "q0"],
-            &[0x6ee2_1c20],
-        ),
-        (
-            Kind::PackedBitSelectF32x4Reg,
-            Fam::PackedBitSelectF32x4Reg,
-            &["q3", "q1", "q2", "q0"],
-            &[0x4ea3_1c60, 0x6e62_1c20],
-        ),
-        (
-            Kind::PackedLoad32ZeroExtendIndexed,
-            Fam::PackedLoad32ZeroExtendIndexed,
-            &["x1", "x2", "q0"],
-            &[0xbc62_7820],
-        ),
-        (
-            Kind::PackedStore32Indexed,
-            Fam::PackedStore32Indexed,
-            &["x1", "x2", "q0"],
-            &[0xbc22_7820],
-        ),
-        (
-            Kind::PackedNarrowI32x4ToI16x4WrappingReg,
-            Fam::PackedNarrowI32x4ToI16x4WrappingReg,
-            &["q1", "q0"],
-            &[0x0e61_2820],
-        ),
-        (
-            Kind::PackedNarrowI32x4ToI16x4SaturatingReg,
-            Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
-            &["q1", "q0"],
-            &[0x0e61_4820],
-        ),
-        (
-            Kind::PackedNarrowI16x8ToU8x8SaturatingReg,
-            Fam::PackedNarrowI16x8ToU8x8SaturatingReg,
-            &["q1", "q0"],
-            &[0x2e21_2820],
-        ),
-        (
-            Kind::PackedLoad64ZeroExtendIndexed {
-                byte_offset: 0,
-                scale: 1,
-            },
-            Fam::PackedLoad64ZeroExtendIndexed,
-            &["x1", "x2", "q0"],
-            &[0xfc62_6820],
-        ),
-        (
-            Kind::PackedLoad64ZeroExtendIndexed {
-                byte_offset: 0,
-                scale: 8,
-            },
-            Fam::PackedLoad64ZeroExtendIndexed,
-            &["x1", "x2", "q0"],
-            &[0xfc62_7820],
-        ),
-        (
-            Kind::PackedWidenHighU8x16ToI16x8Reg,
-            Fam::PackedWidenHighU8x16ToI16x8Reg,
-            &["q1", "q0"],
-            &[0x6f08_a420],
-        ),
-        (
-            Kind::PackedWidenMulHighU8x16ToU16x8Reg,
-            Fam::PackedWidenMulHighU8x16ToU16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_c020],
-        ),
-        (
-            Kind::PackedWidenMulAddHighU8x16ToU16x8Reg,
-            Fam::PackedWidenMulAddHighU8x16ToU16x8Reg,
-            &["q1", "q2", "q0", "q0"],
-            &[0x6e22_8020],
-        ),
-        (
-            Kind::PackedWidenMulHighI16x8ToI32x4Reg,
-            Fam::PackedWidenMulHighI16x8ToI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e62_c020],
-        ),
-        (
-            Kind::PackedWidenMulAddHighI16x8ToI32x4Reg,
-            Fam::PackedWidenMulAddHighI16x8ToI32x4Reg,
-            &["q1", "q2", "q0", "q0"],
-            &[0x4e62_8020],
-        ),
-        (
-            Kind::PackedWidenMulI16x4ToI32x4Reg,
-            Fam::PackedWidenMulI16x4ToI32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x0e62_c020],
-        ),
-        (
-            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
-            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
-            &["q1", "q2", "q0", "q0"],
-            &[0x0e62_8020],
-        ),
-        (
-            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
-            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
-            &["q1", "q2", "q3", "q0"],
-            &[0x4ea3_1c60, 0x0e62_8020],
-        ),
-        (
-            Kind::PackedWidenMulAddI16x4ToI32x4Reg,
-            Fam::PackedWidenMulAddI16x4ToI32x4Reg,
-            &["q1", "q2", "q3", "q1"],
-            &[0x4ea3_1c7f, 0x0e62_803f, 0x4ebf_1fe1],
-        ),
-        (
-            Kind::PackedStore64Indexed {
-                byte_offset: 0,
-                scale: 1,
-            },
-            Fam::PackedStore64Indexed,
-            &["x1", "x2", "q0"],
-            &[0xfc22_6820],
-        ),
-        (
-            Kind::PackedStore64Indexed {
-                byte_offset: 0,
-                scale: 8,
-            },
-            Fam::PackedStore64Indexed,
-            &["x1", "x2", "q0"],
-            &[0xfc22_7820],
-        ),
-        (
-            Kind::PackedLoad128Indexed {
-                byte_offset: 0,
-                scale: 1,
-            },
-            Fam::PackedLoad128Indexed,
-            &["x1", "x2", "q0"],
-            &[0x3ce2_6820],
-        ),
-        (
-            Kind::PackedLoad128Indexed {
-                byte_offset: 0,
-                scale: 16,
-            },
-            Fam::PackedLoad128Indexed,
-            &["x1", "x2", "q0"],
-            &[0x3ce2_7820],
-        ),
-        (
-            Kind::PackedStore128Indexed {
-                byte_offset: 0,
-                scale: 1,
-            },
-            Fam::PackedStore128Indexed,
-            &["x1", "x2", "q0"],
-            &[0x3ca2_6820],
-        ),
-        (
-            Kind::PackedStore128Indexed {
-                byte_offset: 0,
-                scale: 16,
-            },
-            Fam::PackedStore128Indexed,
-            &["x1", "x2", "q0"],
-            &[0x3ca2_7820],
-        ),
-        (
-            Kind::PackedSqrtF64x2Reg,
-            Fam::PackedSqrtF64x2Reg,
-            &["q1", "q0"],
-            &[0x6ee1_f820],
-        ),
-        (
-            Kind::PackedConvertI32x4ToF32x4,
-            Fam::PackedConvertI32x4ToF32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4e21_d800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedConvertF32x4ToI32x4Saturating,
-            Fam::PackedConvertF32x4ToI32x4Saturating,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4ea1_b800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedConvertI32x4ToF32x4Reg,
-            Fam::PackedConvertI32x4ToF32x4Reg,
-            &["q1", "q0"],
-            &[0x4e21_d820],
-        ),
-        (
-            Kind::PackedConvertF32x4ToI32x4SaturatingReg,
-            Fam::PackedConvertF32x4ToI32x4SaturatingReg,
-            &["q1", "q0"],
-            &[0x4ea1_b820],
-        ),
-        (
-            Kind::PackedShiftLeftI16x8 { count: 7 },
-            Fam::PackedShiftLeftI16x8,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4f17_5400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftRightLogicalI16x8 { count: 15 },
-            Fam::PackedShiftRightLogicalI16x8,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6f11_0400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftLeftU64x2 { count: 40 },
-            Fam::PackedShiftLeftU64x2,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4f68_5400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU64x2 { count: 63 },
-            Fam::PackedShiftRightLogicalU64x2,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6f41_0400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftLeftI16x8Reg { count: 7 },
-            Fam::PackedShiftLeftI16x8Reg,
-            &["q1", "q0"],
-            &[0x4f17_5420],
-        ),
-        (
-            Kind::PackedShiftRightLogicalI16x8Reg { count: 15 },
-            Fam::PackedShiftRightLogicalI16x8Reg,
-            &["q1", "q0"],
-            &[0x6f11_0420],
-        ),
-        (
-            Kind::PackedShiftLeftU64x2Reg { count: 40 },
-            Fam::PackedShiftLeftU64x2Reg,
-            &["q1", "q0"],
-            &[0x4f68_5420],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU64x2Reg { count: 63 },
-            Fam::PackedShiftRightLogicalU64x2Reg,
-            &["q1", "q0"],
-            &[0x6f41_0420],
-        ),
-        (
-            Kind::PackedShiftLeftBytesU8x16 { count: 4 },
-            Fam::PackedShiftLeftBytesU8x16,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6f00_e401, 0x6e00_6020, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftRightBytesU8x16 { count: 15 },
-            Fam::PackedShiftRightBytesU8x16,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6f00_e401, 0x6e01_7800, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftLeftBytesU8x16Reg { count: 4 },
-            Fam::PackedShiftLeftBytesU8x16Reg,
-            &["q1", "q0"],
-            &[0x6f00_e41f, 0x6e01_63e0],
-        ),
-        (
-            Kind::PackedShiftLeftBytesU8x16Reg { count: 0 },
-            Fam::PackedShiftLeftBytesU8x16Reg,
-            &["q1", "q0"],
-            &[0x6f00_e41f, 0x6e1f_0020],
-        ),
-        (
-            Kind::PackedShiftRightBytesU8x16Reg { count: 15 },
-            Fam::PackedShiftRightBytesU8x16Reg,
-            &["q1", "q0"],
-            &[0x6f00_e41f, 0x6e1f_7820],
-        ),
-        (
-            Kind::PackedShuffleU32x4 { control: 0x00 },
-            Fam::PackedShuffleU32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4e04_0401, 0x3d80_0021],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0x55 },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x4e0c_0420],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0xe4 },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x4ea1_1c20],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0xb1 },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x4ea0_0820],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0x4e },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x6e01_4020],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0x1b },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x4ea0_0820, 0x6e00_4000],
-        ),
-        (
-            Kind::PackedShuffleU32x4Reg { control: 0x72 },
-            Fam::PackedShuffleU32x4Reg,
-            &["q1", "q0"],
-            &[0x6e04_4420, 0x6e0c_0420, 0x6e14_6420, 0x6e1c_2420],
-        ),
-    ];
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = golden_words! {
+        PackedCmpEqU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_8c00, 0x3d80_0040];
+        PackedCmpGtI8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e21_3400, 0x3d80_0040];
+        PackedBitAndU8x16 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040];
+        PackedMovemaskU8x16 ["x0", "x1", "x9"] => [
+            0x3dc0_0000, 0x4f09_0400, 0xd280_4029, 0xf2a1_0089, 0xf2c4_0209, 0xf2f0_0809,
+            0x4e08_0d21, 0x4e21_1c00, 0x4f00_0401, 0x4e21_bc00, 0x4e21_bc00, 0x4e21_bc00,
+            0xbd00_0020,
+        ];
+        PackedCmpEqU8x16Reg ["q1", "q2", "q0"] => [0x6e22_8c20];
+        PackedCmpGtI8x16Reg ["q1", "q2", "q0"] => [0x4e22_3420];
+        PackedAddI16x8Reg ["q1", "q2", "q0"] => [0x4e62_8420];
+        PackedSubI16x8Reg ["q1", "q2", "q0"] => [0x6e62_8420];
+        PackedMulI16x8Reg ["q1", "q2", "q0"] => [0x4e62_9c20];
+        PackedAddU8x16Reg ["q1", "q2", "q0"] => [0x4e22_8420];
+        PackedBitXorU64x2Reg ["q1", "q2", "q0"] => [0x6e22_1c20];
+        PackedBitOrU8x16Reg ["q1", "q2", "q0"] => [0x4ea2_1c20];
+        PackedBitAndU8x16Reg ["q1", "q2", "q0"] => [0x4e22_1c20];
+        PackedSubU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_8400, 0x3d80_0040];
+        PackedMinU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_6c00, 0x3d80_0040];
+        PackedMaxU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_6400, 0x3d80_0040];
+        PackedCmpEqU32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ea1_8c00, 0x3d80_0040];
+        PackedCmpGtI32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_3400, 0x3d80_0040];
+        PackedSubU8x16Reg ["q1", "q2", "q0"] => [0x6e22_8420];
+        PackedMinU8x16Reg ["q1", "q2", "q0"] => [0x6e22_6c20];
+        PackedTblU8x16RawReg ["q1", "q2", "q0"] => [0x4f04_e5ff, 0x4e3f_1c5f, 0x4e1f_0020];
+        PackedMaxU8x16Reg ["q1", "q2", "q0"] => [0x6e22_6420];
+        PackedCmpEqU32x4Reg ["q1", "q2", "q0"] => [0x6ea2_8c20];
+        PackedCmpGtI32x4Reg ["q1", "q2", "q0"] => [0x4ea2_3420];
+        PackedDivF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_fc00, 0x3d80_0040];
+        PackedAddF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e61_d400, 0x3d80_0040];
+        PackedSubF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ee1_d400, 0x3d80_0040];
+        PackedMulF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_dc00, 0x3d80_0040];
+        PackedDivF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_fc00, 0x3d80_0040];
+        PackedMinF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_c400, 0x3d80_0040];
+        PackedMaxF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e21_c400, 0x3d80_0040];
+        PackedMinF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ee1_c400, 0x3d80_0040];
+        PackedMaxF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e61_c400, 0x3d80_0040];
+        PackedMinF32x4Reg ["q1", "q2", "q0"] => [0x4ea2_c420];
+        PackedMaxF32x4Reg ["q1", "q2", "q0"] => [0x4e22_c420];
+        PackedMinF64x2Reg ["q1", "q2", "q0"] => [0x4ee2_c420];
+        PackedMaxF64x2Reg ["q1", "q2", "q0"] => [0x4e62_c420];
+        PackedDivF32x4Reg ["q1", "q2", "q0"] => [0x6e22_fc20];
+        PackedAddF64x2Reg ["q1", "q2", "q0"] => [0x4e62_d420];
+        PackedSubF64x2Reg ["q1", "q2", "q0"] => [0x4ee2_d420];
+        PackedMulF64x2Reg ["q1", "q2", "q0"] => [0x6e62_dc20];
+        PackedDivF64x2Reg ["q1", "q2", "q0"] => [0x6e62_fc20];
+        PackedCmpEqF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e21_e400, 0x3d80_0040];
+        PackedCmpLtF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ea0_e420, 0x3d80_0040];
+        PackedCmpLeF32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e20_e420, 0x3d80_0040];
+        PackedCmpEqF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e61_e400, 0x3d80_0040];
+        PackedCmpLtF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ee0_e420, 0x3d80_0040];
+        PackedCmpLeF64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e60_e420, 0x3d80_0040];
+        PackedCmpEqF32x4Reg ["q1", "q2", "q0"] => [0x4e22_e420];
+        PackedCmpLtF32x4Reg ["q1", "q2", "q0"] => [0x6ea1_e440];
+        PackedCmpLeF32x4Reg ["q1", "q2", "q0"] => [0x6e21_e440];
+        PackedCmpEqF64x2Reg ["q1", "q2", "q0"] => [0x4e62_e420];
+        PackedCmpLtF64x2Reg ["q1", "q2", "q0"] => [0x6ee1_e440];
+        PackedCmpLeF64x2Reg ["q1", "q2", "q0"] => [0x6e61_e440];
+        PackedMulHighI16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x0e61_c002, 0x4e61_c003, 0x4e43_5840, 0x3d80_0040];
+        PackedMulHighI16x8Reg ["q1", "q2", "q0"] => [0x0e62_c03c, 0x4e62_c03d, 0x4e5d_5b80];
+        PackedMulHighRoundScaleI16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e61_b400, 0x3d80_0040];
+        PackedMulHighRoundScaleI16x8Reg ["q1", "q2", "q0"] => [0x6e62_b420];
+        PackedAddU64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ee1_8400, 0x3d80_0040];
+        PackedSubU64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ee1_8400, 0x3d80_0040];
+        PackedMaxI16x8 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e61_6400, 0x3d80_0040];
+        PackedCmpEqI16x8 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_8c00, 0x3d80_0040];
+        PackedAddU64x2Reg ["q1", "q2", "q0"] => [0x4ee2_8420];
+        PackedSubU64x2Reg ["q1", "q2", "q0"] => [0x6ee2_8420];
+        PackedMaxI16x8Reg ["q1", "q2", "q0"] => [0x4e62_6420];
+        PackedCmpEqI16x8Reg ["q1", "q2", "q0"] => [0x6e62_8c20];
+        PackedSaturatingAddU8x16 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e21_0c00, 0x3d80_0040];
+        PackedSaturatingSubU8x16 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e21_2c00, 0x3d80_0040];
+        PackedSaturatingAddI8x16 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e21_0c00, 0x3d80_0040];
+        PackedSaturatingSubI8x16 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e21_2c00, 0x3d80_0040];
+        PackedSaturatingAddI16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e61_0c00, 0x3d80_0040];
+        PackedSaturatingSubI16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e61_2c00, 0x3d80_0040];
+        PackedSaturatingAddU16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e61_0c00, 0x3d80_0040];
+        PackedSaturatingSubU16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e61_2c00, 0x3d80_0040];
+        PackedSaturatingAddU8x16Reg ["q1", "q2", "q0"] => [0x6e22_0c20];
+        PackedSaturatingSubU8x16Reg ["q1", "q2", "q0"] => [0x6e22_2c20];
+        PackedSaturatingAddI8x16Reg ["q1", "q2", "q0"] => [0x4e22_0c20];
+        PackedSaturatingSubI8x16Reg ["q1", "q2", "q0"] => [0x4e22_2c20];
+        PackedSaturatingAddI16x8Reg ["q1", "q2", "q0"] => [0x4e62_0c20];
+        PackedSaturatingSubI16x8Reg ["q1", "q2", "q0"] => [0x4e62_2c20];
+        PackedSaturatingAddU16x8Reg ["q1", "q2", "q0"] => [0x6e62_0c20];
+        PackedSaturatingSubU16x8Reg ["q1", "q2", "q0"] => [0x6e62_2c20];
+        PackedMinI8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e21_6c00, 0x3d80_0040];
+        PackedMaxI8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4e21_6400, 0x3d80_0040];
+        PackedMinU16x8 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_6c00, 0x3d80_0040];
+        PackedMaxU16x8 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_6400, 0x3d80_0040];
+        PackedMinI32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6c00, 0x3d80_0040];
+        PackedMaxI32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6400, 0x3d80_0040];
+        PackedMinU32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6c00, 0x3d80_0040];
+        PackedMaxU32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6400, 0x3d80_0040];
+        PackedMinI8x16Reg ["q1", "q2", "q0"] => [0x4e22_6c20];
+        PackedMaxI8x16Reg ["q1", "q2", "q0"] => [0x4e22_6420];
+        PackedMinU16x8Reg ["q1", "q2", "q0"] => [0x6e62_6c20];
+        PackedMaxU16x8Reg ["q1", "q2", "q0"] => [0x6e62_6420];
+        PackedMinI32x4Reg ["q1", "q2", "q0"] => [0x4ea2_6c20];
+        PackedMaxI32x4Reg ["q1", "q2", "q0"] => [0x4ea2_6420];
+        PackedMinU32x4Reg ["q1", "q2", "q0"] => [0x6ea2_6c20];
+        PackedMaxU32x4Reg ["q1", "q2", "q0"] => [0x6ea2_6420];
+        PackedAvgU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_1400, 0x3d80_0040];
+        PackedAvgU16x8 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e61_1400, 0x3d80_0040];
+        PackedMulHighU16x8 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x2e61_c002, 0x6e61_c003, 0x4e43_5840, 0x3d80_0040];
+        PackedMulAddWordsToI32x4 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x0e61_c002, 0x4e61_c003, 0x4ea3_bc40, 0x3d80_0040];
+        PackedMulAddBytesU8I8SatToI16x8 ["x0", "x1", "x2"] => [
+            0x3dc0_0000, 0x3dc0_0021, 0x2f08_a402, 0x0f08_a423, 0x4e63_9c42, 0x6f08_a403,
+            0x4f08_a420, 0x4e60_9c63, 0x4e43_1840, 0x4e43_5841, 0x4e61_0c00, 0x3d80_0040,
+        ];
+        PackedCmpEqU64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6ee1_8c00, 0x3d80_0040];
+        PackedCmpGtI64x2 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ee1_3400, 0x3d80_0040];
+        PackedAvgU8x16Reg ["q1", "q2", "q0"] => [0x6e22_1420];
+        PackedAvgU16x8Reg ["q1", "q2", "q0"] => [0x6e62_1420];
+        PackedMulHighU16x8Reg ["q1", "q2", "q0"] => [0x2e62_c03c, 0x6e62_c03d, 0x4e5d_5b80];
+        PackedMulAddWordsToI32x4Reg ["q1", "q2", "q0"] => [0x0e62_c03c, 0x4e62_c03d, 0x4ebd_bf80];
+        PackedMulAddBytesU8I8SatToI16x8Reg ["q1", "q2", "q0"] => [
+            0x2f08_a43c, 0x0f08_a45d, 0x4e7d_9f9c, 0x6f08_a43d, 0x4f08_a45e, 0x4e7e_9fbd,
+            0x4e5d_1b9e, 0x4e5d_5b9d, 0x4e7d_0fc0,
+        ];
+        PackedCmpEqU64x2Reg ["q1", "q2", "q0"] => [0x6ee2_8c20];
+        PackedCmpGtI64x2Reg ["q1", "q2", "q0"] => [0x4ee2_3420];
+        PackedSqrtF32x4 ["x0", "x1"] => [0x3dc0_0000, 0x6ea1_f800, 0x3d80_0020];
+        PackedSqrtF64x2 ["x0", "x1"] => [0x3dc0_0000, 0x6ee1_f800, 0x3d80_0020];
+        PackedSqrtF32x4Reg ["q1", "q0"] => [0x6ea1_f820];
+        PackedNegF32x4 ["x0", "x1"] => [0x3dc0_0000, 0x6ea0_f800, 0x3d80_0020];
+        PackedNegF32x4Reg ["q1", "q0"] => [0x6ea0_f820];
+        PackedBitSelectF32x4 ["x0", "x1", "x2", "x3"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x3dc0_0042, 0x6e62_1c20, 0x3d80_0060];
+        PackedBitSelectF32x4Reg ["q0", "q1", "q2", "q0"] => [0x6e62_1c20];
+        PackedBitSelectF32x4Reg ["q2", "q1", "q0", "q0"] => [0x6ea2_1c20];
+        PackedBitSelectF32x4Reg ["q2", "q0", "q1", "q0"] => [0x6ee2_1c20];
+        PackedBitSelectF32x4Reg ["q3", "q1", "q2", "q0"] => [0x4ea3_1c60, 0x6e62_1c20];
+        PackedLoad32ZeroExtendIndexed ["x1", "x2", "q0"] => [0xbc62_7820];
+        PackedStore32Indexed ["x1", "x2", "q0"] => [0xbc22_7820];
+        PackedNarrowI32x4ToI16x4WrappingReg ["q1", "q0"] => [0x0e61_2820];
+        PackedNarrowI32x4ToI16x4SaturatingReg ["q1", "q0"] => [0x0e61_4820];
+        PackedNarrowI16x8ToU8x8SaturatingReg ["q1", "q0"] => [0x2e21_2820];
+        PackedLoad64ZeroExtendIndexed { byte_offset: 0, scale: 1 } ["x1", "x2", "q0"] =>
+            [0xfc62_6820];
+        PackedLoad64ZeroExtendIndexed { byte_offset: 0, scale: 8 } ["x1", "x2", "q0"] =>
+            [0xfc62_7820];
+        PackedWidenHighU8x16ToI16x8Reg ["q1", "q0"] => [0x6f08_a420];
+        PackedWidenMulHighU8x16ToU16x8Reg ["q1", "q2", "q0"] => [0x6e22_c020];
+        PackedWidenMulAddHighU8x16ToU16x8Reg ["q1", "q2", "q0", "q0"] => [0x6e22_8020];
+        PackedWidenMulHighI16x8ToI32x4Reg ["q1", "q2", "q0"] => [0x4e62_c020];
+        PackedWidenMulAddHighI16x8ToI32x4Reg ["q1", "q2", "q0", "q0"] => [0x4e62_8020];
+        PackedWidenMulI16x4ToI32x4Reg ["q1", "q2", "q0"] => [0x0e62_c020];
+        PackedWidenMulAddI16x4ToI32x4Reg ["q1", "q2", "q0", "q0"] => [0x0e62_8020];
+        PackedWidenMulAddI16x4ToI32x4Reg ["q1", "q2", "q3", "q0"] => [0x4ea3_1c60, 0x0e62_8020];
+        PackedWidenMulAddI16x4ToI32x4Reg ["q1", "q2", "q3", "q1"] =>
+            [0x4ea3_1c7f, 0x0e62_803f, 0x4ebf_1fe1];
+        PackedStore64Indexed { byte_offset: 0, scale: 1 } ["x1", "x2", "q0"] => [0xfc22_6820];
+        PackedStore64Indexed { byte_offset: 0, scale: 8 } ["x1", "x2", "q0"] => [0xfc22_7820];
+        PackedLoad128Indexed { byte_offset: 0, scale: 1 } ["x1", "x2", "q0"] => [0x3ce2_6820];
+        PackedLoad128Indexed { byte_offset: 0, scale: 16 } ["x1", "x2", "q0"] => [0x3ce2_7820];
+        PackedStore128Indexed { byte_offset: 0, scale: 1 } ["x1", "x2", "q0"] => [0x3ca2_6820];
+        PackedStore128Indexed { byte_offset: 0, scale: 16 } ["x1", "x2", "q0"] => [0x3ca2_7820];
+        PackedSqrtF64x2Reg ["q1", "q0"] => [0x6ee1_f820];
+        PackedConvertI32x4ToF32x4 ["x0", "x1"] => [0x3dc0_0000, 0x4e21_d800, 0x3d80_0020];
+        PackedConvertF32x4ToI32x4Saturating ["x0", "x1"] => [0x3dc0_0000, 0x4ea1_b800, 0x3d80_0020];
+        PackedConvertI32x4ToF32x4Reg ["q1", "q0"] => [0x4e21_d820];
+        PackedConvertF32x4ToI32x4SaturatingReg ["q1", "q0"] => [0x4ea1_b820];
+        PackedShiftLeftI16x8 { count: 7 } ["x0", "x1"] => [0x3dc0_0000, 0x4f17_5400, 0x3d80_0020];
+        PackedShiftRightLogicalI16x8 { count: 15 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x6f11_0400, 0x3d80_0020];
+        PackedShiftLeftU64x2 { count: 40 } ["x0", "x1"] => [0x3dc0_0000, 0x4f68_5400, 0x3d80_0020];
+        PackedShiftRightLogicalU64x2 { count: 63 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x6f41_0400, 0x3d80_0020];
+        PackedShiftLeftI16x8Reg { count: 7 } ["q1", "q0"] => [0x4f17_5420];
+        PackedShiftRightLogicalI16x8Reg { count: 15 } ["q1", "q0"] => [0x6f11_0420];
+        PackedShiftLeftU64x2Reg { count: 40 } ["q1", "q0"] => [0x4f68_5420];
+        PackedShiftRightLogicalU64x2Reg { count: 63 } ["q1", "q0"] => [0x6f41_0420];
+        PackedShiftLeftBytesU8x16 { count: 4 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x6f00_e401, 0x6e00_6020, 0x3d80_0020];
+        PackedShiftRightBytesU8x16 { count: 15 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x6f00_e401, 0x6e01_7800, 0x3d80_0020];
+        PackedShiftLeftBytesU8x16Reg { count: 4 } ["q1", "q0"] => [0x6f00_e41f, 0x6e01_63e0];
+        PackedShiftLeftBytesU8x16Reg { count: 0 } ["q1", "q0"] => [0x6f00_e41f, 0x6e1f_0020];
+        PackedShiftRightBytesU8x16Reg { count: 15 } ["q1", "q0"] => [0x6f00_e41f, 0x6e1f_7820];
+        PackedShuffleU32x4 { control: 0x00 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x4e04_0401, 0x3d80_0021];
+        PackedShuffleU32x4Reg { control: 0x55 } ["q1", "q0"] => [0x4e0c_0420];
+        PackedShuffleU32x4Reg { control: 0xe4 } ["q1", "q0"] => [0x4ea1_1c20];
+        PackedShuffleU32x4Reg { control: 0xb1 } ["q1", "q0"] => [0x4ea0_0820];
+        PackedShuffleU32x4Reg { control: 0x4e } ["q1", "q0"] => [0x6e01_4020];
+        PackedShuffleU32x4Reg { control: 0x1b } ["q1", "q0"] => [0x4ea0_0820, 0x6e00_4000];
+        PackedShuffleU32x4Reg { control: 0x72 } ["q1", "q0"] =>
+            [0x6e04_4420, 0x6e0c_0420, 0x6e14_6420, 0x6e1c_2420];
+    };
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);
         let expected = enc::to_bytes(expected_words);
@@ -2405,150 +1518,40 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
 #[test]
 fn u32x4_shift_and_bitwise_neon_words_match_golden() {
     let p = phys();
-    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
-        (
-            Kind::PackedShiftLeftU32x4 { count: 0 },
-            Fam::PackedShiftLeftU32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0xd503_201f, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftLeftU32x4 { count: 31 },
-            Fam::PackedShiftLeftU32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x4f3f_5400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU32x4 { count: 0 },
-            Fam::PackedShiftRightLogicalU32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0xd503_201f, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU32x4 { count: 31 },
-            Fam::PackedShiftRightLogicalU32x4,
-            &["x0", "x1"],
-            &[0x3dc0_0000, 0x6f21_0400, 0x3d80_0020],
-        ),
-        (
-            Kind::PackedBitAndU32x4,
-            Fam::PackedBitAndU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040],
-        ),
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = golden_words! {
+        PackedShiftLeftU32x4 { count: 0 } ["x0", "x1"] => [0x3dc0_0000, 0xd503_201f, 0x3d80_0020];
+        PackedShiftLeftU32x4 { count: 31 } ["x0", "x1"] => [0x3dc0_0000, 0x4f3f_5400, 0x3d80_0020];
+        PackedShiftRightLogicalU32x4 { count: 0 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0xd503_201f, 0x3d80_0020];
+        PackedShiftRightLogicalU32x4 { count: 31 } ["x0", "x1"] =>
+            [0x3dc0_0000, 0x6f21_0400, 0x3d80_0020];
+        PackedBitAndU32x4 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040];
         // vpandn_u32x4(mask, value) = !mask & value = bic v0.16b, v1.16b, v0.16b (Rn=1, Rm=0)
-        (
-            Kind::PackedBitAndNotU32x4,
-            Fam::PackedBitAndNotU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4e60_1c20, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedBitXorU32x4,
-            Fam::PackedBitXorU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_1c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedBitOrU32x4,
-            Fam::PackedBitOrU32x4,
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_1c00, 0x3d80_0040],
-        ),
-        (
-            Kind::PackedShiftLeftU32x4Reg { count: 0 },
-            Fam::PackedShiftLeftU32x4Reg,
-            &["q1", "q0"],
-            &[0x4ea1_1c20],
-        ),
-        (
-            Kind::PackedShiftLeftU32x4Reg { count: 31 },
-            Fam::PackedShiftLeftU32x4Reg,
-            &["q1", "q0"],
-            &[0x4f3f_5420],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
-            Fam::PackedShiftRightLogicalU32x4Reg,
-            &["q1", "q0"],
-            &[0x4ea1_1c20],
-        ),
-        (
-            Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },
-            Fam::PackedShiftRightLogicalU32x4Reg,
-            &["q1", "q0"],
-            &[0x6f21_0420],
-        ),
-        (
-            Kind::PackedBitAndU32x4Reg,
-            Fam::PackedBitAndU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e22_1c20],
-        ),
+        PackedBitAndNotU32x4 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x4e60_1c20, 0x3d80_0040];
+        PackedBitXorU32x4 ["x0", "x1", "x2"] =>
+            [0x3dc0_0000, 0x3dc0_0021, 0x6e21_1c00, 0x3d80_0040];
+        PackedBitOrU32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_1c00, 0x3d80_0040];
+        PackedShiftLeftU32x4Reg { count: 0 } ["q1", "q0"] => [0x4ea1_1c20];
+        PackedShiftLeftU32x4Reg { count: 31 } ["q1", "q0"] => [0x4f3f_5420];
+        PackedShiftRightLogicalU32x4Reg { count: 0 } ["q1", "q0"] => [0x4ea1_1c20];
+        PackedShiftRightLogicalU32x4Reg { count: 31 } ["q1", "q0"] => [0x6f21_0420];
+        PackedBitAndU32x4Reg ["q1", "q2", "q0"] => [0x4e22_1c20];
         // XOR blend before and after, with the mask assigned to the destination.
-        (
-            Kind::PackedBitXorU32x4Reg,
-            Fam::PackedBitXorU32x4Reg,
-            &["q1", "q2", "q3"],
-            &[0x6e22_1c23],
-        ),
-        (
-            Kind::PackedBitAndU32x4Reg,
-            Fam::PackedBitAndU32x4Reg,
-            &["q3", "q0", "q3"],
-            &[0x4e20_1c63],
-        ),
-        (
-            Kind::PackedBitXorU32x4Reg,
-            Fam::PackedBitXorU32x4Reg,
-            &["q2", "q3", "q0"],
-            &[0x6e23_1c40],
-        ),
-        (
-            Kind::PackedBitSelectI16x8Reg,
-            Fam::PackedBitSelectI16x8Reg,
-            &["q0", "q1", "q2", "q0"],
-            &[0x6e62_1c20],
-        ),
+        PackedBitXorU32x4Reg ["q1", "q2", "q3"] => [0x6e22_1c23];
+        PackedBitAndU32x4Reg ["q3", "q0", "q3"] => [0x4e20_1c63];
+        PackedBitXorU32x4Reg ["q2", "q3", "q0"] => [0x6e23_1c40];
+        PackedBitSelectI16x8Reg ["q0", "q1", "q2", "q0"] => [0x6e62_1c20];
         // XOR with an all-ones vector, followed by AND.
-        (
-            Kind::PackedBitXorU32x4Reg,
-            Fam::PackedBitXorU32x4Reg,
-            &["q1", "q4", "q3"],
-            &[0x6e24_1c23],
-        ),
-        (
-            Kind::PackedBitAndU32x4Reg,
-            Fam::PackedBitAndU32x4Reg,
-            &["q2", "q3", "q0"],
-            &[0x4e23_1c40],
-        ),
-        (
-            Kind::PackedBitAndNotI16x8Reg,
-            Fam::PackedBitAndNotI16x8Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e61_1c40],
-        ),
+        PackedBitXorU32x4Reg ["q1", "q4", "q3"] => [0x6e24_1c23];
+        PackedBitAndU32x4Reg ["q2", "q3", "q0"] => [0x4e23_1c40];
+        PackedBitAndNotI16x8Reg ["q1", "q2", "q0"] => [0x4e61_1c40];
         // bic v0.16b, v2.16b, v1.16b (Rn=q2=value, Rm=q1=mask)
-        (
-            Kind::PackedBitAndNotU32x4Reg,
-            Fam::PackedBitAndNotU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4e61_1c40],
-        ),
-        (
-            Kind::PackedBitXorU32x4Reg,
-            Fam::PackedBitXorU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x6e22_1c20],
-        ),
-        (
-            Kind::PackedBitOrU32x4Reg,
-            Fam::PackedBitOrU32x4Reg,
-            &["q1", "q2", "q0"],
-            &[0x4ea2_1c20],
-        ),
-    ];
+        PackedBitAndNotU32x4Reg ["q1", "q2", "q0"] => [0x4e61_1c40];
+        PackedBitXorU32x4Reg ["q1", "q2", "q0"] => [0x6e22_1c20];
+        PackedBitOrU32x4Reg ["q1", "q2", "q0"] => [0x4ea2_1c20];
+    };
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);
         let expected = enc::to_bytes(expected_words);

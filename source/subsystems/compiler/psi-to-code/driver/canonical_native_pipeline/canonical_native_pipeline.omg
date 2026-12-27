@@ -18,7 +18,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
-use page_slab.omg;
+use {omega_page_slab}/page_slab.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {native_stack_demand}/model/physical_stack.omg as physical;

@@ -4,6 +4,7 @@ use bounds/field_bounds.omg as fbounds;
 use results/result_lifetimes.omg as rlife;
 use engine/check_workspace.omg as flow;
 use fixture_types.omg;
+use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -538,19 +539,7 @@ public machine test_multi_result_upper_bounds_and_branch_guard_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 10u32,
-            spec_id: 10u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(10u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 3u32))
     );
     program.machine_count = 1u32;
     require_ok(|ir|::append_result_upper_bound(@mutable program, 0u64, v_loc, false));
@@ -603,19 +592,7 @@ public machine test_domain_removal_cast_slice_index_bounds_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 20u32,
-            spec_id: 20u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(20u32, |types|::TYPE_U8, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, entry, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -750,36 +727,12 @@ public machine test_byte_predicate_domain_and_requires_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 52u32,
-            spec_id: 52u32,
-            param_start: 3u32,
-            param_count: 1u32,
-            local_start: 3u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_req,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(52u32, |types|::TYPE_U64, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(1u32, b_req, 1u32))
     );
     _ = |ir|::set_machines_at(
         @mutable program,
         2,
-        |ir|::LoweredMachine {
-            sym_id: 53u32,
-            spec_id: 53u32,
-            param_start: 4u32,
-            param_count: 2u32,
-            local_start: 4u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_br_entry,
-            block_start: 2u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(53u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 2u32), |fixture|::block_range(2u32, b_br_entry, 3u32))
     );
     program.machine_count = 3u32;
     _ = |ir|::set_comparisons_at(
@@ -908,19 +861,7 @@ public machine test_shifted_param_field_branch_guard_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 72u32,
-            spec_id: 72u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(72u32, |types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b_entry, 4u32))
     );
     program.machine_count = 2u32;
 
@@ -1031,53 +972,17 @@ public machine test_linear_relation_entry_guards_and_range_tightening_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 81u32,
-            spec_id: 81u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_c,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(81u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_c, 1u32))
     );
     _ = |ir|::set_machines_at(
         @mutable program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 82u32,
-            spec_id: 82u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_i,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(82u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b_i, 1u32))
     );
     _ = |ir|::set_machines_at(
         @mutable program,
         2,
-        |ir|::LoweredMachine {
-            sym_id: 83u32,
-            spec_id: 83u32,
-            param_start: 4u32,
-            param_count: 0u32,
-            local_start: 4u32,
-            local_count: 0u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_r,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(83u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 0u32), |fixture|::block_range(2u32, b_r, 1u32))
     );
     program.machine_count = 3u32;
 
@@ -1174,40 +1079,8 @@ public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
     let call_f: u32 = |ir|::append_inst(@mutable program, b_s, |ir|::OP_CALL, u64_ty, 211u32, arg_start, 2u64);
     |ir|::set_block_terminator(@mutable program, b_s, |ir|::TERM_RETURN, call_f, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 211u32,
-            spec_id: 211u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: u64_ty,
-            entry_block: b_f,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 212u32,
-            spec_id: 212u32,
-            param_start: 2u32,
-            param_count: 3u32,
-            local_start: 2u32,
-            local_count: 3u32,
-            return_type: u64_ty,
-            entry_block: b_s,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(211u32, u64_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_f, 1u32)));
+    _ = |ir|::set_machines_at(@mutable program, 1, |fixture|::row(212u32, u64_ty, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, b_s, 1u32)));
     program.machine_count = 2u32;
 
     _ = |ir|::set_guards_at(
@@ -1298,40 +1171,8 @@ public machine test_linear_relation_single_shift_tightens_param_range()
     let call_c: u32 = |ir|::append_inst(@mutable program, b_m, |ir|::OP_CALL, u64_ty, 311u32, arg_start, 2u64);
     |ir|::set_block_terminator(@mutable program, b_m, |ir|::TERM_RETURN, call_c, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 311u32,
-            spec_id: 311u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: u64_ty,
-            entry_block: b_c,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 312u32,
-            spec_id: 312u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: u64_ty,
-            entry_block: b_m,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(311u32, u64_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_c, 1u32)));
+    _ = |ir|::set_machines_at(@mutable program, 1, |fixture|::row(312u32, u64_ty, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b_m, 1u32)));
     program.machine_count = 2u32;
 
     _ = |ir|::set_guards_at(
@@ -1503,56 +1344,12 @@ machine build_collection_length_linear_relation_program(
     |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cond, 0u32, b_then, b_else);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 411u32,
-            spec_id: 411u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 412u32,
-            spec_id: 412u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: b2,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(411u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(412u32, |types|::TYPE_UNIT, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b2, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         2,
-        |ir|::LoweredMachine {
-            sym_id: 413u32,
-            spec_id: 413u32,
-            param_start: 4u32,
-            param_count: 5u32,
-            local_start: 4u32,
-            local_count: 5u32,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: b_entry,
-            block_start: 2u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(413u32, |types|::TYPE_UNIT, |fixture|::parameters(4u32, 5u32), |fixture|::block_range(2u32, b_entry, 3u32))
     );
     program.machine_count = 3u32;
 
@@ -2608,19 +2405,7 @@ machine build_no_wrap_lemma_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |types|::TYPE_UNIT,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            block_start: 0u32,
-            block_count: 1u32,
-            entry_block: entry_block,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry_block, 1u32))
     );
     program.machine_count = 1u32;
     let lemma_id: u32 = 1u32;
@@ -2708,19 +2493,7 @@ machine build_no_wrap_caller_program(
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            return_type: |types|::TYPE_U64,
-            param_start: caller_local_start,
-            param_count: 3u32,
-            local_start: caller_local_start,
-            local_count: 3u32,
-            block_start: block_start,
-            block_count: 1u32,
-            entry_block: caller_block,
-            ..
-        }
+        |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(caller_local_start, 3u32), |fixture|::block_range(block_start, caller_block, 1u32))
     );
     program.machine_count = 2u32;
     let caller_id: u32 = 2u32;
@@ -2853,19 +2626,7 @@ machine build_mul_pred_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |types|::TYPE_UNIT,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            block_start: 0u32,
-            block_count: 1u32,
-            entry_block: entry_block,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry_block, 1u32))
     );
     program.machine_count = 1u32;
     let none_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -2917,23 +2678,7 @@ machine build_mul_twice_chain_program(
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_step, 0u32, 0u64);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_doubled, 0u32, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |types|::TYPE_UNIT,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            block_start: 0u32,
-            block_count: 1u32,
-            entry_block: b1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b1, 1u32)));
     mutable m1_req: |ir|::EmbedEquation = |ir|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: false,
@@ -2990,19 +2735,7 @@ machine build_mul_twice_chain_program(
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            return_type: |types|::TYPE_UNIT,
-            param_start: m2_start,
-            param_count: 5u32,
-            local_start: m2_start,
-            local_count: 5u32,
-            block_start: b2_start,
-            block_count: 1u32,
-            entry_block: b2,
-            ..
-        }
+        |fixture|::row(2u32, |types|::TYPE_UNIT, |fixture|::parameters(m2_start, 5u32), |fixture|::block_range(b2_start, b2, 1u32))
     );
     mutable m2_req: |ir|::EmbedEquation = |ir|::EmbedEquation {
         machine_id: 2u32,
@@ -3081,19 +2814,7 @@ machine build_mul_twice_chain_program(
     _ = |ir|::set_machines_at(
         program,
         2,
-        |ir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            return_type: |types|::TYPE_UNIT,
-            param_start: m3_start,
-            param_count: 6u32,
-            local_start: m3_start,
-            local_count: 6u32,
-            block_start: b3_start,
-            block_count: 1u32,
-            entry_block: b3,
-            ..
-        }
+        |fixture|::row(3u32, |types|::TYPE_UNIT, |fixture|::parameters(m3_start, 6u32), |fixture|::block_range(b3_start, b3, 1u32))
     );
     program.machine_count = 3u32;
     mutable m3_inv: |ir|::EmbedEquation = |ir|::EmbedEquation {
@@ -3233,19 +2954,7 @@ machine build_named_bool_comparison_branch_program(
     _ = |ir|::set_machines_at(
         program,
         0u64,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     program.machine_count = 1u32;
 }
@@ -3335,57 +3044,9 @@ machine build_nested_call_result_field_identity_program(
     let outer_val: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, outer_ty, 502u32, c1_base, 1u64);
     |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, outer_val, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 501u32,
-            spec_id: 501u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: inner_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 502u32,
-            spec_id: 502u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: outer_ty,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 503u32,
-            spec_id: 503u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: outer_ty,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(501u32, inner_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(502u32, outer_ty, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(503u32, outer_ty, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(2u32, b2, 1u32)));
     program.machine_count = 3u32;
 
     _ = |ir|::set_ensures_field_bounds_at(program, 0, |ir|::EnsuresFieldBound { owner: 0u64, prefix_depth: 1u64, upper: true, value_param: m0_lim,.. });
@@ -3521,39 +3182,11 @@ machine build_branch_window_length_eq_program(
         }
     };
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 701u32,
-            spec_id: 701u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(701u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 702u32,
-            spec_id: 702u32,
-            param_start: 2u32,
-            param_count: 4u32,
-            local_start: 2u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1_entry,
-            block_start: 1u32,
-            block_count: b1_blocks,
-            ..
-        }
+        |fixture|::row(702u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 4u32), |fixture|::block_range(1u32, b1_entry, b1_blocks))
     );
     program.machine_count = 2u32;
 
@@ -3706,19 +3339,7 @@ machine build_widened_field_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 }
@@ -3806,19 +3427,7 @@ machine build_field_difference_bound_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -3994,39 +3603,11 @@ machine build_guarded_ensures_field_bound_program(
     |ir|::set_block_terminator(program, b1_sub, |ir|::TERM_RETURN, v1_diff, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b1_zero, |ir|::TERM_RETURN, c1_zero, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 401u32,
-            spec_id: 401u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: env_ty,
-            entry_block: b0_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(401u32, env_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0_entry, 4u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 402u32,
-            spec_id: 402u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1_entry,
-            block_start: 4u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(402u32, |types|::TYPE_U64, |fixture|::frame(2u32, 2u32, 3u32), |fixture|::block_range(4u32, b1_entry, 3u32))
     );
     program.machine_count = 2u32;
 
@@ -4174,19 +3755,7 @@ machine build_phi_arm_min_sub_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 501u32,
-            spec_id: 501u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 6u32,
-            ..
-        }
+        |fixture|::row(501u32, |types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, b_entry, 6u32))
     );
     program.machine_count = 1u32;
 }
@@ -4358,19 +3927,7 @@ machine build_strict_cursor_diff_index_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 601u32,
-            spec_id: 601u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U32,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 7u32,
-            ..
-        }
+        |fixture|::row(601u32, |types|::TYPE_U32, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, b_entry, 7u32))
     );
     program.machine_count = 1u32;
     _ = |ir|::set_guards_at(
@@ -4556,19 +4113,7 @@ machine build_cast_sub_and_inline_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 701u32,
-            spec_id: 701u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 7u32,
-            ..
-        }
+        |fixture|::row(701u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 7u32))
     );
     program.machine_count = 1u32;
 }
@@ -4689,40 +4234,8 @@ machine build_peer_identity_forwarding_program(
     |ir|::set_block_terminator(program, b1_fail, |ir|::TERM_JUMP, m1_call, 0u32, b1_join, 0u32);
     |ir|::set_block_terminator(program, b1_join, |ir|::TERM_RETURN, m1_phi, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 801u32,
-            spec_id: 801u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: state_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 802u32,
-            spec_id: 802u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: state_ty,
-            entry_block: b1_entry,
-            block_start: 1u32,
-            block_count: 4u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(801u32, state_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(802u32, state_ty, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1_entry, 4u32)));
     program.machine_count = 2u32;
 
     _ = |ir|::set_result_field_identities_at(
@@ -4956,57 +4469,9 @@ machine build_chained_identity_and_joined_peer_precond_program(
     |ir|::set_block_terminator(program, b2_ret_ctor, |ir|::TERM_JUMP, v_ctor, 0u32, b2_exit, 0u32);
     |ir|::set_block_terminator(program, b2_exit, |ir|::TERM_RETURN, phi_out, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 901u32,
-            spec_id: 901u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: state_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 902u32,
-            spec_id: 902u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: state_ty,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 903u32,
-            spec_id: 903u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 4u32,
-            return_type: state_ty,
-            entry_block: b2_entry,
-            block_start: 2u32,
-            block_count: 7u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(901u32, state_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(902u32, state_ty, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(903u32, state_ty, |fixture|::frame(2u32, 1u32, 4u32), |fixture|::block_range(2u32, b2_entry, 7u32)));
     program.machine_count = 3u32;
 
     // Entry guards: state.cursor <= state.section_end for m1 (`consume`) and m2 (`take_chain`), and m0 (`step`) in non-mode-1.
@@ -5374,74 +4839,10 @@ machine build_dominated_sum_and_guard_order_program(
     |ir|::set_block_terminator(program, b3_chk_sub, |ir|::TERM_BRANCH, v_le1, 0u32, b3_chk_ovf, b3_bail);
     |ir|::set_block_terminator(program, b3_chk_ovf, |ir|::TERM_BRANCH, v_le2, 0u32, b3_body, b3_bail);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 951u32,
-            spec_id: 951u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: state_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 952u32,
-            spec_id: 952u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: state_ty,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 953u32,
-            spec_id: 953u32,
-            param_start: 4u32,
-            param_count: 3u32,
-            local_start: 4u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        3,
-        |ir|::LoweredMachine {
-            sym_id: 954u32,
-            spec_id: 954u32,
-            param_start: 7u32,
-            param_count: 3u32,
-            local_start: 7u32,
-            local_count: 6u32,
-            return_type: state_ty,
-            entry_block: b3_entry,
-            block_start: 3u32,
-            block_count: 5u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(951u32, state_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(952u32, state_ty, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(953u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 3u32), |fixture|::block_range(2u32, b2, 1u32)));
+    _ = |ir|::set_machines_at(program, 3, |fixture|::row(954u32, state_ty, |fixture|::frame(7u32, 3u32, 6u32), |fixture|::block_range(3u32, b3_entry, 5u32)));
     program.machine_count = 4u32;
 
     // Guards: m0 requires st.section_end <= buf.length && st.cursor <= st.section_end;
@@ -5730,19 +5131,7 @@ machine build_result_upper_param_field_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 961u32,
-            spec_id: 961u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(961u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 
@@ -5937,39 +5326,11 @@ machine build_intervening_join_bool_phi_program(
         }
     );
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 971u32,
-            spec_id: 971u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(971u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 972u32,
-            spec_id: 972u32,
-            param_start: 2u32,
-            param_count: 4u32,
-            local_start: 2u32,
-            local_count: 6u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 11u32,
-            ..
-        }
+        |fixture|::row(972u32, |types|::TYPE_U64, |fixture|::frame(2u32, 4u32, 6u32), |fixture|::block_range(1u32, b_entry, 11u32))
     );
     program.machine_count = 2u32;
 
@@ -6115,57 +5476,9 @@ machine build_call_result_field_fixed_field_upper_program(
     let v_sink: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 982u32, c1_base, 1u64);
     |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_sink, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 981u32,
-            spec_id: 981u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: row_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 982u32,
-            spec_id: 982u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 983u32,
-            spec_id: 983u32,
-            param_start: 3u32,
-            param_count: 1u32,
-            local_start: 3u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(981u32, row_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(982u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(983u32, |types|::TYPE_U64, |fixture|::frame(3u32, 1u32, 3u32), |fixture|::block_range(2u32, b2, 1u32)));
     program.machine_count = 3u32;
 
     _ = |ir|::set_comparisons_at(
@@ -6361,39 +5674,11 @@ machine build_correlated_phi_window_program(
         }
     );
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 991u32,
-            spec_id: 991u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(991u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 992u32,
-            spec_id: 992u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 7u32,
-            ..
-        }
+        |fixture|::row(992u32, |types|::TYPE_U64, |fixture|::frame(2u32, 2u32, 3u32), |fixture|::block_range(1u32, b_entry, 7u32))
     );
     program.machine_count = 2u32;
 
@@ -6585,40 +5870,12 @@ machine build_nested_bool_phi_join_program(
         }
     );
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 996u32,
-            spec_id: 996u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(996u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
     let caller_blocks: u32 = program.block_count -| 1u32;
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 997u32,
-            spec_id: 997u32,
-            param_start: 1u32,
-            param_count: 3u32,
-            local_start: 1u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: caller_blocks,
-            ..
-        }
+        |fixture|::row(997u32, |types|::TYPE_U64, |fixture|::frame(1u32, 3u32, 4u32), |fixture|::block_range(1u32, b_entry, caller_blocks))
     );
     program.machine_count = 2u32;
 
@@ -6809,39 +6066,11 @@ machine build_nested_immutable_record_projection_program(
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cmp1, 0u32, b_chk2, b_ret);
     |ir|::set_block_terminator(program, b_chk2, |ir|::TERM_BRANCH, cmp2, 0u32, b_call, b_ret);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 998u32,
-            spec_id: 998u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(998u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 999u32,
-            spec_id: 999u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(999u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b_entry, 4u32))
     );
     program.machine_count = 2u32;
 
@@ -6996,39 +6225,11 @@ machine build_cross_record_branch_field_order_program(
         }
     );
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1002u32,
-            spec_id: 1002u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1002u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 1003u32,
-            spec_id: 1003u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1003u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b_entry, 3u32))
     );
     program.machine_count = 2u32;
 
@@ -7168,19 +6369,7 @@ machine build_field_diff_strict_index_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1006u32,
-            spec_id: 1006u32,
-            param_start: 0u32,
-            param_count: 4u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1006u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     program.machine_count = 1u32;
 
@@ -7327,39 +6516,11 @@ machine build_argument_order_equality_edge_program(
         }
     );
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1010u32,
-            spec_id: 1010u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1010u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 1011u32,
-            spec_id: 1011u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1011u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b_entry, 3u32))
     );
     program.machine_count = 2u32;
 
@@ -7508,19 +6669,7 @@ machine build_case_payload_index_bound_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1014u32,
-            spec_id: 1014u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1014u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 }
@@ -7658,19 +6807,7 @@ machine build_branch_bounded_const_index_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1018u32,
-            spec_id: 1018u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 5u32,
-            ..
-        }
+        |fixture|::row(1018u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 5u32))
     );
     program.machine_count = 1u32;
 }
@@ -7827,19 +6964,7 @@ machine build_affine_entry_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1022u32,
-            spec_id: 1022u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1022u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     program.machine_count = 1u32;
 }
@@ -8009,19 +7134,7 @@ machine build_guarded_join_diff_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1026u32,
-            spec_id: 1026u32,
-            param_start: 0u32,
-            param_count: 4u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1026u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 }
@@ -8196,36 +7309,12 @@ machine build_diff_bound_field_order_call_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1030u32,
-            spec_id: 1030u32,
-            param_start: 0u32,
-            param_count: 4u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1030u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, b0_entry, 3u32))
     );
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 1034u32,
-            spec_id: 1034u32,
-            param_start: 4u32,
-            param_count: 2u32,
-            local_start: 4u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1_entry,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1034u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 2u32), |fixture|::block_range(3u32, b1_entry, 1u32))
     );
     program.machine_count = 2u32;
 }
@@ -8453,36 +7542,12 @@ machine build_boundary_call_diff_field_order_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1036u32,
-            spec_id: 1036u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1036u32, |types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, b0_entry, 3u32))
     );
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 1039u32,
-            spec_id: 1039u32,
-            param_start: 4u32,
-            param_count: 2u32,
-            local_start: 4u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1_entry,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1039u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 2u32), |fixture|::block_range(3u32, b1_entry, 1u32))
     );
     program.machine_count = 2u32;
 }
@@ -8617,73 +7682,13 @@ machine build_deferred_single_use_local_loan_program(
     };
     |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, zret, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1050u32,
-            spec_id: 1050u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: mut_u64_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1051u32,
-            spec_id: 1051u32,
-            param_start: 1u32,
-            param_count: 2u32,
-            local_start: 1u32,
-            local_count: 2u32,
-            return_type: call_ret_ty,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 1053u32,
-            spec_id: 1053u32,
-            param_start: 3u32,
-            param_count: 1u32,
-            local_start: 3u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1050u32, mut_u64_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1051u32, call_ret_ty, |fixture|::parameters(1u32, 2u32), |fixture|::block_range(1u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(1053u32, |types|::TYPE_U64, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(2u32, b2, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         3,
-        |ir|::LoweredMachine {
-            sym_id: 1054u32,
-            spec_id: 1054u32,
-            param_start: 4u32,
-            param_count: 2u32,
-            local_start: 4u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b3,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1054u32, |types|::TYPE_U64, |fixture|::frame(4u32, 2u32, 4u32), |fixture|::block_range(3u32, b3, 1u32))
     );
     program.machine_count = 4u32;
 }
@@ -8822,23 +7827,7 @@ machine build_compound_or_transitive_window_program(
     |ir|::set_block_terminator(program, b1, |ir|::TERM_BRANCH, c2, 0u32, b_fail, b2);
     |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, c3, 0u32, b_fail, b3);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1060u32,
-            spec_id: 1060u32,
-            param_start: 0u32,
-            param_count: 6u32,
-            local_start: 0u32,
-            local_count: 6u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 5u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1060u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 6u32), |fixture|::block_range(0u32, b0, 5u32)));
     program.machine_count = 1u32;
 }
 
@@ -9011,40 +8000,8 @@ machine build_linear_relation_rhs_order_call_program(
     let m1_ret: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m1_len, 0u32, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_ret, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1070u32,
-            spec_id: 1070u32,
-            param_start: 0u32,
-            param_count: 4u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1074u32,
-            spec_id: 1074u32,
-            param_start: 4u32,
-            param_count: 3u32,
-            local_start: 4u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1070u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1074u32, |types|::TYPE_U64, |fixture|::parameters(4u32, 3u32), |fixture|::block_range(1u32, b1, 1u32)));
     program.machine_count = 2u32;
 }
 
@@ -9238,40 +8195,8 @@ machine build_flipped_linear_equality_call_program(
     let m1_ret: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m1_len, 0u32, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_ret, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1080u32,
-            spec_id: 1080u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1083u32,
-            spec_id: 1083u32,
-            param_start: 3u32,
-            param_count: 3u32,
-            local_start: 3u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1080u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1083u32, |types|::TYPE_U64, |fixture|::parameters(3u32, 3u32), |fixture|::block_range(1u32, b1, 1u32)));
     program.machine_count = 2u32;
 }
 
@@ -9446,19 +8371,7 @@ machine build_indirect_linear_slice_index_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1090u32,
-            spec_id: 1090u32,
-            param_start: 0u32,
-            param_count: 5u32,
-            local_start: 0u32,
-            local_count: 5u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1090u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 5u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     program.machine_count = 1u32;
 }
@@ -9644,37 +8557,9 @@ machine build_guarded_then_in_guards_call_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1100u32,
-            spec_id: 1100u32,
-            param_start: 0u32,
-            param_count: 5u32,
-            local_start: 0u32,
-            local_count: 5u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1100u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 5u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1105u32,
-            spec_id: 1105u32,
-            param_start: 5u32,
-            param_count: 2u32,
-            local_start: 5u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1105u32, |types|::TYPE_U64, |fixture|::parameters(5u32, 2u32), |fixture|::block_range(3u32, b1, 1u32)));
     program.machine_count = 2u32;
 }
 
@@ -9837,37 +8722,9 @@ machine build_strict_length_bound_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1110u32,
-            spec_id: 1110u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1110u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0_entry, 3u32))
     );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1112u32,
-            spec_id: 1112u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1112u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(3u32, b1, 1u32)));
     program.machine_count = 2u32;
 }
 
@@ -10056,37 +8913,9 @@ machine build_shifted_length_bound_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1120u32,
-            spec_id: 1120u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_I32,
-            entry_block: b0_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1120u32, |types|::TYPE_I32, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0_entry, 4u32))
     );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 1122u32,
-            spec_id: 1122u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_I32,
-            entry_block: b1,
-            block_start: 4u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(1122u32, |types|::TYPE_I32, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(4u32, b1, 1u32)));
     program.machine_count = 2u32;
 }
 
@@ -10233,20 +9062,7 @@ machine build_case_ensures_program(
     };
     |ir|::set_block_terminator(program, b_other, |ir|::TERM_RETURN, v_other, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 3u32,
-            local_count: 3u32,
-            return_type: sum_ty,
-            entry_block: b0,
-            block_count: 3u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, sum_ty, |fixture|::parameters(0, 3u32), |fixture|::block_range(0, b0, 3u32)));
     program.machine_count = 1u32;
 
     match mode != 2u8 {
@@ -10371,20 +9187,7 @@ machine build_mutable_ref_param_non_entry_bound_program(
     let v_sum: u32 = |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, v_cnt, v_one, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_sum, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_count: 2u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, b0, 2u32)));
     program.machine_count = 1u32;
 
     mutable bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
@@ -10469,40 +9272,8 @@ machine build_linear_relation_direct_cancel_program(
     let v_call: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, args_start, 2u64);
     |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, v_call, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: cb0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, cb0, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, b0, 1u32)));
     program.machine_count = 2u32;
 
     _ = |ir|::set_guards_at(
@@ -10633,39 +9404,11 @@ machine build_branch_collection_length_sum_program(
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, v_cond, 0u32, b_then, b_else);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: cb0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, cb0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 3u32,
-            local_start: 2u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, b_entry, 3u32))
     );
     program.machine_count = 2u32;
 
@@ -10796,19 +9539,7 @@ machine build_result_upper_sentinel_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     _ = |ir|::set_machines_at(
         program,
@@ -10957,19 +9688,7 @@ machine build_field_cast_window_narrow_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 3u32))
     );
     program.machine_count = 1u32;
 }
@@ -11081,19 +9800,7 @@ machine build_deref_case_payload_index_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 }
@@ -11272,19 +9979,7 @@ machine build_nested_case_index_window_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 7u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 7u32))
     );
     program.machine_count = 1u32;
 }
@@ -11345,23 +10040,7 @@ machine build_multi_result_lower_bound_program(
     let v_rf: u32 = |ir|::append_inst(program, b_f, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, false_loc, 0u32, 0u64);
     |ir|::set_block_terminator(program, b_f, |ir|::TERM_RETURN, v_rf, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 3u32)));
     program.machine_count = 1u32;
     _ = |ir|::set_result_lower_bounds_at(program, 0, |ir|::ResultLowerBound { owner: 0u64, param_local: p_left,.. });
     _ = |ir|::set_result_lower_bounds_at(program, 1, |ir|::ResultLowerBound { owner: 0u64, param_local: p_right,.. });
@@ -11455,23 +10134,7 @@ machine build_cast_field_guarded_index_program(
     let v_z: u32 = |ir|::append_inst(program, b_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b_zero, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U8,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 3u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 3u32)));
     program.machine_count = 1u32;
 }
 
@@ -11611,74 +10274,10 @@ machine build_immutable_projected_field_across_call_program(
     let v_z: u32 = |ir|::append_inst(program, b4_fail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b4_fail, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: mut_slice_ty,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b3,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        3,
-        |ir|::LoweredMachine {
-            sym_id: 4u32,
-            spec_id: 4u32,
-            param_start: 3u32,
-            param_count: 3u32,
-            local_start: 3u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b4_0,
-            block_start: 3u32,
-            block_count: 3u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, mut_slice_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b2, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(3u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(2u32, b3, 1u32)));
+    _ = |ir|::set_machines_at(program, 3, |fixture|::row(4u32, |types|::TYPE_U64, |fixture|::frame(3u32, 3u32, 4u32), |fixture|::block_range(3u32, b4_0, 3u32)));
     program.machine_count = 4u32;
 
     mutable pfb: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
@@ -11829,40 +10428,8 @@ machine build_slice_elem_mutation_preserves_length_program(
     let v_ez: u32 = |ir|::append_inst(program, b_empty, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b_empty, |ir|::TERM_RETURN, v_ez, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: bh,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, bh, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b0, 3u32)));
     program.machine_count = 2u32;
 }
 
@@ -12016,23 +10583,7 @@ machine build_subwindow_add_length_bounds_program(
     let v_z: u32 = |ir|::append_inst(program, b_fail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b_fail, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 6u32,
-            local_start: 0u32,
-            local_count: 8u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 6u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::frame(0u32, 6u32, 8u32), |fixture|::block_range(0u32, b0, 6u32)));
     program.machine_count = 1u32;
 }
 
@@ -12216,74 +10767,10 @@ machine build_shared_ref_aggregate_temp_borrow_program(
     let _unused_access: u32 = origin_access;
     |ir|::set_block_terminator(program, b4, |ir|::TERM_RETURN, v_ret, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: origin_ty,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 2u32,
-            local_start: 1u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 3u32,
-            param_count: 1u32,
-            local_start: 3u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b3,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        3,
-        |ir|::LoweredMachine {
-            sym_id: 4u32,
-            spec_id: 4u32,
-            param_start: 4u32,
-            param_count: 1u32,
-            local_start: 4u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b4,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, origin_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(1u32, 2u32), |fixture|::block_range(1u32, b2, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(3u32, |types|::TYPE_U64, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(2u32, b3, 1u32)));
+    _ = |ir|::set_machines_at(program, 3, |fixture|::row(4u32, |types|::TYPE_U64, |fixture|::frame(4u32, 1u32, 2u32), |fixture|::block_range(3u32, b4, 1u32)));
     program.machine_count = 4u32;
 }
 
@@ -12390,23 +10877,7 @@ machine build_disjoint_nested_field_write_under_loan_program(
     let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_rows_ld, 0u32, 0u64);
     |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, v_len, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, b0, 1u32)));
     program.machine_count = 1u32;
 }
 
@@ -12604,74 +11075,10 @@ machine build_inline_shared_ref_agg_call_peel_program(
     };
     |ir|::set_block_terminator(program, b4, |ir|::TERM_RETURN, v_ret, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: sources_ty,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 3u32,
-            local_start: 2u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        2,
-        |ir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 5u32,
-            param_count: 1u32,
-            local_start: 5u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b3,
-            block_start: 2u32,
-            block_count: 1u32,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        program,
-        3,
-        |ir|::LoweredMachine {
-            sym_id: 4u32,
-            spec_id: 4u32,
-            param_start: 6u32,
-            param_count: 2u32,
-            local_start: 6u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b4,
-            block_start: 3u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, sources_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b1, 1u32)));
+    _ = |ir|::set_machines_at(program, 1, |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, b2, 1u32)));
+    _ = |ir|::set_machines_at(program, 2, |fixture|::row(3u32, |types|::TYPE_U64, |fixture|::parameters(5u32, 1u32), |fixture|::block_range(2u32, b3, 1u32)));
+    _ = |ir|::set_machines_at(program, 3, |fixture|::row(4u32, |types|::TYPE_U64, |fixture|::frame(6u32, 2u32, 4u32), |fixture|::block_range(3u32, b4, 1u32)));
     program.machine_count = 4u32;
 }
 
@@ -12786,19 +11193,7 @@ machine build_sub_from_length_window_stop_program(
     _ = |ir|::set_machines_at(
         program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 3u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: b_blocks,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, b_blocks))
     );
     program.machine_count = 1u32;
 }
@@ -12874,23 +11269,7 @@ machine build_transitive_param_order_window_program(
     let w_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, win, 0u32, 0u64);
     |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, w_len, 0u32, 0u32, 0u32);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 4u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, b0, 1u32)));
     program.machine_count = 1u32;
 
     _ = |ir|::set_comparisons_at(
@@ -13047,39 +11426,11 @@ machine build_mod_projected_divisor_precond_program(
 
     |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, cmp_nz, 0u32, b1_call, b1_zero);
 
-    _ = |ir|::set_machines_at(
-        program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(program, 0, |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32)));
     _ = |ir|::set_machines_at(
         program,
         1,
-        |ir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |types|::TYPE_U64,
-            entry_block: b1_entry,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, b1_entry, 3u32))
     );
     program.machine_count = 2u32;
 

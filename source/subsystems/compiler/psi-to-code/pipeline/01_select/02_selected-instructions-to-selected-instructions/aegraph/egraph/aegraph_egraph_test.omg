@@ -121,6 +121,100 @@ machine pos_in_order(
     }
 }
 
+machine add_node(
+    buffers: @mutable TestBufs,
+    metadata: |eg|::AeGraphMeta,
+    node: |en|::ENode
+) -> |eg|::AddResult {
+    |eg|::aegraph_add(
+        metadata,
+        @mutable buffers.nodes[..],
+        @mutable buffers.node_class[..],
+        @mutable buffers.node_next[..],
+        @mutable buffers.parent[..],
+        @mutable buffers.class_head[..],
+        @mutable buffers.class_tail[..],
+        @mutable buffers.const_has[..],
+        @mutable buffers.const_val[..],
+        @mutable buffers.is_vec_zero[..],
+        @mutable buffers.ranges[..],
+        @mutable buffers.hc_slots[..],
+        node
+    )
+}
+
+machine add_equivalent_node(
+    buffers: @mutable TestBufs,
+    metadata: |eg|::AeGraphMeta,
+    target_class: u64,
+    node: |en|::ENode
+) -> |eg|::MutBoolResult {
+    |eg|::aegraph_add_equivalent(
+        metadata,
+        @mutable buffers.nodes[..],
+        @mutable buffers.node_class[..],
+        @mutable buffers.node_next[..],
+        @mutable buffers.parent[..],
+        @mutable buffers.class_head[..],
+        @mutable buffers.class_tail[..],
+        @mutable buffers.const_has[..],
+        @mutable buffers.const_val[..],
+        @mutable buffers.is_vec_zero[..],
+        @mutable buffers.ranges[..],
+        @mutable buffers.hc_slots[..],
+        @mutable buffers.reach_marks[..],
+        @mutable buffers.reach_stack[..],
+        target_class,
+        node
+    )
+}
+
+machine union_classes(
+    buffers: @mutable TestBufs,
+    metadata: |eg|::AeGraphMeta,
+    left: u64,
+    right: u64
+) -> |eg|::MutBoolResult {
+    |eg|::aegraph_union_acyclic(
+        metadata,
+        @buffers.nodes[..],
+        @mutable buffers.node_class[..],
+        @mutable buffers.node_next[..],
+        @mutable buffers.parent[..],
+        @mutable buffers.class_head[..],
+        @mutable buffers.class_tail[..],
+        @mutable buffers.const_has[..],
+        @mutable buffers.const_val[..],
+        @mutable buffers.is_vec_zero[..],
+        @mutable buffers.ranges[..],
+        @mutable buffers.reach_marks[..],
+        @mutable buffers.reach_stack[..],
+        left,
+        right
+    )
+}
+
+machine rebuild_graph(
+    buffers: @mutable TestBufs,
+    metadata: |eg|::AeGraphMeta
+) -> |eg|::AeGraphMeta {
+    |eg|::aegraph_rebuild(
+        metadata,
+        @mutable buffers.nodes[..],
+        @mutable buffers.node_class[..],
+        @mutable buffers.node_next[..],
+        @buffers.parent[..],
+        @mutable buffers.class_head[..],
+        @mutable buffers.class_tail[..],
+        @mutable buffers.ranges[..],
+        @mutable buffers.hc_slots[..],
+        @mutable buffers.topo_state[..],
+        @mutable buffers.topo_class[..],
+        @mutable buffers.topo_nid[..],
+        @mutable buffers.topo_out[..]
+    )
+}
+
 public machine test_hashcons_and_commutativity(
     bufs: @mutable TestBufs
 )
@@ -130,96 +224,12 @@ public machine test_hashcons_and_commutativity(
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
 
-    let rx: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(10u64)
-    );
-    let ry: |eg|::AddResult = |eg|::aegraph_add(
-        rx.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(20u64)
-    );
-    let second_value: |eg|::AddResult = |eg|::aegraph_add(
-        ry.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, ry.class_id)
-    );
-    let r2: |eg|::AddResult = |eg|::aegraph_add(
-        second_value.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, ry.class_id, rx.class_id)
-    );
-    let rs1: |eg|::AddResult = |eg|::aegraph_add(
-        r2.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_SUB, rx.class_id, ry.class_id)
-    );
-    let rs2: |eg|::AddResult = |eg|::aegraph_add(
-        rs1.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_SUB, ry.class_id, rx.class_id)
-    );
+    let rx: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(10u64));
+    let ry: |eg|::AddResult = add_node(bufs, rx.meta, |en|::enode_external(20u64));
+    let second_value: |eg|::AddResult = add_node(bufs, ry.meta, |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, ry.class_id));
+    let r2: |eg|::AddResult = add_node(bufs, second_value.meta, |en|::enode_binary(|en|::ENODE_ADD, ry.class_id, rx.class_id));
+    let rs1: |eg|::AddResult = add_node(bufs, r2.meta, |en|::enode_binary(|en|::ENODE_SUB, rx.class_id, ry.class_id));
+    let rs2: |eg|::AddResult = add_node(bufs, rs1.meta, |en|::enode_binary(|en|::ENODE_SUB, ry.class_id, rx.class_id));
     require_true(second_value.class_id == r2.class_id);
     require_true(rs1.class_id != rs2.class_id);
     require_true(rs2.meta.class_count == 5u64);
@@ -236,86 +246,11 @@ public machine test_acyclic_union_and_cycle_rejection(
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
 
-    let rx: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(1u64)
-    );
-    let first_value: |eg|::AddResult = |eg|::aegraph_add(
-        rx.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(0u64)
-    );
-    let radd: |eg|::AddResult = |eg|::aegraph_add(
-        first_value.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
-    );
-    let cyc: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        radd.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        rx.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, radd.class_id, first_value.class_id)
-    );
-    let uni: |eg|::MutBoolResult = |eg|::aegraph_union_acyclic(
-        cyc.meta,
-        @bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        radd.class_id,
-        rx.class_id
-    );
+    let rx: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(1u64));
+    let first_value: |eg|::AddResult = add_node(bufs, rx.meta, |en|::enode_const(0u64));
+    let radd: |eg|::AddResult = add_node(bufs, first_value.meta, |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id));
+    let cyc: |eg|::MutBoolResult = add_equivalent_node(bufs, radd.meta, rx.class_id, |en|::enode_binary(|en|::ENODE_ADD, radd.class_id, first_value.class_id));
+    let uni: |eg|::MutBoolResult = union_classes(bufs, cyc.meta, radd.class_id, rx.class_id);
     let root_add: u64 = |eg|::uf_find_const(@bufs.parent[..], radd.class_id);
     let x_nodes: u64 = count_class_nodes(@bufs.class_head[..], @bufs.node_next[..], rx.class_id);
     require_true(!cyc.changed);
@@ -333,113 +268,13 @@ public machine test_rebuild_ranges_and_topo(
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
 
-    let rx: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(3u64)
-    );
-    let rc10: |eg|::AddResult = |eg|::aegraph_add(
-        rx.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(10u64)
-    );
-    let ry: |eg|::AddResult = |eg|::aegraph_add(
-        rc10.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_ZEXT, rx.class_id, 8u64)
-    );
-    let rz: |eg|::AddResult = |eg|::aegraph_add(
-        ry.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, ry.class_id, rc10.class_id)
-    );
-    let rm: |eg|::AddResult = |eg|::aegraph_add(
-        rz.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(15u64)
-    );
-    let uni: |eg|::MutBoolResult = |eg|::aegraph_union_acyclic(
-        rm.meta,
-        @bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        rx.class_id,
-        rm.class_id
-    );
-    let m_rebuilt: |eg|::AeGraphMeta = |eg|::aegraph_rebuild(
-        uni.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.topo_state[..],
-        @mutable bufs.topo_class[..],
-        @mutable bufs.topo_nid[..],
-        @mutable bufs.topo_out[..]
-    );
+    let rx: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(3u64));
+    let rc10: |eg|::AddResult = add_node(bufs, rx.meta, |en|::enode_const(10u64));
+    let ry: |eg|::AddResult = add_node(bufs, rc10.meta, |en|::enode_unary(|en|::ENODE_ZEXT, rx.class_id, 8u64));
+    let rz: |eg|::AddResult = add_node(bufs, ry.meta, |en|::enode_binary(|en|::ENODE_ADD, ry.class_id, rc10.class_id));
+    let rm: |eg|::AddResult = add_node(bufs, rz.meta, |en|::enode_const(15u64));
+    let uni: |eg|::MutBoolResult = union_classes(bufs, rm.meta, rx.class_id, rm.class_id);
+    let m_rebuilt: |eg|::AeGraphMeta = rebuild_graph(bufs, uni.meta);
     let order_len: u64 = |eg|::aegraph_topological_order(
         m_rebuilt.class_count,
         @bufs.parent[..],
@@ -563,107 +398,22 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
 
-    let rx: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(1u64)
-    );
-    let first_value: |eg|::AddResult = |eg|::aegraph_add(
-        rx.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(0u64)
-    );
-    let rsum: |eg|::AddResult = |eg|::aegraph_add(
-        first_value.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
-    );
-    let rother: |eg|::AddResult = |eg|::aegraph_add(
-        rsum.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(2u64)
-    );
+    let rx: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(1u64));
+    let first_value: |eg|::AddResult = add_node(bufs, rx.meta, |en|::enode_const(0u64));
+    let rsum: |eg|::AddResult = add_node(bufs, first_value.meta, |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id));
+    let rother: |eg|::AddResult = add_node(bufs, rsum.meta, |en|::enode_external(2u64));
 
     // Re-adding an already-present commutative canonical node to its own class
     // must return false in O(1) without advancing reach_epoch.
     let epoch_before: u64 = rother.meta.reach_epoch;
-    let dup: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        rother.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        rsum.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, first_value.class_id, rx.class_id)
-    );
+    let dup: |eg|::MutBoolResult = add_equivalent_node(bufs, rother.meta, rsum.class_id, |en|::enode_binary(|en|::ENODE_ADD, first_value.class_id, rx.class_id));
     require_true(!dup.changed && dup.meta.reach_epoch == epoch_before);
 
     // Existing node in another class whose child reaches target must still be
     // rejected without merging the two classes.
-    let cyc_existing: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+    let cyc_existing: |eg|::MutBoolResult = add_equivalent_node(
+        bufs,
         dup.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
         rx.class_id,
         |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
@@ -671,21 +421,9 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
     require_true(|eg|::uf_find_const(@bufs.parent[..], rx.class_id) != |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
 
     // Existing node from an acyclic sibling class into an unrelated class must union.
-    let merge_ok: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+    let merge_ok: |eg|::MutBoolResult = add_equivalent_node(
+        bufs,
         cyc_existing.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
         rother.class_id,
         |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
@@ -902,21 +640,7 @@ public machine test_extract_bits_periodic_ranges_and_entry_ranges(
     // Silence unused bufs parameter warning while verifying egraph integration with ExtractBits.
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
-    let rx: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(1u64)
-    );
+    let rx: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(1u64));
     require_true(rx.class_id < 32u64);
     match rx.class_id < 32u64 {
         true -> {
@@ -924,21 +648,7 @@ public machine test_extract_bits_periodic_ranges_and_entry_ranges(
         },
         _ -> {}
     };
-    let rext: |eg|::AddResult = |eg|::aegraph_add(
-        rx.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_extract_bits(rx.class_id, 8u8, 8u8)
-    );
+    let rext: |eg|::AddResult = add_node(bufs, rx.meta, |en|::enode_extract_bits(rx.class_id, 8u8, 8u8));
     let derived: |eg|::ValueRange = match rext.class_id < 32u64 {
         true -> bufs.ranges[rext.class_id],
         _ -> |eg|::range_none()
@@ -953,66 +663,10 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
     crashes? Trap {
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
-    let first_value: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(7u64)
-    );
-    let second_value: |eg|::AddResult = |eg|::aegraph_add(
-        first_value.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_ZEXT, first_value.class_id, 8u64)
-    );
-    let r2: |eg|::AddResult = |eg|::aegraph_add(
-        second_value.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_ZEXT, second_value.class_id, 16u64)
-    );
-    let r3: |eg|::AddResult = |eg|::aegraph_add(
-        r2.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(99u64)
-    );
+    let first_value: |eg|::AddResult = add_node(bufs, m0, |en|::enode_const(7u64));
+    let second_value: |eg|::AddResult = add_node(bufs, first_value.meta, |en|::enode_unary(|en|::ENODE_ZEXT, first_value.class_id, 8u64));
+    let r2: |eg|::AddResult = add_node(bufs, second_value.meta, |en|::enode_unary(|en|::ENODE_ZEXT, second_value.class_id, 16u64));
+    let r3: |eg|::AddResult = add_node(bufs, r2.meta, |en|::enode_const(99u64));
 
     // Normal stack proves r2 does not reach r3.
     let clean: |eg|::ReachResult = |eg|::reaches_either(
@@ -1102,66 +756,12 @@ public machine test_topo_shared_input_shifted_known_bits_and_fail_closed(
     //    root = Add(input, double) where double = ShlImm(input, 1) -> [input, double, root].
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
-    let r_root: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(3u64)
-    );
-    let r_input: |eg|::AddResult = |eg|::aegraph_add(
-        r_root.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(1u64)
-    );
-    let r_double: |eg|::AddResult = |eg|::aegraph_add(
-        r_input.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_SHL_IMM, r_input.class_id, 1u64)
-    );
-    let r_eq: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+    let r_root: |eg|::AddResult = add_node(bufs, m0, |en|::enode_const(3u64));
+    let r_input: |eg|::AddResult = add_node(bufs, r_root.meta, |en|::enode_const(1u64));
+    let r_double: |eg|::AddResult = add_node(bufs, r_input.meta, |en|::enode_unary(|en|::ENODE_SHL_IMM, r_input.class_id, 1u64));
+    let r_eq: |eg|::MutBoolResult = add_equivalent_node(
+        bufs,
         r_double.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
         r_root.class_id,
         |en|::enode_binary(|en|::ENODE_ADD, r_input.class_id, r_double.class_id)
     );
@@ -1340,169 +940,27 @@ public machine test_rebuild_keeps_one_action_per_owner_after_operands_become_equ
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
 
-    let r_var: |eg|::AddResult = |eg|::aegraph_add(
-        m0,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(0u64)
-    );
-    let r_const: |eg|::AddResult = |eg|::aegraph_add(
-        r_var.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_const(65536u64)
-    );
-    let r_copy: |eg|::AddResult = |eg|::aegraph_add(
-        r_const.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(1u64)
-    );
-    let r_another: |eg|::AddResult = |eg|::aegraph_add(
-        r_copy.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_external(2u64)
-    );
+    let r_var: |eg|::AddResult = add_node(bufs, m0, |en|::enode_external(0u64));
+    let r_const: |eg|::AddResult = add_node(bufs, r_var.meta, |en|::enode_const(65536u64));
+    let r_copy: |eg|::AddResult = add_node(bufs, r_const.meta, |en|::enode_external(1u64));
+    let r_another: |eg|::AddResult = add_node(bufs, r_copy.meta, |en|::enode_external(2u64));
     let expr: |en|::ENode = |en|::enode_binary(|en|::ENODE_ADD, r_var.class_id, r_const.class_id);
-    let r_first: |eg|::AddResult = |eg|::aegraph_add(
-        r_another.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        expr
-    );
-    let r_second: |eg|::AddResult = |eg|::aegraph_add(
-        r_first.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, r_copy.class_id, r_var.class_id)
-    );
+    let r_first: |eg|::AddResult = add_node(bufs, r_another.meta, expr);
+    let r_second: |eg|::AddResult = add_node(bufs, r_first.meta, |en|::enode_binary(|en|::ENODE_ADD, r_copy.class_id, r_var.class_id));
     // A second congruent spelling within `second` must still be deduplicated.
-    let eq_dup_src: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+    let eq_dup_src: |eg|::MutBoolResult = add_equivalent_node(
+        bufs,
         r_second.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
         r_second.class_id,
         |en|::enode_binary(|en|::ENODE_ADD, r_another.class_id, r_var.class_id)
     );
     require_true(eq_dup_src.changed);
-    let u1: |eg|::MutBoolResult = |eg|::aegraph_union_acyclic(
-        eq_dup_src.meta,
-        @bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_copy.class_id,
-        r_const.class_id
-    );
+    let u1: |eg|::MutBoolResult = union_classes(bufs, eq_dup_src.meta, r_copy.class_id, r_const.class_id);
     require_true(u1.changed);
-    let u2: |eg|::MutBoolResult = |eg|::aegraph_union_acyclic(
-        u1.meta,
-        @bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_another.class_id,
-        r_const.class_id
-    );
+    let u2: |eg|::MutBoolResult = union_classes(bufs, u1.meta, r_another.class_id, r_const.class_id);
     require_true(u2.changed);
 
-    let m_reb1: |eg|::AeGraphMeta = |eg|::aegraph_rebuild(
-        u2.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.topo_state[..],
-        @mutable bufs.topo_class[..],
-        @mutable bufs.topo_nid[..],
-        @mutable bufs.topo_out[..]
-    );
+    let m_reb1: |eg|::AeGraphMeta = rebuild_graph(bufs, u2.meta);
     require_true(m_reb1.has_shared_actions);
     require_true(|eg|::uf_find_const(@bufs.parent[..], r_first.class_id) == r_first.class_id);
     require_true(|eg|::uf_find_const(@bufs.parent[..], r_second.class_id) == r_second.class_id);
@@ -1523,125 +981,26 @@ public machine test_rebuild_keeps_one_action_per_owner_after_operands_become_equ
     require_true(h_second < 32u64 && bufs.node_class[h_second] == r_second.class_id);
 
     // Rediscovering `expr` in either owner must be a no-op without coalescing them.
-    let red1: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        m_reb1,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_first.class_id,
-        expr
-    );
+    let red1: |eg|::MutBoolResult = add_equivalent_node(bufs, m_reb1, r_first.class_id, expr);
     require_true(!red1.changed);
-    let red2: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        red1.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_second.class_id,
-        expr
-    );
+    let red2: |eg|::MutBoolResult = add_equivalent_node(bufs, red1.meta, r_second.class_id, expr);
     require_true(!red2.changed);
     require_true(|eg|::uf_find_const(@bufs.parent[..], r_second.class_id) == r_second.class_id);
 
     // Adding a new alternative spelling to both shared-action owners keeps them separate.
     let imm_node: |en|::ENode = |en|::enode_unary(|en|::ENODE_ADD_IMM, r_var.class_id, 65536u64);
-    let add_imm1: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        red2.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_first.class_id,
-        imm_node
-    );
+    let add_imm1: |eg|::MutBoolResult = add_equivalent_node(bufs, red2.meta, r_first.class_id, imm_node);
     require_true(add_imm1.changed);
-    let add_imm2: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        add_imm1.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_second.class_id,
-        imm_node
-    );
+    let add_imm2: |eg|::MutBoolResult = add_equivalent_node(bufs, add_imm1.meta, r_second.class_id, imm_node);
     require_true(add_imm2.changed);
-    let m_reb2: |eg|::AeGraphMeta = |eg|::aegraph_rebuild(
-        add_imm2.meta,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.topo_state[..],
-        @mutable bufs.topo_class[..],
-        @mutable bufs.topo_nid[..],
-        @mutable bufs.topo_out[..]
-    );
+    let m_reb2: |eg|::AeGraphMeta = rebuild_graph(bufs, add_imm2.meta);
     require_true(|eg|::uf_find_const(@bufs.parent[..], r_first.class_id) == r_first.class_id);
     require_true(|eg|::uf_find_const(@bufs.parent[..], r_second.class_id) == r_second.class_id);
     require_true(count_class_nodes(@bufs.class_head[..], @bufs.node_next[..], r_first.class_id) == 2u64);
     require_true(count_class_nodes(@bufs.class_head[..], @bufs.node_next[..], r_second.class_id) == 2u64);
 
     // Adding a conflicting constant node into an already-constant class does not overwrite its constant fact.
-    let conflict_const: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
-        m_reb2,
-        @mutable bufs.nodes[..],
-        @mutable bufs.node_class[..],
-        @mutable bufs.node_next[..],
-        @mutable bufs.parent[..],
-        @mutable bufs.class_head[..],
-        @mutable bufs.class_tail[..],
-        @mutable bufs.const_has[..],
-        @mutable bufs.const_val[..],
-        @mutable bufs.is_vec_zero[..],
-        @mutable bufs.ranges[..],
-        @mutable bufs.hc_slots[..],
-        @mutable bufs.reach_marks[..],
-        @mutable bufs.reach_stack[..],
-        r_const.class_id,
-        |en|::enode_const(99u64)
-    );
+    let conflict_const: |eg|::MutBoolResult = add_equivalent_node(bufs, m_reb2, r_const.class_id, |en|::enode_const(99u64));
     require_true(conflict_const.changed);
     require_true(r_const.class_id < 32u64 && bufs.const_has[r_const.class_id] && bufs.const_val[r_const.class_id] == 65536u64);
 }

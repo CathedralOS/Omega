@@ -1,0 +1,66 @@
+// Small programs often use one identifier for the symbol and its specialization.
+// Keep unusual identities and disjoint parameter ranges explicit in the test case.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public data Frame [copy] {
+    start: u32;
+    parameter_count: u32;
+    local_count: u32;
+}
+
+public data Blocks [copy] {
+    start: u32;
+    entry: u32;
+    count: u32;
+}
+
+public machine parameters(
+    start: u32,
+    count: u32
+) -> Frame
+    reaches none {
+    Frame { start: start, parameter_count: count, local_count: count }
+}
+
+public machine frame(
+    start: u32,
+    parameter_count: u32,
+    local_count: u32
+) -> Frame
+    reaches none {
+    Frame {
+        start: start,
+        parameter_count: parameter_count,
+        local_count: local_count
+    }
+}
+
+public machine block_range(
+    start: u32,
+    entry: u32,
+    count: u32
+) -> Blocks
+    reaches none {
+    Blocks { start: start, entry: entry, count: count }
+}
+
+public machine row(
+    symbol_and_spec: u32,
+    return_type: u32,
+    locals: Frame,
+    body: Blocks
+) -> |ir|::LoweredMachine
+    reaches none {
+    |ir|::LoweredMachine {
+        sym_id: symbol_and_spec,
+        spec_id: symbol_and_spec,
+        param_start: locals.start,
+        param_count: locals.parameter_count,
+        local_start: locals.start,
+        local_count: locals.local_count,
+        return_type: return_type,
+        block_start: body.start,
+        entry_block: body.entry,
+        block_count: body.count
+    }
+}

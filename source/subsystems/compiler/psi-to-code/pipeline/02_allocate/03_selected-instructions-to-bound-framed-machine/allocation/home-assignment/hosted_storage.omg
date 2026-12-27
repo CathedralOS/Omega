@@ -2,7 +2,7 @@
 // the same typed slices from this adapter and from call-local storage.
 use production.omg;
 use solver/recolor.omg;
-use page_slab.omg;
+use {omega_page_slab}/page_slab.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data PlacementLoA [linear]

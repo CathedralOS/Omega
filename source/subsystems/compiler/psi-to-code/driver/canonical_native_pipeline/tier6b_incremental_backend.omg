@@ -55,7 +55,7 @@
 //     * BLAKE3 domain digest (`"omega-tier6b-native-backend-v1\0"`) over header + directory + body.
 
 use canonical_native_pipeline.omg as driver;
-use page_slab.omg;
+use {omega_page_slab}/page_slab.omg;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;

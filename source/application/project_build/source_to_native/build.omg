@@ -9,6 +9,7 @@ machine build(
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/page-slab" }), @vm_reach[..]);
     let facade_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" });
     _ = |dependency|::add(builder, facade_dep, @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/installed_entry" }), @vm_reach[..]);

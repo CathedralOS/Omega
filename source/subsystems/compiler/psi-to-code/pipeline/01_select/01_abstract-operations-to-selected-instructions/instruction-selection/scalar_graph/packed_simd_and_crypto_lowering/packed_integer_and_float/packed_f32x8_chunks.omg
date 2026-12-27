@@ -5,258 +5,114 @@ public machine f32x8_operation_spec(
     operation: |pif_core|::PackedF32x8Operation
 ) -> |pif_core|::PackedOpLoweringSpec {
     match operation {
-        |pif_core|::PackedF32x8Operation::SplatF32x8 ->
-            |pif_core|::make_packed_spec(
-                1u8,
-                4u32,
-                0u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                501u32
-            ),
-        |pif_core|::PackedF32x8Operation::HsumF32x8 ->
-            |pif_core|::make_packed_spec(
-                1u8,
-                32u32,
-                0u32,
-                0u32,
-                4u32,
-                true,
-                true,
-                false,
-                true,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                502u32
-            ),
-        |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating ->
-            |pif_core|::make_packed_spec(
-                1u8,
-                32u32,
-                0u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                503u32
-            ),
-        |pif_core|::PackedF32x8Operation::ConvertI32x8ToF32x8 ->
-            |pif_core|::make_packed_spec(
-                1u8,
-                32u32,
-                0u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                504u32
-            ),
-        |pif_core|::PackedF32x8Operation::ConvertF16x8ToF32x8 ->
-            |pif_core|::make_packed_spec(
-                1u8,
-                16u32,
-                0u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                514u32
-            ),
-        |pif_core|::PackedF32x8Operation::AddF32x8 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                32u32,
-                32u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                505u32
-            ),
-        |pif_core|::PackedF32x8Operation::SubF32x8 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                32u32,
-                32u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                506u32
-            ),
-        |pif_core|::PackedF32x8Operation::MulF32x8 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                32u32,
-                32u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                507u32
-            ),
-        |pif_core|::PackedF32x8Operation::MinF32x8 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                32u32,
-                32u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                508u32
-            ),
-        |pif_core|::PackedF32x8Operation::MaxF32x8 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                32u32,
-                32u32,
-                0u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
-                false,
-                509u32
-            ),
-        |pif_core|::PackedF32x8Operation::FmaF32x8 ->
-            |pif_core|::make_packed_spec(
-                3u8,
-                32u32,
-                32u32,
-                32u32,
-                32u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx2Fma3Vector256,
-                false,
-                510u32
-            ),
-        |pif_core|::PackedF32x8Operation::AddF32x16 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                64u32,
-                64u32,
-                0u32,
-                64u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
-                false,
-                511u32
-            ),
-        |pif_core|::PackedF32x8Operation::MulF32x16 ->
-            |pif_core|::make_packed_spec(
-                2u8,
-                64u32,
-                64u32,
-                0u32,
-                64u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
-                false,
-                512u32
-            ),
-        |pif_core|::PackedF32x8Operation::FmaF32x16 ->
-            |pif_core|::make_packed_spec(
-                3u8,
-                64u32,
-                64u32,
-                64u32,
-                64u32,
-                true,
-                true,
-                false,
-                false,
-                true,
-                false,
-                0u8,
-                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
-                false,
-                513u32
-            )
+        |pif_core|::PackedF32x8Operation::SplatF32x8 -> unary_f32x8(501u32, 4u32, 32u32, false),
+        |pif_core|::PackedF32x8Operation::HsumF32x8 -> unary_f32x8(502u32, 32u32, 4u32, true),
+        |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating -> unary_f32x8(503u32, 32u32, 32u32, false),
+        |pif_core|::PackedF32x8Operation::ConvertI32x8ToF32x8 -> unary_f32x8(504u32, 32u32, 32u32, false),
+        |pif_core|::PackedF32x8Operation::ConvertF16x8ToF32x8 -> unary_f32x8(514u32, 16u32, 32u32, false),
+        |pif_core|::PackedF32x8Operation::AddF32x8 -> binary_f32x8(505u32),
+        |pif_core|::PackedF32x8Operation::SubF32x8 -> binary_f32x8(506u32),
+        |pif_core|::PackedF32x8Operation::MulF32x8 -> binary_f32x8(507u32),
+        |pif_core|::PackedF32x8Operation::MinF32x8 -> binary_f32x8(508u32),
+        |pif_core|::PackedF32x8Operation::MaxF32x8 -> binary_f32x8(509u32),
+        |pif_core|::PackedF32x8Operation::FmaF32x8 -> ternary_float(510u32, 32u32, |pif_core|::PackedFeatureRequirement::X86Avx2Fma3Vector256),
+        |pif_core|::PackedF32x8Operation::AddF32x16 -> binary_f32x16(511u32),
+        |pif_core|::PackedF32x8Operation::MulF32x16 -> binary_f32x16(512u32),
+        |pif_core|::PackedF32x8Operation::FmaF32x16 -> ternary_float(513u32, 64u32, |pif_core|::PackedFeatureRequirement::X86Avx512fVector512)
+    }
+}
+
+// Each vector width has a fixed register and feature requirement.
+machine unary_f32x8(
+    sub_opcode: u32,
+    input_0_bytes: u32,
+    result_bytes: u32,
+    is_float_reduction: bool8
+) -> |pif_core|::PackedOpLoweringSpec {
+    |pif_core|::PackedOpLoweringSpec {
+        input_count: 1u8,
+        input_0_bytes: input_0_bytes,
+        input_1_bytes: 0u32,
+        input_2_bytes: 0u32,
+        result_bytes: result_bytes,
+        force_register_path: true,
+        forbid_memory_fallback: true,
+        is_int_reduction: false,
+        is_float_reduction: is_float_reduction,
+        is_float_op: true,
+        duplicates_unary_input: false,
+        memory_scratch_count: 0u8,
+        feature_requirement: |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+        x86_baseline_register_path: false,
+        sub_opcode: sub_opcode
+    }
+}
+
+machine binary_f32x8(
+    sub_opcode: u32
+) -> |pif_core|::PackedOpLoweringSpec {
+    |pif_core|::PackedOpLoweringSpec {
+        input_count: 2u8,
+        input_0_bytes: 32u32,
+        input_1_bytes: 32u32,
+        input_2_bytes: 0u32,
+        result_bytes: 32u32,
+        force_register_path: true,
+        forbid_memory_fallback: true,
+        is_int_reduction: false,
+        is_float_reduction: false,
+        is_float_op: true,
+        duplicates_unary_input: false,
+        memory_scratch_count: 0u8,
+        feature_requirement: |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+        x86_baseline_register_path: false,
+        sub_opcode: sub_opcode
+    }
+}
+
+machine ternary_float(
+    sub_opcode: u32,
+    input_0_bytes: u32,
+    feature_requirement: |pif_core|::PackedFeatureRequirement
+) -> |pif_core|::PackedOpLoweringSpec {
+    |pif_core|::PackedOpLoweringSpec {
+        input_count: 3u8,
+        input_0_bytes: input_0_bytes,
+        input_1_bytes: input_0_bytes,
+        input_2_bytes: input_0_bytes,
+        result_bytes: input_0_bytes,
+        force_register_path: true,
+        forbid_memory_fallback: true,
+        is_int_reduction: false,
+        is_float_reduction: false,
+        is_float_op: true,
+        duplicates_unary_input: false,
+        memory_scratch_count: 0u8,
+        feature_requirement: feature_requirement,
+        x86_baseline_register_path: false,
+        sub_opcode: sub_opcode
+    }
+}
+
+machine binary_f32x16(
+    sub_opcode: u32
+) -> |pif_core|::PackedOpLoweringSpec {
+    |pif_core|::PackedOpLoweringSpec {
+        input_count: 2u8,
+        input_0_bytes: 64u32,
+        input_1_bytes: 64u32,
+        input_2_bytes: 0u32,
+        result_bytes: 64u32,
+        force_register_path: true,
+        forbid_memory_fallback: true,
+        is_int_reduction: false,
+        is_float_reduction: false,
+        is_float_op: true,
+        duplicates_unary_input: false,
+        memory_scratch_count: 0u8,
+        feature_requirement: |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
+        x86_baseline_register_path: false,
+        sub_opcode: sub_opcode
     }
 }
 

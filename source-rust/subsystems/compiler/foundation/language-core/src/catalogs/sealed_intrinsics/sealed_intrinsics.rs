@@ -8,15 +8,12 @@
 // before calling the caller's byte-comparison predicate; saved-program
 // consumers compare the retained Psi owner revision against the installed
 // catalog. Packed-integer SIMD primitives are dispatched directly to
-// `PackedIntegerPrimitive` rather than duplicating 312 rows in `ROWS`.
+// `PackedIntegerPrimitive` in `packed_integer.rs`.
 
 // Scope boundary: matching a row grants identity only; each consumer still
 // authenticates the declaration's signature, supply mode, and contracts before
 // realizing the operation. Bundled declarations that need identity recognition
 // without compiler custody belong in `core_vocabulary`, not here.
-
-// Provenance: the 312 packed-integer/SIMD primitives live in `packed_integer.rs`,
-// and catalog consistency tests live in `tests.rs` beside this file.
 
 use crate::bundled_files::BundledFile;
 use crate::byte_predicates::ByteSequencePredicate;
@@ -501,1404 +498,361 @@ struct SealedIntrinsicRow {
     intrinsic: SealedIntrinsic,
 }
 
-const fn row(
-    file: &'static str,
-    declaration: &'static str,
-    source: BundledFile,
-    intrinsic: SealedIntrinsic,
-) -> SealedIntrinsicRow {
-    SealedIntrinsicRow {
-        file,
-        declaration: SealedDeclaration::Exact(declaration),
-        source,
-        intrinsic,
-    }
-}
-
-const fn member_row(
-    file: &'static str,
-    owner: &'static str,
-    source: BundledFile,
-    intrinsic: SealedIntrinsic,
-) -> SealedIntrinsicRow {
-    SealedIntrinsicRow {
-        file,
-        declaration: SealedDeclaration::MemberOf(owner),
-        source,
-        intrinsic,
-    }
-}
-
 const fn lifecycle(operation: PlacementOperation, content: PlacementContent) -> SealedIntrinsic {
     SealedIntrinsic::PlacementLifecycle { operation, content }
 }
 
-const ROWS: &[SealedIntrinsicRow] = &[
-    row(
-        "proof/equality.omg",
-        "Equatable",
-        BundledFile::CoreEquality,
-        SealedIntrinsic::EqualityProtocol,
-    ),
-    row(
-        "proof/equality.omg",
-        "EqualImpliesIdentity",
-        BundledFile::CoreEquality,
-        SealedIntrinsic::EqualityEvidence,
-    ),
-    row(
-        "proof/equality.omg",
-        "IdentityImpliesEqual",
-        BundledFile::CoreEquality,
-        SealedIntrinsic::EqualityEvidence,
-    ),
-    row(
-        "memory/unsafe.omg",
-        "borrow_at",
-        BundledFile::CoreUnsafe,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(NativeBorrow::SharedAt)),
-    ),
-    row(
-        "memory/unsafe.omg",
-        "borrow_mutable_at",
-        BundledFile::CoreUnsafe,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
-            NativeBorrow::MutableAt,
-        )),
-    ),
-    row(
-        "memory/unsafe.omg",
-        "borrow_slice_at",
-        BundledFile::CoreUnsafe,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
-            NativeBorrow::SharedSliceAt,
-        )),
-    ),
-    row(
-        "memory/unsafe.omg",
-        "borrow_slice_mut_at",
-        BundledFile::CoreUnsafe,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
-            NativeBorrow::MutableSliceAt,
-        )),
-    ),
-    row(
-        "memory/unsafe.omg",
-        "upgrade_mutability",
-        BundledFile::CoreUnsafe,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(NativeBorrow::Upgrade)),
-    ),
-    row(
-        "collections/indexing.omg",
-        "read",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::Read,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "borrow",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::Borrow,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "borrow_mut",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::BorrowMut,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "write",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::Write,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "range",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::Range,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "range_mut",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::RangeMut,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "view",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::ArrayView,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "view_mut",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::ArrayViewMut,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "read_array",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::ReadArray,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "borrow_array",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::BorrowArray,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "borrow_array_mut",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::BorrowArrayMut,
-        )),
-    ),
-    row(
-        "collections/indexing.omg",
-        "write_array",
-        BundledFile::CoreIndexing,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
-            CollectionPrimitive::WriteArray,
-        )),
-    ),
-    row(
-        "concurrency/atomic.omg",
-        "fence",
-        BundledFile::CoreAtomic,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
-    ),
-    row(
-        "concurrency/atomic.omg",
-        "interruption_fence",
-        BundledFile::CoreAtomic,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
-    ),
-    row(
-        "hardware/cache_memory.omg",
-        "store_stream_u8x16",
-        BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
-            CpuHintPrimitive::StoreStreamU8x16,
-        )),
-    ),
-    row(
-        "hardware/x86_64.omg",
-        "cpu_supports",
-        BundledFile::CoreX86_64,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
-            CpuFeatureArchitecture::X86_64,
-        )),
-    ),
-    row(
-        "hardware/aarch64.omg",
-        "cpu_supports",
-        BundledFile::CoreAarch64,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
-            CpuFeatureArchitecture::Aarch64,
-        )),
-    ),
-    row(
-        "hardware/cache_memory.omg",
-        "store_stream_f32x8",
-        BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
-            CpuHintPrimitive::StoreStreamF32x8,
-        )),
-    ),
-    row(
-        "hardware/cache_memory.omg",
-        "prefetch_read_t0",
-        BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
-            CpuHintPrimitive::PrefetchReadT0,
-        )),
-    ),
-    row(
-        "hardware/cache_memory.omg",
-        "prefetch_read_nta",
-        BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
-            CpuHintPrimitive::PrefetchReadNta,
-        )),
-    ),
-    row(
-        "hardware/cache_memory.omg",
-        "cpu_pause",
-        BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(CpuHintPrimitive::CpuPause)),
-    ),
-    row(
-        "numeric/integer.omg",
-        "trailing_zeros_u64",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::TrailingZerosU64,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "trailing_zeros_u32",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::TrailingZerosU32,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "leading_zeros_u64",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::LeadingZerosU64,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "leading_zeros_u32",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::LeadingZerosU32,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "swap_bytes_u64",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::SwapBytesU64,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "swap_bytes_u32",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::SwapBytesU32,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "count_ones_u64",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::CountOnesU64,
-        )),
-    ),
-    row(
-        "numeric/integer.omg",
-        "count_ones_u32",
-        BundledFile::CoreInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
-            ScalarBitPrimitive::CountOnesU32,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "valid_utf8",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
-            ByteSequencePredicate::ValidUtf8,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "no_nul",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
-            ByteSequencePredicate::NoNul,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "ascii_only",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
-            ByteSequencePredicate::AsciiOnly,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "non_empty",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
-            ByteSequencePredicate::NonEmpty,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "load_u32_le",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
-            ByteWordAccessPrimitive::LoadU32Le,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "load_u64_le",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
-            ByteWordAccessPrimitive::LoadU64Le,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "store_u32_le",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
-            ByteWordAccessPrimitive::StoreU32Le,
-        )),
-    ),
-    row(
-        "collections/byte_observation.omg",
-        "store_u64_le",
-        BundledFile::CoreByteObservation,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
-            ByteWordAccessPrimitive::StoreU64Le,
-        )),
-    ),
-    row(
-        "float/float_operations.omg",
-        "Float::meaning32",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatProjection),
-    ),
-    row(
-        "float/float_operations.omg",
-        "Float::meaning64",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatProjection),
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "FloatSemantics",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatSemantics),
-    ),
-    row(
-        "math/nat.omg",
-        "Nat::Descending",
-        BundledFile::CoreNat,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
-    ),
-    row(
-        "math/nat.omg",
-        "Nat::BoundedDistance",
-        BundledFile::CoreNat,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
-    ),
-    row(
-        "math/nat.omg",
-        "Nat::IncreasingTo",
-        BundledFile::CoreNat,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "Float",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "F32",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "F64",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "I8",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "I16",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "I32",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "I64",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "U8",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "U16",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "U32",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    member_row(
-        "float/float_operations.omg",
-        "U64",
-        BundledFile::CoreFloatOperations,
-        SealedIntrinsic::FloatOperationRequirement,
-    ),
-    row(
-        "memory/layout.omg",
-        "LayoutTarget",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::LayoutTargetData,
-    ),
-    row(
-        "memory/layout.omg",
-        "LayoutStorage",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::LayoutStorageData,
-    ),
-    row(
-        "memory/layout.omg",
-        "layout_target_facts",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::LayoutTargetFacts,
-    ),
-    row(
-        "memory/layout.omg",
-        "layout_plan_place_private",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PrivateLayoutPlacement,
-    ),
-    row(
-        "memory/layout.omg",
-        "layout_plan_place_private_field",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PrivateLayoutPlacement,
-    ),
-    row(
-        "memory/layout.omg",
-        "read",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Read),
-    ),
-    row(
-        "memory/layout.omg",
-        "write",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write),
-    ),
-    row(
-        "memory/layout.omg",
-        "take",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take),
-    ),
-    row(
-        "memory/layout.omg",
-        "swap",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap),
-    ),
-    row(
-        "memory/access.omg",
-        "view",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
-        "view_mut",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
-        "view_backing_from_profile",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/access.omg",
-        "view_backing_mut_from_profile",
-        BundledFile::CoreAccess,
-        lifecycle(PlacementOperation::View, PlacementContent::Resident),
-    ),
-    row(
-        "memory/resident.omg",
-        "initialize",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::Initialize,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "initialize_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::Initialize,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "initialize_in_place_raw",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::InitializePinned,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "initialize_in_place_in_raw",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::InitializePinned,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "move_out",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::MoveOut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "move_out_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::MoveOut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "destroy_take_raw",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::DestroyTake,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "destroy_take_in_raw",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::DestroyTake,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_resident",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowShared,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_resident_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowShared,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_resident_mut",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_resident_mut_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_pinned_mut",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowPinnedMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_pinned_mut_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowPinnedMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "pinned_as_ref",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::PinnedAsRef,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "pinned_field_mut",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResidentPinnedFieldMut),
-    ),
-    row(
-        "memory/resident.omg",
-        "stack_backing_open",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::StackBackingOpen,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "stack_backing_close",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::StackBackingClose,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_slice",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowSlice,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_slice_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowSlice,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_slice_mut",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowSliceMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "borrow_slice_mut_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::BorrowSliceMut,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "adopt_zeroed",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::AdoptZeroed,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "zero_initialize",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::ZeroInitialize,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "zero_initialize_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::ZeroInitialize,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "retire_plain",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::RetirePlain,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "relocate",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::Relocate,
-        )),
-    ),
-    row(
-        "memory/resident.omg",
-        "relocate_in",
-        BundledFile::CoreResident,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
-            CoreResidentOperation::Relocate,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "empty_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::EmptyQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "retire_empty_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::RetireEmptyQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "from_one_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::FromOneQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "into_one_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::IntoOneQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "split_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SplitQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "merge_quantity",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::MergeQuantity,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "empty",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Empty)),
-    ),
-    row(
-        "memory/each.omg",
-        "retire_empty",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::RetireEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "from_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::FromOne)),
-    ),
-    row(
-        "memory/each.omg",
-        "into_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::IntoOne)),
-    ),
-    row(
-        "memory/each.omg",
-        "split",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Split)),
-    ),
-    row(
-        "memory/each.omg",
-        "merge",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Merge)),
-    ),
-    row(
-        "memory/each.omg",
-        "shift_left",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::ShiftLeft,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "shift_right",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::ShiftRight,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "borrow_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::BorrowOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "borrow_one_mut",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::BorrowOneMut,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "empty_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Empty)),
-    ),
-    row(
-        "memory/each.omg",
-        "retire_empty_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::RetireEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "from_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::FromOne)),
-    ),
-    row(
-        "memory/each.omg",
-        "into_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::IntoOne)),
-    ),
-    row(
-        "memory/each.omg",
-        "split_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Split)),
-    ),
-    row(
-        "memory/each.omg",
-        "merge_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Merge)),
-    ),
-    row(
-        "memory/each.omg",
-        "shift_left_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::ShiftLeft,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "shift_right_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::ShiftRight,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "borrow_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::BorrowOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "borrow_one_mut_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::BorrowOneMut,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_empty",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_retire_empty",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseRetireEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_from_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseFromOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_from_range",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseFromRange,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_into_range",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseIntoRange,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_merge",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseMerge,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_split_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseSplitOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_borrow_one",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseBorrowOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_borrow_one_mut",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseBorrowOneMut,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_empty_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_retire_empty_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseRetireEmpty,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_from_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseFromOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_from_range_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseFromRange,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_into_range_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseIntoRange,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_merge_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseMerge,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_split_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseSplitOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_borrow_one_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseBorrowOne,
-        )),
-    ),
-    row(
-        "memory/each.omg",
-        "sparse_borrow_one_mut_at",
-        BundledFile::CoreEach,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
-            CoreEachOperation::SparseBorrowOneMut,
-        )),
-    ),
-    row(
-        "memory/layout.omg",
-        "Accessor",
-        BundledFile::CoreLayout,
-        SealedIntrinsic::PlacedAccessorTemplate,
-    ),
-    row(
-        "process/process_exit_native.omg",
-        "ProcessExitPrimitive",
-        BundledFile::CoreProcessExitNative,
-        SealedIntrinsic::HostedPrimitive(HostedOperation::ProcessExit),
-    ),
-    row(
-        "process/process_exit.omg",
-        "ProcessExit::exit_process",
-        BundledFile::CoreProcessExit,
-        SealedIntrinsic::HostedRequirement(HostedOperation::ProcessExit),
-    ),
-    row(
-        "process/program_image.omg",
-        "ProgramImage::retained_suffix_start",
-        BundledFile::CoreProgramImage,
-        SealedIntrinsic::FixedImageRequirement(
-            FixedImageOperation::ProgramImageRetainedSuffixStart,
-        ),
-    ),
-    row(
-        "process/program_image.omg",
-        "ProgramImageNativeProvider::ProgramImage::retained_suffix_start",
-        BundledFile::CoreProgramImage,
-        SealedIntrinsic::FixedImageRealization(
-            FixedImageOperation::ProgramImageRetainedSuffixStart,
-        ),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmMemory::grow_pages",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::MemoryGrow),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmMemoryNativeProvider::WasmMemory::grow_pages",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::MemoryGrow),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreads::wait32",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait32),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreadsNativeProvider::WasmThreads::wait32",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait32),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreads::wait64",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait64),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreadsNativeProvider::WasmThreads::wait64",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait64),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreads::notify",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicNotify),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreadsNativeProvider::WasmThreads::notify",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::AtomicNotify),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreads::atomic_wait64",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellWait64),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreadsNativeProvider::WasmThreads::atomic_wait64",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellWait64),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreads::atomic_notify",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellNotify),
-    ),
-    row(
-        "wasm_primitives.omg",
-        "WasmThreadsNativeProvider::WasmThreads::atomic_notify",
-        BundledFile::CoreWasmPrimitives,
-        SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellNotify),
-    ),
-    row(
-        "alpha_primitives.omg",
-        "AlphaConsoleReadBytePrimitive",
-        BundledFile::CoreAlphaPrimitives,
-        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte),
-    ),
-    row(
-        "alpha_primitives.omg",
-        "AlphaConsoleWriteBytePrimitive",
-        BundledFile::CoreAlphaPrimitives,
-        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte),
-    ),
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
-    },
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run_with_state"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
-    },
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("view_static_interrupt_context"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Context),
-    },
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("begin_static_interrupt_completion"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::BeginCompletion),
-    },
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("finish_static_interrupt_completion"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
-    },
-    SealedIntrinsicRow {
-        file: "hardware/static_interrupt.omg",
-        declaration: SealedDeclaration::Exact("view_static_interrupt_arrival_frame"),
-        source: BundledFile::CoreStaticInterrupt,
-        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::ArrivalFrame),
-    },
-    row(
-        "concurrency/activation.omg",
-        "Activation::try_claim",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::TryClaim),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "ActivationClaim::bytes",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Bytes),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "ActivationClaim::release",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Release),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "ActivationClaim",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::ActivationClaimData,
-    ),
-    row(
-        "concurrency/activation.omg",
-        "park",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::Park),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "prepare",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::Prepare),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "step_fixed",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixed),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "step_fixed_progress",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "step_split",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplit),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "step_split_progress",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplitProgress),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "resume",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "park_shared",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkShared),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "park_mutable",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkMutable),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "open_lease",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::OpenLease),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "lease_get",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGet),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "lease_get_mutable",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable),
-    ),
-    row(
-        "concurrency/activation.omg",
-        "resume_lease",
-        BundledFile::CoreActivation,
-        SealedIntrinsic::OwnedActivation(ActivationOperation::ResumeLease),
-    ),
-    row(
-        "types/provider.omg",
-        "Provider",
-        BundledFile::CoreProvider,
-        SealedIntrinsic::OwnedProviderData,
-    ),
-    SealedIntrinsicRow {
-        file: "concurrency/task.omg",
-        declaration: SealedDeclaration::Exact("TaskRuntime::start"),
-        source: BundledFile::CoreTask,
-        intrinsic: SealedIntrinsic::TaskRuntimeStart,
-    },
-    SealedIntrinsicRow {
-        file: "concurrency/task.omg",
-        declaration: SealedDeclaration::Exact("TaskRuntime::try_start"),
-        source: BundledFile::CoreTask,
-        intrinsic: SealedIntrinsic::TaskRuntimeTryStart,
-    },
-    row(
-        "process/uefi_handoff_termination.omg",
-        "UefiOsHandoffTermination::transfer",
-        BundledFile::CoreUefiHandoffTermination,
-        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
-    ),
-    row(
-        "process/uefi_handoff_termination.omg",
-        "UefiOsHandoffTermination::firmware_return",
-        BundledFile::CoreUefiHandoffTermination,
-        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),
-    ),
-];
+// Both catalogs group declarations by file and expand them into flat slices.
+// Each keeps its own row type and the original order for first-match lookup.
+macro_rules! bundled_declarations {
+    ($row:ident, $field:ident; $($source:ident($file:literal) {
+        $($declaration:expr => $value:expr,)+
+    })+) => {
+        &[$($(
+            $row {
+                file: $file,
+                source: $crate::bundled_files::BundledFile::$source,
+                declaration: $declaration,
+                $field: $value,
+            },
+        )+)+]
+    };
+}
+pub(crate) use bundled_declarations;
+
+// Specific declarations such as Float::meaning32 precede the Float member family.
+const ROWS: &[SealedIntrinsicRow] = {
+    use CompilerPrimitive::{
+        AtomicFence, ByteObservation, ByteWordAccess, Collection, CoreEach, CoreResident,
+        CoreResidentPinnedFieldMut, CpuHint, CpuSupports, FloatProjection, FloatSemantics,
+        NaturalRanking, ScalarBit,
+    };
+    use FixedImageOperation::ProgramImageRetainedSuffixStart;
+    use SealedDeclaration::{Exact, MemberOf};
+    use SealedIntrinsic::CompilerPrimitive as Primitive;
+
+    bundled_declarations! {
+        SealedIntrinsicRow, intrinsic;
+        CoreEquality("proof/equality.omg") {
+            Exact("Equatable") => SealedIntrinsic::EqualityProtocol,
+            Exact("EqualImpliesIdentity") => SealedIntrinsic::EqualityEvidence,
+            Exact("IdentityImpliesEqual") => SealedIntrinsic::EqualityEvidence,
+        }
+        CoreUnsafe("memory/unsafe.omg") {
+            Exact("borrow_at") =>
+                Primitive(CompilerPrimitive::NativeBorrow(NativeBorrow::SharedAt)),
+            Exact("borrow_mutable_at") =>
+                Primitive(CompilerPrimitive::NativeBorrow(NativeBorrow::MutableAt)),
+            Exact("borrow_slice_at") =>
+                Primitive(CompilerPrimitive::NativeBorrow(NativeBorrow::SharedSliceAt)),
+            Exact("borrow_slice_mut_at") =>
+                Primitive(CompilerPrimitive::NativeBorrow(NativeBorrow::MutableSliceAt)),
+            Exact("upgrade_mutability") =>
+                Primitive(CompilerPrimitive::NativeBorrow(NativeBorrow::Upgrade)),
+        }
+        CoreIndexing("collections/indexing.omg") {
+            Exact("read") => Primitive(Collection(CollectionPrimitive::Read)),
+            Exact("borrow") => Primitive(Collection(CollectionPrimitive::Borrow)),
+            Exact("borrow_mut") => Primitive(Collection(CollectionPrimitive::BorrowMut)),
+            Exact("write") => Primitive(Collection(CollectionPrimitive::Write)),
+            Exact("range") => Primitive(Collection(CollectionPrimitive::Range)),
+            Exact("range_mut") => Primitive(Collection(CollectionPrimitive::RangeMut)),
+            Exact("view") => Primitive(Collection(CollectionPrimitive::ArrayView)),
+            Exact("view_mut") => Primitive(Collection(CollectionPrimitive::ArrayViewMut)),
+            Exact("read_array") => Primitive(Collection(CollectionPrimitive::ReadArray)),
+            Exact("borrow_array") => Primitive(Collection(CollectionPrimitive::BorrowArray)),
+            Exact("borrow_array_mut") => Primitive(Collection(CollectionPrimitive::BorrowArrayMut)),
+            Exact("write_array") => Primitive(Collection(CollectionPrimitive::WriteArray)),
+        }
+        CoreAtomic("concurrency/atomic.omg") {
+            Exact("fence") => Primitive(AtomicFence),
+            Exact("interruption_fence") => Primitive(AtomicFence),
+        }
+        CoreCacheMemory("hardware/cache_memory.omg") {
+            Exact("store_stream_u8x16") => Primitive(CpuHint(CpuHintPrimitive::StoreStreamU8x16)),
+        }
+        CoreX86_64("hardware/x86_64.omg") {
+            Exact("cpu_supports") => Primitive(CpuSupports(CpuFeatureArchitecture::X86_64)),
+        }
+        CoreAarch64("hardware/aarch64.omg") {
+            Exact("cpu_supports") => Primitive(CpuSupports(CpuFeatureArchitecture::Aarch64)),
+        }
+        CoreCacheMemory("hardware/cache_memory.omg") {
+            Exact("store_stream_f32x8") => Primitive(CpuHint(CpuHintPrimitive::StoreStreamF32x8)),
+            Exact("prefetch_read_t0") => Primitive(CpuHint(CpuHintPrimitive::PrefetchReadT0)),
+            Exact("prefetch_read_nta") => Primitive(CpuHint(CpuHintPrimitive::PrefetchReadNta)),
+            Exact("cpu_pause") => Primitive(CpuHint(CpuHintPrimitive::CpuPause)),
+        }
+        CoreInteger("numeric/integer.omg") {
+            Exact("trailing_zeros_u64") =>
+                Primitive(ScalarBit(ScalarBitPrimitive::TrailingZerosU64)),
+            Exact("trailing_zeros_u32") =>
+                Primitive(ScalarBit(ScalarBitPrimitive::TrailingZerosU32)),
+            Exact("leading_zeros_u64") => Primitive(ScalarBit(ScalarBitPrimitive::LeadingZerosU64)),
+            Exact("leading_zeros_u32") => Primitive(ScalarBit(ScalarBitPrimitive::LeadingZerosU32)),
+            Exact("swap_bytes_u64") => Primitive(ScalarBit(ScalarBitPrimitive::SwapBytesU64)),
+            Exact("swap_bytes_u32") => Primitive(ScalarBit(ScalarBitPrimitive::SwapBytesU32)),
+            Exact("count_ones_u64") => Primitive(ScalarBit(ScalarBitPrimitive::CountOnesU64)),
+            Exact("count_ones_u32") => Primitive(ScalarBit(ScalarBitPrimitive::CountOnesU32)),
+        }
+        CoreByteObservation("collections/byte_observation.omg") {
+            Exact("valid_utf8") => Primitive(ByteObservation(ByteSequencePredicate::ValidUtf8)),
+            Exact("no_nul") => Primitive(ByteObservation(ByteSequencePredicate::NoNul)),
+            Exact("ascii_only") => Primitive(ByteObservation(ByteSequencePredicate::AsciiOnly)),
+            Exact("non_empty") => Primitive(ByteObservation(ByteSequencePredicate::NonEmpty)),
+            Exact("load_u32_le") => Primitive(ByteWordAccess(ByteWordAccessPrimitive::LoadU32Le)),
+            Exact("load_u64_le") => Primitive(ByteWordAccess(ByteWordAccessPrimitive::LoadU64Le)),
+            Exact("store_u32_le") => Primitive(ByteWordAccess(ByteWordAccessPrimitive::StoreU32Le)),
+            Exact("store_u64_le") => Primitive(ByteWordAccess(ByteWordAccessPrimitive::StoreU64Le)),
+        }
+        CoreFloatOperations("float/float_operations.omg") {
+            Exact("Float::meaning32") => Primitive(FloatProjection),
+            Exact("Float::meaning64") => Primitive(FloatProjection),
+            MemberOf("FloatSemantics") => Primitive(FloatSemantics),
+        }
+        CoreNat("math/nat.omg") {
+            Exact("Nat::Descending") => Primitive(NaturalRanking),
+            Exact("Nat::BoundedDistance") => Primitive(NaturalRanking),
+            Exact("Nat::IncreasingTo") => Primitive(NaturalRanking),
+        }
+        CoreFloatOperations("float/float_operations.omg") {
+            MemberOf("Float") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("F32") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("F64") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("I8") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("I16") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("I32") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("I64") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("U8") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("U16") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("U32") => SealedIntrinsic::FloatOperationRequirement,
+            MemberOf("U64") => SealedIntrinsic::FloatOperationRequirement,
+        }
+        CoreLayout("memory/layout.omg") {
+            Exact("LayoutTarget") => SealedIntrinsic::LayoutTargetData,
+            Exact("LayoutStorage") => SealedIntrinsic::LayoutStorageData,
+            Exact("layout_target_facts") => SealedIntrinsic::LayoutTargetFacts,
+            Exact("layout_plan_place_private") => SealedIntrinsic::PrivateLayoutPlacement,
+            Exact("layout_plan_place_private_field") => SealedIntrinsic::PrivateLayoutPlacement,
+            Exact("read") => SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Read),
+            Exact("write") => SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write),
+            Exact("take") => SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take),
+            Exact("swap") => SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap),
+        }
+        CoreAccess("memory/access.omg") {
+            Exact("view") => lifecycle(PlacementOperation::View, PlacementContent::Resident),
+            Exact("view_mut") => lifecycle(PlacementOperation::View, PlacementContent::Resident),
+            Exact("view_backing_from_profile") =>
+                lifecycle(PlacementOperation::View, PlacementContent::Resident),
+            Exact("view_backing_mut_from_profile") =>
+                lifecycle(PlacementOperation::View, PlacementContent::Resident),
+        }
+        CoreResident("memory/resident.omg") {
+            Exact("initialize") => Primitive(CoreResident(CoreResidentOperation::Initialize)),
+            Exact("initialize_in") => Primitive(CoreResident(CoreResidentOperation::Initialize)),
+            Exact("initialize_in_place_raw") =>
+                Primitive(CoreResident(CoreResidentOperation::InitializePinned)),
+            Exact("initialize_in_place_in_raw") =>
+                Primitive(CoreResident(CoreResidentOperation::InitializePinned)),
+            Exact("move_out") => Primitive(CoreResident(CoreResidentOperation::MoveOut)),
+            Exact("move_out_in") => Primitive(CoreResident(CoreResidentOperation::MoveOut)),
+            Exact("destroy_take_raw") =>
+                Primitive(CoreResident(CoreResidentOperation::DestroyTake)),
+            Exact("destroy_take_in_raw") =>
+                Primitive(CoreResident(CoreResidentOperation::DestroyTake)),
+            Exact("borrow_resident") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowShared)),
+            Exact("borrow_resident_in") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowShared)),
+            Exact("borrow_resident_mut") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowMut)),
+            Exact("borrow_resident_mut_in") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowMut)),
+            Exact("borrow_pinned_mut") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowPinnedMut)),
+            Exact("borrow_pinned_mut_in") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowPinnedMut)),
+            Exact("pinned_as_ref") => Primitive(CoreResident(CoreResidentOperation::PinnedAsRef)),
+            Exact("pinned_field_mut") => Primitive(CoreResidentPinnedFieldMut),
+            Exact("stack_backing_open") =>
+                Primitive(CoreResident(CoreResidentOperation::StackBackingOpen)),
+            Exact("stack_backing_close") =>
+                Primitive(CoreResident(CoreResidentOperation::StackBackingClose)),
+            Exact("borrow_slice") => Primitive(CoreResident(CoreResidentOperation::BorrowSlice)),
+            Exact("borrow_slice_in") => Primitive(CoreResident(CoreResidentOperation::BorrowSlice)),
+            Exact("borrow_slice_mut") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowSliceMut)),
+            Exact("borrow_slice_mut_in") =>
+                Primitive(CoreResident(CoreResidentOperation::BorrowSliceMut)),
+            Exact("adopt_zeroed") => Primitive(CoreResident(CoreResidentOperation::AdoptZeroed)),
+            Exact("zero_initialize") =>
+                Primitive(CoreResident(CoreResidentOperation::ZeroInitialize)),
+            Exact("zero_initialize_in") =>
+                Primitive(CoreResident(CoreResidentOperation::ZeroInitialize)),
+            Exact("retire_plain") => Primitive(CoreResident(CoreResidentOperation::RetirePlain)),
+            Exact("relocate") => Primitive(CoreResident(CoreResidentOperation::Relocate)),
+            Exact("relocate_in") => Primitive(CoreResident(CoreResidentOperation::Relocate)),
+        }
+        CoreEach("memory/each.omg") {
+            Exact("empty_quantity") => Primitive(CoreEach(CoreEachOperation::EmptyQuantity)),
+            Exact("retire_empty_quantity") =>
+                Primitive(CoreEach(CoreEachOperation::RetireEmptyQuantity)),
+            Exact("from_one_quantity") => Primitive(CoreEach(CoreEachOperation::FromOneQuantity)),
+            Exact("into_one_quantity") => Primitive(CoreEach(CoreEachOperation::IntoOneQuantity)),
+            Exact("split_quantity") => Primitive(CoreEach(CoreEachOperation::SplitQuantity)),
+            Exact("merge_quantity") => Primitive(CoreEach(CoreEachOperation::MergeQuantity)),
+            Exact("empty") => Primitive(CoreEach(CoreEachOperation::Empty)),
+            Exact("retire_empty") => Primitive(CoreEach(CoreEachOperation::RetireEmpty)),
+            Exact("from_one") => Primitive(CoreEach(CoreEachOperation::FromOne)),
+            Exact("into_one") => Primitive(CoreEach(CoreEachOperation::IntoOne)),
+            Exact("split") => Primitive(CoreEach(CoreEachOperation::Split)),
+            Exact("merge") => Primitive(CoreEach(CoreEachOperation::Merge)),
+            Exact("shift_left") => Primitive(CoreEach(CoreEachOperation::ShiftLeft)),
+            Exact("shift_right") => Primitive(CoreEach(CoreEachOperation::ShiftRight)),
+            Exact("borrow_one") => Primitive(CoreEach(CoreEachOperation::BorrowOne)),
+            Exact("borrow_one_mut") => Primitive(CoreEach(CoreEachOperation::BorrowOneMut)),
+            Exact("empty_at") => Primitive(CoreEach(CoreEachOperation::Empty)),
+            Exact("retire_empty_at") => Primitive(CoreEach(CoreEachOperation::RetireEmpty)),
+            Exact("from_one_at") => Primitive(CoreEach(CoreEachOperation::FromOne)),
+            Exact("into_one_at") => Primitive(CoreEach(CoreEachOperation::IntoOne)),
+            Exact("split_at") => Primitive(CoreEach(CoreEachOperation::Split)),
+            Exact("merge_at") => Primitive(CoreEach(CoreEachOperation::Merge)),
+            Exact("shift_left_at") => Primitive(CoreEach(CoreEachOperation::ShiftLeft)),
+            Exact("shift_right_at") => Primitive(CoreEach(CoreEachOperation::ShiftRight)),
+            Exact("borrow_one_at") => Primitive(CoreEach(CoreEachOperation::BorrowOne)),
+            Exact("borrow_one_mut_at") => Primitive(CoreEach(CoreEachOperation::BorrowOneMut)),
+            Exact("sparse_empty") => Primitive(CoreEach(CoreEachOperation::SparseEmpty)),
+            Exact("sparse_retire_empty") =>
+                Primitive(CoreEach(CoreEachOperation::SparseRetireEmpty)),
+            Exact("sparse_from_one") => Primitive(CoreEach(CoreEachOperation::SparseFromOne)),
+            Exact("sparse_from_range") => Primitive(CoreEach(CoreEachOperation::SparseFromRange)),
+            Exact("sparse_into_range") => Primitive(CoreEach(CoreEachOperation::SparseIntoRange)),
+            Exact("sparse_merge") => Primitive(CoreEach(CoreEachOperation::SparseMerge)),
+            Exact("sparse_split_one") => Primitive(CoreEach(CoreEachOperation::SparseSplitOne)),
+            Exact("sparse_borrow_one") => Primitive(CoreEach(CoreEachOperation::SparseBorrowOne)),
+            Exact("sparse_borrow_one_mut") =>
+                Primitive(CoreEach(CoreEachOperation::SparseBorrowOneMut)),
+            Exact("sparse_empty_at") => Primitive(CoreEach(CoreEachOperation::SparseEmpty)),
+            Exact("sparse_retire_empty_at") =>
+                Primitive(CoreEach(CoreEachOperation::SparseRetireEmpty)),
+            Exact("sparse_from_one_at") => Primitive(CoreEach(CoreEachOperation::SparseFromOne)),
+            Exact("sparse_from_range_at") =>
+                Primitive(CoreEach(CoreEachOperation::SparseFromRange)),
+            Exact("sparse_into_range_at") =>
+                Primitive(CoreEach(CoreEachOperation::SparseIntoRange)),
+            Exact("sparse_merge_at") => Primitive(CoreEach(CoreEachOperation::SparseMerge)),
+            Exact("sparse_split_one_at") => Primitive(CoreEach(CoreEachOperation::SparseSplitOne)),
+            Exact("sparse_borrow_one_at") =>
+                Primitive(CoreEach(CoreEachOperation::SparseBorrowOne)),
+            Exact("sparse_borrow_one_mut_at") =>
+                Primitive(CoreEach(CoreEachOperation::SparseBorrowOneMut)),
+        }
+        CoreLayout("memory/layout.omg") {
+            Exact("Accessor") => SealedIntrinsic::PlacedAccessorTemplate,
+        }
+        CoreProcessExitNative("process/process_exit_native.omg") {
+            Exact("ProcessExitPrimitive") =>
+                SealedIntrinsic::HostedPrimitive(HostedOperation::ProcessExit),
+        }
+        CoreProcessExit("process/process_exit.omg") {
+            Exact("ProcessExit::exit_process") =>
+                SealedIntrinsic::HostedRequirement(HostedOperation::ProcessExit),
+        }
+        CoreProgramImage("process/program_image.omg") {
+            Exact("ProgramImage::retained_suffix_start") =>
+                SealedIntrinsic::FixedImageRequirement(ProgramImageRetainedSuffixStart),
+            Exact("ProgramImageNativeProvider::ProgramImage::retained_suffix_start") =>
+                SealedIntrinsic::FixedImageRealization(ProgramImageRetainedSuffixStart),
+        }
+        CoreWasmPrimitives("wasm_primitives.omg") {
+            Exact("WasmMemory::grow_pages") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::MemoryGrow),
+            Exact("WasmMemoryNativeProvider::WasmMemory::grow_pages") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::MemoryGrow),
+            Exact("WasmThreads::wait32") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait32),
+            Exact("WasmThreadsNativeProvider::WasmThreads::wait32") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait32),
+            Exact("WasmThreads::wait64") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait64),
+            Exact("WasmThreadsNativeProvider::WasmThreads::wait64") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait64),
+            Exact("WasmThreads::notify") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::AtomicNotify),
+            Exact("WasmThreadsNativeProvider::WasmThreads::notify") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::AtomicNotify),
+            Exact("WasmThreads::atomic_wait64") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellWait64),
+            Exact("WasmThreadsNativeProvider::WasmThreads::atomic_wait64") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellWait64),
+            Exact("WasmThreads::atomic_notify") =>
+                SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellNotify),
+            Exact("WasmThreadsNativeProvider::WasmThreads::atomic_notify") =>
+                SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellNotify),
+        }
+        CoreAlphaPrimitives("alpha_primitives.omg") {
+            Exact("AlphaConsoleReadBytePrimitive") =>
+                SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte),
+            Exact("AlphaConsoleWriteBytePrimitive") =>
+                SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte),
+        }
+        CoreStaticInterrupt("hardware/static_interrupt.omg") {
+            Exact("X86StaticInterruptScope::run") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
+            Exact("X86StaticInterruptScope::run_with_state") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
+            Exact("view_static_interrupt_context") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Context),
+            Exact("begin_static_interrupt_completion") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::BeginCompletion),
+            Exact("finish_static_interrupt_completion") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
+            Exact("view_static_interrupt_arrival_frame") =>
+                SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::ArrivalFrame),
+        }
+        CoreActivation("concurrency/activation.omg") {
+            Exact("Activation::try_claim") =>
+                SealedIntrinsic::ActivationClaim(ActivationClaimOperation::TryClaim),
+            Exact("ActivationClaim::bytes") =>
+                SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Bytes),
+            Exact("ActivationClaim::release") =>
+                SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Release),
+            Exact("ActivationClaim") => SealedIntrinsic::ActivationClaimData,
+            Exact("park") => SealedIntrinsic::OwnedActivation(ActivationOperation::Park),
+            Exact("prepare") => SealedIntrinsic::OwnedActivation(ActivationOperation::Prepare),
+            Exact("step_fixed") => SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixed),
+            Exact("step_fixed_progress") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
+            Exact("step_split") => SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplit),
+            Exact("step_split_progress") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplitProgress),
+            Exact("resume") => SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
+            Exact("park_shared") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::ParkShared),
+            Exact("park_mutable") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::ParkMutable),
+            Exact("open_lease") => SealedIntrinsic::OwnedActivation(ActivationOperation::OpenLease),
+            Exact("lease_get") => SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGet),
+            Exact("lease_get_mutable") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable),
+            Exact("resume_lease") =>
+                SealedIntrinsic::OwnedActivation(ActivationOperation::ResumeLease),
+        }
+        CoreProvider("types/provider.omg") {
+            Exact("Provider") => SealedIntrinsic::OwnedProviderData,
+        }
+        CoreTask("concurrency/task.omg") {
+            Exact("TaskRuntime::start") => SealedIntrinsic::TaskRuntimeStart,
+            Exact("TaskRuntime::try_start") => SealedIntrinsic::TaskRuntimeTryStart,
+        }
+        CoreUefiHandoffTermination("process/uefi_handoff_termination.omg") {
+            Exact("UefiOsHandoffTermination::transfer") =>
+                SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
+            Exact("UefiOsHandoffTermination::firmware_return") =>
+                SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),
+        }
+    }
+};
 
 /// Location of a declaration known to the catalog.
 pub struct BundledDeclaration {

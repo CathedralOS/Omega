@@ -18,7 +18,7 @@
 // this file.
 
 use crate::bundled_files::BundledFile;
-use crate::sealed_intrinsics::{BundledDeclaration, SealedDeclaration};
+use crate::sealed_intrinsics::{BundledDeclaration, SealedDeclaration, bundled_declarations};
 use std::path::Path;
 
 /// A core declaration that typed rules recognize by identity.
@@ -468,672 +468,202 @@ struct CoreVocabularyRow {
     vocabulary: CoreVocabulary,
 }
 
-const fn row(
-    file: &'static str,
-    declaration: &'static str,
-    source: BundledFile,
-    vocabulary: CoreVocabulary,
-) -> CoreVocabularyRow {
-    CoreVocabularyRow {
-        file,
-        declaration,
-        source,
-        vocabulary,
+const ROWS: &[CoreVocabularyRow] = bundled_declarations! {
+    CoreVocabularyRow, vocabulary;
+    CoreMeasure("memory/measure.omg") {
+        "Measure" => CoreVocabulary::Measure,
     }
-}
-
-const fn selector(
-    file: &'static str,
-    declaration: &'static str,
-    source: BundledFile,
-    operation: SegmentSelectorOperation,
-) -> CoreVocabularyRow {
-    row(
-        file,
-        declaration,
-        source,
-        CoreVocabulary::SegmentSelector(operation),
-    )
-}
-
-const ROWS: &[CoreVocabularyRow] = &[
-    row(
-        "memory/measure.omg",
-        "Measure",
-        BundledFile::CoreMeasure,
-        CoreVocabulary::Measure,
-    ),
-    row(
-        "numeric/numeric_policy.omg",
-        "Wrapping",
-        BundledFile::CoreNumericPolicy,
-        CoreVocabulary::WrappingPolicy,
-    ),
-    row(
-        "numeric/numeric_policy.omg",
-        "Saturating",
-        BundledFile::CoreNumericPolicy,
-        CoreVocabulary::SaturatingPolicy,
-    ),
-    row(
-        "numeric/numeric_policy.omg",
-        "Trapping",
-        BundledFile::CoreNumericPolicy,
-        CoreVocabulary::TrappingPolicy,
-    ),
-    row(
-        "memory/measure.omg",
-        "IntervalSet",
-        BundledFile::CoreMeasure,
-        CoreVocabulary::IntervalSet,
-    ),
-    row(
-        "memory/measure.omg",
-        "Quantity",
-        BundledFile::CoreMeasure,
-        CoreVocabulary::Quantity,
-    ),
-    row(
-        "math/nat.omg",
-        "Nat",
-        BundledFile::CoreNat,
-        CoreVocabulary::ProofNatural,
-    ),
-    row(
-        "math/nat.omg",
-        "add",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalAddition,
-    ),
-    row(
-        "math/nat.omg",
-        "mul",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalMultiplication,
-    ),
-    row(
-        "math/natural_projection.omg",
-        "one",
-        BundledFile::CoreNaturalProjection,
-        CoreVocabulary::NaturalOne,
-    ),
-    row(
-        "math/natural_projection.omg",
-        "from_u64",
-        BundledFile::CoreNaturalProjection,
-        CoreVocabulary::NaturalFromU64,
-    ),
-    row(
-        "math/natural_projection.omg",
-        "from_u128",
-        BundledFile::CoreNaturalProjection,
-        CoreVocabulary::NaturalFromU128,
-    ),
-    row(
-        "math/nat.omg",
-        "succ_of_sub_between",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelBound,
-    ),
-    row(
-        "math/nat.omg",
-        "not_succ_le_self",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelGuard,
-    ),
-    row(
-        "math/nat.omg",
-        "not_succ_le_zero",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelExhausted,
-    ),
-    row(
-        "math/nat.omg",
-        "le_of_succ_le_succ",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelStep,
-    ),
-    row(
-        "math/nat.omg",
-        "sub_self",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalSubSelf,
-    ),
-    row(
-        "math/nat.omg",
-        "not_lt_of_le_zero",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelInductionExhausted,
-    ),
-    row(
-        "math/nat.omg",
-        "le_of_lt_of_sub_between",
-        BundledFile::CoreNat,
-        CoreVocabulary::NaturalFuelInductionStep,
-    ),
-    row(
-        "authority/native_execution_authority.omg",
-        "NativeImageLoad",
-        BundledFile::CoreNativeExecutionAuthority,
-        CoreVocabulary::NativeImageLoadService,
-    ),
-    row(
-        "memory/unsafe.omg",
-        "Unsafe",
-        BundledFile::CoreUnsafe,
-        CoreVocabulary::UnsafeService,
-    ),
-    row(
-        "memory/unsafe.omg",
-        UnsafeAtom::RawMemoryRead.name(),
-        BundledFile::CoreUnsafe,
-        CoreVocabulary::UnsafeAtom(UnsafeAtom::RawMemoryRead),
-    ),
-    row(
-        "memory/unsafe.omg",
-        UnsafeAtom::RawMemoryWrite.name(),
-        BundledFile::CoreUnsafe,
-        CoreVocabulary::UnsafeAtom(UnsafeAtom::RawMemoryWrite),
-    ),
-    row(
-        "memory/unsafe.omg",
-        UnsafeAtom::BorrowMutabilityUpgrade.name(),
-        BundledFile::CoreUnsafe,
-        CoreVocabulary::UnsafeAtom(UnsafeAtom::BorrowMutabilityUpgrade),
-    ),
-    row(
-        "memory/unsafe.omg",
-        UnsafeAtom::ForeignCodeExecution.name(),
-        BundledFile::CoreUnsafe,
-        CoreVocabulary::UnsafeAtom(UnsafeAtom::ForeignCodeExecution),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "Network",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::Network),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "NetworkResolveName",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::ResolveName),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "NetworkInitiateContact",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::InitiateContact),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "NetworkServe",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::Serve),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "NetworkSend",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::Send),
-    ),
-    row(
-        "authority/network_authority.omg",
-        "NetworkReceive",
-        BundledFile::CoreNetworkAuthority,
-        CoreVocabulary::NetworkService(NetworkService::Receive),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "FilesystemContentRead",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::ContentRead),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "FilesystemContentWrite",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::ContentWrite),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "FilesystemMetadataQuery",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::MetadataQuery),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "FilesystemMetadataMutation",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::MetadataMutation),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "DirectoryEnumeration",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::DirectoryEnumeration),
-    ),
-    row(
-        "authority/filesystem_authority.omg",
-        "FilesystemNamespaceMutation",
-        BundledFile::CoreFilesystemAuthority,
-        CoreVocabulary::FilesystemService(FilesystemService::NamespaceMutation),
-    ),
-    row(
-        "float/float_operations.omg",
-        "FloatClass",
-        BundledFile::CoreFloatOperations,
-        CoreVocabulary::FloatClass,
-    ),
-    row(
-        "float/float_meaning.omg",
-        "FloatMeaning",
-        BundledFile::CoreFloatMeaning,
-        CoreVocabulary::FloatMeaning,
-    ),
-    row(
-        "float/float_format.omg",
-        "FloatFormat",
-        BundledFile::CoreFloatFormat,
-        CoreVocabulary::FloatFormat,
-    ),
-    row(
-        "float/float_format.omg",
-        "FloatFormat::BINARY32",
-        BundledFile::CoreFloatFormat,
-        CoreVocabulary::FloatBinary32,
-    ),
-    row(
-        "float/float_format.omg",
-        "FloatFormat::BINARY64",
-        BundledFile::CoreFloatFormat,
-        CoreVocabulary::FloatBinary64,
-    ),
-    row(
-        "types/never.omg",
-        "Never",
-        BundledFile::CoreNever,
-        CoreVocabulary::Never,
-    ),
-    row(
-        "memory/representation.omg",
-        "OpaqueRepresentation",
-        BundledFile::CoreRepresentation,
-        CoreVocabulary::OpaqueRepresentation,
-    ),
-    row(
-        "memory/layout.omg",
-        "PrivateCallbackSlot",
-        BundledFile::CoreLayout,
-        CoreVocabulary::PrivateCallbackSlot,
-    ),
-    row(
-        "memory/layout.omg",
-        "AccessCustody",
-        BundledFile::CoreLayout,
-        CoreVocabulary::AccessCustody,
-    ),
-    row(
-        "memory/layout.omg",
-        "Layout::plan",
-        BundledFile::CoreLayout,
-        CoreVocabulary::FixedLayoutPlan,
-    ),
-    row(
-        "memory/layout.omg",
-        "AccessPolicy",
-        BundledFile::CoreLayout,
-        CoreVocabulary::AccessPolicy,
-    ),
-    row(
-        "memory/layout.omg",
-        "AccessPolicy::plan",
-        BundledFile::CoreLayout,
-        CoreVocabulary::AccessPolicyPlan,
-    ),
-    row(
-        "memory/layout.omg",
-        "AccessPlan",
-        BundledFile::CoreLayout,
-        CoreVocabulary::AccessPlan,
-    ),
-    row(
-        "hardware/assembly.omg",
-        "InterruptControl",
-        BundledFile::CoreAssembly,
-        CoreVocabulary::InterruptControlService,
-    ),
-    row(
-        "hardware/assembly.omg",
-        "RootMemoryAccess",
-        BundledFile::CoreAssembly,
-        CoreVocabulary::RootMemoryAccessService,
-    ),
-    row(
-        "hardware/interrupt.omg",
-        "InterruptEntry",
-        BundledFile::CoreInterrupt,
-        CoreVocabulary::InterruptEntryService,
-    ),
-    row(
-        "authority/process_authority.omg",
-        "StandardInput",
-        BundledFile::CoreProcessAuthority,
-        CoreVocabulary::StandardInputService,
-    ),
-    row(
-        "authority/process_authority.omg",
-        "StandardOutput",
-        BundledFile::CoreProcessAuthority,
-        CoreVocabulary::StandardOutputService,
-    ),
-    row(
-        "authority/process_authority.omg",
-        "StandardError",
-        BundledFile::CoreProcessAuthority,
-        CoreVocabulary::StandardErrorService,
-    ),
-    row(
-        "authority/process_authority.omg",
-        "ProcessArguments",
-        BundledFile::CoreProcessAuthority,
-        CoreVocabulary::ProcessArgumentsService,
-    ),
-    row(
-        "process/process_exit.omg",
-        "ProcessExit",
-        BundledFile::CoreProcessExit,
-        CoreVocabulary::ProcessExitService,
-    ),
-    row(
-        "concurrency/wait_wake.omg",
-        "WaitWake",
-        BundledFile::CoreWaitWake,
-        CoreVocabulary::WaitWakeService,
-    ),
-    row(
-        "hardware/assembly.omg",
-        "MachineControl",
-        BundledFile::CoreAssembly,
-        CoreVocabulary::MachineControlService,
-    ),
-    row(
-        "hardware/assembly.omg",
-        "PortIo",
-        BundledFile::CoreAssembly,
-        CoreVocabulary::PortIoService,
-    ),
-    selector(
-        "hardware/code_segment.omg",
-        "reload_code_segment",
-        BundledFile::CoreCodeSegment,
-        SegmentSelectorOperation::ReloadCode,
-    ),
-    selector(
-        "hardware/code_segment.omg",
-        "read_code_selector",
-        BundledFile::CoreCodeSegment,
-        SegmentSelectorOperation::ReadCode,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "reload_data_segments",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReloadData,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "read_data_selector",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReadData,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "read_extra_selector",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReadExtra,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "read_stack_selector",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReadStack,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "read_fs_selector",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReadFs,
-    ),
-    selector(
-        "hardware/data_segment.omg",
-        "read_gs_selector",
-        BundledFile::CoreDataSegment,
-        SegmentSelectorOperation::ReadGs,
-    ),
-    row(
-        "hardware/task_register.omg",
-        "activate_task_register",
-        BundledFile::CoreTaskRegister,
-        CoreVocabulary::TaskRegister(TaskRegisterOperation::Activate),
-    ),
-    row(
-        "hardware/task_register.omg",
-        "read_task_register",
-        BundledFile::CoreTaskRegister,
-        CoreVocabulary::TaskRegister(TaskRegisterOperation::Read),
-    ),
-    row(
-        "hardware/interrupt.omg",
-        "InterruptAcknowledgement",
-        BundledFile::CoreInterrupt,
-        CoreVocabulary::InterruptAcknowledgement,
-    ),
-    row(
-        "hardware/interrupt.omg",
-        "InterruptAcknowledgement::Pending",
-        BundledFile::CoreInterrupt,
-        CoreVocabulary::InterruptAcknowledgementPending,
-    ),
-    row(
-        "hardware/interrupt.omg",
-        "InterruptAcknowledgementCompletion",
-        BundledFile::CoreInterrupt,
-        CoreVocabulary::InterruptAcknowledgementCompletion,
-    ),
-    row(
-        "hardware/interrupt.omg",
-        "InterruptAcknowledgementCompletion::complete",
-        BundledFile::CoreInterrupt,
-        CoreVocabulary::InterruptAcknowledgementCompletionComplete,
-    ),
-    row(
-        "hardware/static_interrupt.omg",
-        "StaticInterruptCompletionPermit",
-        BundledFile::CoreStaticInterrupt,
-        CoreVocabulary::StaticInterruptCompletionPermit,
-    ),
-    row(
-        "types/reflect.omg",
-        "schema",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::Schema),
-    ),
-    row(
-        "types/reflect.omg",
-        "fields",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::Fields),
-    ),
-    row(
-        "types/reflect.omg",
-        "FieldCollection",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::FieldCollection),
-    ),
-    row(
-        "numeric/integer.omg",
-        "carrier",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Query),
-    ),
-    row(
-        "numeric/integer.omg",
-        "Carrier",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Carrier),
-    ),
-    row(
-        "numeric/integer.omg",
-        "bounds",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::BoundsQuery),
-    ),
-    row(
-        "numeric/integer.omg",
-        "Bounds",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Bounds),
-    ),
-    row(
-        "numeric/integer.omg",
-        "quotient",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerMath(IntegerMathDeclaration::Quotient),
-    ),
-    row(
-        "numeric/integer.omg",
-        "remainder",
-        BundledFile::CoreInteger,
-        CoreVocabulary::IntegerMath(IntegerMathDeclaration::Remainder),
-    ),
-    row(
-        "types/reflect.omg",
-        "TypeSchema",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::TypeSchema),
-    ),
-    row(
-        "types/reflect.omg",
-        "callable",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::Callable),
-    ),
-    row(
-        "types/reflect.omg",
-        "case_of",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::CaseOf),
-    ),
-    row(
-        "types/reflect.omg",
-        "field",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::Field),
-    ),
-    row(
-        "types/reflect.omg",
-        "parameter",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::Parameter),
-    ),
-    row(
-        "types/reflect.omg",
-        "ParameterInfo",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::ParameterInfo),
-    ),
-    row(
-        "types/reflect.omg",
-        "CallableInfo",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::CallableInfo),
-    ),
-    row(
-        "types/reflect.omg",
-        "CaseInfo",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::CaseInfo),
-    ),
-    row(
-        "types/reflect.omg",
-        "FieldInfo",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::FieldInfo),
-    ),
-    row(
-        "types/reflect.omg",
-        "visit_runtime_fields",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::VisitRuntimeFields),
-    ),
-    row(
-        "types/reflect.omg",
-        "visit_runtime_fields_mut",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::VisitRuntimeFieldsMut),
-    ),
-    row(
-        "types/reflect.omg",
-        "inspect_record_fields",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::InspectRecordFields),
-    ),
-    row(
-        "types/reflect.omg",
-        "visit_active_fields",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::VisitActiveFields),
-    ),
-    row(
-        "types/reflect.omg",
-        "visit_active_fields_mut",
-        BundledFile::CoreReflect,
-        CoreVocabulary::Reflection(ReflectionDeclaration::VisitActiveFieldsMut),
-    ),
-    row(
-        "hardware/assembly_model.omg",
-        "port_written",
-        BundledFile::CoreAssemblyModel,
-        CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten),
-    ),
-    row(
-        "hardware/assembly_model.omg",
-        "model_specific_written",
-        BundledFile::CoreAssemblyModel,
-        CoreVocabulary::AssemblyEffect(AssemblyEffect::ModelSpecificWritten),
-    ),
-    row(
-        "hardware/assembly_model.omg",
-        "atomic_release_written",
-        BundledFile::CoreAssemblyModel,
-        CoreVocabulary::AssemblyEffect(AssemblyEffect::AtomicReleaseWritten),
-    ),
-    row(
-        "process/external_binding.omg",
-        "FunctionFieldBinding",
-        BundledFile::CoreExternalBinding,
-        CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::FunctionFieldBinding),
-    ),
-    row(
-        "process/external_binding.omg",
-        "ForeignBinding",
-        BundledFile::CoreExternalBinding,
-        CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignBinding),
-    ),
-    row(
-        "process/external_binding.omg",
-        "DllImport",
-        BundledFile::CoreExternalBinding,
-        CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::DllImport),
-    ),
-    row(
-        "process/external_binding.omg",
-        "ForeignExport",
-        BundledFile::CoreExternalBinding,
-        CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignExport),
-    ),
-];
+    CoreNumericPolicy("numeric/numeric_policy.omg") {
+        "Wrapping" => CoreVocabulary::WrappingPolicy,
+        "Saturating" => CoreVocabulary::SaturatingPolicy,
+        "Trapping" => CoreVocabulary::TrappingPolicy,
+    }
+    CoreMeasure("memory/measure.omg") {
+        "IntervalSet" => CoreVocabulary::IntervalSet,
+        "Quantity" => CoreVocabulary::Quantity,
+    }
+    CoreNat("math/nat.omg") {
+        "Nat" => CoreVocabulary::ProofNatural,
+        "add" => CoreVocabulary::NaturalAddition,
+        "mul" => CoreVocabulary::NaturalMultiplication,
+    }
+    CoreNaturalProjection("math/natural_projection.omg") {
+        "one" => CoreVocabulary::NaturalOne,
+        "from_u64" => CoreVocabulary::NaturalFromU64,
+        "from_u128" => CoreVocabulary::NaturalFromU128,
+    }
+    CoreNat("math/nat.omg") {
+        "succ_of_sub_between" => CoreVocabulary::NaturalFuelBound,
+        "not_succ_le_self" => CoreVocabulary::NaturalFuelGuard,
+        "not_succ_le_zero" => CoreVocabulary::NaturalFuelExhausted,
+        "le_of_succ_le_succ" => CoreVocabulary::NaturalFuelStep,
+        "sub_self" => CoreVocabulary::NaturalSubSelf,
+        "not_lt_of_le_zero" => CoreVocabulary::NaturalFuelInductionExhausted,
+        "le_of_lt_of_sub_between" => CoreVocabulary::NaturalFuelInductionStep,
+    }
+    CoreNativeExecutionAuthority("authority/native_execution_authority.omg") {
+        "NativeImageLoad" => CoreVocabulary::NativeImageLoadService,
+    }
+    CoreUnsafe("memory/unsafe.omg") {
+        "Unsafe" => CoreVocabulary::UnsafeService,
+        UnsafeAtom::RawMemoryRead.name() => CoreVocabulary::UnsafeAtom(UnsafeAtom::RawMemoryRead),
+        UnsafeAtom::RawMemoryWrite.name() => CoreVocabulary::UnsafeAtom(UnsafeAtom::RawMemoryWrite),
+        UnsafeAtom::BorrowMutabilityUpgrade.name() =>
+            CoreVocabulary::UnsafeAtom(UnsafeAtom::BorrowMutabilityUpgrade),
+        UnsafeAtom::ForeignCodeExecution.name() =>
+            CoreVocabulary::UnsafeAtom(UnsafeAtom::ForeignCodeExecution),
+    }
+    CoreNetworkAuthority("authority/network_authority.omg") {
+        "Network" => CoreVocabulary::NetworkService(NetworkService::Network),
+        "NetworkResolveName" => CoreVocabulary::NetworkService(NetworkService::ResolveName),
+        "NetworkInitiateContact" => CoreVocabulary::NetworkService(NetworkService::InitiateContact),
+        "NetworkServe" => CoreVocabulary::NetworkService(NetworkService::Serve),
+        "NetworkSend" => CoreVocabulary::NetworkService(NetworkService::Send),
+        "NetworkReceive" => CoreVocabulary::NetworkService(NetworkService::Receive),
+    }
+    CoreFilesystemAuthority("authority/filesystem_authority.omg") {
+        "FilesystemContentRead" =>
+            CoreVocabulary::FilesystemService(FilesystemService::ContentRead),
+        "FilesystemContentWrite" =>
+            CoreVocabulary::FilesystemService(FilesystemService::ContentWrite),
+        "FilesystemMetadataQuery" =>
+            CoreVocabulary::FilesystemService(FilesystemService::MetadataQuery),
+        "FilesystemMetadataMutation" =>
+            CoreVocabulary::FilesystemService(FilesystemService::MetadataMutation),
+        "DirectoryEnumeration" =>
+            CoreVocabulary::FilesystemService(FilesystemService::DirectoryEnumeration),
+        "FilesystemNamespaceMutation" =>
+            CoreVocabulary::FilesystemService(FilesystemService::NamespaceMutation),
+    }
+    CoreFloatOperations("float/float_operations.omg") {
+        "FloatClass" => CoreVocabulary::FloatClass,
+    }
+    CoreFloatMeaning("float/float_meaning.omg") {
+        "FloatMeaning" => CoreVocabulary::FloatMeaning,
+    }
+    CoreFloatFormat("float/float_format.omg") {
+        "FloatFormat" => CoreVocabulary::FloatFormat,
+        "FloatFormat::BINARY32" => CoreVocabulary::FloatBinary32,
+        "FloatFormat::BINARY64" => CoreVocabulary::FloatBinary64,
+    }
+    CoreNever("types/never.omg") {
+        "Never" => CoreVocabulary::Never,
+    }
+    CoreRepresentation("memory/representation.omg") {
+        "OpaqueRepresentation" => CoreVocabulary::OpaqueRepresentation,
+    }
+    CoreLayout("memory/layout.omg") {
+        "PrivateCallbackSlot" => CoreVocabulary::PrivateCallbackSlot,
+        "AccessCustody" => CoreVocabulary::AccessCustody,
+        "Layout::plan" => CoreVocabulary::FixedLayoutPlan,
+        "AccessPolicy" => CoreVocabulary::AccessPolicy,
+        "AccessPolicy::plan" => CoreVocabulary::AccessPolicyPlan,
+        "AccessPlan" => CoreVocabulary::AccessPlan,
+    }
+    CoreAssembly("hardware/assembly.omg") {
+        "InterruptControl" => CoreVocabulary::InterruptControlService,
+        "RootMemoryAccess" => CoreVocabulary::RootMemoryAccessService,
+    }
+    CoreInterrupt("hardware/interrupt.omg") {
+        "InterruptEntry" => CoreVocabulary::InterruptEntryService,
+    }
+    CoreProcessAuthority("authority/process_authority.omg") {
+        "StandardInput" => CoreVocabulary::StandardInputService,
+        "StandardOutput" => CoreVocabulary::StandardOutputService,
+        "StandardError" => CoreVocabulary::StandardErrorService,
+        "ProcessArguments" => CoreVocabulary::ProcessArgumentsService,
+    }
+    CoreProcessExit("process/process_exit.omg") {
+        "ProcessExit" => CoreVocabulary::ProcessExitService,
+    }
+    CoreWaitWake("concurrency/wait_wake.omg") {
+        "WaitWake" => CoreVocabulary::WaitWakeService,
+    }
+    CoreAssembly("hardware/assembly.omg") {
+        "MachineControl" => CoreVocabulary::MachineControlService,
+        "PortIo" => CoreVocabulary::PortIoService,
+    }
+    CoreCodeSegment("hardware/code_segment.omg") {
+        "reload_code_segment" =>
+            CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReloadCode),
+        "read_code_selector" => CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadCode),
+    }
+    CoreDataSegment("hardware/data_segment.omg") {
+        "reload_data_segments" =>
+            CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReloadData),
+        "read_data_selector" => CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadData),
+        "read_extra_selector" =>
+            CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadExtra),
+        "read_stack_selector" =>
+            CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadStack),
+        "read_fs_selector" => CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadFs),
+        "read_gs_selector" => CoreVocabulary::SegmentSelector(SegmentSelectorOperation::ReadGs),
+    }
+    CoreTaskRegister("hardware/task_register.omg") {
+        "activate_task_register" => CoreVocabulary::TaskRegister(TaskRegisterOperation::Activate),
+        "read_task_register" => CoreVocabulary::TaskRegister(TaskRegisterOperation::Read),
+    }
+    CoreInterrupt("hardware/interrupt.omg") {
+        "InterruptAcknowledgement" => CoreVocabulary::InterruptAcknowledgement,
+        "InterruptAcknowledgement::Pending" => CoreVocabulary::InterruptAcknowledgementPending,
+        "InterruptAcknowledgementCompletion" => CoreVocabulary::InterruptAcknowledgementCompletion,
+        "InterruptAcknowledgementCompletion::complete" =>
+            CoreVocabulary::InterruptAcknowledgementCompletionComplete,
+    }
+    CoreStaticInterrupt("hardware/static_interrupt.omg") {
+        "StaticInterruptCompletionPermit" => CoreVocabulary::StaticInterruptCompletionPermit,
+    }
+    CoreReflect("types/reflect.omg") {
+        "schema" => CoreVocabulary::Reflection(ReflectionDeclaration::Schema),
+        "fields" => CoreVocabulary::Reflection(ReflectionDeclaration::Fields),
+        "FieldCollection" => CoreVocabulary::Reflection(ReflectionDeclaration::FieldCollection),
+    }
+    CoreInteger("numeric/integer.omg") {
+        "carrier" => CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Query),
+        "Carrier" => CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Carrier),
+        "bounds" => CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::BoundsQuery),
+        "Bounds" => CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Bounds),
+        "quotient" => CoreVocabulary::IntegerMath(IntegerMathDeclaration::Quotient),
+        "remainder" => CoreVocabulary::IntegerMath(IntegerMathDeclaration::Remainder),
+    }
+    CoreReflect("types/reflect.omg") {
+        "TypeSchema" => CoreVocabulary::Reflection(ReflectionDeclaration::TypeSchema),
+        "callable" => CoreVocabulary::Reflection(ReflectionDeclaration::Callable),
+        "case_of" => CoreVocabulary::Reflection(ReflectionDeclaration::CaseOf),
+        "field" => CoreVocabulary::Reflection(ReflectionDeclaration::Field),
+        "parameter" => CoreVocabulary::Reflection(ReflectionDeclaration::Parameter),
+        "ParameterInfo" => CoreVocabulary::Reflection(ReflectionDeclaration::ParameterInfo),
+        "CallableInfo" => CoreVocabulary::Reflection(ReflectionDeclaration::CallableInfo),
+        "CaseInfo" => CoreVocabulary::Reflection(ReflectionDeclaration::CaseInfo),
+        "FieldInfo" => CoreVocabulary::Reflection(ReflectionDeclaration::FieldInfo),
+        "visit_runtime_fields" =>
+            CoreVocabulary::Reflection(ReflectionDeclaration::VisitRuntimeFields),
+        "visit_runtime_fields_mut" =>
+            CoreVocabulary::Reflection(ReflectionDeclaration::VisitRuntimeFieldsMut),
+        "inspect_record_fields" =>
+            CoreVocabulary::Reflection(ReflectionDeclaration::InspectRecordFields),
+        "visit_active_fields" =>
+            CoreVocabulary::Reflection(ReflectionDeclaration::VisitActiveFields),
+        "visit_active_fields_mut" =>
+            CoreVocabulary::Reflection(ReflectionDeclaration::VisitActiveFieldsMut),
+    }
+    CoreAssemblyModel("hardware/assembly_model.omg") {
+        "port_written" => CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten),
+        "model_specific_written" =>
+            CoreVocabulary::AssemblyEffect(AssemblyEffect::ModelSpecificWritten),
+        "atomic_release_written" =>
+            CoreVocabulary::AssemblyEffect(AssemblyEffect::AtomicReleaseWritten),
+    }
+    CoreExternalBinding("process/external_binding.omg") {
+        "FunctionFieldBinding" =>
+            CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::FunctionFieldBinding),
+        "ForeignBinding" =>
+            CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignBinding),
+        "DllImport" => CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::DllImport),
+        "ForeignExport" =>
+            CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignExport),
+    }
+};
 
 // Bundled core files whose declarations checking recognizes by their own
 // hermetic identity rather than a per-declaration row: the consumer still
