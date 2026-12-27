@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/records/integer_predicates.omg as predicates;
 // Growable `DynamicBuffer<T>` hosted storage for PSIART v4 inspection,
 // recursive-group folding, and admitted-input lowering with zero arbitrary
 // `MAX_*` ceilings (bounded only by caller `PsiLoadLimits` and OS memory).
@@ -11,6 +12,7 @@ use {psi_artifact_codec}/inspection/call_components.omg as components;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/machines/records/closed_callbacks.omg as closed_cb;
@@ -743,6 +745,41 @@ public machine alloc_default_dynamic_inspection_buffers(
     alloc_dynamic_inspection_buffers(16384u64, 512u64, 128u64, 256u64, 1024u64, 2048u64, 4096u64, 256u64, 256u64)
 }
 
+public machine grow_missing_layout(
+    buffers: @mutable DynamicInspectionBuffers,
+    shortage: |retained|::Shortage
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match shortage {
+        |retained|::Shortage::None -> false,
+        |retained|::Shortage::Places -> {
+            let current: u64 = |dyn|::as_slice::<|retained|::Place>(@buffers.rl_places).length;
+            let next: u64 = doubled_cap(current);
+            next > current && |dyn|::resize_zeroed_in_place::<|retained|::Place>(@mutable buffers.rl_places, next)
+        },
+        |retained|::Shortage::Fields -> {
+            let current: u64 = |dyn|::as_slice::<|retained|::Field>(@buffers.rl_fields).length;
+            let next: u64 = doubled_cap(current);
+            next > current && |dyn|::resize_zeroed_in_place::<|retained|::Field>(@mutable buffers.rl_fields, next)
+        },
+        |retained|::Shortage::Segments -> {
+            let current: u64 = |dyn|::as_slice::<u64>(@buffers.rl_key_segments).length;
+            let next: u64 = doubled_cap(current);
+            next > current && |dyn|::resize_zeroed_in_place::<u64>(@mutable buffers.rl_key_segments, next)
+        },
+        |retained|::Shortage::Domains -> {
+            let current: u64 = |dyn|::as_slice::<|retained|::DomainRow>(@buffers.rl_domains).length;
+            let next: u64 = doubled_cap(current);
+            next > current && |dyn|::resize_zeroed_in_place::<|retained|::DomainRow>(@mutable buffers.rl_domains, next)
+        },
+        |retained|::Shortage::Clauses -> {
+            let current: u64 = |dyn|::as_slice::<|conditions|::Comparison>(@buffers.rl_clauses).length;
+            let next: u64 = doubled_cap(current);
+            next > current && |dyn|::resize_zeroed_in_place::<|conditions|::Comparison>(@mutable buffers.rl_clauses, next)
+        }
+    }
+}
+
 machine doubled_cap(
     current: u64
 ) -> u64 {
@@ -817,6 +854,45 @@ public machine grow_dynamic_inspection_buffers(
     }
 }
 
+// Each successful retry doubles a deficient slice or supplies the exact
+// machine count. Nine independently growing u64 capacities bound the loop.
+const INSPECTION_GROWTH_STEPS: u64 = 9u64 * 64u64;
+
+machine grow_reported_storage(
+    buffers: @mutable DynamicInspectionBuffers,
+    scratch: @|scalar_inspection|::InspectionWorkspace,
+    byte_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let graph: u64 = |dyn|::as_slice::<|scope|::GraphMachine>(@buffers.graph_rows).length;
+    transition {
+        !(scratch.summary.layouts.shortage in |retained|::Shortage::None) -> grow_missing_layout(buffers, scratch.summary.layouts.shortage),
+        scratch.graph_required > graph ->
+            scratch.graph_required <= byte_count / 8 && |dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(
+                @mutable buffers.graph_rows,
+                scratch.graph_required
+            ),
+        scratch.graph.parameter_shortage -> {
+            let current: u64 = |dyn|::as_slice::<u32>(@buffers.types).length;
+            let next: u64 = doubled_cap(current);
+            next > current && current < byte_count / 4 && |dyn|::resize_zeroed_in_place::<u32>(@mutable buffers.types, next)
+        },
+        scratch.metadata_shortage -> {
+            // Declaration metadata is an artifact byte span. A seal carries
+            // a 32-byte fingerprint and needs at most two goal slots.
+            let declarations: u64 = |dyn|::as_slice::<u8>(@buffers.declaration_scratch).length;
+            let goals: u64 = |dyn|::as_slice::<|evidence|::GoalLink>(@buffers.goals).length;
+            let next_declarations: u64 = min_u64(doubled_cap(declarations), byte_count);
+            let next_goals: u64 = min_u64(doubled_cap(goals), byte_count / 16);
+            (next_declarations > declarations || next_goals > goals) && (next_declarations <= declarations || |dyn|::resize_zeroed_in_place::<u8>(
+                @mutable buffers.declaration_scratch,
+                next_declarations
+            )) && (next_goals <= goals || |dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable buffers.goals, next_goals))
+        },
+        _ -> false
+    }
+}
+
 public machine inspect_saved_program_dynamic(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
@@ -857,7 +933,7 @@ public machine inspect_saved_program_dynamic(
         ids,
         scratch,
         dyn_bufs,
-        8u64
+        INSPECTION_GROWTH_STEPS
     )
 
     machine attempt(
@@ -883,6 +959,7 @@ public machine inspect_saved_program_dynamic(
     ) -> |bridge|::BlockTranslationStatus
         reaches |vm|::OsPageMemory
         terminates by remaining_grows {
+        |scalar_inspection|::reset_capacity_requests(scratch);
         let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
             artifact_bytes,
             load_limits,
@@ -914,7 +991,7 @@ public machine inspect_saved_program_dynamic(
         transition status.ok || remaining_grows == 0u64 || status.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY || status.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE {
             true -> status,
             false ->
-                match grow_dynamic_inspection_buffers(dyn_bufs) {
+                match grow_reported_storage(dyn_bufs, scratch, artifact_bytes.length) {
                     false -> status,
                     true ->
                         attempt(
@@ -983,7 +1060,7 @@ public machine inspect_program_dynamic(
         ids,
         scratch,
         dyn_bufs,
-        8u64
+        INSPECTION_GROWTH_STEPS
     )
 
     machine attempt(
@@ -1040,7 +1117,7 @@ public machine inspect_program_dynamic(
         transition (status in |scalar_inspection|::InspectionStatus::Program) || remaining_grows == 0u64 || (status in |scalar_inspection|::InspectionStatus::MissingEntry) {
             true -> status,
             false ->
-                match grow_dynamic_inspection_buffers(dyn_bufs) {
+                match grow_reported_storage(dyn_bufs, scratch, artifact.length) {
                     false -> status,
                     true ->
                         attempt(
@@ -1608,7 +1685,7 @@ machine alloc_catalog_b_part3(
                     CatalogBuffersBOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as pub_calling } ->
-                    match |dyn|::allocate_zeroed::<u64>(m) {
+                    match |dyn|::allocate_zeroed::<u64>(m *| 2u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
                             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
@@ -1989,7 +2066,7 @@ machine alloc_link_part2(
                                     LinkBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as visits } ->
-                                    match |dyn|::allocate_zeroed::<u64>(m) {
+                                    match |dyn|::allocate_zeroed::<u64>(m *| 2u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
                                             |dyn|::release::<bool8>(move graph_progress);
@@ -2209,7 +2286,8 @@ machine alloc_flow_part2(
     tail_callees: |dyn|::DynamicBuffer<u64>,
     runtime_ids: |dyn|::DynamicBuffer<u64>,
     block_transfers: |dyn|::DynamicBuffer<|inputs|::BlockInputs>,
-    fb: u64
+    fb: u64,
+    proof_words: u64
 ) -> FlowScratchOutcome
     reaches |vm|::OsPageMemory
     requires fb >= 1u64 {
@@ -2243,7 +2321,12 @@ machine alloc_flow_part2(
                             FlowScratchOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flow_order } ->
-                            match |dyn|::allocate_zeroed::<u64>(fb) {
+                            match |dyn|::allocate_zeroed::<u64>(
+                                    match fb >= proof_words {
+                                        true -> fb,
+                                        false -> proof_words
+                                    }
+                                ) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u64>(move tail_edges);
                                     |dyn|::release::<u64>(move tail_callees);
@@ -2302,7 +2385,14 @@ machine alloc_flow_scratch(
                                     FlowScratchOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as block_transfers } ->
-                                    alloc_flow_part2(move tail_edges, move tail_callees, move runtime_ids, move block_transfers, fb)
+                                    alloc_flow_part2(
+                                        move tail_edges,
+                                        move tail_callees,
+                                        move runtime_ids,
+                                        move block_transfers,
+                                        fb,
+                                        |scalar_body|::float_proof_words(caps.args)
+                                    )
                             }
                     }
             }
@@ -2314,7 +2404,119 @@ data HostedAttemptOutcome [copy] {
     case Done(status: |bridge|::BlockTranslationStatus);
 }
 
+machine inspect_with_growing_storage(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    core: @mutable DecodeCoreBuffers,
+    cat_a: @mutable CatalogBuffersA,
+    cat_b: @mutable CatalogBuffersB,
+    links: @mutable LinkBuffers,
+    flow: @mutable FlowScratchBuffers,
+    dyn_bufs: @mutable DynamicInspectionBuffers,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    remaining: u64
+) -> HostedAttemptOutcome
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64
+    terminates by remaining {
+    // Each proof sees one machine layout. All stores and projected calls in
+    // this attempt reuse the same two tables, independent of the call count.
+    let field_count: u64 = scratch.row_scratch.body.layout.fields.length;
+    let failed: HostedAttemptOutcome = HostedAttemptOutcome::Done {
+        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+    };
+    let attempt: HostedAttemptOutcome = match |dyn|::allocate_zeroed::<|predicates|::Field>(field_count) {
+        |dyn|::CreateOutcome::Failed -> failed,
+        |dyn|::CreateOutcome::Ok { buffer as changes_buffer } ->
+            match |dyn|::allocate_zeroed::<|predicates|::Field>(field_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|predicates|::Field>(move changes_buffer);
+                    failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as bindings_buffer } -> {
+                    mutable changes: |dyn|::DynamicBuffer<|predicates|::Field> = move changes_buffer;
+                    mutable bindings: |dyn|::DynamicBuffer<|predicates|::Field> = move bindings_buffer;
+                    let result: HostedAttemptOutcome = run_hosted_attempt(
+                        |dyn|::as_mut_slice::<|predicates|::Field>(@mutable changes),
+                        |dyn|::as_mut_slice::<|predicates|::Field>(@mutable bindings),
+                        artifact_bytes,
+                        load_limits,
+                        selected_profile,
+                        core,
+                        cat_a,
+                        cat_b,
+                        links,
+                        flow,
+                        dyn_bufs,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        scratch
+                    );
+                    |dyn|::release::<|predicates|::Field>(move changes);
+                    |dyn|::release::<|predicates|::Field>(move bindings);
+                    result
+                }
+            }
+    };
+    transition {
+        !(attempt in HostedAttemptOutcome::Retry) || (!scratch.graph.parameter_shortage && scratch.summary.layouts.shortage in |retained|::Shortage::None) ->
+            attempt,
+        remaining == 0 || !grow_reported_storage(dyn_bufs, scratch, artifact_bytes.length) ->
+            HostedAttemptOutcome::Done {
+                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+            },
+        _ ->
+            inspect_with_growing_storage(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                core,
+                cat_a,
+                cat_b,
+                links,
+                flow,
+                dyn_bufs,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch,
+                remaining - 1
+            )
+    }
+}
+
 machine run_hosted_attempt(
+    changes: @mutable [|predicates|::Field],
+    field_bindings: @mutable [|predicates|::Field],
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
@@ -2368,6 +2570,8 @@ machine run_hosted_attempt(
             let rt_rows_slice: @mutable [|scalar_body|::RuntimeIndex] = |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable core.rt_rows);
             let rr_rows_slice: @mutable [|inputs|::RecordResult] = |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable core.rr_rows);
             let outcome: |scalar_inspection|::HostedInspectOutcome = |scalar_inspection|::inspect_program_with_tables(
+                changes,
+                field_bindings,
                 artifact_bytes,
                 load_limits,
                 |target_profile_mod|::profile_target_name(selected_profile),
@@ -2490,18 +2694,27 @@ machine run_hosted_attempt(
                                 }
                             },
                         |scalar_inspection|::InspectionStatus::UnsupportedShape ->
-                            match stack_target {
+                            match scratch.summary.layouts.shortage in |retained|::Shortage::None {
+                                false -> HostedAttemptOutcome::Retry,
                                 true ->
                                     HostedAttemptOutcome::Done {
                                         status: |bridge|::BlockTranslationStatus {
-                                            error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                                            error_site: 0u64,
+                                            error_code: match stack_target {
+                                                true -> |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                                                false -> |bridge|::BRIDGE_ERR_INVALID_PSIART
+                                            },
                                             ..
                                         }
-                                    },
-                                false -> HostedAttemptOutcome::Retry
+                                    }
                             },
-                        _ -> HostedAttemptOutcome::Retry
+                        |scalar_inspection|::InspectionStatus::RecordRefusal { reason } ->
+                            match reason in |records|::InspectionRecords::ResourceLimit {
+                                true -> HostedAttemptOutcome::Retry,
+                                false ->
+                                    HostedAttemptOutcome::Done {
+                                        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                                    }
+                            }
                     }
             }
         }
@@ -2553,7 +2766,7 @@ machine run_with_dyn_insp(
             },
         DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
             mutable dyn_bufs: DynamicInspectionBuffers = move dyn_raw;
-            let outcome: HostedAttemptOutcome = run_hosted_attempt(
+            let outcome: HostedAttemptOutcome = inspect_with_growing_storage(
                 artifact_bytes,
                 load_limits,
                 selected_profile,
@@ -2572,7 +2785,8 @@ machine run_with_dyn_insp(
                 ad_fns,
                 ad_blks,
                 ad_ops,
-                scratch
+                scratch,
+                INSPECTION_GROWTH_STEPS
             );
             release_dynamic_inspection_buffers(move dyn_bufs);
             outcome

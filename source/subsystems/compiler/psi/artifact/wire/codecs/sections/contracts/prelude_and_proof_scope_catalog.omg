@@ -41,6 +41,16 @@ public data SectionCountResult [copy] {
 // projection of plain integer domains and singleton sets for native use.
 // Keys are wire IDs, never ordinal positions in either table.
 public data IntegerDomain [copy] {
+    // A predicate-bearing singleton is introduced only by its exact
+    // declaration and callable, with a checked completion on the edge.
+    subject: u64;
+    predicate_start: u64;
+    predicate_end: u64;
+    issuer_declaration: u32;
+    issuer_callable: u32;
+    semantic_domain: u64;
+    primitive_domain: u64;
+    primitive_storage: u64;
     id: u64;
     identity: u32;
     carrier: |places|::ScalarTypeWire;
@@ -58,6 +68,9 @@ public data QualifiedField [copy] {
 }
 
 public data QualificationRows [copy] {
+    returns_start: u64;
+    returns_end: u64;
+    has_issuance: bool8;
     fields: [QualifiedField; 64];
     field_count: u64;
     domains: [IntegerDomain; 32];
@@ -169,7 +182,23 @@ public data PreludeAndProofScopeResult [copy] {
     proof_recursive_component_count: u64;
 }
 
+public data MembershipReturn [copy] {
+    status: u8;
+    machine_id: u64;
+    edge: u64;
+    source: u64;
+    result: u64;
+    completion: bool8;
+    ordinal: u32;
+    domain: u64;
+    origins: u64;
+    origin: u8;
+    route: u32;
+}
+
 public data Coercion [copy] {
+    // Filled only when the transfer has matched its source and target.
+    destination_set: u64;
     status: u8;
     owner: u64;
     edge: u64;
@@ -323,6 +352,13 @@ public machine decode_identity_formations(
     identity_count: u64
 ) -> SectionCountResult {
     |pre_thm|::decode_identity_formations(bytes, offset, identity_count)
+}
+
+public machine read_membership_return(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> MembershipReturn {
+    |pre_qual|::read_membership_return(reader, bytes)
 }
 
 public machine read_coercion(

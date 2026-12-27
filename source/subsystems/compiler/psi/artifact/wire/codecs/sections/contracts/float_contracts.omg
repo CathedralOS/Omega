@@ -1,0 +1,378 @@
+// Canonical commitments carried by Psi projections (catalogue 1) and
+// fixed semantic applications (catalogue 2). These are properties of the
+// wire versions, independent of the host. The driver compares every row
+// with the compiler's live numeric catalogue, including its signature.
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public const PROJECTION_VERSION: u16 = 1;
+public const SEMANTIC_VERSION: u16 = 2;
+public const FIXED_OPERATIONS: u8 = 41;
+public const MEANING: u8 = 1;
+public const CLASS: u8 = 2;
+public const BOOLEAN: u8 = 3;
+
+public data Projection [copy] {
+    format: u16;
+    operation: u8;
+    commitment: [u8; 32];
+}
+
+public machine projection(
+    format: u8
+) -> Projection {
+    match {
+        format == |places|::FLOAT_BINARY32 ->
+            Projection {
+                format: 32,
+                operation: format,
+                commitment: "\xc8\x5b\x14\x3c\x75\xdb\x3c\xf6\xf1\xe4\xfc\x3b\x1b\xc6\x28\x3b\xa3\x63\xbd\x99\xfb\x1a\xe4\xb4\x44\xa4\x1a\x0f\x8f\x50\x6c\x94"
+            },
+        format == |places|::FLOAT_BINARY64 ->
+            Projection {
+                format: 64,
+                operation: format,
+                commitment: "\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d"
+            },
+        _ -> Projection { .. }
+    }
+}
+
+public data Operation [copy] {
+    result: u8;
+    formatted: bool8;
+    operands: u8;
+    commitment: [u8; 32];
+}
+
+// The format argument, when present, precedes the value operands.
+public machine fixed(
+    row: u8
+) -> Operation {
+    match row {
+        0 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x35\xcf\x9f\x9d\x84\x9b\xf1\xdd\x7c\xa5\xd5\xd2\x33\x63\x64\x14\x95\x12\xf0\x1e\xd9\x64\xa3\x53\x44\x2f\x5b\x1f\x0c\xe7\xad\x10"
+            ), // add
+        1 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x7c\x78\xd5\xeb\x3a\x7b\x00\xd6\x92\xbc\x1d\x50\x66\x18\x3c\x8f\xe6\x4d\xdb\xb6\x9b\x96\x2e\x8d\x67\xdf\x61\x57\x5a\x39\xbb\x95"
+            ), // subtract
+        2 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x84\xe0\x12\x6e\x3c\x97\xbc\x89\x06\x03\xb3\xc5\xda\x3b\x1d\x0c\x5a\x9a\xee\x2b\x49\xbd\x32\x09\x16\x54\xe9\xc2\xe8\xeb\x26\x93"
+            ), // multiply
+        3 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\xe7\xbe\xac\x7e\x29\x7a\x13\x50\xcd\x59\x3e\x7e\x0b\xaf\x6e\xdc\x5a\x52\x89\x29\x29\xe2\xdb\xce\xbc\xdf\x81\xfd\xda\xb7\xbc\xd4"
+            ), // divide
+        4 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\xe3\x2c\xf9\x1d\x4b\x85\x8a\xda\xaf\xf5\xa0\x3e\xe9\x26\xc6\xbb\x11\x63\xa6\x0a\xab\x0d\xfe\x43\xaf\x86\xe7\xef\xd3\xe4\x9e\xd0"
+            ), // negate
+        5 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\xdb\xcf\x73\x75\x54\xaa\x07\xff\x68\xdd\x90\x42\xbf\x2c\x59\x2c\xa1\x36\xca\xa3\x96\x9a\xc7\xb0\xba\x73\x73\xf2\xa5\x8f\xd6\xde"
+            ), // square_root
+        6 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\xfc\xa6\xa4\x7f\xcc\x77\x09\x3f\x99\xe0\x98\xaf\xb9\xab\xf6\x38\xc1\x8b\xae\x86\x25\xbf\x78\x81\x80\xf0\x72\x5c\x9d\x10\x6c\xdf"
+            ), // convert
+        7 ->
+            operation(
+                MEANING,
+                true,
+                3,
+                "\xb4\x26\x2b\x47\x10\xb9\x45\x0f\x7b\xe4\xa3\xd0\xb9\x73\xc8\xc7\xb9\x56\x7a\x39\x61\x02\x88\xa1\x77\x73\x1f\xbd\xbe\x40\x7a\x7b"
+            ), // multiply_then_add
+        8 ->
+            operation(
+                MEANING,
+                true,
+                3,
+                "\xdb\xb1\xb7\xf7\x84\xf4\x01\xfa\xc9\xe8\xcc\x91\x6a\x43\xeb\xa3\x0d\xc9\x33\xdd\xe1\x0d\xbd\x35\x1b\x71\xd7\x3a\xe5\x27\x71\x66"
+            ), // fused_multiply_add
+        9 ->
+            operation(
+                MEANING,
+                false,
+                2,
+                "\x5f\x3c\x63\xc3\x0e\xb1\xe4\x6e\x2f\x1f\x5c\xa8\x75\x9a\x01\x90\xcd\x00\x1b\xb9\x38\xcb\xa2\x44\xd2\x93\x3f\xcc\xea\xdc\xd1\xe4"
+            ), // minimum
+        10 ->
+            operation(
+                MEANING,
+                false,
+                2,
+                "\x1c\x89\x69\x95\xe4\x4a\x43\xcb\xa9\xa0\x1c\x3a\xf9\xda\x0f\x2e\x51\x2e\xa2\x31\x18\x0b\x63\x80\x26\x85\x26\x36\x18\x48\x62\x5e"
+            ), // maximum
+        11 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\xff\x53\x72\x5a\xea\xe8\x44\x29\x8c\xd0\xf6\x48\x37\xae\xc6\x39\x5b\xdc\x45\x02\xf1\x6c\x59\x7b\x33\xbb\x62\xf2\xf6\x03\x76\x8b"
+            ), // equal
+        12 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\x9f\x26\x19\xe3\x30\x66\xa3\x4d\x95\xc8\xc0\x2b\x71\x28\x55\x42\x96\xed\x13\x71\x0b\xda\x94\xe0\x4c\x3b\xef\xce\x85\x7e\xc8\x8b"
+            ), // not_equal
+        13 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\x79\xb7\xaa\x27\x85\x1d\xf9\xdf\x97\x75\x0c\xd7\xcb\xad\x6f\xd5\x18\x3e\x67\xa3\xd4\x5a\x32\xe0\xcd\x14\x5c\xec\xa5\x96\x66\x82"
+            ), // less
+        14 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\x5e\x92\xe2\x5b\x27\xd0\xc0\xbd\x30\xac\x43\xa3\xff\x1f\x4d\x34\x01\x3b\x9b\x19\x2b\x29\xaa\x5b\x7f\xc3\x76\x97\x39\x64\x77\xbb"
+            ), // less_or_equal
+        15 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\x92\x39\x9f\x1f\xcd\xe8\xa9\x76\xa1\xdb\x51\x59\xd4\x5f\x66\x66\x06\x66\x44\xfe\x20\xed\xe5\xa4\x01\x4e\xef\xe2\xd0\x16\xb9\xd3"
+            ), // greater
+        16 ->
+            operation(
+                BOOLEAN,
+                false,
+                2,
+                "\x78\x92\xc2\x34\x73\xbb\xcb\x9b\xad\x01\x2e\xe8\x11\x60\xf8\x7b\x1e\x3f\x53\x9b\xa2\x0d\x06\xc8\xee\x8e\xd3\x64\xb6\x1f\xac\x92"
+            ), // greater_or_equal
+        17 ->
+            operation(
+                CLASS,
+                true,
+                1,
+                "\x5a\x1e\x73\x25\xa5\xa5\xde\x0f\x0e\x0c\xea\x54\x8a\x94\x21\x32\x3b\xd2\x25\x69\x08\x29\x44\x81\x50\xa5\x54\xf1\x60\xf0\xd5\x05"
+            ), // classify
+        18 ->
+            operation(
+                BOOLEAN,
+                false,
+                1,
+                "\x74\xc6\x85\x80\x73\xc2\x86\x63\x83\xc8\xe8\x0e\x53\x31\x56\x68\xc9\x39\xf0\x4a\x4b\x29\xbc\xbc\xf4\x3f\xa6\xf0\xb8\x9d\xd2\x06"
+            ), // is_finite
+        19 ->
+            operation(
+                BOOLEAN,
+                false,
+                1,
+                "\x9c\x90\xc5\x11\x82\xd1\xb8\x90\x41\xb5\x9b\xad\xa4\xae\xee\xc8\x6b\x3c\x6e\xf0\xa9\xba\x11\xcb\x64\xdc\x48\xb9\xc8\x7f\x88\x6f"
+            ), // is_nan
+        20 ->
+            operation(
+                BOOLEAN,
+                false,
+                1,
+                "\x3f\xd6\x5d\xfb\x06\xd0\x79\xe9\x0a\x88\x5d\x81\x36\xad\x8b\xee\x40\x11\x7b\x50\x57\x40\x33\xab\xe9\x6b\x3b\x56\x98\xde\xac\xec"
+            ), // is_infinite
+        21 ->
+            operation(
+                BOOLEAN,
+                true,
+                1,
+                "\x58\xb8\x2d\x6a\x6a\xa7\x4a\x47\xfc\x49\x43\x0f\xf2\xe9\x7c\xe0\x7d\xc3\xe3\x91\xf9\x3a\x41\x6b\x79\x7f\x0e\xa5\x5a\xa3\x2e\x2b"
+            ), // is_normal
+        22 ->
+            operation(
+                BOOLEAN,
+                true,
+                1,
+                "\xd4\xb8\x64\xd7\xae\x45\xd8\xc5\x7b\xae\x98\xef\x37\x81\xd9\x35\x13\xee\x0c\xf5\xbf\x4a\x49\xf9\xcc\x87\xf8\x3e\xa8\x26\x36\x86"
+            ), // is_subnormal
+        23 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x5e\xc5\xce\xdf\x53\x47\xb5\xda\x08\xf1\x0d\x07\x8c\x18\x75\xd7\x30\x17\xc0\x33\x5e\x71\x20\x96\x2d\xab\x1a\xe8\xe6\xdb\xe5\xa2"
+            ), // add_toward_zero
+        24 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\xeb\xa2\x73\xdf\x58\x4d\xcb\x0c\x90\xed\xf1\x7e\x6b\x86\x0e\xc7\x06\x4f\xce\xeb\x4a\x60\x50\x6a\x05\x54\xa0\x71\xfb\x3a\xe0\xf7"
+            ), // add_toward_positive
+        25 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x6e\xf5\xd7\x40\x16\xdb\x1e\xed\x4d\x56\x2f\x45\xe4\x82\x0b\x8f\xfb\x49\x46\xbb\xbd\xdc\x41\x02\x1d\x75\xc2\xe4\xc4\xd5\xe3\x75"
+            ), // add_toward_negative
+        26 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x40\x03\x2c\x7f\x3e\x93\xff\x33\x39\x49\x54\xb6\x6a\xc0\xbd\x29\x9d\x8d\x20\x44\xc7\xff\x13\xe2\x74\xa0\xd6\xc0\x13\x61\x4c\x3c"
+            ), // subtract_toward_zero
+        27 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x65\x5e\xfe\xa8\xe7\x07\xed\x17\x31\xd3\xed\xe5\xea\xdd\x73\x98\xf5\x9b\xd2\x86\xfb\x7b\xa9\x71\x7d\x95\x28\x2b\xbd\x50\x51\x92"
+            ), // subtract_toward_positive
+        28 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x4d\xfe\x36\x17\xd9\x86\x8b\xa9\x41\xb4\x96\xa9\x98\xe2\x80\xce\xf1\xc3\xcc\xeb\x43\x64\xf5\xb2\x41\x47\x5c\x59\xa4\x9b\x06\x32"
+            ), // subtract_toward_negative
+        29 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x98\x8b\xfa\xf3\x31\x8f\xd7\x5d\x17\x75\xf3\x76\x00\x42\x08\x68\xa3\x73\x56\xf1\x78\x4f\x87\x25\x27\xc5\x40\xfb\x66\xaf\xb7\x42"
+            ), // multiply_toward_zero
+        30 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x66\x22\xbb\x13\x87\x64\x74\x18\x86\x7a\x7b\xc8\x9a\xf1\x3f\xa7\xed\x9c\x7d\x2f\x78\xe8\xe6\xf9\x9e\xb0\xa7\xd0\x24\xb9\x21\xff"
+            ), // multiply_toward_positive
+        31 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\xfe\x7c\xc5\xdd\x3a\x1a\x89\x54\x27\x6d\x48\xd7\x78\x22\x1b\x22\x72\x37\xf3\xd3\xfe\xec\x7f\x34\x6a\x62\x76\x27\x52\xa2\x87\x17"
+            ), // multiply_toward_negative
+        32 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x93\x50\x95\xe8\x7e\x70\xa3\x9c\x95\x93\xc3\xc0\x0a\xea\x02\xb9\x6f\x7c\x87\xe7\xf4\xcf\x38\x90\x9a\x21\x3b\x34\x07\x73\xc8\x61"
+            ), // divide_toward_zero
+        33 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\x42\x29\x1e\x7a\x00\xf4\x2e\xd0\x58\x3c\x0b\xde\x5f\x86\x8a\xb1\x80\x9d\xbc\xcb\x4b\xc4\x29\xb0\xb2\xeb\xf1\x32\xd8\x1d\x84\xc2"
+            ), // divide_toward_positive
+        34 ->
+            operation(
+                MEANING,
+                true,
+                2,
+                "\xbe\x7b\x83\x70\x89\x3a\xd5\xd6\x72\xe6\x82\x81\x7b\x19\xa5\x57\xa9\x9a\x5e\x6e\xd3\x72\xc4\x0e\xbc\xc1\xdb\xa5\x70\x88\x9d\x49"
+            ), // divide_toward_negative
+        35 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\x93\x41\x7b\xe3\xf7\xf1\x67\x93\x0a\xa8\x15\x3d\x10\x08\xf2\xbb\x5a\xce\xa0\x39\x9a\xb2\x0b\xa6\x79\xed\x51\x3b\xe5\x47\x85\x6b"
+            ), // square_root_toward_zero
+        36 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\x9e\x73\x78\xa3\xe5\xbc\xb6\x19\xcc\x49\x16\x73\x93\xe4\x7f\x6f\x13\x2e\x8a\xad\x7b\xb4\x58\x57\xcb\x58\x5a\x05\x4c\xbd\x8f\x4c"
+            ), // square_root_toward_positive
+        37 ->
+            operation(
+                MEANING,
+                true,
+                1,
+                "\x2d\x66\x26\x19\x70\x8e\x14\xf3\x05\xbb\xfb\xa2\xc7\x2c\x65\x95\x86\xad\x81\xf7\x56\x3f\xaf\xec\x09\x51\xce\x56\xf4\xc7\x7c\xf2"
+            ), // square_root_toward_negative
+        38 ->
+            operation(
+                MEANING,
+                true,
+                3,
+                "\xf6\x43\xda\x73\x72\x50\x89\xf7\x0a\x9c\x92\x86\x2c\xb4\x97\x0c\x38\x47\x26\x1f\x6e\xc3\xc7\xe5\xdd\xe9\x63\x22\x01\x29\xed\x12"
+            ), // fused_multiply_add_toward_zero
+        39 ->
+            operation(
+                MEANING,
+                true,
+                3,
+                "\xa4\xa9\x7d\x98\x5f\x4e\xd1\x70\x48\x7d\x22\x38\x9c\x13\xa5\xc5\xb5\x76\x90\x5d\x58\xae\x84\xcc\xf3\xa8\x22\x6d\x2f\x70\xed\xa7"
+            ), // fused_multiply_add_toward_positive
+        40 ->
+            operation(
+                MEANING,
+                true,
+                3,
+                "\xef\xc8\xde\xb7\x13\x32\xe2\x0a\xd7\x9b\x30\x0d\x2a\x6e\xf6\x28\x25\x5d\x81\xc6\x7f\xb8\x0c\x1a\x47\x86\x14\x69\xd8\x76\x1a\x09"
+            ), // fused_multiply_add_toward_negative
+        _ -> Operation { .. }
+    }
+
+    machine operation(
+        result: u8,
+        formatted: bool8,
+        operands: u8,
+        commitment: [u8; 32]
+    ) -> Operation {
+        Operation {
+            result: result,
+            formatted: formatted,
+            operands: operands,
+            commitment: commitment
+        }
+    }
+}
+
+// Numeric intrinsics have their own wire numbering. Negation has a
+// separate tag. Directed rounding has the same order in both catalogues.
+public machine semantic_row(
+    kind: u8,
+    builtin: u8
+) -> u8 {
+    match {
+        kind == 3 && builtin <= 1 -> 4,
+        kind != 0 -> 255,
+        builtin == 0 -> 9,
+        builtin == 1 -> 10,
+        builtin == 2 -> 5,
+        builtin == 3 -> 7,
+        builtin == 4 -> 8,
+        builtin == 5 -> 19,
+        builtin == 6 -> 18,
+        builtin >= 7 && builtin <= 9 -> builtin + 13,
+        builtin == 10 -> 17,
+        builtin >= 11 && builtin <= 28 -> builtin + 12,
+        _ -> 255
+    }
+}

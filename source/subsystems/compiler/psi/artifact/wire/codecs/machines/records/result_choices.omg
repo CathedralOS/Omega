@@ -8,8 +8,13 @@ use codecs/layout/native_record_places.omg as homes;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use {psi_declaration_encoding}/wire.omg;
+use {wire}/cursor.omg;
 
 public data Span [copy] {
+    // A pair of opposite strict inequalities excludes one literal.
+    // A hull alone would admit that value again.
+    excludes: bool8;
+    excluded: u64;
     first: u64;
     count: u64;
 }
@@ -60,14 +65,60 @@ public machine intersect(
     transition {
         result.id == 0 || !|scalar|::fixed_integer(result.scalar_type) || !bound.range.valid -> false,
         row.tag != |proposition|::DISJUNCTION || row.children == 0 || row.rows != row.children +| 1 -> false,
+        row.start < bytes.length && bytes[row.start] == |proposition|::LESS -> {
+            let claim: Span = exclusion(bytes, locals, row.start -| 4, row.end, result);
+            transition {
+                !claim.excludes || bound.choices.count != 0 || (bound.choices.excludes && bound.choices.excluded != claim.excluded) -> false,
+                _ -> {
+                    bound.choices = claim;
+                    true
+                }
+            }
+        },
+        bound.choices.excludes -> false,
         first > table.values.length || row.children > table.values.length - first -> false,
         !collect(bytes, @mutable reader, locals, result, table, bound.choices, @mutable interval, row.children) -> false,
         !interval.valid || table.count <= first || reader.offset >= row.end || reader.offset >= bytes.length || bytes[reader.offset] != |proposition|::DISJUNCTION ->
             false,
         _ -> {
-            bound.choices = Span { first: first, count: table.count - first };
+            bound.choices = Span { first: first, count: table.count - first, .. };
             bound.range = |ranges|::intersection(bound.range, interval);
             bound.range.valid && bound.range.lo <= bound.range.hi
+        }
+    }
+}
+
+// Read the same closed three-row predicate for an issuance route,
+// its arrival clause and the corresponding normal result.
+public machine exclusion(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    start: u64,
+    end: u64,
+    subject: |scalar|::ScalarValue
+) -> Span {
+    let invalid: Span = Span { .. };
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    transition {
+        start >= end || end > bytes.length || subject.id == 0 -> invalid,
+        _ -> {
+            let claim: |conditions|::Comparison = |conditions|::ordered_requirement(@bytes[..end], locals, 0, @mutable position);
+            let other: |conditions|::Term = match |conditions|::value_id(claim.left) == subject.id {
+                true -> claim.right,
+                false ->
+                    match |conditions|::value_id(claim.right) == subject.id {
+                        true -> claim.left,
+                        false -> |conditions|::Term::Invalid
+                    }
+            };
+            transition {
+                claim.relation != |ranges|::NOT_EQUAL || position.offset != end || !|scalar|::same_type(claim.ty, subject.scalar_type) -> invalid,
+                _ ->
+                    match other {
+                        |conditions|::Term::Constant { bits } -> Span { excludes: true, excluded: bits, .. },
+                        _ -> invalid
+                    }
+            }
         }
     }
 }
@@ -156,6 +207,11 @@ public machine covers(
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
     transition {
+        required.excludes -> {
+            let omitted: |ranges|::ScalarInterval = |scalar|::literal_range(required.excluded, interval.ty);
+            required.count == 0 && omitted.valid && interval.valid && interval.lo <= interval.hi && (omitted.hi < interval.lo || interval.hi < omitted.lo
+                || (interval.lo < interval.hi && actual.count == 0 && actual.excludes && actual.excluded == required.excluded))
+        },
         required.count == 0 -> true,
         !interval.valid || interval.lo > interval.hi -> false,
         interval.lo == interval.hi -> contains (table, required, |ranges|::word(interval.lo)),

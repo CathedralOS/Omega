@@ -1,6 +1,7 @@
 // Sections 7-9: scalar qualifications, quotient catalog, and folded constants.
 
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use codecs/sections/structure/structural_domain_catalog.omg as domains;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -435,12 +436,116 @@ public machine read_coercion(
     };
 
     |cat_root|::Coercion {
+        destination_set: 0,
         status: destination_id.status,
         owner: machine_id.value,
         edge: edge_id.value,
         ordinal: arg_ordinal.value,
         source: source_id.value,
         destination: destination_id.value
+    }
+}
+
+public machine read_membership_return(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::MembershipReturn {
+    let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let edge_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
+    };
+    let source_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+    };
+    let result_id: |wire|::ReadU64Result = match source_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: source_id.status, value: 0u64 }
+    };
+    let site_tag: |wire|::ReadU8Result = match result_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, bytes),
+        false -> |wire|::ReadU8Result { status: result_id.status, value: 0u8 }
+    };
+    mutable ordinal: |wire|::ReadU32Result;
+    let site_status: u8 = match {
+        site_tag.status != |codec|::CODEC_OK -> site_tag.status,
+        site_tag.value == 0u8 -> |codec|::CODEC_OK,
+        site_tag.value == 1u8 -> {
+            ordinal = |wire|::read_u32(reader, bytes);
+            ordinal.status
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    };
+    let domain_id: |wire|::ReadU64Result = match site_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: site_status, value: 0u64 }
+    };
+
+    mutable row: |cat_root|::MembershipReturn = |cat_root|::MembershipReturn {
+        machine_id: machine_id.value,
+        edge: edge_id.value,
+        source: source_id.value,
+        result: result_id.value,
+        completion: site_tag.value == 1u8,
+        ordinal: ordinal.value,
+        domain: domain_id.value,
+        ..
+    };
+    let count: |wire|::ReadU64Result = match domain_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+        false -> |wire|::ReadU64Result { status: domain_id.status, .. }
+    };
+    row.origins = count.value;
+    let status: u8 = match {
+        count.status != |codec|::CODEC_OK -> count.status,
+        count.value == 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+        _ -> read_return_origins(@mutable row, reader, bytes, count.value, false, 0u8, 0u32)
+    };
+    row.status = status;
+    row
+
+    machine read_return_origins(
+        row: @mutable |cat_root|::MembershipReturn,
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        remaining_origins: u64,
+        has_previous: bool8,
+        prev_tag: u8,
+        prev_route: u32
+    ) -> u8
+        terminates by remaining_origins {
+        match remaining_origins == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                transition {
+                    origin_tag.status != |codec|::CODEC_OK -> origin_tag.status,
+                    origin_tag.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                    _ -> {
+                        let route_ord: |wire|::ReadU32Result = match origin_tag.value == 1u8 {
+                            true -> |wire|::read_u32(reader, bytes),
+                            false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0u32 }
+                        };
+                        transition {
+                            route_ord.status != |codec|::CODEC_OK -> route_ord.status,
+                            has_previous && !(origin_tag.value > prev_tag || (origin_tag.value == prev_tag && route_ord.value > prev_route)) ->
+                                |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                            _ -> {
+                                match !has_previous {
+                                    true -> {
+                                        row.origin = origin_tag.value;
+                                        row.route = route_ord.value;
+                                    },
+                                    false -> {}
+                                };
+                                read_return_origins(row, reader, bytes, remaining_origins - 1u64, true, origin_tag.value, route_ord.value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -460,10 +565,12 @@ public machine decode_scalar_qualifications(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: domains_status, value: 0u64 }
     };
+    rows.returns_start = reader.offset;
     let returns_status: u8 = match return_count.status == |codec|::CODEC_OK {
         true -> read_returns(@mutable reader, bytes, return_count.value, false, 0u64, 0u64, 0u64),
         false -> return_count.status
     };
+    rows.returns_end = reader.offset;
     let set_count: |wire|::ReadU64Result = match returns_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: returns_status, value: 0u64 }
@@ -544,6 +651,7 @@ public machine decode_scalar_qualifications(
     }
 
     machine read_establishment_routes(
+        domain: @mutable |cat_root|::IntegerDomain,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         identity_count: u64,
@@ -573,8 +681,16 @@ public machine decode_scalar_qualifications(
                             (route_ident.value as u64) >= identity_count -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             has_previous && !route_strictly_after(prev_tag, prev_decl, prev_ident, route_tag.value, decl_ident.value, route_ident.value) ->
                                 |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                            _ ->
+                            _ -> {
+                                match !has_previous && remaining_routes == 1 && route_tag.value == |domains|::ROUTE_EXACT_MACHINE {
+                                    true -> {
+                                        domain.issuer_declaration = decl_ident.value;
+                                        domain.issuer_callable = route_ident.value;
+                                    },
+                                    false -> {}
+                                };
                                 read_establishment_routes(
+                                    domain,
                                     reader,
                                     bytes,
                                     identity_count,
@@ -584,6 +700,7 @@ public machine decode_scalar_qualifications(
                                     decl_ident.value,
                                     route_ident.value
                                 )
+                            }
                         }
                     }
                 }
@@ -633,12 +750,15 @@ public machine decode_scalar_qualifications(
                             true -> |wire|::read_bool(reader, bytes),
                             false -> |wire|::ReadBoolResult { status: carrier_status, value: false }
                         };
+                        mutable domain: |cat_root|::IntegerDomain;
                         let predicate_status: u8 = match {
                             has_predicate.status != |codec|::CODEC_OK -> has_predicate.status,
                             _ ->
                                 match has_predicate.value {
                                     true -> {
                                         let subject_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                                        domain.subject = subject_id.value;
+                                        domain.predicate_start = reader.offset;
                                         match subject_id.status != |codec|::CODEC_OK {
                                             true -> subject_id.status,
                                             false -> |tables|::read(reader, bytes, |tables|::Mode::Framed).status
@@ -647,37 +767,38 @@ public machine decode_scalar_qualifications(
                                     false -> |codec|::CODEC_OK
                                 }
                         };
+                        domain.predicate_end = reader.offset;
                         let has_routes: |wire|::ReadBoolResult = match predicate_status == |codec|::CODEC_OK {
                             true -> |wire|::read_bool(reader, bytes),
                             false -> |wire|::ReadBoolResult { status: predicate_status, value: false }
                         };
                         let routes_status: u8 = match {
                             has_routes.status != |codec|::CODEC_OK -> has_routes.status,
-                            _ ->
-                                match has_routes.value {
-                                    true -> {
-                                        let route_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
-                                        match route_count.status != |codec|::CODEC_OK {
-                                            true -> route_count.status,
-                                            false -> read_establishment_routes(reader, bytes, identity_count, route_count.value, false, 0u8, 0u32, 0u32)
-                                        }
-                                    },
-                                    false -> |codec|::CODEC_OK
+                            !has_routes.value -> |codec|::CODEC_OK,
+                            _ -> {
+                                let route_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
+                                match route_count.status == |codec|::CODEC_OK {
+                                    false -> route_count.status,
+                                    true -> read_establishment_routes(@mutable domain, reader, bytes, identity_count, route_count.value, false, 0u8, 0u32, 0u32)
                                 }
+                            }
                         };
                         let policy_start: u64 = reader.offset;
                         let policy_status: u8 = match routes_status == |codec|::CODEC_OK {
                             true -> decode_domain_access_policy(reader, bytes, identity_count),
                             false -> routes_status
                         };
-                        match policy_status == |codec|::CODEC_OK && unrestricted && !has_predicate.value && !has_routes.value && policy_start < bytes.length
-                                && bytes[policy_start] == 0 && carrier.value.tag == |places|::SCALAR_INTEGER && rows.domain_count < rows.domains.length {
+                        let issued: bool8 = has_predicate.value && domain.subject != 0 && domain.issuer_declaration != 0 && domain.issuer_callable != 0;
+                        let plain: bool8 = !has_predicate.value && !has_routes.value;
+                        match policy_status == |codec|::CODEC_OK && unrestricted && (plain || issued) && policy_start < bytes.length && bytes[policy_start] == 0
+                                && carrier.value.tag == |places|::SCALAR_INTEGER && rows.domain_count < rows.domains.length {
                             true -> {
-                                rows.domains[rows.domain_count] = |cat_root|::IntegerDomain {
-                                    id: domain_id.value,
-                                    identity: domain_ident.value,
-                                    carrier: carrier.value
-                                };
+                                domain.id = domain_id.value;
+                                domain.semantic_domain = semantic_domain_id.value;
+                                domain.identity = domain_ident.value;
+                                domain.carrier = carrier.value;
+                                rows.domains[rows.domain_count] = domain;
+                                rows.has_issuance = rows.has_issuance || issued;
                                 rows.domain_count = rows.domain_count + 1;
                             },
                             false -> {}
@@ -703,39 +824,6 @@ public machine decode_scalar_qualifications(
         curr_first > prev_first || (curr_first == prev_first && (curr_second > prev_second || (curr_second == prev_second && curr_third > prev_third)))
     }
 
-    machine read_return_origins(
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        remaining_origins: u64,
-        has_previous: bool8,
-        prev_tag: u8,
-        prev_route: u32
-    ) -> u8
-        terminates by remaining_origins {
-        match remaining_origins == 0u64 {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                transition {
-                    origin_tag.status != |codec|::CODEC_OK -> origin_tag.status,
-                    origin_tag.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                    _ -> {
-                        let route_ord: |wire|::ReadU32Result = match origin_tag.value == 1u8 {
-                            true -> |wire|::read_u32(reader, bytes),
-                            false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0u32 }
-                        };
-                        transition {
-                            route_ord.status != |codec|::CODEC_OK -> route_ord.status,
-                            has_previous && !(origin_tag.value > prev_tag || (origin_tag.value == prev_tag && route_ord.value > prev_route)) ->
-                                |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                            _ -> read_return_origins(reader, bytes, remaining_origins - 1u64, true, origin_tag.value, route_ord.value)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     machine read_returns(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
@@ -749,51 +837,12 @@ public machine decode_scalar_qualifications(
         match remaining_returns == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let edge_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
-                };
-                let source_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
-                };
-                let result_id: |wire|::ReadU64Result = match source_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: source_id.status, value: 0u64 }
-                };
-                let site_tag: |wire|::ReadU8Result = match result_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u8(reader, bytes),
-                    false -> |wire|::ReadU8Result { status: result_id.status, value: 0u8 }
-                };
-                let site_status: u8 = match {
-                    site_tag.status != |codec|::CODEC_OK -> site_tag.status,
-                    site_tag.value == 0u8 -> |codec|::CODEC_OK,
-                    site_tag.value == 1u8 -> |wire|::read_u32(reader, bytes).status,
-                    _ -> |codec|::CODEC_ERR_INVALID_TAG
-                };
-                let domain_id: |wire|::ReadU64Result = match site_status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: site_status, value: 0u64 }
-                };
+                let row: |cat_root|::MembershipReturn = read_membership_return(reader, bytes);
                 transition {
-                    domain_id.status != |codec|::CODEC_OK -> domain_id.status,
-                    has_previous && !triple_u64_strictly_after(prev_machine, prev_edge, prev_domain, machine_id.value, edge_id.value, domain_id.value) ->
+                    row.status != |codec|::CODEC_OK -> row.status,
+                    has_previous && !triple_u64_strictly_after(prev_machine, prev_edge, prev_domain, row.machine_id, row.edge, row.domain) ->
                         |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> {
-                        let origin_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                        transition {
-                            origin_count.status != |codec|::CODEC_OK -> origin_count.status,
-                            origin_count.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                            _ -> {
-                                let origins_status: u8 = read_return_origins(reader, bytes, origin_count.value, false, 0u8, 0u32);
-                                match origins_status != |codec|::CODEC_OK {
-                                    true -> origins_status,
-                                    false -> read_returns(reader, bytes, remaining_returns - 1u64, true, machine_id.value, edge_id.value, domain_id.value)
-                                }
-                            }
-                        }
-                    }
+                    _ -> read_returns(reader, bytes, remaining_returns - 1, true, row.machine_id, row.edge, row.domain)
                 }
             }
         }

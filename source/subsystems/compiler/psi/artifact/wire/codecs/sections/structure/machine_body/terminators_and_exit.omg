@@ -19,6 +19,18 @@ public machine decode_terminator(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 0];
+    read_terminator(reader, bytes, keys, sites, 0, @mutable empty[..])
+}
+
+public machine read_terminator(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    block: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
@@ -28,8 +40,8 @@ public machine decode_terminator(
                 terminator_tag == 2u8 -> decode_terminator_return(reader, bytes, keys, sites),
                 terminator_tag == 4u8 -> decode_terminator_crash(reader, bytes),
                 terminator_tag == 13u8 -> decode_terminator_return_unit(reader, bytes, keys, sites),
-                terminator_tag == 14u8 -> skip_successor_edge(reader, bytes, keys, sites),
-                terminator_tag == 15u8 -> decode_terminator_conditional(reader, bytes, keys, sites),
+                terminator_tag == 14u8 -> read_successor(reader, bytes, keys, sites, block, goals),
+                terminator_tag == 15u8 -> read_conditional(reader, bytes, keys, sites, block, goals),
                 terminator_tag == 16u8 -> decode_terminator_structural_case(reader, bytes, keys, sites),
                 terminator_tag == 17u8 -> decode_terminator_external_completion(reader, bytes, keys, sites),
                 terminator_tag == 18u8 -> decode_terminator_return_structural(reader, bytes, keys, sites),
@@ -91,6 +103,18 @@ public machine skip_successor_edge(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 0];
+    read_successor(reader, bytes, keys, sites, 0, @mutable empty[..])
+}
+
+machine read_successor(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    block: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
     let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
     let arguments_status: u8 = match ids_status == |codec|::CODEC_OK {
         true -> |mb_leaf|::skip_counted_ids(reader, bytes),
@@ -105,7 +129,12 @@ public machine skip_successor_edge(
         false -> erased_scalars_status
     };
     let structural_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_arguments(reader, bytes, keys, sites),
+        true -> {
+            sites.terminating_block = block;
+            let status: u8 = |mb_leaf|::read_structural_arguments_with_goals(reader, bytes, keys, sites, 0, goals);
+            sites.terminating_block = 0;
+            status
+        },
         false -> erased_proofs_status
     };
     match structural_status == |codec|::CODEC_OK {
@@ -120,13 +149,25 @@ public machine decode_terminator_conditional(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 0];
+    read_conditional(reader, bytes, keys, sites, 0, @mutable empty[..])
+}
+
+machine read_conditional(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    block: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
     let condition_status: u8 = |wire|::read_id(reader, bytes).status;
     let true_status: u8 = match condition_status == |codec|::CODEC_OK {
-        true -> skip_successor_edge(reader, bytes, keys, sites),
+        true -> read_successor(reader, bytes, keys, sites, block, goals),
         false -> condition_status
     };
     match true_status == |codec|::CODEC_OK {
-        true -> skip_successor_edge(reader, bytes, keys, sites),
+        true -> read_successor(reader, bytes, keys, sites, block, goals),
         false -> true_status
     }
 }

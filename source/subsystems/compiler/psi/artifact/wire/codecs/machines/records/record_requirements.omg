@@ -1,4 +1,7 @@
+use codecs/sections/structure/structural_domain_catalog.omg as byte_rules;
 use codecs/layout/native_record_places.omg as homes;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 // Record and sum predicates name declaration fields, never caller SSA
 // values. A payload path must also name the selected case. Selection
 // zero denotes a record with no tag.
@@ -14,9 +17,271 @@ use {psi_declaration_encoding}/error.omg as err;
 // values must prove it. On a case edge, project the values of one field
 // for which it could hold. Unknown comparisons never exclude an arm.
 data Fact [copy] {
+    dependency: |predicates|::Dependency;
     proved: bool8;
     possible: bool8;
     bounds: |ranges|::ScalarInterval;
+}
+
+// A writable slice can change any element in its range. Establish that
+// every data clause on the containing record depends only on other leaves.
+// Restrictions on nested records apply independently of the outer clauses.
+public machine independent_range(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    place: u64,
+    first: u64,
+    width: u64
+) -> bool8 {
+    preserves_range(bytes, locals, place, first, width, 0)
+}
+
+// Depth zero describes a scalar store or a loan. A complete typed
+// replacement supplies standing for the child it replaces and its
+// descendants. A narrower path cannot replace a containing predicate,
+// even when both records have the same width.
+public machine complete_children(
+    domains: @|homes|::Domains,
+    first: u64,
+    width: u64,
+    depth: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        width == 0 || remaining > domains.rows.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let child: |homes|::Domain = domains.rows[remaining - 1];
+            let overlap: bool8 = child.first < first +| width && first < child.first +| child.count;
+            transition {
+                !overlap -> complete_children(domains, first, width, depth, remaining - 1),
+                depth == 0 || child.prefix < depth || child.first < first || child.first - first >= width || child.count > width - (child.first - first) ->
+                    false,
+                _ -> complete_children(domains, first, width, depth, remaining - 1)
+            }
+        }
+    }
+}
+
+data RangeOperand [copy] {
+    case Invalid;
+    case Unchanged;
+    case StoredByte;
+    case Literal(value: |ranges|::ScalarInterval);
+}
+
+// A restricted store proves a range for the receiving byte. An indexed
+// clause is preserved if the index misses the write or the new range
+// implies that comparison. A mutable view carries no such guarantee.
+public machine preserves_range(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    place: u64,
+    first: u64,
+    width: u64,
+    receiving: u8
+) -> bool8 {
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length || width == 0 -> false,
+        _ -> {
+            let home: |homes|::Place = locals.slots[place - 1];
+            let start: u64 = home.requirements.start;
+            let end: u64 = home.requirements.end;
+            transition {
+                first >= home.count || width > home.count - first -> false,
+                !complete_children(@locals.domains, home.first +| first, width, 0, locals.domains.count) -> false,
+                end == 0 -> start == 0,
+                start >= end || end > bytes.length || home.case_count != 0 -> false,
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @bytes[..end], 1);
+                    count.status == |err|::CODEC_OK && count.value != 0 && clauses(
+                        @bytes[..end],
+                        @mutable reader,
+                        locals,
+                        place,
+                        first,
+                        first + width,
+                        receiving,
+                        count.value
+                    )
+                }
+            }
+        }
+    }
+
+    machine clauses(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        locals: @|homes|::Locals,
+        place: u64,
+        first: u64,
+        end: u64,
+        receiving: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> reader.offset == bytes.length,
+            false -> {
+                let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(reader, bytes, 1);
+                mutable stack: |terms|::TermTableStack = begin.stack;
+                transition {
+                    begin.status != |err|::CODEC_OK || stack.row_count == 0 -> false,
+                    !preserved_rows(bytes, reader, @mutable stack, locals, place, first, end, receiving, false, begin.stack.row_count) -> false,
+                    _ -> clauses(bytes, reader, locals, place, first, end, receiving, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine preserved_rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        stack: @mutable |terms|::TermTableStack,
+        locals: @|homes|::Locals,
+        place: u64,
+        first: u64,
+        end: u64,
+        receiving: u8,
+        touches_range: bool8,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining {
+        let start: u64 = reader.offset;
+        mutable operands: |proposition|::Operands;
+        transition {
+            remaining == 0 -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK,
+            start >= bytes.length || |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
+            _ -> {
+                let tag: u8 = bytes[start];
+                let stop: u64 = reader.offset;
+                mutable touched: bool8 = touches_range;
+                let preserved: bool8 = match {
+                    tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION || tag == |proposition|::TRUTH || tag == |proposition|::FALSEHOOD ->
+                        true,
+                    // Making an antecedent true can invalidate an implication.
+                    // Only transport one whose operands are unchanged.
+                    tag == |proposition|::IMPLICATION -> !touched,
+                    tag < |proposition|::EQUAL || tag > |proposition|::LESS_OR_EQUAL -> false,
+                    operands.left >= operands.right || operands.right >= stop || stop > bytes.length -> false,
+                    _ -> {
+                        let left: RangeOperand = operand(@bytes[operands.left..operands.right], locals, place, first, end);
+                        let right: RangeOperand = operand(@bytes[operands.right..stop], locals, place, first, end);
+                        touched = touched || left in RangeOperand::StoredByte || right in RangeOperand::StoredByte;
+                        preserves_comparison(tag, left, right, receiving)
+                    }
+                };
+                transition preserved && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
+                    true -> preserved_rows(bytes, reader, stack, locals, place, first, end, receiving, touched, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine preserves_comparison(
+        relation: u8,
+        left: RangeOperand,
+        right: RangeOperand,
+        receiving: u8
+    ) -> bool8 {
+        transition {
+            left in RangeOperand::Invalid || right in RangeOperand::Invalid -> false,
+            !(left in RangeOperand::StoredByte) && !(right in RangeOperand::StoredByte) -> true,
+            receiving == 0 -> false,
+            _ -> {
+                let upper: bool8 = left in RangeOperand::StoredByte;
+                let limit: RangeOperand = match upper {
+                    true -> right,
+                    false -> left
+                };
+                let low: i128 = match (receiving & |byte_rules|::BYTE_PREDICATE_NO_NUL) != 0 {
+                    true -> 1,
+                    false -> 0
+                };
+                let high: i128 = match (receiving & |byte_rules|::BYTE_PREDICATE_ASCII_ONLY) != 0 {
+                    true -> 127,
+                    false -> 255
+                };
+                transition limit {
+                    RangeOperand::Literal { value } ->
+                        value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, |scalar|::unsigned_type(8)) && match {
+                            relation == |proposition|::LESS && upper -> high < value.lo,
+                            relation == |proposition|::LESS -> value.lo < low,
+                            relation == |proposition|::LESS_OR_EQUAL && upper -> high <= value.lo,
+                            relation == |proposition|::LESS_OR_EQUAL -> value.lo <= low,
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine operand(
+        bytes: @[u8],
+        locals: @|homes|::Locals,
+        place: u64,
+        first: u64,
+        end: u64
+    ) -> RangeOperand {
+        mutable reader: |wire|::WireReader;
+        let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+        let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+        transition {
+            count.status != |err|::CODEC_OK || count.value != 1 || kind.status != |err|::CODEC_OK -> RangeOperand::Invalid,
+            kind.value == 3 -> {
+                let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, @mutable reader);
+                transition literal.valid && reader.offset == bytes.length {
+                    true -> RangeOperand::Literal { value: literal },
+                    false -> RangeOperand::Invalid
+                }
+            },
+            kind.value != 35 || place == 0 || place > locals.slots.length -> RangeOperand::Invalid,
+            _ -> {
+                let receiver: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                mutable path: |homes|::FieldPath;
+                let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
+                let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+                let depth: u64 = path.len;
+                transition {
+                    receiver.status != |err|::CODEC_OK || receiver.value != 1 || status != |err|::CODEC_OK -> RangeOperand::Invalid,
+                    ty.status != |err|::CODEC_OK || reader.offset != bytes.length -> RangeOperand::Invalid,
+                    depth == 0 || depth > path.segments.length -> RangeOperand::Invalid,
+                    _ -> {
+                        let indexed: bool8 = path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX;
+                        let last: u64 = match indexed {
+                            true -> depth -| 2,
+                            false -> depth - 1
+                        };
+                        let element: u64 = match indexed {
+                            true -> path.segments[depth - 1].value,
+                            false -> 0
+                        };
+                        path.len = last;
+                        let member: |homes|::Member = |homes|::member_in_prefix(locals, place, @path, path.segments[last].value, locals.total);
+                        let offset: u64 = member.first +| element;
+                        let absolute: u64 = locals.slots[place - 1].first +| offset;
+                        let carrier: |scalar|::ScalarType = |scalar|::admitted_type(ty.value);
+                        transition {
+                            path.segments[last].tag != |paths|::SEG_FIELD || member.id == 0 || element >= member.width -> RangeOperand::Invalid,
+                            indexed && (member.storage == 0 || member.nested || member.array_rank != 1 || member.width != member.array_dims[0] as u64) ->
+                                RangeOperand::Invalid,
+                            !indexed && (member.storage != 0 || member.width != 1) -> RangeOperand::Invalid,
+                            absolute >= locals.total || absolute >= locals.scalars.length || carrier.tag == 0 || !|scalar|::same_type(carrier, |scalar|::admitted_type(locals.scalars[absolute])) ->
+                                RangeOperand::Invalid,
+                            offset < first || offset >= end -> RangeOperand::Unchanged,
+                            indexed && member.first == first && member.width == end -| first && |scalar|::same_type(carrier, |scalar|::unsigned_type(8)) ->
+                                RangeOperand::StoredByte,
+                            _ -> RangeOperand::Invalid
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine proves(
@@ -52,6 +317,36 @@ public machine proves_return(
     match root != 0 && fact.proved {
         true -> reader.offset,
         false -> 0
+    }
+}
+
+public machine relative_key(
+    key: @mutable |homes|::FieldKey,
+    prefix: u64,
+    index: u64
+) -> bool8
+    requires index <= key.ids.length
+    terminates by key.ids.length - index {
+    let source: u64 = prefix +| index;
+    transition {
+        source == key.depth -> {
+            match key.record_depth <= prefix {
+                true -> {
+                    key.record_depth = 0;
+                    key.record_element = 0;
+                },
+                false -> {
+                    key.record_depth = key.record_depth -| prefix;
+                }
+            };
+            key.depth = index;
+            true
+        },
+        source >= key.ids.length || index >= key.ids.length -> false,
+        _ -> {
+            key.ids[index] = key.ids[source];
+            relative_key(key, prefix, index + 1)
+        }
     }
 }
 
@@ -101,7 +396,12 @@ machine evaluate(
                 full,
                 @mutable values[..],
                 count.value as u32,
-                Fact { proved: true, possible: true, bounds: full }
+                Fact {
+                    proved: true,
+                    possible: true,
+                    bounds: full,
+                    dependency: |predicates|::Dependency::Literal
+                }
             ),
         false -> Fact { .. }
     }
@@ -163,7 +463,19 @@ machine rows(
     let live: u64 = stack.len;
     mutable operands: |proposition|::Operands;
     transition {
-        remaining == 0 -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK,
+        remaining == 0 -> {
+            // Only a whole standing declaration can carry across the
+            // write. A preserved arm of a disjunction need not be true.
+            let valid: bool8 = values.length != 0 && |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK;
+            match valid && !full.valid && values.length != 0 && values[0].dependency in |predicates|::Dependency::Unchanged {
+                true -> {
+                    values[0].proved = true;
+                    values[0].possible = true;
+                },
+                false -> {}
+            };
+            valid
+        },
         start >= bytes.length || live > values.length -> false,
         |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
         _ -> {
@@ -173,9 +485,11 @@ machine rows(
                 base > live || base >= values.length || reader.offset > bytes.length -> false,
                 |terms|::term_table_push_row(stack) != |err|::CODEC_OK -> false,
                 _ -> {
-                    let fact: Fact = match tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION {
-                        true -> fold(@values[base..live], tag == |proposition|::CONJUNCTION, full),
-                        false -> atom(@bytes[..reader.offset], start, tag, operands, subject, fields, full)
+                    let fact: Fact = match {
+                        tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION ->
+                            fold(@values[base..live], tag == |proposition|::CONJUNCTION, full),
+                        tag == |proposition|::IMPLICATION && live - base == 2 && live <= values.length -> implication(values[base], values[live - 1], full),
+                        _ -> atom(@bytes[..reader.offset], start, tag, operands, subject, fields, full)
                     };
                     values[base] = fact;
                     rows(bytes, reader, subject, fields, full, values, stack, remaining - 1)
@@ -185,12 +499,27 @@ machine rows(
     }
 }
 
+// The antecedent must be impossible, or the consequent must hold for
+// every possible value. An unproved antecedent can still be true.
+machine implication(
+    premise: Fact,
+    conclusion: Fact,
+    full: |ranges|::ScalarInterval
+) -> Fact {
+    Fact {
+        proved: !premise.possible || conclusion.proved,
+        possible: !premise.proved || conclusion.possible,
+        dependency: |predicates|::dependencies(premise.dependency, conclusion.dependency),
+        bounds: full
+    }
+}
+
 machine fold(
     values: @[Fact],
     all: bool8,
     full: |ranges|::ScalarInterval
 ) -> Fact {
-    walk(values, all, Fact { proved: all, possible: all, bounds: full })
+    walk(values, all, Fact { proved: all, possible: all, bounds: full, dependency: |predicates|::Dependency::Literal })
 
     machine walk(
         values: @[Fact],
@@ -210,21 +539,25 @@ machine combine(
     right: Fact,
     all: bool8
 ) -> Fact {
-    transition {
+    mutable combined: Fact = match {
         all ->
             Fact {
                 proved: left.proved && right.proved,
                 possible: left.possible && right.possible,
-                bounds: |ranges|::intersection(left.bounds, right.bounds)
+                bounds: |ranges|::intersection(left.bounds, right.bounds),
+                ..
             },
         !left.possible -> right,
         !right.possible -> left,
         _ -> Fact {
                 proved: left.proved || right.proved,
                 possible: true,
-                bounds: |ranges|::hull(left.bounds, right.bounds)
+                bounds: |ranges|::hull(left.bounds, right.bounds),
+                ..
             }
-    }
+    };
+    combined.dependency = |predicates|::dependencies(left.dependency, right.dependency);
+    combined
 }
 
 machine atom(
@@ -238,8 +571,13 @@ machine atom(
 ) -> Fact {
     let unknown: Fact = Fact { possible: true, bounds: full, .. };
     transition {
-        tag == |proposition|::TRUTH -> Fact { proved: true, possible: true, bounds: full },
-        tag == |proposition|::FALSEHOOD -> Fact { .. },
+        tag == |proposition|::TRUTH -> Fact {
+                proved: true,
+                possible: true,
+                bounds: full,
+                dependency: |predicates|::Dependency::Literal
+            },
+        tag == |proposition|::FALSEHOOD -> Fact { dependency: |predicates|::Dependency::Literal, .. },
         tag == |proposition|::CASE_MEMBERSHIP && subject.selected != 0 && start < bytes.length -> {
             mutable path: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
             let root: u64 = |wire|::read_id(@mutable path, bytes).value;
@@ -249,7 +587,8 @@ machine atom(
                 true -> Fact {
                         proved: key == subject.selected,
                         possible: key == subject.selected,
-                        bounds: full
+                        bounds: full,
+                        ..
                     },
                 false -> unknown
             }
@@ -266,9 +605,11 @@ machine atom(
             let same: bool8 = lhs.source != 0 && lhs.source == rhs.source;
             transition {
                 !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
-                !full.valid -> Fact {
+                !full.valid ->
+                    Fact {
                         proved: |ranges|::satisfy(left, right, same, tag),
-                        possible: true,
+                        possible: possible_order(left, right, same, tag),
+                        dependency: |predicates|::dependencies(lhs.dependency, rhs.dependency),
                         bounds: full
                     },
                 single_field(left_slice) && right.lo == right.hi -> Fact {
@@ -284,6 +625,23 @@ machine atom(
                 _ -> unknown
             }
         }
+    }
+}
+
+// Overlapping intervals can witness equality. Strict order is
+// impossible for a repeated value, even when its range is wide.
+machine possible_order(
+    left: |ranges|::ScalarInterval,
+    right: |ranges|::ScalarInterval,
+    same: bool8,
+    tag: u8
+) -> bool8 {
+    match {
+        left.lo > left.hi || right.lo > right.hi -> true,
+        tag == |proposition|::EQUAL -> same || (left.lo <= right.hi && right.lo <= left.hi),
+        tag == |proposition|::LESS -> !same && left.lo < right.hi,
+        tag == |proposition|::LESS_OR_EQUAL -> same || left.lo <= right.hi,
+        _ -> false
     }
 }
 

@@ -1,0 +1,340 @@
+// A call can feed a loop argument before its callee has been linked.
+// Split the proof at that definition. Check the transfer with the exact
+// requested interval here, then require the linked result to imply it.
+// A pending request is never a result fact available to another caller.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as evidence;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/layout/record_write_frames.omg as frames;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+
+public machine request(
+    results: @[|inputs|::RecordResult],
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    table: @mutable |scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    records: @[|inputs|::Input],
+    indices: @[|scalar|::RuntimeIndex],
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @mutable [|scalar|::ScalarOperation],
+    arguments: @[u64],
+    clauses: @[|conditions|::Comparison],
+    first: u64,
+    count: u64
+) -> bool8 {
+    let roots: u64 = body.requirements.count +| body.requirements.additional;
+    let length: u64 = roots +| body.requirements.nested;
+    transition {
+        !body.ok || first > clauses.length || count > clauses.length - first || length > first -> false,
+        body.operation_count > ops.length || body.operation_count > table.intervals.rows.length -> false,
+        _ -> {
+            let bytes_pending: bool8 = request_bytes(records, blocks, body, ops, body.operation_count, false);
+            let values_pending: bool8 = prepare(
+                @clauses[first..first + count],
+                @mutable table.intervals.rows[..body.operation_count],
+                blocks,
+                parameters,
+                body,
+                ops,
+                arguments,
+                body.block_count,
+                false
+            );
+            let checked: bool8 = (bytes_pending || values_pending) && |guards|::proves_dispatch_arrival_with_intervals(
+                @clauses[first - length..first],
+                @table.intervals.rows[..body.operation_count],
+                bytes,
+                spans,
+                owner,
+                table,
+                blocks,
+                parameters,
+                records,
+                indices,
+                results,
+                locals,
+                body,
+                @ops[..body.operation_count],
+                arguments
+            );
+            // Local scratch is shared across machines. No conditional
+            // interval may supply a premise when linking the call itself.
+            clear(@mutable table.intervals.rows[..body.operation_count], @mutable ops[..body.operation_count], body.operation_count);
+            checked
+        }
+    }
+
+    machine clear(
+        intervals: @mutable [|ranges|::ScalarInterval],
+        ops: @mutable [|scalar|::ScalarOperation],
+        remaining: u64
+    )
+        requires remaining <= intervals.length && remaining <= ops.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                match ops[remaining - 1].transfer_parameter != 0 {
+                    true -> {
+                        intervals[remaining - 1] = |ranges|::ScalarInterval { .. };
+                    },
+                    false -> {}
+                };
+                clear(intervals, ops, remaining - 1)
+            }
+        }
+    }
+}
+
+// A mutable array loan needs the same guarantee when it comes
+// back from a call. Record this as a pending obligation, usable
+// only while checking the arrivals. Linking checks the complete
+// callee contract before the effect is available at another call.
+public machine request_bytes(
+    records: @[|inputs|::Input],
+    blocks: @[|scalar|::ScalarBlock],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @mutable [|scalar|::ScalarOperation],
+    remaining: u64,
+    pending: bool8
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> pending,
+        remaining > ops.length -> false,
+        _ -> {
+            let operation: |scalar|::ScalarOperation = ops[remaining - 1];
+            let span: |inputs|::Span = operation.record_arguments;
+            let mask: u8 = match |scalar|::direct_call(operation.kind) && operation.callee != 0 && operation.restored_bytes == 0 {
+                true -> required_bytes(records, blocks, body, span, span.count as u64, 0),
+                false -> 0
+            };
+            match mask != 0 {
+                true -> {
+                    ops[remaining - 1].transfer_bytes = mask;
+                    ops[remaining - 1].restored_bytes = mask;
+                },
+                false -> {}
+            };
+            request_bytes(records, blocks, body, ops, remaining - 1, pending || mask != 0)
+        }
+    }
+
+    machine required_bytes(
+        records: @[|inputs|::Input],
+        blocks: @[|scalar|::ScalarBlock],
+        body: @|scalar|::ScalarBodyResult,
+        span: |inputs|::Span,
+        remaining: u64,
+        mask: u8
+    ) -> u8
+        terminates by remaining {
+        let slot: u64 = (span.first as u64) +| (remaining -| 1);
+        transition {
+            remaining == 0 -> mask,
+            slot >= records.length -> 0,
+            _ -> {
+                let input: |inputs|::Input = records[slot];
+                transition {
+                    input.access == |tags|::ACCESS_SHARED_BORROW -> required_bytes(records, blocks, body, span, remaining - 1, mask),
+                    input.access != |tags|::ACCESS_MUTABLE_BORROW || input.array_extent == 0 || input.count != 0 || input.via != 0 || input.reference || input.element.index != 0 || input.element.fixed_extent != 0 || input.projection.position != 0 ->
+                        0,
+                    _ -> {
+                        let entry: u8 = |frames|::entry_bytes(body, blocks, records, input.place, input.array_extent);
+                        required_bytes(records, blocks, body, span, remaining - 1, mask | entry)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bytes_discharged(
+    operation: |scalar|::ScalarOperation,
+    recursive: bool8
+) -> bool8 {
+    operation.transfer_bytes == 0 || (!recursive && |scalar|::direct_call(operation.kind) && operation.callee != 0 && (operation.restored_bytes & operation.transfer_bytes) == operation.transfer_bytes)
+}
+
+// A jump names each actual by ordinal. A call's checked SSA result
+// can dominate the jump through intermediate blocks. Its linked bound
+// must hold at the definition, independently of the path to this use.
+machine prepare(
+    facts: @[|conditions|::Comparison],
+    intervals: @mutable [|ranges|::ScalarInterval],
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @mutable [|scalar|::ScalarOperation],
+    arguments: @[u64],
+    remaining: u64,
+    pending: bool8
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = body.first_block +| (remaining -| 1);
+    transition {
+        remaining == 0 -> pending,
+        slot >= blocks.length -> false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = blocks[slot];
+            let added: bool8 = match row.exit {
+                |scalar|::ScalarExit::Jump { successor } -> {
+                    let target: u64 = |scalar|::block_index(blocks, body, successor.target, body.block_count);
+                    let first: u64 = successor.argument_start;
+                    let count: u64 = successor.argument_count;
+                    let base: u64 = match target < blocks.length {
+                        true -> blocks[target].first_param,
+                        false -> parameters.length
+                    };
+                    transition {
+                        target >= blocks.length || count == 0 || count != blocks[target].param_count -> false,
+                        first > arguments.length || count > arguments.length - first || first + count > body.argument_end -> false,
+                        base > parameters.length || count > parameters.length - base -> false,
+                        _ -> bind(facts, intervals, row, @parameters[base..base + count], ops, @arguments[first..first + count], count, false)
+                    }
+                },
+                |scalar|::ScalarExit::Conditional { .. } -> false,
+                |scalar|::ScalarExit::StructuralCase { .. } -> false,
+                |scalar|::ScalarExit::Return { .. } -> false,
+                |scalar|::ScalarExit::ReturnUnit { .. } -> false,
+                |scalar|::ScalarExit::ReturnStructural { .. } -> false,
+                |scalar|::ScalarExit::Crash { .. } -> false,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> false
+            };
+            prepare(facts, intervals, blocks, parameters, body, ops, arguments, remaining - 1, pending || added)
+        }
+    }
+}
+
+public machine bind(
+    facts: @[|conditions|::Comparison],
+    intervals: @mutable [|ranges|::ScalarInterval],
+    row: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    ops: @mutable [|scalar|::ScalarOperation],
+    arguments: @[u64],
+    remaining: u64,
+    pending: bool8
+) -> bool8
+    terminates by remaining {
+    let end: u64 = row.first_op +| row.op_count;
+    transition {
+        remaining == 0 -> pending,
+        remaining > parameters.length || remaining > arguments.length || row.first_op > end || end > ops.length || end > intervals.length -> false,
+        _ -> {
+            let actual: u64 = arguments[remaining - 1];
+            let formal: |scalar|::ScalarValue = parameters[remaining - 1];
+            let index: u64 = |guards|::producer(@ops[..end], end, actual);
+            let full: |ranges|::ScalarInterval = |ranges|::full_range(formal.scalar_type);
+            let required: |ranges|::ScalarInterval = bound(facts, formal.id, full);
+            let added: bool8 = match {
+                index >= end || index >= ops.length || index >= intervals.length -> false,
+                actual == 0 || formal.id == 0 || ops[index].kind != |scalar|::SCALAR_CALL || ops[index].transfer_parameter != 0 -> false,
+                !|scalar|::same_type(ops[index].result.scalar_type, formal.scalar_type) || !full.valid || !required.valid -> false,
+                required.lo > required.hi || (required.lo == full.lo && required.hi == full.hi) -> false,
+                _ -> {
+                    ops[index].transfer_parameter = formal.id;
+                    intervals[index] = required;
+                    true
+                }
+            };
+            bind(facts, intervals, row, parameters, ops, arguments, remaining - 1, pending || added)
+        }
+    }
+}
+
+machine bound(
+    facts: @[|conditions|::Comparison],
+    parameter: u64,
+    full: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    |evidence|::narrow_rows(facts, |conditions|::Term::Value { id: parameter }, full, facts.length)
+}
+
+// A declared order can bound the result through an entry parameter.
+// Only direct, same-width integer binders have this interpretation.
+public machine guaranteed(
+    body: @|scalar|::ScalarBodyResult,
+    current: |ranges|::ScalarInterval,
+    remaining: u64
+) -> |ranges|::ScalarInterval
+    terminates by remaining {
+    transition {
+        remaining == 0 || !current.valid -> current,
+        remaining > body.result_bound.exit_conditions.rows.length -> |ranges|::ScalarInterval { .. },
+        _ -> {
+            let clause: |conditions|::Comparison = body.result_bound.exit_conditions.rows[remaining - 1];
+            let upper: bool8 = |conditions|::value_id(clause.left) == body.result.id;
+            let parameter: |conditions|::Term = match upper {
+                true -> clause.right,
+                false -> clause.left
+            };
+            let next: |ranges|::ScalarInterval = match {
+                body.result.id == 0 || !|scalar|::same_type(clause.ty, current.ty) -> current,
+                !(clause.left in |conditions|::Term::Value) || !(clause.right in |conditions|::Term::Value) -> current,
+                !upper && |conditions|::value_id(clause.right) != body.result.id -> current,
+                clause.relation != |proposition|::LESS && clause.relation != |proposition|::LESS_OR_EQUAL -> current,
+                _ -> {
+                    let input: |ranges|::ScalarInterval = |evidence|::narrow(
+                        @body.requirements,
+                        parameter,
+                        |ranges|::full_range(current.ty),
+                        body.requirements.count
+                    );
+                    match input.valid && input.lo <= input.hi {
+                        true ->
+                            |ranges|::constrain(
+                                current,
+                                clause.relation,
+                                upper,
+                                match upper {
+                                    true -> input.hi,
+                                    false -> input.lo
+                                }
+                            ),
+                        false -> current
+                    }
+                }
+            };
+            guaranteed(body, next, remaining - 1)
+        }
+    }
+}
+
+public machine discharged(
+    facts: @[|conditions|::Comparison],
+    operation: |scalar|::ScalarOperation,
+    linked: |ranges|::ScalarInterval,
+    recursive: bool8
+) -> bool8 {
+    let ty: |scalar|::ScalarType = operation.result.scalar_type;
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    let required: |ranges|::ScalarInterval = bound(facts, operation.transfer_parameter, full);
+    !recursive && operation.transfer_parameter != 0 && operation.kind == |scalar|::SCALAR_CALL && linked.valid && linked.lo <= linked.hi && |scalar|::same_type(
+        ty,
+        linked.ty
+    ) && full.valid && required.valid && (full.lo < required.lo || full.hi > required.hi) && required.divisor == 0 && required.lo <= linked.lo
+        && linked.hi <= required.hi
+}
+
+public machine complete(
+    ops: @[|scalar|::ScalarOperation],
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > ops.length || ops[remaining - 1].transfer_parameter != 0 || ops[remaining - 1].transfer_bytes != 0 -> false,
+        _ -> complete(ops, remaining - 1)
+    }
+}

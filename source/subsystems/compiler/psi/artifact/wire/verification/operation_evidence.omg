@@ -406,10 +406,15 @@ public data IntegerSite [copy] {
 // The payload ends at the verified 32-byte fingerprint. Both offsets
 // are relative to the evidence section and valid only after intact receipt.
 public data GoalLink [copy] {
+    // Block and operation identifiers occupy different namespaces.
+    psi_block: u64;
     psi_operation: u64;
     // Runtime index SSA value on a projected access. Its
     // bounds depend on the place layout, not the operation result.
     projection_index: u64;
+    // A receiving-range seal names the stored SSA value. Its predicate
+    // is recovered from the destination's validated memberships.
+    receiving_value: u64;
     start: u64;
     fingerprint_start: u64;
     site: IntegerSite;
@@ -436,6 +441,7 @@ public data SiteOperationIndex {
 }
 
 public data SiteMatches {
+    terminating_block: u64;
     owner: u64;
     matched: u64;
     goal_head: u64;
@@ -471,6 +477,7 @@ public machine reset_site_matches(
 ) {
     sites.owner = 0u64;
     sites.matched = 0u64;
+    sites.terminating_block = 0;
     sites.goal_head = 0u64;
     sites.duplicate_value = false;
     sites.uses_call_operands = false;
@@ -857,7 +864,7 @@ public machine integer_seal(
                     let link: GoalLink = goals[index];
                     let start: u64 = link.fingerprint_start;
                     transition {
-                        link.psi_operation != operation || link.site.operation == 0 || link.start >= start -> IntegerSeal::Invalid,
+                        link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.start >= start -> IntegerSeal::Invalid,
                         start > section.length || section.length - start < 32 -> IntegerSeal::Invalid,
                         _ -> IntegerSeal::Sealed {
                                 fingerprint: |loading|::read_bytes32_from(@section[start..start + 32])
@@ -885,9 +892,48 @@ public machine projection_goal(
     let entry_index: u64 = position.index;
     transition {
         position.exhausted || entry_index >= keys.length || entry_index >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
-        operation == 0 || value == 0 || goals[entry_index].psi_operation != operation || goals[entry_index].projection_index != value || goals[entry_index].site.operation != 0 ->
+        goals[entry_index].psi_block != 0 || operation == 0 || value == 0 || goals[entry_index].psi_operation != operation || goals[entry_index].projection_index != value || goals[entry_index].site.operation != 0 ->
             GoalLink { .. },
         _ -> goals[entry_index]
+    }
+}
+
+public machine transfer_goal(
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[GoalLink],
+    owner: u64,
+    block: u64,
+    value: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> GoalLink {
+    let position: ProbeResult = seal_position(keys, owner, obligation, work);
+    let slot: u64 = position.index;
+    transition {
+        position.exhausted || slot >= keys.length || slot >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
+        block == 0 || value == 0 || goals[slot].psi_block != block || goals[slot].projection_index != value -> GoalLink { .. },
+        goals[slot].psi_operation != 0 || goals[slot].site.operation != 0 || goals[slot].receiving_value != 0 -> GoalLink { .. },
+        _ -> goals[slot]
+    }
+}
+
+public machine receiving_goal(
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[GoalLink],
+    owner: u64,
+    operation: u64,
+    value: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> GoalLink {
+    let position: ProbeResult = seal_position(keys, owner, obligation, work);
+    let slot: u64 = position.index;
+    transition {
+        position.exhausted || slot >= keys.length || slot >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
+        goals[slot].psi_block != 0 || operation == 0 || value == 0 || goals[slot].psi_operation != operation || goals[slot].receiving_value != value ->
+            GoalLink { .. },
+        goals[slot].site.operation != 0 || goals[slot].projection_index != 0 -> GoalLink { .. },
+        _ -> goals[slot]
     }
 }
 

@@ -1,4 +1,8 @@
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/sections/structure/structural_domain_catalog.omg as byte_rules;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as local_records;
@@ -94,7 +98,7 @@ public machine field_layout(
 ) -> bool8 {
     transition {
         locals.count > locals.slots.length || locals.total > locals.scalars.length || locals.total > out.fields.length -> false,
-        !places(locals, out, 0) -> false,
+        !places(locals, out, 0) || !array_cases(locals, out, locals.case_count) -> false,
         _ -> {
             fields(locals, out, 0);
             out.domains = locals.domains;
@@ -172,7 +176,7 @@ public machine field_layout(
                 match (mask & (1u64 <<% case_index)) != 0 {
                     true -> {
                         let variant: |local_records|::CaseFields = locals.cases[case_index];
-                        match variant.is_array_element {
+                        match variant.array_extent != 0 {
                             true -> {},
                             false -> mark_case_fields(out, variant.place_start, variant.case_id, variant.width)
                         };
@@ -180,6 +184,44 @@ public machine field_layout(
                     false -> {}
                 };
                 mark_nested_cases(locals, out, mask, case_index + 1)
+            }
+        }
+    }
+
+    machine array_cases(
+        locals: @|local_records|::Locals,
+        out: @mutable |scalar|::FieldLayout,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > locals.cases.length -> false,
+            _ -> {
+                let variant: |local_records|::CaseFields = locals.cases[remaining - 1];
+                transition slots(out, locals.total, variant, variant.place_start, variant.array_extent) {
+                    true -> array_cases(locals, out, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+
+        machine slots(
+            out: @mutable |scalar|::FieldLayout,
+            total: u64,
+            variant: |local_records|::CaseFields,
+            first: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition {
+                remaining == 0 || variant.width == 0 -> true,
+                variant.case_id == 0 || variant.array_stride < variant.width || first >= total || variant.width > total - first || total > out.field_cases.length ->
+                    false,
+                _ -> {
+                    mark_case_fields(out, first, variant.case_id, variant.width);
+                    slots(out, total, variant, first +| variant.array_stride, remaining - 1)
+                }
             }
         }
     }
@@ -222,19 +264,121 @@ public machine field_layout(
 // flattened into its enclosing native layout.
 public machine field_memberships(
     rows: @|prelude|::QualificationRows,
-    locals: @|local_records|::Locals,
+    locals: @mutable |local_records|::Locals,
     out: @mutable |scalar|::FieldLayout,
     left: u64
 ) -> bool8
     terminates by left {
     transition {
-        left == 0 || rows.field_count == 0 -> true,
+        rows.field_count == 0 -> true,
+        left == 0 -> root_elements(locals, out, locals.count) && view_fields(rows, locals, locals.view_field_count),
         left > locals.members.length -> false,
         _ -> {
             let member: |local_records|::Member = locals.members[left - 1];
-            transition apply(rows, member, out, rows.field_count) {
+            transition apply(rows, member, out, rows.field_count) && qualify_record_elements(out, member) {
                 true -> field_memberships(rows, locals, out, left - 1),
                 false -> false
+            }
+        }
+    }
+
+    // A standalone array has no enclosing Member. Its declaration
+    // describes the first record just like the child of a field array.
+    machine root_elements(
+        locals: @|local_records|::Locals,
+        layout: @mutable |scalar|::FieldLayout,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > locals.slots.length -> false,
+            _ -> {
+                let home: |local_records|::Place = locals.slots[remaining - 1];
+                let width: u64 = home.fields_per_element;
+                let total: u64 = |local_records|::field_span(home);
+                transition {
+                    home.record_element == 0 || home.rank > 1 -> root_elements(locals, layout, remaining - 1),
+                    width == 0 || total < width || home.first > layout.field_count || total > layout.field_count - home.first -> false,
+                    !repeat_qualifications(layout, width, home.first +| width, total - width) -> false,
+                    _ -> root_elements(locals, layout, remaining - 1)
+                }
+            }
+        }
+    }
+
+    // A view has no local storage for its elements. Resolve each leaf
+    // against the same declaration as the corresponding record member.
+    machine view_fields(
+        rows: @|prelude|::QualificationRows,
+        locals: @mutable |local_records|::Locals,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > locals.view_fields.length -> false,
+            !bind_view_field(rows, @mutable locals.view_fields[remaining - 1], rows.field_count) -> false,
+            _ -> view_fields(rows, locals, remaining - 1)
+        }
+    }
+
+    machine bind_view_field(
+        rows: @|prelude|::QualificationRows,
+        field: @mutable |local_records|::ViewField,
+        left: u64
+    ) -> bool8
+        terminates by left {
+        transition {
+            left == 0 -> true,
+            left > rows.fields.length -> false,
+            rows.fields[left - 1].id != field.declaration -> bind_view_field(rows, field, left - 1),
+            !|scalar|::same_type(|scalar|::admitted_type(rows.fields[left - 1].carrier), |scalar|::admitted_type(field.scalar)) -> false,
+            _ -> {
+                field.qualifications = rows.fields[left - 1].set;
+                field.qualifications != 0
+            }
+        }
+    }
+
+    // A fixed array stores one field declaration for all its elements.
+    // Children precede their parent in this reverse walk, so the first
+    // element already carries the checked qualification of each leaf.
+    machine qualify_record_elements(
+        layout: @mutable |scalar|::FieldLayout,
+        member: |local_records|::Member
+    ) -> bool8 {
+        let extent: u64 = member.array_dims[0] as u64;
+        transition {
+            !member.nested || member.array_rank == 0 || member.element_case_count != 0 -> true,
+            member.array_rank != 1 || extent == 0 || member.element_storage == 0 || member.width == 0 || member.width % extent != 0 -> false,
+            member.first > layout.field_count || member.width > layout.field_count - member.first -> false,
+            _ -> {
+                let width: u64 = member.width / extent;
+                repeat_qualifications(layout, width, member.first +| width, member.width -| width)
+            }
+        }
+    }
+
+    machine repeat_qualifications(
+        layout: @mutable |scalar|::FieldLayout,
+        width: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            width == 0 || width > slot || slot >= layout.fields.length -> false,
+            _ -> {
+                let source: |scalar|::ScalarType = layout.fields[slot - width];
+                transition layout.fields[slot].qualifications != 0 || !|scalar|::same_type(source, layout.fields[slot]) {
+                    true -> false,
+                    false -> {
+                        layout.fields[slot].qualifications = source.qualifications;
+                        repeat_qualifications(layout, width, slot + 1, remaining - 1)
+                    }
+                }
             }
         }
     }
@@ -262,26 +406,28 @@ public machine field_memberships(
             },
             member.nested || member.width == 0 || member.first >= out.field_count || member.width > out.field_count - member.first || member.first >= out.fields.length || member.width > out.fields.length - member.first ->
                 false,
-            _ -> apply_array(out, |scalar|::admitted_type(rows.fields[left - 1].carrier), rows.fields[left - 1].set, member.first, member.width)
+            _ -> {
+                apply_elements(out, |scalar|::admitted_type(rows.fields[left - 1].carrier), rows.fields[left - 1].set, member.first, member.width)
+            }
         }
     }
+}
 
-    machine apply_array(
-        out: @mutable |scalar|::FieldLayout,
-        carrier: |scalar|::ScalarType,
-        set: u64,
-        slot: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining {
-        transition {
-            remaining == 0 -> true,
-            slot >= out.fields.length -> false,
-            !|scalar|::same_type(carrier, out.fields[slot]) -> false,
-            _ -> {
-                out.fields[slot].qualifications = set;
-                apply_array(out, carrier, set, slot + 1, remaining - 1)
-            }
+machine apply_elements(
+    out: @mutable |scalar|::FieldLayout,
+    carrier: |scalar|::ScalarType,
+    set: u64,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        slot >= out.fields.length -> false,
+        out.fields[slot].qualifications != 0 || !|scalar|::same_type(carrier, out.fields[slot]) -> false,
+        _ -> {
+            out.fields[slot].qualifications = set;
+            apply_elements(out, carrier, set, slot + 1, remaining - 1)
         }
     }
 }
@@ -299,6 +445,33 @@ public machine local_field_type(
             transition index < layout.fields.length {
                 true -> layout.fields[index],
                 false -> |scalar|::unknown_type()
+            }
+        }
+    }
+}
+
+// A record reference has no scalar loads or stores of its own. It
+// points at the owner's fields. The call uses that precise range for
+// checking memberships and restoration. A qualification stated on the
+// reference must already hold on the corresponding field.
+public machine loan_fields_match(
+    layout: @|scalar|::FieldLayout,
+    owner: u64,
+    start: u64,
+    destination: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let field: u64 = remaining - 1;
+            let source: |scalar|::ScalarType = local_field_type(layout, owner, start +| field);
+            let target: |scalar|::ScalarType = local_field_type(layout, destination, field);
+            transition {
+                source.tag == 0 || !|scalar|::same_type(source, target) -> false,
+                target.qualifications != 0 && target.qualifications != source.qualifications -> false,
+                _ -> loan_fields_match(layout, owner, start, destination, field)
             }
         }
     }
@@ -386,8 +559,12 @@ machine field_result(
         place == 0 || home.storage == 0 || home.count == 0 -> invalid,
         home.first > layout.fields.length || home.count > layout.fields.length - home.first -> invalid,
         !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
-        _ -> |inputs|::RecordResult {
+        _ ->
+            |inputs|::RecordResult {
                 place: place,
+                view: home.byte_view,
+                byte_predicates: 0,
+                view_qualifications: home.view_qualifications,
                 reference: home.referent != 0,
                 storage: home.storage,
                 first: home.first,
@@ -405,7 +582,10 @@ machine field_result(
             remaining > fields.length -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = fields[remaining - 1];
-                transition |scalar|::is_boolean(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) || |scalar|::same_type(ty, |scalar|::address_type()) {
+                transition |scalar|::is_boolean(ty) || |scalar|::is_float(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) || |scalar|::same_type(
+                        ty,
+                        |scalar|::address_type()
+                    ) {
                     true -> record_fields(fields, remaining - 1),
                     false -> false
                 }
@@ -483,5 +663,568 @@ public machine result_carrier(
         result.reference -> |scalar|::unsigned_type(64),
         result.count == 1 && result.first < layout.fields.length -> layout.fields[result.first],
         _ -> |scalar|::unit_result_type()
+    }
+}
+
+// The parameter wire rows precede the layout declarations. Once those
+// declarations have been flattened, bind each policy to its exact leaves.
+public machine parameter_memberships(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    parameters: @mutable [|inputs|::Input]
+) -> bool8 {
+    let first: u64 = layout.parameters.span.first as u64;
+    let count: u64 = layout.parameters.span.count as u64;
+    transition {
+        first > parameters.length || count > parameters.length - first -> false,
+        _ -> bind(bytes, rows, locals, layout, @mutable parameters[first..first + count], 0)
+    }
+
+    machine bind(
+        bytes: @[u8],
+        rows: @|prelude|::QualificationRows,
+        locals: @mutable |local_records|::Locals,
+        layout: @mutable |scalar|::FieldLayout,
+        parameters: @mutable [|inputs|::Input],
+        index: u64
+    ) -> bool8
+        requires index <= parameters.length
+        terminates by parameters.length - index {
+        transition {
+            index == parameters.length -> true,
+            _ -> {
+                let parameter: |inputs|::Input = parameters[index];
+                match parameter.place == index + 1 && bind_memberships(bytes, rows, locals, layout, @mutable parameters[index]) {
+                    false -> false,
+                    true -> bind(bytes, rows, locals, layout, parameters, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine bind_memberships(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    parameter: @mutable |inputs|::Input
+) -> bool8 {
+    let place: u64 = parameter.place;
+    let span: |inputs|::RequirementSpan = parameter.projected_domains;
+    transition {
+        place == 0 || place > locals.slots.length -> false,
+        locals.slots[place - 1].byte_view -> view_memberships(bytes, rows, locals, layout, parameter),
+        parameter.direct_domains.end != 0 && parameter.array_extent != 0 && place <= layout.array_elements.length && |scalar|::same_type(layout.array_elements[place - 1], |scalar|::unsigned_type(8)) && !array_memberships(bytes, parameter.direct_domains, @mutable locals.slots[place - 1]) ->
+            false,
+        span.start == 0 && span.end == 0 -> true,
+        _ -> projected_memberships(bytes, rows, locals, layout, place, parameter.storage, span, 0)
+    }
+}
+
+// A qualified whole array has no record fields. Resolve its domains
+// against the array storage, never against a nearby flattened field.
+machine array_memberships(
+    bytes: @[u8],
+    span: |inputs|::RequirementSpan,
+    home: @mutable |local_records|::Place
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: span.start };
+    transition {
+        span.start >= span.end || span.end > bytes.length || home.extent == 0 || home.count != 0 -> false,
+        _ -> {
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @bytes[..span.end], 8);
+            count.status == |codec|::CODEC_OK && count.value != 0 && bind(@bytes[..span.end], @mutable reader, home, count.value)
+        }
+    }
+
+    machine bind(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        home: @mutable |local_records|::Place,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> reader.offset == bytes.length,
+            _ -> {
+                let domain: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                let mask: u8 = |byte_rules|::byte_predicate(@home.array_domains, domain.value);
+                transition {
+                    domain.status != |codec|::CODEC_OK || mask == 0 || (home.array_predicates & mask) != 0 -> false,
+                    _ -> {
+                        home.array_predicates = home.array_predicates | mask;
+                        bind(bytes, reader, home, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Array storage identities describe carriers. The qualification on
+// each element belongs to the individual value or parameter.
+public machine arguments_match(
+    caller: @|scalar|::FieldLayout,
+    callee: @|scalar|::FieldLayout,
+    table: @|inputs|::Table,
+    records: @[|inputs|::Input],
+    actual: |inputs|::Span,
+    expected: |inputs|::Span
+) -> bool8 {
+    |inputs|::matches(table, records, actual, expected) && arrays(caller, callee, records, actual.first as u64, expected.first as u64, actual.count as u64)
+
+    machine arrays(
+        caller: @|scalar|::FieldLayout,
+        callee: @|scalar|::FieldLayout,
+        records: @[|inputs|::Input],
+        left: u64,
+        right: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            left >= records.length || right >= records.length -> false,
+            records[left].element.fixed_extent != 0 && !indexed_fields(caller, callee, records[left], records[right].place) -> false,
+            records[left].element_fields != 0 && (records[left].count == 0 || !records_match(caller, callee, records[left], records[right].place, records[left].count, records[left].count)) ->
+                false,
+            records[left].array_extent != 0 && !array_matches(caller, callee, records[left], records[right].place) -> false,
+            _ -> arrays(caller, callee, records, left + 1, right + 1, remaining - 1)
+        }
+    }
+
+    // Any element can reach the formal. Match its qualified fields
+    // against each row, with the innermost scalar array kept intact.
+    machine indexed_fields(
+        caller: @|scalar|::FieldLayout,
+        callee: @|scalar|::FieldLayout,
+        argument: |inputs|::Input,
+        formal: u64
+    ) -> bool8 {
+        let first: u64 = argument.projection.position -| 1;
+        let extent: u64 = argument.element.fixed_extent;
+        let width: u64 = argument.count;
+        let place: u64 = argument.place;
+        transition {
+            place == 0 || place > caller.array_elements.length || formal == 0 || formal > callee.array_elements.length -> false,
+            caller.array_elements[place - 1].tag != 0 ->
+                width == 1 && first == 0 && |scalar|::same_qualified_type(caller.array_elements[place - 1], local_field_type(callee, formal, 0)),
+            argument.array_extent != 0 -> array_fields(caller, place, first, callee.array_elements[formal - 1], extent *| argument.array_extent),
+            width == 0 || extent > caller.fields.length / width -> false,
+            _ -> records_match(caller, callee, argument, formal, width, extent *| width)
+        }
+    }
+
+    machine records_match(
+        caller: @|scalar|::FieldLayout,
+        callee: @|scalar|::FieldLayout,
+        argument: |inputs|::Input,
+        formal: u64,
+        width: u64,
+        remaining: u64
+    ) -> bool8
+        requires width > 0
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let field: u64 = remaining - 1;
+                let actual: |scalar|::ScalarType = local_field_type(caller, argument.place, (argument.projection.position -| 1) +| field);
+                transition actual.tag != 0 && |scalar|::same_qualified_type(actual, local_field_type(callee, formal, field % width)) {
+                    true -> records_match(caller, callee, argument, formal, width, field),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine array_matches(
+        caller: @|scalar|::FieldLayout,
+        callee: @|scalar|::FieldLayout,
+        argument: |inputs|::Input,
+        formal: u64
+    ) -> bool8 {
+        let place: u64 = argument.place;
+        let position: u64 = argument.projection.position;
+        transition {
+            place == 0 || place > caller.array_elements.length || formal == 0 || formal > callee.array_elements.length -> false,
+            callee.array_elements[formal - 1].tag == 0 -> false,
+            position != 0 -> array_fields(caller, place, position - 1, callee.array_elements[formal - 1], argument.array_extent),
+            _ -> |scalar|::same_qualified_type(caller.array_elements[place - 1], callee.array_elements[formal - 1])
+        }
+    }
+}
+
+// Array formals have one carrier. The owner has one qualified
+// field per element, all of which must agree with that carrier.
+machine array_fields(
+    layout: @|scalar|::FieldLayout,
+    place: u64,
+    first: u64,
+    element: |scalar|::ScalarType,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        element.tag == 0 -> false,
+        remaining == 0 -> true,
+        !|scalar|::same_qualified_type(element, local_field_type(layout, place, first +| (remaining - 1))) -> false,
+        _ -> array_fields(layout, place, first, element, remaining - 1)
+    }
+}
+
+// Record constructors and zero initialization both use the result's
+// projected memberships. A predicate on the bytes of an entire array
+// needs a separate witness. Check zero here and explicit initializer
+// values when their definitions are available.
+public machine constructor_memberships(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    produced: @|result_wire|::DecodeOperationResult,
+    zeroed: bool8
+) -> bool8 {
+    let place: u64 = produced.prefix.slot_id;
+    transition {
+        produced.projected_qualifications.count == 0 -> true,
+        place == 0 || place > locals.slots.length -> false,
+        !qualify_array(bytes, rows, locals, layout, produced) -> false,
+        !zeroed -> true,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            zero_memberships(layout, home.first, home.count)
+        }
+    }
+
+    machine zero_memberships(
+        layout: @|scalar|::FieldLayout,
+        first: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let position: u64 = first +| (remaining -| 1);
+        transition {
+            remaining == 0 -> true,
+            position >= layout.field_count || position >= layout.field_keys.length -> false,
+            !byte_member(layout.field_keys[position].byte_predicates, 0) -> false,
+            _ -> zero_memberships(layout, first, remaining - 1)
+        }
+    }
+}
+
+// ASCII is a complete UTF-8 sequence at any point in a byte array.
+// Non-ASCII UTF-8 needs a witness covering the adjacent bytes as well.
+public machine byte_member(
+    predicates: u8,
+    value: u64
+) -> bool8 {
+    let text: u8 = |byte_rules|::BYTE_PREDICATE_VALID_UTF8 | |byte_rules|::BYTE_PREDICATE_ASCII_ONLY;
+    let supported: u8 = text | |byte_rules|::BYTE_PREDICATE_NON_EMPTY | |byte_rules|::BYTE_PREDICATE_NO_NUL;
+    value <= 255 && (predicates & supported) == predicates && ((predicates & text) == 0 || value <= 127) && ((predicates & |byte_rules|::BYTE_PREDICATE_NO_NUL) == 0
+        || value != 0)
+}
+
+// A copy of a member array has both a scalar element type and a
+// materialized range of leaves. They must agree with every source leaf.
+public machine array_copy_matches(
+    layout: @mutable |scalar|::FieldLayout,
+    target: u64,
+    source: u64,
+    position: u64,
+    extent: u64
+) -> bool8 {
+    transition {
+        target == 0 || target > layout.array_elements.length || target > layout.first.length || target == source -> false,
+        source == 0 || source > layout.array_elements.length || source > layout.first.length -> false,
+        layout.array_elements[source - 1].tag != 0 ->
+            position == 0 && |scalar|::same_qualified_type(layout.array_elements[source - 1], layout.array_elements[target -1]),
+        _ -> {
+            let first: u64 = layout.first[target -1] as u64;
+            let carrier: |scalar|::ScalarType = layout.array_elements[target -1];
+            transition {
+                extent == 0 || first > layout.field_count || extent > layout.field_count - first -> false,
+                !array_fields(layout, source, position, carrier, extent) -> false,
+                _ -> apply_elements(layout, carrier, carrier.qualifications, first, extent)
+            }
+        }
+    }
+}
+
+// A storage ID describes the carrier. The formal supplies its own
+// all-elements policy, even when it shares a layout with another view.
+public machine view_memberships(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    parameter: @mutable |inputs|::Input
+) -> bool8 {
+    let place: u64 = parameter.place;
+    let span: |inputs|::RequirementSpan = parameter.projected_domains;
+    transition {
+        place == 0 || place > locals.slots.length -> false,
+        !locals.slots[place - 1].byte_view -> false,
+        span.start == 0 && span.end == 0 -> locals.slots[place - 1].view_qualifications == 0 && parameter.element.qualifications == 0,
+        !projected_memberships(bytes, rows, locals, layout, place, parameter.storage, span, 0) -> false,
+        _ -> {
+            parameter.element.qualifications = locals.slots[place - 1].view_qualifications;
+            parameter.element.qualifications != 0
+        }
+    }
+}
+
+// A copy or subslice cannot invent a new policy. Compare the wire
+// projection with the type established from the source or array member.
+public machine view_result_matches(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    let place: u64 = produced.prefix.slot_id;
+    transition {
+        place == 0 || place > locals.slots.length -> false,
+        !locals.slots[place - 1].byte_view -> true,
+        produced.qualifications.count != 0 -> false,
+        _ -> {
+            let source: u64 = locals.slots[place - 1].view_qualifications;
+            locals.slots[place - 1].view_qualifications = 0;
+            qualify_array(bytes, rows, locals, layout, produced) && locals.slots[place - 1].view_qualifications == source
+        }
+    }
+}
+
+public machine qualify_array(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    let span: |result_wire|::ResultList = produced.projected_qualifications;
+    transition {
+        span.count == 0 -> true,
+        produced.qualifications.count != 0 -> false,
+        _ ->
+            projected_memberships(
+                bytes,
+                rows,
+                locals,
+                layout,
+                produced.prefix.slot_id,
+                produced.prefix.structural_type,
+                |inputs|::RequirementSpan { start: span.start, end: span.end },
+                span.count as u64
+            )
+    }
+}
+
+machine projected_memberships(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    place: u64,
+    storage: u64,
+    span: |inputs|::RequirementSpan,
+    expected: u64
+) -> bool8 {
+    transition {
+        span.start >= span.end || span.end > bytes.length || place == 0 || place > locals.count || place > locals.slots.length || place > layout.array_elements.length ->
+            false,
+        rows.domain_count > rows.domains.length || rows.set_count > rows.sets.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: span.start };
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @bytes[..span.end], 12);
+            home.live && home.storage == storage && count.status == |codec|::CODEC_OK && count.value != 0 && (expected == 0 || expected == count.value)
+                && bind_paths(@bytes[..span.end], @mutable reader, rows, locals, layout, place - 1, home, count.value)
+        }
+    }
+
+    machine bind_paths(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        rows: @|prelude|::QualificationRows,
+        locals: @mutable |local_records|::Locals,
+        layout: @mutable |scalar|::FieldLayout,
+        slot: u64,
+        home: |local_records|::Place,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> reader.offset == bytes.length,
+            slot >= layout.array_elements.length -> false,
+            _ -> {
+                mutable path: |places|::StructuralPathList;
+                let status: u8 = |places|::decode_qualification_path(reader, bytes, @mutable path);
+                let domain: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                transition {
+                    status != |codec|::CODEC_OK || domain.status != |codec|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
+                    path.len == 1 && path.segments[0].tag == |places|::SEG_ALL_ELEMENTS && home.byte_view -> {
+                        let carrier: |scalar|::ScalarType = |scalar|::admitted_type(home.view_element);
+                        let set: u64 = policy_set(rows, domain.value, home.element_storage, carrier);
+                        transition {
+                            set == 0 || home.view_field_count != 0 || slot >= locals.slots.length || locals.slots[slot].view_qualifications != 0 -> false,
+                            _ -> {
+                                locals.slots[slot].view_qualifications = set;
+                                bind_paths(bytes, reader, rows, locals, layout, slot, home, remaining - 1)
+                            }
+                        }
+                    },
+                    path.len == 1 && path.segments[0].tag == |places|::SEG_ALL_ELEMENTS -> {
+                        let carrier: |scalar|::ScalarType = layout.array_elements[slot];
+                        let set: u64 = policy_set(rows, domain.value, home.element_storage, carrier);
+                        transition {
+                            home.extent == 0 || set == 0 || carrier.qualifications != 0 || !|scalar|::same_type(carrier, |scalar|::admitted_type(home.element)) ->
+                                false,
+                            _ -> {
+                                layout.array_elements[slot].qualifications = set;
+                                bind_paths(bytes, reader, rows, locals, layout, slot, home, remaining - 1)
+                            }
+                        }
+                    },
+                    _ -> {
+                        let member: |local_records|::Member = |local_records|::projected_array_member(locals, home, @path);
+                        transition {
+                            member.element_storage == 0 || member.first < home.first || member.first >= layout.field_count || member.first >= layout.fields.length || member.width > layout.field_count - member.first ->
+                                false,
+                            path.segments[path.len - 1].tag == |places|::SEG_FIELD ->
+                                match apply_byte_predicate(layout, member.first, member.width, |byte_rules|::byte_predicate(@member.byte_domains, domain.value)) {
+                                    true -> bind_paths(bytes, reader, rows, locals, layout, slot, home, remaining - 1),
+                                    false -> false
+                                },
+                            path.segments[path.len - 1].tag != |places|::SEG_ALL_ELEMENTS -> false,
+                            _ -> {
+                                let carrier: |scalar|::ScalarType = layout.fields[member.first];
+                                let set: u64 = policy_set(rows, domain.value, member.element_storage, carrier);
+                                transition set != 0 && bind_elements(layout, slot +| 1, carrier, set, member.first, member.width) {
+                                    true -> bind_paths(bytes, reader, rows, locals, layout, slot, home, remaining - 1),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Distinct places may reuse the same declared field range. Each
+    // place can confirm a policy once. It cannot replace the policy
+    // established by the declaration or another place.
+    machine bind_elements(
+        layout: @mutable |scalar|::FieldLayout,
+        place: u64,
+        carrier: |scalar|::ScalarType,
+        set: u64,
+        first: u64,
+        width: u64
+    ) -> bool8 {
+        transition {
+            first >= layout.field_keys.length || width == 0 || place == 0 -> false,
+            layout.field_keys[first].policy_place == place && carrier.qualifications != 0 -> false,
+            carrier.qualifications != 0 && carrier.qualifications != set -> false,
+            _ -> {
+                layout.field_keys[first].policy_place = place;
+                match carrier.qualifications == 0 {
+                    true -> apply_elements(layout, carrier, set, first, width),
+                    false -> confirm(layout, carrier, first, width)
+                }
+            }
+        }
+
+        machine confirm(
+            layout: @|scalar|::FieldLayout,
+            carrier: |scalar|::ScalarType,
+            first: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition {
+                remaining == 0 -> true,
+                first >= layout.fields.length || !|scalar|::same_qualified_type(layout.fields[first], carrier) -> false,
+                _ -> confirm(layout, carrier, first + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine apply_byte_predicate(
+        layout: @mutable |scalar|::FieldLayout,
+        start: u64,
+        remaining: u64,
+        predicate: u8
+    ) -> bool8
+        terminates by remaining {
+        let position: u64 = start +| (remaining -| 1);
+        transition {
+            predicate == |byte_rules|::BYTE_PREDICATE_NONE -> false,
+            remaining == 0 -> true,
+            position >= layout.fields.length || position >= layout.field_keys.length -> false,
+            !|scalar|::same_type(layout.fields[position], |scalar|::unsigned_type(8)) -> false,
+            (layout.field_keys[position].byte_predicates & predicate) != 0 -> false,
+            _ -> {
+                layout.field_keys[position].byte_predicates = layout.field_keys[position].byte_predicates | predicate;
+                apply_byte_predicate(layout, start, remaining - 1, predicate)
+            }
+        }
+    }
+
+    machine policy_set(
+        rows: @|prelude|::QualificationRows,
+        id: u64,
+        storage: u64,
+        carrier: |scalar|::ScalarType
+    ) -> u64 {
+        transition {
+            storage == 0 || rows.domain_count > rows.domains.length || rows.set_count > rows.sets.length -> 0,
+            _ -> {
+                let domain: u64 = matching_domain(@rows.domains[..rows.domain_count], id, storage, carrier, 0, 0);
+                transition domain == 0 {
+                    true -> 0,
+                    false -> matching_set(@rows.sets[..rows.set_count], domain, 0, 0)
+                }
+            }
+        }
+    }
+
+    machine matching_domain(
+        domains: @[|prelude|::IntegerDomain],
+        id: u64,
+        storage: u64,
+        carrier: |scalar|::ScalarType,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= domains.length
+        terminates by domains.length - index {
+        transition {
+            index == domains.length -> found,
+            domains[index].primitive_domain != id -> matching_domain(domains, id, storage, carrier, index + 1, found),
+            found != 0 || domains[index].primitive_storage != storage || !|scalar|::same_type(carrier, |scalar|::admitted_type(domains[index].carrier)) -> 0,
+            _ -> matching_domain(domains, id, storage, carrier, index + 1, domains[index].id)
+        }
+    }
+
+    machine matching_set(
+        sets: @[|prelude|::Singleton],
+        domain: u64,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= sets.length
+        terminates by sets.length - index {
+        transition {
+            index == sets.length -> found,
+            sets[index].domain != domain -> matching_set(sets, domain, index + 1, found),
+            found != 0 -> 0,
+            _ -> matching_set(sets, domain, index + 1, sets[index].id)
+        }
     }
 }

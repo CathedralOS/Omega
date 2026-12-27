@@ -891,6 +891,7 @@ machine decode_block_rows(
                         values,
                         edges,
                         summary,
+                        block.value,
                         is_entry
                     )
             };
@@ -935,6 +936,7 @@ machine decode_block_contents(
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
     summary: @mutable |cat_root|::MachineBodyRow,
+    block_id: u64,
     is_entry: bool8
 ) -> u8 {
     let params_status: u8 = read_values(reader, bytes, sites, values);
@@ -983,7 +985,7 @@ machine decode_block_contents(
                         false -> 0u8
                     };
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
-                        true -> |mb_term|::decode_terminator(reader, bytes, keys, sites),
+                        true -> |mb_term|::read_terminator(reader, bytes, keys, sites, block_id, goals),
                         false -> ops_status
                     };
                     match term_status == |codec|::CODEC_OK {
