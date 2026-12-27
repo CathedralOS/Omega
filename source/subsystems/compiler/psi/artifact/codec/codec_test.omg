@@ -9110,10 +9110,7 @@ public machine test_canonical_publish_conditional_structural_edges(
         @mutable report_buf[..]
     );
     let sel_len: u64 = sel_res.written;
-    require_ok(sel_res.ok && sel_len > 0u64 && sel_len <= 32768u64 && contains_slice(
-        @report_buf[0u64..sel_len],
-        "psi selected_machine=main entry=machine:1\n"
-    ));
+    require_ok(sel_res.ok && sel_len > 0u64 && sel_len <= 32768u64 && contains_slice(@report_buf[0u64..sel_len], "psi selected_machine=main entry=machine:1\n"));
     let art_res: |mrep|::ReportWriteResult = |mrep|::inspect_non_scalar(@bufs.artifact[0u64..art_len], |cm|::default_load_limits(), @mutable report_buf[..]);
     let art_rep_len: u64 = art_res.written;
     require_ok(art_res.ok && art_rep_len > 0u64 && art_rep_len <= 32768u64 && contains_slice(

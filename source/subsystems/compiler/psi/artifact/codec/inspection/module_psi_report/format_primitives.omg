@@ -49,7 +49,8 @@ machine validate_identity_slots(
     index: u64
 ) -> bool8
     requires index <= identities.length
-    terminates by identities.length - index {
+    terminates by identities.length - index
+{
     transition index == identities.length {
         true -> true,
         false -> {
@@ -88,7 +89,8 @@ machine copy_bytes(
     requires dst_offset <= destination_value.length
     requires source_value.length <= destination_value.length - dst_offset
     requires index <= source_value.length
-    terminates by source_value.length - index {
+    terminates by source_value.length - index
+{
     copy_words_loop(@mutable destination_value[dst_offset + index..dst_offset + source_value.length], @source_value[index..source_value.length], 0u64);
 
     machine copy_words_loop(
@@ -97,7 +99,8 @@ machine copy_bytes(
         offset: u64
     )
         requires destination.length == source.length && offset <= source.length
-        terminates by source.length - offset {
+        terminates by source.length - offset
+    {
         transition {
             source.length - offset >= 8u64 -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
@@ -169,7 +172,8 @@ machine write_u64(
     ) -> u64
         requires position <= digits.length
         ensures result <= position
-        terminates by position {
+        terminates by position
+    {
         transition remaining > 0u64 && position > 0u64 {
             true -> {
                 let pointer: u64 = position - 1u64;
@@ -205,7 +209,8 @@ machine write_u128(
     ) -> u64
         requires position <= digits.length
         ensures result <= position
-        terminates by position {
+        terminates by position
+    {
         transition (hi > 0u64 || lo > 0u64) && position > 0u64 {
             true -> {
                 let pointer: u64 = position - 1u64;
@@ -255,7 +260,8 @@ machine find_structural_type_identity(
 ) -> u64
     requires index <= types_table.length
     ensures result <= types_table.length
-    terminates by types_table.length - index {
+    terminates by types_table.length - index
+{
     transition {
         index == 0u64 && target_id > 0u64 && target_id <= types_table.length && types_table[target_id - 1u64].header.type_id == target_id -> target_id - 1u64,
         index == types_table.length -> types_table.length,
@@ -299,16 +305,16 @@ machine write_header(
     write_slice(cursor, out, selected);
     write_slice(cursor, out, " entry=");
     match entry {
-        |prefix|::CallableEntry::None -> write_slice(cursor, out, "None\n"),
+        |prefix|::CallableEntry::None -> write_slice(cursor, out, "none\n"),
         |prefix|::CallableEntry::Machine { id } -> {
-            write_slice(cursor, out, "Some(Machine(MachineId(");
+            write_slice(cursor, out, "machine:");
             write_u64(cursor, out, id);
-            write_slice(cursor, out, ")))\n");
+            write_byte(cursor, out, 10u8);
         },
         |prefix|::CallableEntry::Boundary { id } -> {
-            write_slice(cursor, out, "Some(Boundary(BoundaryMachineId(");
+            write_slice(cursor, out, "boundary:");
             write_u64(cursor, out, id);
-            write_slice(cursor, out, ")))\n");
+            write_byte(cursor, out, 10u8);
         }
     }
 }
@@ -326,7 +332,8 @@ machine write_provider_candidates(
     index: u64
 )
     requires index <= candidates.length
-    terminates by candidates.length - index {
+    terminates by candidates.length - index
+{
     transition index == candidates.length || !cursor.ok {
         true -> {},
         false -> {
@@ -343,6 +350,79 @@ machine write_provider_candidates(
             write_u64(cursor, out, row.candidate);
             write_byte(cursor, out, 10u8);
             write_provider_candidates(cursor, out, semantic, identities, candidates, index + 1u64)
+        }
+    }
+}
+
+// Only explicit exports expose members. The reader already joined them to
+// candidates and closed schemas. Preserve the member order from the wire.
+machine write_provider_exports(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    exports: @[|provider_schema|::ProviderExportRow]
+)
+    terminates by exports.length
+{
+    transition {
+        exports.length == 0 || !cursor.ok -> {},
+        _ -> {
+            let row: |provider_schema|::ProviderExportRow = exports[0];
+            transition {
+                row.members_start > row.end || row.end > semantic.length -> {
+                    cursor.ok = false;
+                },
+                _ -> {
+                    write_members(cursor, out, semantic, identities, row, @semantic[row.members_start..row.end], row.member_count);
+                    write_provider_exports(cursor, out, semantic, identities, @exports[1..])
+                }
+            }
+        }
+    }
+
+    machine write_members(
+        cursor: @mutable ReportCursor,
+        out: @mutable [u8],
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        row: |provider_schema|::ProviderExportRow,
+        members: @[u8],
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition {
+            !cursor.ok -> {},
+            remaining == 0 -> {
+                cursor.ok = members.length == 0;
+            },
+            members.length < 16 -> {
+                cursor.ok = false;
+            },
+            _ -> {
+                let boundary: u64 = |byte_obs|::load_u64_le(members, 0);
+                let callable: u64 = |byte_obs|::load_u64_le(members, 8);
+                transition {
+                    boundary == 0 || callable == 0 -> {
+                        cursor.ok = false;
+                    },
+                    _ -> {
+                        write_slice(cursor, out, "provider_export schema=");
+                        write_identity(cursor, out, semantic, identities, row.schema_declaration);
+                        write_slice(cursor, out, " application=");
+                        write_identity(cursor, out, semantic, identities, row.schema_application);
+                        write_slice(cursor, out, " provider=");
+                        write_identity(cursor, out, semantic, identities, row.provider_identity);
+                        write_slice(cursor, out, " boundary=boundary:");
+                        write_u64(cursor, out, boundary);
+                        write_slice(cursor, out, " callable=machine:");
+                        write_u64(cursor, out, callable);
+                        write_byte(cursor, out, 10u8);
+                        write_members(cursor, out, semantic, identities, row, @members[16..], remaining - 1)
+                    }
+                }
+            }
         }
     }
 }
@@ -410,7 +490,8 @@ machine write_rust_debug_string(
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index == source.length || !cursor.ok {
             true -> {},
             false -> {
@@ -517,7 +598,8 @@ machine write_debug_string_list_at(
         count: u64
     )
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index == count || !cursor.ok {
             true -> {},
             false -> {
@@ -570,7 +652,8 @@ machine find_boundary_identity(
 ) -> u64
     requires index <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - index {
+    terminates by boundaries.length - index
+{
     transition {
         index == 0u64 && target_id > 0u64 && target_id <= boundaries.length && boundaries[target_id - 1u64].boundary_id == target_id -> target_id - 1u64,
         index == boundaries.length -> boundaries.length,
@@ -601,7 +684,8 @@ machine find_machine_index(
 ) -> u64
     requires index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition {
         index == 0u64 && target_id > 0u64 && target_id <= machines.length && machines[target_id - 1u64].body.machine_id == target_id -> target_id - 1u64,
         index == machines.length -> machines.length,
@@ -684,7 +768,8 @@ machine skip_rank_tuple_wire(
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -708,7 +793,8 @@ machine skip_remaining_block_ranks_wire(
     remaining: u64,
     expected_width: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -735,7 +821,8 @@ machine hash_rank_edges_wire(
     remaining: u64,
     expected_width: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

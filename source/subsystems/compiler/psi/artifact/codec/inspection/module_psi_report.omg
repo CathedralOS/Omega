@@ -328,6 +328,7 @@ machine format_summary(
     let counts: |catalog|::ModuleSectionCounts = summary.counts;
     let id_count: u64 = summary.identity_count;
     let pc_count: u64 = counts.provider_candidate_count;
+    let export_count: u64 = counts.provider_export_count;
     let st_count: u64 = counts.structural_type_count;
     let sd_count: u64 = counts.structural_domain_count;
     let sv_count: u64 = counts.service_count;
@@ -335,9 +336,11 @@ machine format_summary(
     let bm_count: u64 = counts.boundary_machine_count;
     let cd_count: u64 = counts.callable_descriptor_count;
     let mc_count: u64 = counts.machine_count;
-    transition id_count <= identities.length && pc_count <= tables.provider_candidates.length && st_count <= structural_types.length && sd_count <= tables.structural_domains.length
-            && sv_count <= tables.services.length && sp_count <= tables.service_parents.length && bm_count <= boundary_machines.length && cd_count <= callable_descriptors.length
-            && mc_count <= machines.length {
+    let providers_fit: bool8 = pc_count <= tables.provider_candidates.length && export_count <= tables.provider_exports.length;
+    let types_fit: bool8 = st_count <= structural_types.length && sd_count <= tables.structural_domains.length;
+    let services_fit: bool8 = sv_count <= tables.services.length && sp_count <= tables.service_parents.length;
+    let calls_fit: bool8 = bm_count <= boundary_machines.length && cd_count <= callable_descriptors.length && mc_count <= machines.length;
+    transition id_count <= identities.length && providers_fit && types_fit && services_fit && calls_fit {
         false -> ReportWriteResult { ok: false, written: 0u64 },
         true -> {
             let live_identities: @[|prefix|::IdentitySlot] = @identities[0u64..id_count];
@@ -353,6 +356,7 @@ machine format_summary(
                     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
                     |fmt|::write_header(@mutable cursor, out, summary.entry, selected);
                     |fmt|::write_provider_candidates(@mutable cursor, out, semantic, live_identities, live_candidates, 0u64);
+                    |fmt|::write_provider_exports(@mutable cursor, out, semantic, live_identities, @tables.provider_exports[..export_count]);
                     |decl_w|::write_structural_types(@mutable cursor, out, semantic, live_identities, live_types, 0u64);
                     |decl_w|::write_structural_domains(@mutable cursor, out, semantic, live_identities, @tables.structural_domains[0u64..sd_count], 0u64);
                     |decl_w|::write_services(@mutable cursor, out, semantic, live_identities, live_services, @tables.service_parents[0u64..sp_count], 0u64);
