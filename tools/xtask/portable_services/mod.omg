@@ -28,12 +28,6 @@ machine baseline_rel(
     "tools/ratchets/portable_services.txt"
 }
 
-machine concerns_rel(
-) -> @[u8]
-    reaches none {
-    "OWNER_CODE_CONCERNS.md"
-}
-
 public const REASON_NOISE: u64 = 0;
 public const REASON_ALLOWED: u64 = 1;
 public const REASON_KNOWN: u64 = 2;
