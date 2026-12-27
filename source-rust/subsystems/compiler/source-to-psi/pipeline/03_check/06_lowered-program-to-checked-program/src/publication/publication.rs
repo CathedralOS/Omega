@@ -2,12 +2,9 @@
 // `CompilationForPublication`, run Pass 1 judgment over the root closure, generic
 // forms, conformance witnesses, callable arrivals, and mathematical laws, and
 // issue a `CheckedPublication` plus lazy `AcceptedAdvisories` only when every
-// part is accepted. When `PsiOptimizationSelections` is non-empty, we clone the
-// unsealed root closure before Pass 1, materialize Pass 1's source warnings,
-// drop Pass 1's checked root closure so two root `Elaboration`s are never live
-// together, run `optimization::apply_closure`, and re-verify the optimized
-// closure from scratch in Pass 2 while reusing Pass 1's invariant forms,
-// witnesses, and mathematical signature.
+// part is accepted. Selected optimizations run in the accepted elaboration,
+// after recording source advisories and the checked input identity. The second
+// judgment uses only those machine results whose inputs still match.
 //
 // Scope boundary: this module owns verdict aggregation, diagnostic deduplication,
 // witness-only retry classification (`PublicationRejection::failing_witnesses`),
@@ -33,8 +30,7 @@ pub use prelude_reuse::{VerifiedBuildPreludes, VerifiedPreludeRequest};
 
 use super::verdict::{
     CompilationJudgment, CompilationJudgmentOptions, CompilationJudgmentRequest,
-    CompilationRefusal, PassOneReuse, RouteVerdict, judge_compilation_judgment,
-    rejudge_optimized_closure,
+    CompilationRefusal, RouteVerdict, judge_compilation_judgment, rejudge_optimized_closure,
 };
 use checked_program::issuer::CHECKER;
 use checked_program::{CheckedProgram, CheckedProgramJudgment};
@@ -127,131 +123,74 @@ pub fn judge_publication<Input: CompilationForPublication>(
         },
     );
     let (program, source) = input.into_program_and_source();
-    // Preserve only the unsealed root closure when there is a transformation to run.
-    // Generic forms, witnesses, arrivals, and laws are invariant under closure-only
-    // Psi optimization passes and are reused from Pass 1.
-    let candidate_closure = if !selections.is_empty() {
-        match &program {
-            terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) => {
-                prepared.closure.as_ref().ok().cloned()
-            }
-            terminal_check_tables::compilation::TerminalCompilation::FormationFailures(_)
-            | terminal_check_tables::compilation::TerminalCompilation::FormationDefect(_) => None,
-        }
-    } else {
-        None
-    };
+    let optimize = !selections.is_empty();
     let outcome = judge_compilation_judgment(
         program,
         CompilationJudgmentRequest {
             policy,
             options,
-            retain_reuse: candidate_closure.is_some(),
+            retain_reuse: optimize,
             proof_session,
             verified_prelude,
         },
     );
-    let mut reuse = outcome.reuse;
-    let mut accepted = accept_compilation_judgment(outcome.judgment, reuse.as_mut())?;
+    let AcceptedCompilation {
+        mut closure,
+        mut additional,
+    } = accept_compilation_judgment(outcome.judgment)?;
     let mut original_advisories = None;
-    if let Some(candidate_closure) = candidate_closure {
-        // Each examination owns its watcher. Account for the work between
-        // them without reporting it as time spent checking either closure.
-        let monitor = crate::reports::slow_check::ClosureMonitor::start(&candidate_closure);
-        let mut additional = accepted.additional;
-        let AcceptedClosure {
-            elaboration: mut pass1_elaboration,
-            discharge: mut pass1_discharge,
-            seals: pass1_seals,
-            semantic_facts: pass1_facts,
-            ..
-        } = accepted.closure;
-        let pass1_branch_warnings = pass1_discharge.take_branch_warnings();
-        let mut reuse = reuse.ok_or_else(|| {
+    if optimize {
+        let mut reuse = outcome.reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
                 "accepted compilation lost Pass 1 reuse metadata",
             )])
         })?;
-        let run_pass1_tail = || {
-            let advisories = crate::verdict::AcceptedProgram::advisories_from_warnings(
-                &pass1_elaboration,
-                &pass1_branch_warnings,
-            );
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("advisories_ready");
-            drop(pass1_branch_warnings);
-            let original = std::mem::replace(
-                &mut pass1_elaboration.module,
-                terminal_psi::TerminalModule::declarations(),
-            );
-            drop_elaboration_parallel(pass1_elaboration);
-            (original, advisories)
-        };
-        let run_optimize_and_recheck = || -> Result<_, PublicationRejection> {
-            #[cfg(feature = "publication-profile")]
-            let sample = crate::reports::profile::OPTIMIZE.start(1);
-            let (optimized, change_report) =
-                optimization::apply_closure(candidate_closure, &selections, monitor.handle())
-                    .map_err(PublicationRejection::non_witness)?;
-            let machine_reuse = {
-                let _p = monitor.handle().phase("build_machine_reuse");
-                if let Some(snapshots) = reuse.snapshots.take() {
-                    Some(crate::PassOneMachineReuse::build(
-                        snapshots,
-                        pass1_discharge,
-                        pass1_seals,
-                        pass1_facts,
-                        &change_report.changed_machines,
-                        change_report.changed_cfg_or_non_scalar,
-                    ))
-                } else {
-                    drop_discharge_parallel(pass1_discharge);
-                    None
-                }
-            };
-            drop(monitor);
-            #[cfg(feature = "publication-profile")]
-            drop(sample);
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("optimized");
-            let rechecked = accept_compilation_judgment(
-                rejudge_optimized_closure(
-                    optimized,
-                    &mut additional,
-                    &reuse,
-                    machine_reuse.as_ref(),
-                    policy,
-                    options.fact_accounting,
-                ),
-                None,
-            )
-            .map_err(|rejection| {
-                PublicationRejection::non_witness(optimization_recheck_errors(
-                    rejection.diagnostics,
-                ))
-            })?;
-            Ok(rechecked)
-        };
-        // The optimization receipt must name the original checked module.
-        // Release its tables first, then pack the immutable input alongside
-        // the independent recheck. No original IR survives into native demand.
-        let (original, advisories) = run_pass1_tail();
-        let (rechecked_res, input_res) = worker_budget::join(run_optimize_and_recheck, || {
-            let result = terminal_codec::PendingOptimization::new(selections.clone(), original);
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("original_released");
-            result
-        });
-        let optimization = input_res
-            .map_err(optimization_publication_failure)
-            .map_err(PublicationRejection::non_witness)?;
-        original_advisories = Some(advisories);
-        let rechecked = rechecked_res?;
-        let mut closure = rechecked.closure;
-        if let Some(signature) = &reuse.signature {
-            mathematics::publish(&mut closure.elaboration.module, signature)
-                .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
-        }
+        let warnings = closure.discharge.take_branch_warnings();
+        original_advisories = Some(crate::verdict::AcceptedProgram::advisories_from_warnings(
+            &closure.elaboration,
+            &warnings,
+        ));
+        drop(warnings);
+        #[cfg(feature = "publication-profile")]
+        crate::reports::profile::boundary("advisories_ready");
+
+        // The codec owns its input. The frozen machine columns share their
+        // slabs until the constructor returns, before the first write.
+        let optimization = terminal_codec::PendingOptimization::new(
+            selections.clone(),
+            closure.elaboration.module.clone(),
+        )
+        .map_err(optimization_publication_failure)
+        .map_err(PublicationRejection::non_witness)?;
+        #[cfg(feature = "publication-profile")]
+        crate::reports::profile::boundary("original_released");
+        // Release deferred diagnostic data and start with the exact lowering
+        // inputs. Inferred knowledge may never become its own premise.
+        closure.elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
+        let monitor = crate::reports::slow_check::ClosureMonitor::start(&closure.elaboration);
+        #[cfg(feature = "publication-profile")]
+        let sample = crate::reports::profile::OPTIMIZE.start(1);
+        let changes =
+            optimization::apply_closure(&mut closure.elaboration, &selections, monitor.handle())
+                .map_err(PublicationRejection::non_witness)?;
+        #[cfg(feature = "publication-profile")]
+        drop(sample);
+        #[cfg(feature = "publication-profile")]
+        crate::reports::profile::boundary("optimized");
+
+        drop(monitor);
+        closure = accept_compilation_judgment(rejudge_optimized_closure(
+            closure,
+            &mut additional,
+            reuse,
+            changes,
+            policy,
+            options.fact_accounting,
+        ))
+        .map_err(|rejection| {
+            PublicationRejection::non_witness(optimization_recheck_errors(rejection.diagnostics))
+        })?
+        .closure;
         // Withhold before any consumer observes the semantic identity.
         let (withheld, _) = checked_program::withhold_unpublishable_guarantees(
             &mut closure.elaboration.module,
@@ -264,15 +203,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             existing.sort_by_machine();
         }
         closure.optimization = Some(optimization);
-        accepted = AcceptedCompilation {
-            closure,
-            additional,
-        };
     }
-    let AcceptedCompilation {
-        closure,
-        additional,
-    } = accepted;
     let AcceptedClosure {
         elaboration,
         mut discharge,
@@ -293,7 +224,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
     };
     let (program, discharge) = if original_advisories.is_some() {
         worker_budget::join(issue_program, || {
-            drop_discharge_parallel(discharge);
+            drop(discharge);
             crate::Discharge::default()
         })
     } else {
@@ -335,20 +266,16 @@ struct AcceptedCompilation {
 fn accept_compilation(
     verdicts: Vec<Result<RouteVerdict, CompilationRefusal>>,
 ) -> Result<AcceptedCompilation, Vec<Diagnostic>> {
-    accept_compilation_judgment(
-        CompilationJudgment {
-            verdicts,
-            witness_start: 0,
-            witness_count: 0,
-        },
-        None,
-    )
+    accept_compilation_judgment(CompilationJudgment {
+        verdicts,
+        witness_start: 0,
+        witness_count: 0,
+    })
     .map_err(|rejection| rejection.diagnostics)
 }
 
 fn accept_compilation_judgment(
     judgment: CompilationJudgment,
-    reuse: Option<&mut PassOneReuse>,
 ) -> Result<AcceptedCompilation, PublicationRejection> {
     let CompilationJudgment {
         verdicts,
@@ -507,9 +434,6 @@ fn accept_compilation_judgment(
         mathematics::publish(&mut closure.elaboration.module, signature)
             .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
     }
-    if let Some(reuse) = reuse {
-        reuse.signature = signature;
-    }
     // Classification requests no warnings. The source owner finishes its
     // correspondence checks before consuming these transient parts.
     Ok(AcceptedCompilation {
@@ -585,14 +509,6 @@ fn goal_form_provision(
         exceeded_provision: Some(provision),
         ..diagnostic
     }
-}
-
-fn drop_elaboration_parallel(elaboration: terminal_check_tables::program::Elaboration) {
-    drop(elaboration);
-}
-
-fn drop_discharge_parallel(discharge: crate::Discharge) {
-    drop(discharge);
 }
 
 fn optimization_publication_failure(error: impl std::fmt::Display) -> Vec<Diagnostic> {
@@ -1043,56 +959,44 @@ machine pause() suspends? {}
     fn retry_info_only_names_failing_witnesses_when_root_forms_and_extras_pass() {
         let witness_fail = || Ok(RouteVerdict::Incomplete(Vec::new()));
         // Witness-only failure: root (0) and form (1) passed; witness 1 (pos 3) failed.
-        let rejection = accept_compilation_judgment(
-            CompilationJudgment {
-                verdicts: vec![
-                    Ok(accepted()),
-                    Ok(accepted()),
-                    Ok(accepted()),
-                    witness_fail(),
-                    Ok(accepted()),
-                ],
-                witness_start: 2,
-                witness_count: 3,
-            },
-            None,
-        )
+        let rejection = accept_compilation_judgment(CompilationJudgment {
+            verdicts: vec![
+                Ok(accepted()),
+                Ok(accepted()),
+                Ok(accepted()),
+                witness_fail(),
+                Ok(accepted()),
+            ],
+            witness_start: 2,
+            witness_count: 3,
+        })
         .unwrap_err();
         assert_eq!(rejection.failing_witnesses, Some(vec![1]));
 
         // Root failure alongside witness failure must NOT request a witness retry.
-        let root_rejection = accept_compilation_judgment(
-            CompilationJudgment {
-                verdicts: vec![witness_fail(), Ok(accepted()), witness_fail()],
-                witness_start: 2,
-                witness_count: 1,
-            },
-            None,
-        )
+        let root_rejection = accept_compilation_judgment(CompilationJudgment {
+            verdicts: vec![witness_fail(), Ok(accepted()), witness_fail()],
+            witness_start: 2,
+            witness_count: 1,
+        })
         .unwrap_err();
         assert_eq!(root_rejection.failing_witnesses, None);
 
         // Generic form failure alongside witness failure must NOT request a witness retry.
-        let form_rejection = accept_compilation_judgment(
-            CompilationJudgment {
-                verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
-                witness_start: 2,
-                witness_count: 1,
-            },
-            None,
-        )
+        let form_rejection = accept_compilation_judgment(CompilationJudgment {
+            verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
+            witness_start: 2,
+            witness_count: 1,
+        })
         .unwrap_err();
         assert_eq!(form_rejection.failing_witnesses, None);
 
         // Extra refusal after witnesses alongside witness failure must NOT request a retry.
-        let extra_rejection = accept_compilation_judgment(
-            CompilationJudgment {
-                verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
-                witness_start: 1,
-                witness_count: 1,
-            },
-            None,
-        )
+        let extra_rejection = accept_compilation_judgment(CompilationJudgment {
+            verdicts: vec![Ok(accepted()), witness_fail(), witness_fail()],
+            witness_start: 1,
+            witness_count: 1,
+        })
         .unwrap_err();
         assert_eq!(extra_rejection.failing_witnesses, None);
     }
@@ -1157,6 +1061,73 @@ machine pause() suspends? {}
             })
             .expect("fixture must lower");
         crate::SideTableTestCompilation::from_elaboration(elaboration)
+    }
+
+    #[test]
+    fn post_optimization_check_refuses_a_changed_definition_at_the_same_proof_slot() {
+        use crate::verdict::Recheck;
+        use semantic_vocabulary::IntegerValue;
+        use terminal_psi::OperationKind;
+
+        let (program, _) = lower_source_for_publication(
+            "machine entry(base: u64) -> u64 { (base % 1000u64) + 1u64 }",
+        )
+        .into_program_and_source();
+        let policy = crate::ProofWorkPolicy::default();
+        let accounting = crate::FactAccountingMode::Disabled;
+        let outcome = judge_compilation_judgment(
+            program,
+            CompilationJudgmentRequest {
+                policy,
+                options: CompilationJudgmentOptions::production(false, accounting),
+                retain_reuse: true,
+                proof_session: None,
+                verified_prelude: None,
+            },
+        );
+        let mut accepted = accept_compilation_judgment(outcome.judgment).expect("valid addition");
+        let mut reuse = outcome.reuse.expect("captured proof inputs");
+        let elaboration = &mut accepted.closure.elaboration;
+        elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
+        let mut changes = vec![Recheck::None; elaboration.module.machines.len()];
+        for (slot, machine) in elaboration.module.machines.iter_mut().enumerate() {
+            let before = machine.clone();
+            for operation in machine
+                .blocks
+                .iter_mut()
+                .flat_map(|block| &mut block.operations)
+            {
+                if matches!(
+                    operation.kind,
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1)
+                    }
+                ) {
+                    operation.kind = OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(u128::from(u64::MAX)),
+                    };
+                }
+            }
+            changes[slot] = optimization::classify_changes(
+                before,
+                machine,
+                elaboration.tables.machines.get(machine.id).unwrap(),
+                &elaboration.module.types.scalar_qualifications,
+            );
+        }
+        assert!(changes.contains(&Recheck::ScalarInputs));
+        let judgment = rejudge_optimized_closure(
+            accepted.closure,
+            &mut accepted.additional,
+            reuse,
+            changes,
+            policy,
+            accounting,
+        );
+        assert!(matches!(
+            judgment.verdicts.first(),
+            Some(Ok(RouteVerdict::Rejected { unproved, .. })) if !unproved.is_empty()
+        ));
     }
 
     #[test]

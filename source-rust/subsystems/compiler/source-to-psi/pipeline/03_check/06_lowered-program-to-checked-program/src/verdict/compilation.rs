@@ -51,7 +51,14 @@ pub(crate) struct PassOneReuse {
     pub(crate) selection_witnesses: Vec<(usize, usize)>,
     pub(crate) form_templates: Vec<symbols::SymbolHandle>,
     pub(crate) laws: Vec<crate::laws::LawJudgment>,
-    pub(crate) signature: Option<crate::laws::SignatureJudgment>,
+    // The discharge kernel releases checker input rows as machines finish.
+    // Retain the shared lowering columns, never the synthesized proof trees.
+    pub(crate) lowered_inputs:
+        arena::IdTable<semantic_vocabulary::MachineId, terminal_check_tables::MachineTables>,
+    // These inputs are consumed or extended by conclusion.
+    pub(crate) provider_intents: Box<[terminal_psi::ProviderCandidateConformance]>,
+    pub(crate) scalar_conditions: terminal_psi::ScalarConditions,
+    pub(crate) proof_scope: terminal_psi::ProofApplicationScope,
     pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
     pub(crate) snapshots: Option<crate::PassOneSnapshots>, // Per-machine Pass 1 snapshots verified before reusing unchanged machines in Pass 2.
 }
@@ -144,16 +151,161 @@ pub fn judge_compilation_with_policy(
     .verdicts
 }
 
+/// The strongest check required by the edits to one dense machine slot.
+/// A proof-only change cannot affect control, contracts, storage or calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recheck {
+    None,
+    Proofs,
+    ScalarInputs,
+    BranchPolarity,
+    Body,
+}
+
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
 /// generic forms, conformance witnesses, and laws retained from Pass 1.
 pub(crate) fn rejudge_optimized_closure(
-    optimized: Elaboration,
+    accepted: super::AcceptedClosure,
     additional: &mut [super::AcceptedClosure],
-    reuse: &PassOneReuse,
-    machine_reuse: Option<&crate::PassOneMachineReuse>,
+    mut reuse: PassOneReuse,
+    changes: Vec<Recheck>,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
 ) -> CompilationJudgment {
+    let mut optimized = accepted.elaboration;
+    // Conclusion publishes candidates and accepted callable headers.
+    // They cannot be premises of their own second judgment.
+    optimized.module.interfaces.provider_candidates.clear();
+    optimized.module.interfaces.external_providers.clear();
+    optimized.provider_candidate_intents = std::mem::take(&mut reuse.provider_intents).into_vec();
+    let applications = &mut optimized.module.scalars.scalar_applications;
+    applications.conditions = std::mem::take(&mut reuse.scalar_conditions);
+    applications.proof_scope = std::mem::take(&mut reuse.proof_scope);
+    let machine_reuse = if policy.automatic_discharge == crate::AutomaticDischargeMode::FloorOnly {
+        // Conformance checks must decide every obligation at the floor.
+        None
+    } else {
+        let Some(mut snapshots) = reuse.snapshots.take().filter(|captured| {
+            captured.slots.len() == changes.len()
+                && changes.len() == optimized.module.machines.len()
+        }) else {
+            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Program,
+                    "the optimizer lost the dense machine proof inputs",
+                ),
+            ))]);
+        };
+        let scalar_bodies: Vec<_> = optimized
+            .module
+            .machines
+            .iter()
+            .zip(&changes)
+            .filter_map(|(machine, &change)| {
+                (change == Recheck::ScalarInputs).then_some(machine.id)
+            })
+            .collect();
+        if !scalar_bodies.is_empty() {
+            // These bodies have no control, contract or storage edits. Revalidate
+            // membership for the new operands before using any ownership plan.
+            let checked = optimized.with_provisional_provider_candidates(|elaboration| {
+                terminal_semantics::scalar_qualifications::validate_for_bodies_keeping_memberships(
+                    &elaboration.module,
+                    &scalar_bodies,
+                )
+                .map(drop)
+            });
+            if let Err(error) = checked {
+                return CompilationJudgment::non_witness(vec![Err(
+                    CompilationRefusal::Elaboration(Refusal::at(
+                        RefusalReason::ForeignIdentity,
+                        terminal_check_tables::RefusalSite::Program,
+                        format!("invalid optimized scalar operands: {error:?}"),
+                    )),
+                )]);
+            }
+        }
+        // A proven complement changes which predicate establishes a branch.
+        // Recheck its body locally. The same two complete successor records
+        // give callers the same storage and control dependencies.
+        let body_changes: Vec<_> = changes
+            .iter()
+            .map(|change| matches!(change, Recheck::BranchPolarity | Recheck::Body))
+            .collect();
+        let structural_changes: Vec<_> = changes
+            .iter()
+            .map(|change| *change == Recheck::Body)
+            .collect();
+        let affected = crate::discharge::compute_affected_by_cfg_change(
+            &optimized.module,
+            &optimized.tables,
+            &structural_changes,
+        );
+        // Calls through declared contracts are checked against the same header.
+        // An unfolded application also reads its callee's defining equation.
+        // These proof dependencies never invalidate a storage plan by themselves.
+        let mut prove: Vec<_> = changes
+            .iter()
+            .zip(&affected)
+            .map(|(&change, &dependent)| dependent || change != Recheck::None)
+            .collect();
+        let mut equations = Vec::new();
+        for (caller, tables) in optimized.tables.machines.iter() {
+            for callee in tables
+                .applied_operations
+                .iter()
+                .map(|row| row.callee)
+                .chain(tables.realized_guarantees.iter().map(|row| row.callee))
+            {
+                equations.push((
+                    u32::try_from(callee.get() - 1).unwrap_or(u32::MAX),
+                    u32::try_from(caller.get() - 1).unwrap_or(u32::MAX),
+                ));
+            }
+        }
+        if !equations.is_empty()
+            && terminal_semantics::dependents::mark_dependents(&equations, &mut prove).is_err()
+        {
+            // A partial dependency graph cannot justify proof reuse.
+            prove.fill(true);
+        }
+        for ((slot, needs_proof), needs_plan) in snapshots.slots.iter_mut().zip(prove).zip(affected)
+        {
+            if needs_plan {
+                slot.affine = None;
+            }
+            if needs_proof {
+                slot.machine = None;
+            }
+        }
+        if crate::reports::slow_check::timed() {
+            let proofs = snapshots
+                .slots
+                .iter()
+                .filter(|slot| slot.machine.is_some())
+                .count();
+            let affine = snapshots
+                .slots
+                .iter()
+                .zip(&body_changes)
+                .filter(|(slot, changed)| !**changed && slot.affine.is_some())
+                .count();
+            let bodies = body_changes.iter().filter(|&&changed| changed).count();
+            eprintln!(
+                "[psi-06] optimization machines={} changed_bodies={bodies} eligible_proofs={proofs} eligible_affine={affine}",
+                snapshots.slots.len(),
+            );
+        }
+        Some(crate::PassOneMachineReuse::build(
+            snapshots,
+            accepted.discharge,
+            accepted.seals,
+            accepted.semantic_facts,
+            &body_changes,
+            structural_changes,
+        ))
+    };
     let form_count = reuse.form_templates.len();
     if additional.len() < form_count {
         return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
@@ -252,10 +404,10 @@ pub(crate) fn rejudge_optimized_closure(
             None,
             ExamineOptions {
                 retention,
-                pass_one_reuse: match machine_reuse {
-                    Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
-                    None => crate::PassOneDischargeReuse::None,
-                },
+                pass_one_reuse: machine_reuse.as_ref().map_or(
+                    crate::PassOneDischargeReuse::None,
+                    crate::PassOneDischargeReuse::Reuse,
+                ),
                 proof_session: None,
                 verified_prelude: None,
                 policy,
@@ -379,6 +531,10 @@ pub(crate) fn judge_compilation_judgment(
 
     // The application can reuse the checked forms and witnesses above.
     let mut root_snapshots: Option<crate::PassOneSnapshots> = None;
+    let mut lowered_inputs = arena::IdTable::default();
+    let mut provider_intents = Box::default();
+    let mut scalar_conditions = terminal_psi::ScalarConditions::default();
+    let mut proof_scope = terminal_psi::ProofApplicationScope::default();
     let closure_verdict = match prepared.closure {
         Ok(closure) => {
             let witnesses = witnesses(
@@ -389,6 +545,11 @@ pub(crate) fn judge_compilation_judgment(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
+            if retain_reuse {
+                // Values, places, edges, roots, invocations and obligations are
+                // copy-on-write. No body, source map or inferred fact is copied.
+                lowered_inputs = closure.tables.machines.clone();
+            }
             let retention = if options.retain_all {
                 crate::discharge::DischargeRetention::RetainAll
             } else {
@@ -423,6 +584,16 @@ pub(crate) fn judge_compilation_judgment(
             ) {
                 Ok(mut examined) => {
                     let pending_prelude = examined.pending_prelude.take();
+                    if retain_reuse {
+                        provider_intents = examined
+                            .elaboration
+                            .provider_candidate_intents
+                            .as_slice()
+                            .into();
+                        let applications = &examined.elaboration.module.scalars.scalar_applications;
+                        scalar_conditions = applications.conditions.clone();
+                        proof_scope = applications.proof_scope.clone();
+                    }
                     let verdict = conclude(
                         examined,
                         AppliedContracts::Undecided,
@@ -521,7 +692,10 @@ pub(crate) fn judge_compilation_judgment(
         selection_witnesses: prepared.selection_witnesses,
         form_templates,
         laws: reuse_laws,
-        signature: None,
+        lowered_inputs,
+        provider_intents,
+        scalar_conditions,
+        proof_scope,
         post_forms_exhausted_steps,
         snapshots: root_snapshots,
     });

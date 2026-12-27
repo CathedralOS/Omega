@@ -47,10 +47,9 @@ pub(super) fn check_affine(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
     prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
-    capture_empty_candidates: bool,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
-) -> Result<(Vec<UnestablishedUse>, crate::VerifiedAffine, Vec<bool>), Checked<RouteVerdict>> {
+) -> Result<(Vec<UnestablishedUse>, crate::VerifiedAffine), Checked<RouteVerdict>> {
     let _phase = monitor.phase("check_affine");
     let mut affine_unestablished = Vec::new();
     let mut verified_borrow_ends = Vec::new();
@@ -59,10 +58,8 @@ pub(super) fn check_affine(
     // goes on with the next machine, and the first such refusal becomes the
     // verdict with the rest beside it.
     let mut unsupported = Unsupported::default();
-    // `reference_ends` and `plain_affine` inspect each machine's own body and
-    // declared callee contracts, not callee CFG bodies; optimization can only
-    // remove unreachable calls, so Pass 1's accepted affine plan stays sound
-    // without transitive `affected_by_cfg_change` invalidation.
+    // Only accepted plans whose body and transitive storage dependencies
+    // survived optimization can occupy an affine reuse slot.
     let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
     let unverified_machines: Option<Vec<MachineId>> =
         if has_prelude_hits || pass_one_reuse.is_some() {
@@ -80,7 +77,7 @@ pub(super) fn check_affine(
                             return false;
                         }
                         if let Some(reuse) = pass_one_reuse
-                            && reuse.machine_changed(*slot) == Some(false)
+                            && reuse.changed_cfg_or_non_scalar.get(*slot) == Some(&false)
                             && reuse.has_affine_entry(*slot)
                         {
                             return false;
@@ -134,21 +131,6 @@ pub(super) fn check_affine(
     };
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
-    let empty_candidates = if capture_empty_candidates {
-        let mut flags = vec![false; elaboration.module.machines.len()];
-        for (slot, machine) in elaboration.module.machines.iter().enumerate() {
-            if usize::try_from(machine.id.get() - 1).ok() == Some(slot)
-                && reference_ends
-                    .get(machine.id)
-                    .is_some_and(terminal_semantics::reference_ends::Candidates::is_empty)
-            {
-                flags[slot] = true;
-            }
-        }
-        flags
-    } else {
-        Vec::new()
-    };
     let plans = plan_affine_machines(
         analyses,
         &reference_ends,
@@ -239,7 +221,6 @@ pub(super) fn check_affine(
             borrow_ends: std::sync::Arc::from(verified_borrow_ends),
             claims,
         },
-        empty_candidates,
     ))
 }
 
@@ -310,10 +291,9 @@ fn plan_affine_machines(
             });
         }
         let candidates = reference_ends.get(machine);
-        if let (Some(reuse), Some(cands)) = (pass_one_reuse, candidates)
-            && cands.is_empty()
+        if let Some(reuse) = pass_one_reuse
             && let Ok(slot) = usize::try_from(machine.get() - 1)
-            && reuse.machine_changed(slot) == Some(false)
+            && reuse.changed_cfg_or_non_scalar.get(slot) == Some(&false)
             && let Some(entry) = reuse.take_affine_entry(slot)
         {
             return Ok(VerifiedMachineAffine {

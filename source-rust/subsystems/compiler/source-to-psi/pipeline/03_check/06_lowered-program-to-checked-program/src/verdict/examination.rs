@@ -221,12 +221,11 @@ pub(super) fn examine(
                     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
                         .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                         .map_err(|error| no_shared_analyses(elaboration, error))?;
-                    let (unavailable, _, _) = check_affine(
+                    let (unavailable, _) = check_affine(
                         elaboration,
                         &analyses,
                         None,
                         None,
-                        false,
                         further,
                         monitor.handle(),
                     )?;
@@ -270,14 +269,11 @@ pub(super) fn examine(
                     crate::PassOneDischargeReuse::None
                     | crate::PassOneDischargeReuse::Capture(_) => None,
                 };
-                let capture_affine =
-                    matches!(pass_one_reuse, crate::PassOneDischargeReuse::Capture(_));
-                let (affine_unestablished, verified, empty_candidates) = check_affine(
+                let (affine_unestablished, verified) = check_affine(
                     elaboration,
                     &analyses,
                     reuse_for_affine,
                     prelude_plan.as_ref(),
-                    capture_affine,
                     further,
                     monitor.handle(),
                 )?;
@@ -351,7 +347,6 @@ pub(super) fn examine(
                     for (machine_id, claims) in verified.claims {
                         if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
                             && machine_slot < count
-                            && empty_candidates.get(machine_slot).copied() == Some(true)
                         {
                             snapshots.slots[machine_slot].affine =
                                 Some(crate::discharge::PassOneAffineEntry {
