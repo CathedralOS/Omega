@@ -4472,13 +4472,8 @@ public machine set_selection_at(
                 false -> false,
                 true -> {
                     let s: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }
