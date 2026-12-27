@@ -683,3 +683,169 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
         }
     };
 }
+
+public machine nested_affine_join_forwarded_carry_twins()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_type_count = 1;
+    // Place 1: outer inherited affine local surviving past both joins.
+    // Place 2: inner join block parameter created at block 2.
+    // Place 3: fresh arm-local affine value constructed in sibling arm 1 / wrapper.
+    input.structural_places[0] = |codec|::PublishedStructuralPlace { .. };
+    input.structural_places[1] = |codec|::PublishedStructuralPlace { .. };
+    input.structural_places[2] = |codec|::PublishedStructuralPlace { .. };
+    input.structural_place_count = 3;
+    // Struct args:
+    //   slot 1 (index 0): whole move of place 2 inside inner join block (e.g. wrapper/call or jump)
+    //   slot 2 (index 1): whole move of wrapper place 3 at the structural jump
+    //   slot 3 (index 2): projected (partial) field move of place 2 (seg_count = 1)
+    input.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        seg_count: 0u32,
+        ..
+    };
+    input.struct_args[1] = |codec|::PublishedStructArg {
+        place_id: 3u64,
+        access: |tags|::ACCESS_OWNED,
+        seg_count: 0u32,
+        ..
+    };
+    input.struct_args[2] = |codec|::PublishedStructArg {
+        place_id: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        seg_count: 1u32,
+        ..
+    };
+
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
+    check(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 8u64));
+    let entries_init: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+    match entries_init.length >= 4u64 {
+        true -> {
+            // Sibling arm 1 carries outer inherited place 1 only.
+            entries_init[0] = 1u32;
+            // Inner join block 2 has received place 2 prepended at slot 0, outer place 1 at slot 1.
+            entries_init[1] = 2u32;
+            entries_init[2] = 1u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    flow.entry_used = 3u64;
+    check(|dyn|::ensure_len_zeroed_in_place::<|cleanup|::PlaceUse>(@mutable flow.places, 3u64));
+
+    // Sibling arm 1 reaches outer join block 4 carrying outer inherited place 1 only.
+    let arm1_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 0u64, count: 1u64 },
+        structural_jump: true,
+        ..
+    };
+    input.struct_arg_count = 1u64;
+    check(|cleanup|::carry(@input, @arm1_roots, @mutable flow, 4u64));
+
+    // Positive 1: inner join directly forwards its received block parameter (place 2)
+    // via the structural jump at arg slot 1. Outer inherited place 1 matches sibling arm 1.
+    let places_p1: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    match places_p1.length >= 3u64 {
+        true -> {
+            places_p1[1] = |cleanup|::PlaceUse { owned: 1u64, previous: 0u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let direct_forward_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 2u64 },
+        structural_jump: true,
+        received_place: 2u64,
+        ..
+    };
+    check(|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+
+    // Positive 2: inner join wraps/consumes received place 2 via whole move at arg slot 1,
+    // then forwards wrapper place 3 via structural jump at arg slot 2.
+    input.struct_arg_count = 2u64;
+    let wrapped_forward_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 2u64 },
+        structural_jump: true,
+        received_place: 2u64,
+        ..
+    };
+    check(|cleanup|::carry(@input, @wrapped_forward_roots, @mutable flow, 4u64));
+
+    // Positive 3: inner join consumes received place 2 via whole move at arg slot 1
+    // before a non-structural (unit match) jump to block 4.
+    let unit_consumed_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 2u64 },
+        structural_jump: false,
+        received_place: 2u64,
+        ..
+    };
+    check(|cleanup|::carry(@input, @unit_consumed_roots, @mutable flow, 4u64));
+
+    // Negative twin 1: non-join block (`received_place == 0`) with an extra outer root
+    // at slot 0 MUST fail closed even when place 2 was moved.
+    input.struct_arg_count = 1u64;
+    let non_join_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 2u64 },
+        structural_jump: true,
+        received_place: 0u64,
+        ..
+    };
+    check(!|cleanup|::carry(@input, @non_join_roots, @mutable flow, 4u64));
+
+    // Negative twin 2: received place 2 was NOT consumed (owned == 0, still live!) ->
+    // MUST fail closed instead of leaking affine place 2.
+    let places_unconsumed: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    match places_unconsumed.length >= 3u64 {
+        true -> {
+            places_unconsumed[1] = |cleanup|::PlaceUse { owned: 0u64, previous: 0u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+
+    // Negative twin 3: received place 2 was DOUBLE-MOVED inside this block (previous > first_arg) ->
+    // MUST fail closed.
+    let places_double: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    match places_double.length >= 3u64 {
+        true -> {
+            places_double[1] = |cleanup|::PlaceUse { owned: 2u64, previous: 1u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    input.struct_arg_count = 2u64;
+    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+
+    // Negative twin 4: received place 2 had only a PARTIAL/PROJECTED field move (seg_count == 1 at slot 3) ->
+    // residual fields still need cleanup, so MUST fail closed.
+    let places_partial: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    match places_partial.length >= 3u64 {
+        true -> {
+            places_partial[1] = |cleanup|::PlaceUse { owned: 3u64, previous: 0u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    input.struct_arg_count = 3u64;
+    check(!|cleanup|::carry(@input, @direct_forward_roots, @mutable flow, 4u64));
+
+    |cleanup|::release(move flow);
+}
