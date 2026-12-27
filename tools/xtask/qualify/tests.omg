@@ -1439,8 +1439,19 @@ machine test_sample_rel_path_and_targets()
                 }
             }
     };
+    let fingerprint_auth_ok: bool8 = |producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"target-cpu=x86-64-v3\"]}", "1")
+        && !|producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"opt-level=0\"]}", "1") && !|producer_pin|::authenticate_fingerprint_contents(
+        "{\"rustflags\":[\"-Copt-level=0\"]}",
+        "1"
+    ) && !|producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"--codegen\",\"opt-level=0\"]}", "1") && !|producer_pin|::authenticate_fingerprint_contents(
+        "{\"rustflags\":[\"--codegen=opt-level=0\"]}",
+        "2"
+    ) && !|producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"@hidden-options\"]}", "1") && !|producer_pin|::authenticate_fingerprint_contents(
+        "{\"rustflags\":[]}",
+        "0"
+    ) && |producer_pin|::authenticate_fingerprint_contents("{\"rustflags\":[\"-C\",\"target-cpu=native\"]}", "2");
     expect_true(paths_ok && targets_ok && host_and_wasm_admission_ok && fixture_target_ok && explicit_empty_target_preserved && windows_drive_paths_ok
-        && incomplete_contract_ok && candidate_paths_ok && library_env_passed);
+        && incomplete_contract_ok && candidate_paths_ok && library_env_passed && fingerprint_auth_ok);
 
     machine has_env_entry(
         env_list: @|page_arena|::TextList,
