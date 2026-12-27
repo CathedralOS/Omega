@@ -1023,3 +1023,509 @@ public machine test_layout_budgets_slice_borrows_and_accessor_gate()
         @segs_plain[..]
     ));
 }
+
+public machine test_probe_fold_fixpoint_claims_and_short_circuit()
+    satisfies AbstractInliningTests::run
+    crashes? Trap {
+    // 1. Plain cross-ISA Avx2 probe on AArch64 with empty claims folds branch and prunes dead arm.
+    let plain_blocks_init: [|prov|::ProbeFoldBlockDesc; 3] = [
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 1u64,
+            is_entry: true,
+            op_start: 0u64,
+            op_len: 1u64,
+            terminator_kind: |prov|::PROBE_TERM_CONDITIONAL,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 10u64,
+            when_true_target: 2u64,
+            when_false_target: 3u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 2u64,
+            is_entry: false,
+            op_start: 1u64,
+            op_len: 1u64,
+            terminator_kind: |prov|::PROBE_TERM_OTHER,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 0u64,
+            when_true_target: 0u64,
+            when_false_target: 0u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 1u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 3u64,
+            is_entry: false,
+            op_start: 2u64,
+            op_len: 1u64,
+            terminator_kind: |prov|::PROBE_TERM_OTHER,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 0u64,
+            when_true_target: 0u64,
+            when_false_target: 0u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        }
+    ];
+    let plain_ops_init: [|prov|::ProbeFoldOpDesc; 3] = [
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_CPU_FEATURE_PROBE,
+            feature_tag: |prov|::PROBE_FEATURE_X86_AVX2,
+            bool_value: false,
+            has_result: true,
+            result_value: 10u64,
+            operand_left: 0u64,
+            operand_right: 0u64,
+            has_introduced_place: false,
+            introduced_place: 0u64
+        },
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_OTHER,
+            feature_tag: 0u8,
+            bool_value: false,
+            has_result: false,
+            result_value: 0u64,
+            operand_left: 0u64,
+            operand_right: 0u64,
+            has_introduced_place: true,
+            introduced_place: 77u64
+        },
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_OTHER,
+            feature_tag: 0u8,
+            bool_value: false,
+            has_result: false,
+            result_value: 0u64,
+            operand_left: 0u64,
+            operand_right: 0u64,
+            has_introduced_place: true,
+            introduced_place: 55u64
+        }
+    ];
+    let empty_bindings: [|prov|::ProbeFoldJumpBinding; 0] = [];
+    let dead_param_places: [u64; 1] = [88u64];
+    let empty_claims: [u64; 0] = [];
+    let non_conflicting_claims: [u64; 1] = [55u64];
+    let conflicting_op_claims: [u64; 1] = [77u64];
+    let conflicting_param_claims: [u64; 1] = [88u64];
+    mutable blocks: [|prov|::ProbeFoldBlockDesc; 3] = plain_blocks_init;
+    mutable backup_blocks: [|prov|::ProbeFoldBlockDesc; 3] = plain_blocks_init;
+    mutable ops: [|prov|::ProbeFoldOpDesc; 3] = plain_ops_init;
+    mutable backup_ops: [|prov|::ProbeFoldOpDesc; 3] = plain_ops_init;
+    mutable const_bools: [|prov|::ProbeConstBoolEntry; 8] = [
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false },
+        |prov|::ProbeConstBoolEntry { value_id: 0u64, value: false }
+    ];
+    mutable alive_blocks: [bool8; 3] = [true, true, true];
+    mutable pred_counts: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable reachable: [bool8; 3] = [false, false, false];
+    mutable worklist: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let empty_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_AARCH64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @empty_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(empty_res.ok && empty_res.changed && !empty_res.rolled_back_for_claim);
+    require_true(empty_res.folded_probe_count == 1u64 && empty_res.folded_branch_count == 1u64 && empty_res.pruned_block_count == 1u64);
+    require_true(ops[0u64].kind == |prov|::PROBE_OP_BOOL_CONST && !ops[0u64].bool_value);
+    require_true(blocks[0u64].terminator_kind == |prov|::PROBE_TERM_JUMP && blocks[0u64].when_true_target == 3u64);
+    require_true(alive_blocks[0u64] && !alive_blocks[1u64] && alive_blocks[2u64]);
+
+    // 2. Non-conflicting claim (in surviving block 3) still allows folding.
+    blocks = plain_blocks_init;
+    ops = plain_ops_init;
+    let non_conflict_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_AARCH64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @non_conflicting_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(non_conflict_res.ok && non_conflict_res.changed && !non_conflict_res.rolled_back_for_claim && !alive_blocks[1u64]);
+
+    // 3. Conflicting claim on eliminated block's introduced op place rolls back completely.
+    blocks = plain_blocks_init;
+    ops = plain_ops_init;
+    let op_conflict_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_AARCH64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @conflicting_op_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(op_conflict_res.ok && !op_conflict_res.changed && op_conflict_res.rolled_back_for_claim);
+    require_true(ops[0u64].kind == |prov|::PROBE_OP_CPU_FEATURE_PROBE && blocks[0u64].terminator_kind == |prov|::PROBE_TERM_CONDITIONAL);
+    require_true(alive_blocks[0u64] && alive_blocks[1u64] && alive_blocks[2u64]);
+
+    // 4. Conflicting claim on eliminated block's structural parameter rolls back completely.
+    blocks = plain_blocks_init;
+    ops = plain_ops_init;
+    let param_conflict_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_AARCH64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @conflicting_param_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(param_conflict_res.ok && !param_conflict_res.changed && param_conflict_res.rolled_back_for_claim);
+    require_true(ops[0u64].kind == |prov|::PROBE_OP_CPU_FEATURE_PROBE && alive_blocks[1u64]);
+
+    // 5. Same-ISA Avx2 probe on x86_64 must NOT fold; AArch64 Neon on x86_64 DOES fold.
+    blocks = plain_blocks_init;
+    ops = plain_ops_init;
+    let same_isa_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_X86_64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @empty_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(same_isa_res.ok && !same_isa_res.changed && ops[0u64].kind == |prov|::PROBE_OP_CPU_FEATURE_PROBE);
+
+    blocks = plain_blocks_init;
+    ops = plain_ops_init;
+    ops[0u64] = |prov|::ProbeFoldOpDesc {
+        kind: |prov|::PROBE_OP_CPU_FEATURE_PROBE,
+        feature_tag: |prov|::PROBE_FEATURE_AARCH64_NEON,
+        bool_value: false,
+        has_result: true,
+        result_value: 10u64,
+        operand_left: 0u64,
+        operand_right: 0u64,
+        has_introduced_place: false,
+        introduced_place: 0u64
+    };
+    let neon_on_x86_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_X86_64,
+        @mutable blocks[..],
+        @mutable backup_blocks[..],
+        @mutable ops[..],
+        @mutable backup_ops[..],
+        @empty_bindings[..],
+        @dead_param_places[..],
+        @empty_claims[..],
+        @mutable const_bools[..],
+        @mutable alive_blocks[..],
+        @mutable pred_counts[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    require_true(neon_on_x86_res.ok && neon_on_x86_res.changed && neon_on_x86_res.pruned_block_count == 1u64 && !alive_blocks[1u64]);
+
+    // 6. Short-circuit `Avx2 && cond`: after entry folds to false -> block 3, single-pred Jump
+    // propagates `false` into join param 30, then `BooleanNot(30) == false` folds block 3 -> block 5.
+    mutable sc_blocks: [|prov|::ProbeFoldBlockDesc; 5] = [
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 1u64,
+            is_entry: true,
+            op_start: 0u64,
+            op_len: 2u64,
+            terminator_kind: |prov|::PROBE_TERM_CONDITIONAL,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 10u64,
+            when_true_target: 2u64,
+            when_false_target: 3u64,
+            binding_start: 0u64,
+            binding_len: 2u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 2u64,
+            is_entry: false,
+            op_start: 2u64,
+            op_len: 0u64,
+            terminator_kind: |prov|::PROBE_TERM_JUMP,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 0u64,
+            when_true_target: 3u64,
+            when_false_target: 3u64,
+            binding_start: 2u64,
+            binding_len: 1u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 3u64,
+            is_entry: false,
+            op_start: 2u64,
+            op_len: 2u64,
+            terminator_kind: |prov|::PROBE_TERM_CONDITIONAL,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 32u64,
+            when_true_target: 4u64,
+            when_false_target: 5u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 4u64,
+            is_entry: false,
+            op_start: 4u64,
+            op_len: 0u64,
+            terminator_kind: |prov|::PROBE_TERM_OTHER,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 0u64,
+            when_true_target: 0u64,
+            when_false_target: 0u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        },
+        |prov|::ProbeFoldBlockDesc {
+            block_id: 5u64,
+            is_entry: false,
+            op_start: 4u64,
+            op_len: 0u64,
+            terminator_kind: |prov|::PROBE_TERM_OTHER,
+            jump_binding_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            condition_value: 0u64,
+            when_true_target: 0u64,
+            when_false_target: 0u64,
+            binding_start: 0u64,
+            binding_len: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64
+        }
+    ];
+    mutable sc_backup_blocks: [|prov|::ProbeFoldBlockDesc; 5] = sc_blocks;
+    mutable sc_ops: [|prov|::ProbeFoldOpDesc; 4] = [
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_CPU_FEATURE_PROBE,
+            feature_tag: |prov|::PROBE_FEATURE_X86_AVX2,
+            bool_value: false,
+            has_result: true,
+            result_value: 10u64,
+            operand_left: 0u64,
+            operand_right: 0u64,
+            has_introduced_place: false,
+            introduced_place: 0u64
+        },
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_BOOL_CONST,
+            feature_tag: 0u8,
+            bool_value: false,
+            has_result: true,
+            result_value: 20u64,
+            operand_left: 0u64,
+            operand_right: 0u64,
+            has_introduced_place: false,
+            introduced_place: 0u64
+        },
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_BOOL_NOT,
+            feature_tag: 0u8,
+            bool_value: false,
+            has_result: true,
+            result_value: 31u64,
+            operand_left: 30u64,
+            operand_right: 0u64,
+            has_introduced_place: false,
+            introduced_place: 0u64
+        },
+        |prov|::ProbeFoldOpDesc {
+            kind: |prov|::PROBE_OP_BOOL_EQUAL,
+            feature_tag: 0u8,
+            bool_value: false,
+            has_result: true,
+            result_value: 32u64,
+            operand_left: 31u64,
+            operand_right: 20u64,
+            has_introduced_place: false,
+            introduced_place: 0u64
+        }
+    ];
+    mutable sc_backup_ops: [|prov|::ProbeFoldOpDesc; 4] = sc_ops;
+    let sc_bindings: [|prov|::ProbeFoldJumpBinding; 3] = [
+        |prov|::ProbeFoldJumpBinding {
+            edge_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            parameter_value: 30u64,
+            argument_value: 99u64
+        },
+        |prov|::ProbeFoldJumpBinding {
+            edge_slot: |prov|::PROBE_EDGE_SLOT_FALSE,
+            parameter_value: 30u64,
+            argument_value: 20u64
+        },
+        |prov|::ProbeFoldJumpBinding {
+            edge_slot: |prov|::PROBE_EDGE_SLOT_TRUE_OR_JUMP,
+            parameter_value: 30u64,
+            argument_value: 99u64
+        }
+    ];
+    mutable sc_alive: [bool8; 5] = [true, true, true, true, true];
+    mutable sc_preds: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable sc_reach: [bool8; 5] = [false, false, false, false, false];
+    mutable sc_work: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_params: [u64; 0] = [];
+    let sc_res: |prov|::ProbeFoldSummary = |prov|::fold_impossible_cpu_feature_probes_fixpoint(
+        |prov|::PROBE_ARCH_AARCH64,
+        @mutable sc_blocks[..],
+        @mutable sc_backup_blocks[..],
+        @mutable sc_ops[..],
+        @mutable sc_backup_ops[..],
+        @sc_bindings[..],
+        @empty_params[..],
+        @empty_claims[..],
+        @mutable const_bools[..],
+        @mutable sc_alive[..],
+        @mutable sc_preds[..],
+        @mutable sc_reach[..],
+        @mutable sc_work[..]
+    );
+    require_true(sc_res.ok && sc_res.changed && !sc_res.rolled_back_for_claim);
+    require_true(sc_res.folded_probe_count == 1u64 && sc_res.folded_branch_count == 2u64 && sc_res.pruned_block_count == 2u64);
+    require_true(sc_alive[0u64] && !sc_alive[1u64] && sc_alive[2u64] && !sc_alive[3u64] && sc_alive[4u64]);
+}
+
+public machine test_compute_reachable_from_roots()
+    satisfies AbstractInliningTests::run
+    crashes? Trap {
+    let functions: [|ai|::FunctionReachabilityRow; 5] = [
+        |ai|::FunctionReachabilityRow { machine_id: 1u64, ref_start: 0u64, ref_len: 3u64 },
+        |ai|::FunctionReachabilityRow { machine_id: 2u64, ref_start: 0u64, ref_len: 0u64 },
+        |ai|::FunctionReachabilityRow { machine_id: 3u64, ref_start: 0u64, ref_len: 0u64 },
+        |ai|::FunctionReachabilityRow { machine_id: 4u64, ref_start: 0u64, ref_len: 0u64 },
+        |ai|::FunctionReachabilityRow { machine_id: 5u64, ref_start: 0u64, ref_len: 0u64 }
+    ];
+    let ref_ops_ok: [|ai|::MachineRefOpDesc; 3] = [
+        |ai|::MachineRefOpDesc {
+            kind: |ai|::REF_OP_DIRECT_CALL,
+            target_machine_id: 2u64,
+            descriptor_id: 0u64
+        },
+        |ai|::MachineRefOpDesc {
+            kind: |ai|::REF_OP_SELECT_MACHINE,
+            target_machine_id: 0u64,
+            descriptor_id: 10u64
+        },
+        |ai|::MachineRefOpDesc {
+            kind: |ai|::REF_OP_EXTERNAL_OR_LEAF,
+            target_machine_id: 0u64,
+            descriptor_id: 0u64
+        }
+    ];
+    let descriptors: [|ai|::MachineDescriptorEntry; 1] = [|ai|::MachineDescriptorEntry { descriptor_id: 10u64, machine_id: 3u64 }];
+    let roots: [u64; 2] = [1u64, 5u64];
+    mutable reachable_out: [bool8; 5] = [false, false, false, false, false];
+    mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let ok_res: |ai|::ReachabilityResult = |ai|::compute_reachable_from_roots(
+        @functions[..],
+        @ref_ops_ok[..],
+        @descriptors[..],
+        @roots[..],
+        @mutable reachable_out[..],
+        @mutable worklist[..]
+    );
+    require_true(ok_res.ok && ok_res.reachable_count == 4u64 && ok_res.pruned_count == 1u64);
+    require_true(reachable_out[0u64] && reachable_out[1u64] && reachable_out[2u64] && !reachable_out[3u64] && reachable_out[4u64]);
+
+    // Missing SelectMachine descriptor must fail closed.
+    let empty_descs: [|ai|::MachineDescriptorEntry; 0] = [];
+    let missing_res: |ai|::ReachabilityResult = |ai|::compute_reachable_from_roots(
+        @functions[..],
+        @ref_ops_ok[..],
+        @empty_descs[..],
+        @roots[..],
+        @mutable reachable_out[..],
+        @mutable worklist[..]
+    );
+    require_true(!missing_res.ok);
+
+    // Unknown op tag must fail closed.
+    let bad_ops: [|ai|::MachineRefOpDesc; 3] = [
+        |ai|::MachineRefOpDesc { kind: 99u8, target_machine_id: 2u64, descriptor_id: 0u64 },
+        |ai|::MachineRefOpDesc {
+            kind: |ai|::REF_OP_NONE,
+            target_machine_id: 0u64,
+            descriptor_id: 0u64
+        },
+        |ai|::MachineRefOpDesc {
+            kind: |ai|::REF_OP_NONE,
+            target_machine_id: 0u64,
+            descriptor_id: 0u64
+        }
+    ];
+    let bad_res: |ai|::ReachabilityResult = |ai|::compute_reachable_from_roots(
+        @functions[..],
+        @bad_ops[..],
+        @descriptors[..],
+        @roots[..],
+        @mutable reachable_out[..],
+        @mutable worklist[..]
+    );
+    require_true(!bad_res.ok);
+
+    // Single-function roster skips pruning (fails closed with ok: false).
+    let single_fn: [|ai|::FunctionReachabilityRow; 1] = [|ai|::FunctionReachabilityRow { machine_id: 1u64, ref_start: 0u64, ref_len: 0u64 }];
+    let single_res: |ai|::ReachabilityResult = |ai|::compute_reachable_from_roots(
+        @single_fn[..],
+        @ref_ops_ok[..],
+        @descriptors[..],
+        @roots[..],
+        @mutable reachable_out[..],
+        @mutable worklist[..]
+    );
+    require_true(!single_res.ok);
+}
