@@ -293,15 +293,10 @@ machine operands(
         _ -> {
             let value: @[u8] = |selected|::declared(pool, names[index]);
             let span: |contract|::TextSpan = append(text, @mutable roster.writer, value);
-            value.length != 0 && roster.writer.ok && |dyn|::push_in_place::<|contract|::TextSpan>(@mutable roster.spans, span) && operands(
-                pool,
-                names,
-                text,
-                roster,
-                reach,
-                index + 1,
-                limit
-            )
+            transition value.length != 0 && roster.writer.ok && |dyn|::push_in_place::<|contract|::TextSpan>(@mutable roster.spans, span) {
+                false -> false,
+                true -> operands(pool, names, text, roster, reach, index + 1, limit)
+            }
         }
     }
 }
