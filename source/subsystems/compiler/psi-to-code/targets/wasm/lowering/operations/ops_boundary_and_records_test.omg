@@ -232,3 +232,87 @@ public machine test_resident_slice_descriptor(
     require_ok(bufs.ops[3u64].imm_u32 == view.descriptor && bufs.ops[4u64].imm_u32 == view.count);
     require_ok(bufs.ops[5u64].kind == |am|::OP_I64_STORE && bufs.ops[5u64].mem_offset == 8u64);
 }
+
+public machine test_resident_custody_transitions(
+    bufs: @mutable OpsBoundaryTestBufs
+)
+    satisfies WasmOpsBoundaryTests::run
+    crashes? Trap
+{
+    require_ok(bufs.ops.length == 64u64);
+    // Positive twins: AdoptZeroed and RetirePlain with structural result and known zero-byte layout emit 0 ops.
+    let adopt_req: |obr|::ResidentCustodyRequest = |obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        has_structural_result: true,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: true,
+        layout_byte_size: 0u64
+    };
+    let adopt_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(adopt_req);
+    require_ok(adopt_res.status == |obr|::CUSTODY_OK && adopt_res.registered_place && adopt_res.place == 42u64 && adopt_res.structural_type == 99u64
+        && adopt_res.emitted_op_count == 0u64);
+
+    let retire_req: |obr|::ResidentCustodyRequest = |obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_RETIRE_PLAIN,
+        has_structural_result: true,
+        result_place: 77u64,
+        result_structural_type: 123u64,
+        has_known_layout: true,
+        layout_byte_size: 0u64
+    };
+    let retire_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(retire_req);
+    require_ok(retire_res.status == |obr|::CUSTODY_OK && retire_res.registered_place && retire_res.place == 77u64 && retire_res.structural_type == 123u64
+        && retire_res.emitted_op_count == 0u64);
+
+    // Negative twins: runtime-effect ops (ZeroInitialize, Relocate), unknown op, non-structural result, missing layout, and non-zero size fail closed.
+    let zero_init_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
+        has_structural_result: true,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: true,
+        layout_byte_size: 0u64
+    });
+    require_ok(zero_init_res.status == |obr|::CUSTODY_ERR_UNSUPPORTED_OP && !zero_init_res.registered_place);
+
+    let relocate_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_RELOCATE,
+        has_structural_result: true,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: true,
+        layout_byte_size: 0u64
+    });
+    require_ok(relocate_res.status == |obr|::CUSTODY_ERR_UNSUPPORTED_OP && !relocate_res.registered_place);
+
+    let non_struct_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        has_structural_result: false,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: true,
+        layout_byte_size: 0u64
+    });
+    require_ok(non_struct_res.status == |obr|::CUSTODY_ERR_NON_STRUCTURAL_RESULT && !non_struct_res.registered_place);
+
+    let no_layout_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        has_structural_result: true,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: false,
+        layout_byte_size: 0u64
+    });
+    require_ok(no_layout_res.status == |obr|::CUSTODY_ERR_UNKNOWN_LAYOUT && !no_layout_res.registered_place);
+
+    let nonzero_res: |obr|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|obr|::ResidentCustodyRequest {
+        operation: |obr|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        has_structural_result: true,
+        result_place: 42u64,
+        result_structural_type: 99u64,
+        has_known_layout: true,
+        layout_byte_size: 8u64
+    });
+    require_ok(nonzero_res.status == |obr|::CUSTODY_ERR_NON_ZERO_SIZE && !nonzero_res.registered_place);
+}
