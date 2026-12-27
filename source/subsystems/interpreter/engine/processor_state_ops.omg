@@ -373,3 +373,140 @@ machine exec_read_segment_selector(
     };
     outcome
 }
+
+// Tag 154: FxState { operation: Save(0)|Restore(1), source: Argument }.
+// Mirrors `validate_fx_state` (`storage_foundations.rs:695-726`) and
+// `execution.rs:605-611`: Save requires MutableBorrow or WriteOnlyBorrow,
+// Restore requires SharedBorrow or MutableBorrow; static 512-byte u8 buffer
+// shape validation belongs to wire foundation validation.
+machine exec_fx_state(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 154u8 });
+    let outcome: |eng|::OpOutcome = match {
+        !is_unit_result(site) || site.structural_type != 0u64 -> malformed,
+        site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> malformed,
+        _ -> {
+            let bounded: @[u8] = @semantic[..site.payload_end];
+            let action: |wire|::ReadU8Result = |wire|::read_u8(reader, bounded);
+            match action.status != |codec|::CODEC_OK || action.value > 1u8 {
+                true -> malformed,
+                false -> {
+                    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, bounded, stypes, vm);
+                    let access: u8 = source_arg.binding.access;
+                    let access_ok: bool8 = match action.value == 0u8 {
+                        true -> access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW,
+                        false -> access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+                    };
+                    match source_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && access_ok {
+                        true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        false -> malformed
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_privilege_exit_operands(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @|st|::InterpreterState,
+    remaining_operands: u64
+) -> bool8
+    terminates by remaining_operands
+{
+    let outcome: bool8 = match remaining_operands == 0u64 {
+        true -> true,
+        false -> {
+            let operand_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match operand_id.status == |codec|::CODEC_OK && has_unsigned_scalar(vm, operand_id.value, 64u16) {
+                false -> false,
+                true -> validate_privilege_exit_operands(reader, semantic, vm, remaining_operands - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Terminator 21: PrivilegeExit { edge, machine_control, interrupt_control,
+// kind, operands, restored_registers }. Mirrors `machine_foundations.rs:450-516`
+// and `execution.rs:860-866`: static [u64; 15] register-block shape validation
+// belongs to wire foundation validation.
+machine exec_privilege_exit(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 138u8 });
+    let edge_status: u8 = |wire|::read_id(reader, semantic).status;
+    let machine_service_status: u8 = match edge_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic).status,
+        false -> edge_status
+    };
+    let interrupt_service_status: u8 = match machine_service_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic).status,
+        false -> machine_service_status
+    };
+    let exit_kind: |wire|::ReadU8Result = match interrupt_service_status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: interrupt_service_status, value: 255u8 }
+    };
+    let outcome: |eng|::OpOutcome = match exit_kind.status != |codec|::CODEC_OK {
+        true -> malformed,
+        false -> {
+            let expected_operands: u32 = match exit_kind.value {
+                0u8 -> 5u32,
+                1u8 -> 2u32,
+                2u8 -> 5u32,
+                3u8 -> 3u32,
+                _ -> 255u32
+            };
+            let operand_count: |wire|::ReadU32Result = match expected_operands != 255u32 {
+                true -> |wire|::read_u32(reader, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u32 }
+            };
+            match operand_count.status != |codec|::CODEC_OK || operand_count.value != expected_operands {
+                true -> malformed,
+                false -> {
+                    let operands_ok: bool8 = validate_privilege_exit_operands(reader, semantic, vm, operand_count.value as u64);
+                    let has_registers: |wire|::ReadBoolResult = match operands_ok {
+                        true -> |wire|::read_bool(reader, semantic),
+                        false -> |wire|::ReadBoolResult {
+                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                value: false
+                            }
+                    };
+                    let expects_registers: bool8 = exit_kind.value >= 2u8;
+                    match has_registers.status != |codec|::CODEC_OK || has_registers.value != expects_registers {
+                        true -> malformed,
+                        false -> {
+                            let registers_ok: bool8 = match has_registers.value {
+                                false -> true,
+                                true -> {
+                                    let regs_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
+                                    regs_arg.status == |codec|::CODEC_OK && (regs_arg.binding.access == |tags|::ACCESS_SHARED_BORROW || regs_arg.binding.access == |tags|::ACCESS_MUTABLE_BORROW)
+                                }
+                            };
+                            let assembly_exit: |wire|::ReadBoolResult = match registers_ok {
+                                true -> |wire|::read_bool(reader, semantic),
+                                false -> |wire|::ReadBoolResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: true }
+                            };
+                            match assembly_exit.status == |codec|::CODEC_OK && !assembly_exit.value {
+                                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                                false -> malformed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
