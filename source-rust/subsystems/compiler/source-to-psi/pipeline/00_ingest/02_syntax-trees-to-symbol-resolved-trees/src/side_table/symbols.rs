@@ -378,9 +378,14 @@ impl NamePool {
     }
 
     pub(super) fn spelling(&self, name_id: u32) -> Option<&str> {
+        std::str::from_utf8(self.spelling_bytes(name_id)?).ok()
+    }
+
+    #[inline]
+    fn spelling_bytes(&self, name_id: u32) -> Option<&[u8]> {
         let name_id = if let Some(installed) = &self.installed {
             if name_id as usize <= installed.spans.len() {
-                return installed.spelling(name_id);
+                return installed.spelling_bytes(name_id);
             }
             name_id - installed.spans.len() as u32
         } else {
@@ -388,7 +393,7 @@ impl NamePool {
         };
         let &(offset, length) = self.spans.get(name_id.checked_sub(1)? as usize)?;
         let start = offset as usize;
-        std::str::from_utf8(self.bytes.get(start..start + length as usize)?).ok()
+        self.bytes.get(start..start + length as usize)
     }
 
     #[inline]
@@ -637,6 +642,16 @@ impl DeclarationTables {
     }
 }
 
+/// A successful lexical runtime lookup remains valid in the same scope
+/// until another binding of that spelling is installed or the body ends.
+#[derive(Clone, Copy)]
+struct RuntimeLookup {
+    scope: SymbolId,
+    name_id: u32,
+    namespace: u32,
+    symbol: SymbolId,
+}
+
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
 #[derive(Clone)]
 pub(crate) struct SideTableSymbolIndex {
@@ -648,19 +663,23 @@ pub(crate) struct SideTableSymbolIndex {
     pub(super) local: DeclarationTables,
     parent_name_key_count: usize,
     /// When active, `insert_symbol` writes body-local symbols into the
-    /// reusable transient workspace below and resets it in O(dirty) between
+    /// reusable transient workspace below and resets it in O(1) between
     /// root items instead of growing the permanent declaration hash table.
     transient_active: bool,
+    last_runtime: Option<RuntimeLookup>,
     /// Monotonically increasing zero-based slot index assigned to transient
     /// symbols so emitted `SymbolId`s stay globally unique and deterministic.
     next_transient_symbol_index: usize,
     /// Starting zero-based slot index of `transient_records` for the active body.
     transient_base_index: usize,
     transient_records: Vec<SymbolRecord>,
-    transient_buckets: Vec<ParentNameBucket>,
+    /// One-based global symbol slots double as epoch stamps. A slot at or
+    /// below transient_base_index belongs to an earlier body (or is zero).
+    /// The active records themselves hold the full key for collision checks.
+    transient_buckets: Vec<u32>,
     transient_key_count: usize,
-    /// Exact bucket indices written in `transient_buckets` during the active body.
-    dirty_transient_buckets: Vec<usize>,
+    /// Interned field names staged until the proof scope can expose them.
+    pub(super) pending_fields: Vec<u32>,
     /// Per-body widened bloom masks `(decl_slot, added_bloom)` for permanent
     /// declaration parents so `installed` stays strictly immutable during body resolution.
     transient_decl_blooms: Vec<(usize, u64)>,
@@ -735,9 +754,9 @@ impl SideTableSymbolIndex {
         self.code_layout_modules.clear();
         let installed = Arc::new(std::mem::take(&mut self.names));
         self.names.installed = Some(installed);
+        self.pending_fields = Vec::new();
         self.transient_buckets = Vec::new();
         self.transient_records = Vec::new();
-        self.dirty_transient_buckets = Vec::new();
         self.transient_decl_blooms = Vec::new();
         self.transient_decl_bloom_union = 0;
     }
@@ -767,10 +786,11 @@ impl SideTableSymbolIndex {
     }
 
     pub(crate) fn with_table_counts(counts: SyntaxTableCounts) -> Self {
-        let estimated_symbols = counts.item_count.saturating_mul(8).saturating_add(256);
-        let estimated_pkeys = counts.item_count.saturating_mul(7).saturating_add(256);
+        // Reserve for the declaration, signature and parameter. Body-local
+        // bindings now live entirely in the reusable transient workspace.
+        let estimated_symbols = counts.item_count.saturating_mul(3).saturating_add(256);
         let estimated_names = counts.item_count.saturating_mul(2).saturating_add(256);
-        let bucket_capacity = estimated_pkeys
+        let bucket_capacity = estimated_symbols
             .saturating_mul(10)
             .div_ceil(7)
             .next_power_of_two()
@@ -793,12 +813,13 @@ impl SideTableSymbolIndex {
             },
             parent_name_key_count: 0,
             transient_active: false,
+            last_runtime: None,
             next_transient_symbol_index: 0,
             transient_base_index: 0,
             transient_records: Vec::new(),
             transient_buckets: Vec::new(),
             transient_key_count: 0,
-            dirty_transient_buckets: Vec::new(),
+            pending_fields: Vec::new(),
             transient_decl_blooms: Vec::new(),
             transient_decl_bloom_union: 0,
             build_prelude_module: None,
@@ -957,15 +978,27 @@ impl SideTableSymbolIndex {
         self.transient_active = true;
     }
 
-    /// O(dirty) high-water-mark reset of the per-body transient symbol workspace:
-    /// clears only the touched buckets in `transient_buckets` and restores only
-    /// permanent declaration bloom filters widened during this body.
+    /// Reuse record offset zero while retiring every old bucket at once.
+    /// Symbol slots are checked on insertion and never wrap or get recycled.
     #[inline]
-    pub(crate) fn reset_body_scope(&mut self) {
-        if !self.dirty_transient_buckets.is_empty() {
-            for bucket in self.dirty_transient_buckets.drain(..) {
-                self.transient_buckets[bucket] = ParentNameBucket::default();
-            }
+    pub(crate) fn reset_body_scope(
+        &mut self,
+        pending: &mut Vec<(syntax_trees::expression::ExpressionHandle, u16)>,
+    ) {
+        debug_assert!(pending.is_empty() && self.pending_fields.is_empty());
+        // Limit retained scratch, never the set of legal programs. A large
+        // body can grow its working set without pinning it for later units.
+        let retained = self.transient_records.capacity() * size_of::<SymbolRecord>()
+            + self.transient_buckets.capacity() * size_of::<u32>()
+            + self.transient_decl_blooms.capacity() * size_of::<(usize, u64)>()
+            + self.pending_fields.capacity() * size_of::<u32>()
+            + pending.capacity() * size_of::<(syntax_trees::expression::ExpressionHandle, u16)>();
+        if retained > 256 * 1024 {
+            self.transient_records = Vec::new();
+            self.transient_buckets = Vec::new();
+            self.transient_decl_blooms = Vec::new();
+            self.pending_fields = Vec::new();
+            *pending = Vec::new();
         }
         if self.transient_decl_bloom_union != 0 {
             self.transient_decl_blooms.clear();
@@ -974,6 +1007,7 @@ impl SideTableSymbolIndex {
         self.transient_records.clear();
         self.transient_key_count = 0;
         self.transient_base_index = self.next_transient_symbol_index;
+        self.last_runtime = None;
         self.transient_active = false;
     }
 
@@ -1121,26 +1155,41 @@ impl SideTableSymbolIndex {
         self.local.parent_name_buckets = buckets;
     }
 
-    pub(super) fn grow_transient_buckets(&mut self, new_capacity: usize) {
-        let capacity = new_capacity.next_power_of_two().max(128);
+    fn grow_transient_buckets(&mut self, capacity: usize) {
         let mask = capacity - 1;
-        let mut buckets = vec![ParentNameBucket::default(); capacity];
-        self.dirty_transient_buckets.clear();
-        for &entry in &self.transient_buckets {
-            if entry.last == 0 {
+        let mut buckets = vec![0; capacity];
+        for &last in &self.transient_buckets {
+            if last as usize <= self.transient_base_index {
                 continue;
             }
-            let Some(parent) = SymbolId::new(entry.parent_raw) else {
-                continue;
-            };
-            let mut bucket = (hash_parent_name(parent, entry.name_id) as usize) & mask;
-            while buckets[bucket].last != 0 {
+            let record = &self.transient_records[last as usize - self.transient_base_index - 1];
+            let parent = record.parent().expect("named child has a parent");
+            let mut bucket = hash_parent_name(parent, record.name_id) as usize & mask;
+            while buckets[bucket] != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = entry;
-            self.dirty_transient_buckets.push(bucket);
+            buckets[bucket] = last;
         }
         self.transient_buckets = buckets;
+    }
+
+    /// Return the matching bucket and chain head, or the first free bucket
+    /// and zero. Growth keeps at least one bucket free in the current epoch.
+    #[inline(always)]
+    fn probe_transient(&self, parent_raw: u32, name_id: u32, hash: usize) -> (usize, u32) {
+        let mask = self.transient_buckets.len() - 1;
+        let mut bucket = hash & mask;
+        loop {
+            let last = self.transient_buckets[bucket];
+            if last as usize <= self.transient_base_index {
+                return (bucket, 0);
+            }
+            let record = &self.transient_records[last as usize - self.transient_base_index - 1];
+            if record.parent_raw == parent_raw && record.name_id == name_id {
+                return (bucket, last);
+            }
+            bucket = (bucket + 1) & mask;
+        }
     }
 
     #[inline(always)]
@@ -1170,12 +1219,6 @@ impl SideTableSymbolIndex {
             );
         }
         0
-    }
-
-    #[inline(always)]
-    pub(super) fn lookup_decl_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
-        let hash = hash_parent_name(parent, name_id) as usize;
-        self.lookup_decl_parent_name_last_hashed(parent.raw(), name_id, hash)
     }
 
     #[inline(always)]
@@ -1235,12 +1278,7 @@ impl SideTableSymbolIndex {
                 return 0;
             }
             let hash = hash_parent_name(parent, name_id) as usize;
-            return Self::lookup_bucket_hashed(
-                &self.transient_buckets,
-                parent.raw(),
-                name_id,
-                hash,
-            );
+            return self.probe_transient(parent.raw(), name_id, hash).1;
         }
         let mut hash: usize = 0;
         let mut hashed = false;
@@ -1249,8 +1287,7 @@ impl SideTableSymbolIndex {
         {
             hash = hash_parent_name(parent, name_id) as usize;
             hashed = true;
-            let found =
-                Self::lookup_bucket_hashed(&self.transient_buckets, parent.raw(), name_id, hash);
+            let found = self.probe_transient(parent.raw(), name_id, hash).1;
             if found != 0 {
                 return found;
             }
@@ -1285,6 +1322,27 @@ impl SideTableSymbolIndex {
         )
     }
 
+    /// A plain runtime reference needs neither overload selection nor
+    /// static arguments. Check the full interned spelling before bypassing
+    /// the general expression and qualified-path walkers.
+    #[inline]
+    pub(super) fn repeated_runtime_binding(
+        &self,
+        scope: SymbolId,
+        namespace: u32,
+        text: &str,
+    ) -> Option<SymbolId> {
+        let binding = self.last_runtime?;
+        if binding.scope == scope
+            && binding.namespace == namespace
+            && self.names.spelling_bytes(binding.name_id)? == text.as_bytes()
+        {
+            Some(binding.symbol)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn insert_symbol(
         &mut self,
         kind: SideTableSymbolKind,
@@ -1294,6 +1352,12 @@ impl SideTableSymbolIndex {
         is_public: bool,
         item_handle: Option<ItemHandle>,
     ) -> SymbolId {
+        if self
+            .last_runtime
+            .is_some_and(|binding| binding.name_id == name_id)
+        {
+            self.last_runtime = None;
+        }
         let source_id_raw = u32::try_from(source_id.0).expect("source ID fits in u32");
         let record = SymbolRecord {
             child_name_bloom: 0,
@@ -1411,35 +1475,20 @@ impl SideTableSymbolIndex {
             let parent_raw = parent_id.raw();
             let one_based =
                 u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
-            let mask = self.transient_buckets.len() - 1;
-            let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
-            loop {
-                let entry_last = self.transient_buckets[bucket].last;
-                if entry_last == 0 {
-                    let decl_prev = if parent_slot < self.declaration_count() {
-                        self.lookup_decl_parent_name_last(parent_id, name_id)
-                    } else {
-                        0
-                    };
-                    self.transient_records[local_offset].parent_name_prev = decl_prev;
-                    self.transient_buckets[bucket] = ParentNameBucket {
-                        parent_raw,
-                        name_id,
-                        last: one_based,
-                    };
-                    self.dirty_transient_buckets.push(bucket);
-                    self.transient_key_count += 1;
-                    break;
+            let hash = hash_parent_name(parent_id, name_id) as usize;
+            let (bucket, previous) = self.probe_transient(parent_raw, name_id, hash);
+            let predecessor = if previous == 0 {
+                self.transient_key_count += 1;
+                if parent_slot < self.declaration_count() {
+                    self.lookup_decl_parent_name_last_hashed(parent_raw, name_id, hash)
+                } else {
+                    0
                 }
-                if self.transient_buckets[bucket].parent_raw == parent_raw
-                    && self.transient_buckets[bucket].name_id == name_id
-                {
-                    self.transient_records[local_offset].parent_name_prev = entry_last;
-                    self.transient_buckets[bucket].last = one_based;
-                    break;
-                }
-                bucket = (bucket + 1) & mask;
-            }
+            } else {
+                previous
+            };
+            self.transient_records[local_offset].parent_name_prev = predecessor;
+            self.transient_buckets[bucket] = one_based;
         }
         SymbolId::from_zero_based(slot_index)
     }

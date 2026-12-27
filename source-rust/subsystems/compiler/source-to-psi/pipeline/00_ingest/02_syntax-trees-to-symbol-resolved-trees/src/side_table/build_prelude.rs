@@ -88,7 +88,7 @@ impl BuildPreludeSymbols {
             let module = symbols.ensure_source_module(source);
             symbols.begin_body_scope();
             bodies::resolve_item_body(&ast, &mut sink, &mut symbols, module, handle);
-            symbols.reset_body_scope();
+            symbols.reset_body_scope(&mut sink.pending_expressions);
         }
         symbols.publish_intrinsics_from(sink.side_table, first_symbol);
         side_table.is_ok().then_some(ResolvedSyntaxProgram {

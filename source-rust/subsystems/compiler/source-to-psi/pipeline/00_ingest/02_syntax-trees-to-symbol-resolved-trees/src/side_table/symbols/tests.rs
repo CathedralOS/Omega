@@ -59,7 +59,7 @@ fn appending_a_script_publishes_each_builtin_once_in_symbol_order() {
         true,
         None,
     );
-    installed.reset_body_scope();
+    installed.reset_body_scope(&mut Vec::new());
     let mut resolved = ResolvedSideTable::from_counts(Default::default());
     installed.publish_intrinsics(&mut resolved);
     let prefix_count = resolved.builtin_types.len();
@@ -689,13 +689,13 @@ fn generic_intrinsics_retain_one_identity_across_body_scopes() {
         let first = index
             .lexical_candidate(SymbolId::ROOT, name, NS_TYPE)
             .unwrap();
-        index.reset_body_scope();
+        index.reset_body_scope(&mut Vec::new());
         index.begin_body_scope();
         assert_eq!(
             index.lexical_candidate(SymbolId::ROOT, name, NS_TYPE),
             Some(first)
         );
-        index.reset_body_scope();
+        index.reset_body_scope(&mut Vec::new());
         let mut resolved = ResolvedSideTable::default();
         index.publish_intrinsics(&mut resolved);
         assert_eq!(resolved.intrinsic(first.raw()), Some(intrinsic));
@@ -703,7 +703,7 @@ fn generic_intrinsics_retain_one_identity_across_body_scopes() {
 }
 
 #[test]
-fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
+fn transient_body_scope_retires_epochs_and_bloom_across_machines() {
     let mut index = SideTableSymbolIndex::new();
     let source = SourceId(1);
     let module_scope = index.ensure_source_module(source);
@@ -795,22 +795,22 @@ fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
     );
     let warm_bucket_capacity = index.transient_buckets.len();
     assert!(warm_bucket_capacity >= 512);
-    index.reset_body_scope();
+    index.reset_body_scope(&mut Vec::new());
 
     // After reset: permanent table size and bloom are untouched, transient buckets are
-    // completely empty while keeping capacity warm, and stale symbols are unreachable.
+    // logically empty while keeping capacity warm, and stale symbols are unreachable.
     assert_eq!(index.local.records.len(), initial_decl_count);
     assert_eq!(
         index.record(machine_a).unwrap().child_name_bloom,
         initial_machine_a_bloom
     );
     assert_eq!(index.transient_buckets.len(), warm_bucket_capacity);
-    assert!(index.dirty_transient_buckets.is_empty());
+    assert_eq!(index.transient_key_count, 0);
     assert!(
         index
             .transient_buckets
             .iter()
-            .all(|bucket| bucket.last == 0)
+            .all(|&last| last as usize <= index.transient_base_index)
     );
     assert!(index.record(block_a).is_none());
     assert!(index.record(local_a).is_none());
@@ -847,12 +847,113 @@ fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
         index.find_visible_runtime_binding(block_b, shared_local_name),
         Some(local_b)
     );
-    assert_eq!(index.dirty_transient_buckets.len(), 1);
-    index.reset_body_scope();
+    assert_eq!(index.transient_key_count, 1);
+    index.reset_body_scope(&mut Vec::new());
     assert!(
         index
             .transient_buckets
             .iter()
-            .all(|bucket| bucket.last == 0)
+            .all(|&last| last as usize <= index.transient_base_index)
     );
+}
+
+#[test]
+fn oversized_body_releases_scratch_without_reusing_published_ids() {
+    let mut index = SideTableSymbolIndex::new();
+    let source = SourceId(1);
+    let parent = index.ensure_source_module(source);
+    let name = index.names.intern("repeated");
+    let mut pending = Vec::new();
+    index.begin_body_scope();
+    let mut last = parent;
+    for _ in 0..9000 {
+        last = index.insert_symbol(
+            SideTableSymbolKind::Local,
+            Some(parent),
+            name,
+            source,
+            false,
+            None,
+        );
+    }
+    assert_eq!(index.lookup_parent_name_last(parent, name), last.raw());
+    index.reset_body_scope(&mut pending);
+    assert_eq!(index.transient_records.capacity(), 0);
+    assert_eq!(index.lookup_parent_name_last(parent, name), 0);
+    index.begin_body_scope();
+    let next = index.insert_symbol(
+        SideTableSymbolKind::Local,
+        Some(parent),
+        name,
+        source,
+        false,
+        None,
+    );
+    assert!(next.raw() > last.raw());
+    assert_eq!(index.lookup_parent_name_last(parent, name), next.raw());
+    assert_eq!(index.record(next).unwrap().parent_name_prev, 0);
+    index.reset_body_scope(&mut pending);
+}
+
+#[test]
+fn repeated_runtime_lookup_respects_shadowing_namespace_and_body_reset() {
+    let mut index = SideTableSymbolIndex::new();
+    let source = SourceId(1);
+    let scope = index.ensure_source_module(source);
+    let table = ResolvedSideTable::default();
+    let name = index.names.intern("binding");
+    let lookup = |index: &mut SideTableSymbolIndex, namespace| match index
+        .resolve_single_segment_hashed(
+            &table,
+            scope,
+            source,
+            "binding",
+            hash_and_check_sep(b"binding").0,
+            namespace,
+        ) {
+        QualifiedNameLookup::Resolved { symbol, .. } => Some(symbol),
+        QualifiedNameLookup::NotFound => None,
+        QualifiedNameLookup::UnknownMember { .. } => panic!("unqualified lookup"),
+    };
+    index.begin_body_scope();
+    let outer = index.insert_symbol(
+        SideTableSymbolKind::Parameter,
+        Some(scope),
+        name,
+        source,
+        false,
+        None,
+    );
+    assert_eq!(lookup(&mut index, NS_VALUE), Some(outer));
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "binding"),
+        Some(outer)
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "different"),
+        None
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_TYPE, "binding"),
+        None
+    );
+    assert_eq!(lookup(&mut index, NS_TYPE), None);
+    assert_eq!(lookup(&mut index, NS_VALUE), Some(outer));
+    let inner = index.insert_symbol(
+        SideTableSymbolKind::Local,
+        Some(scope),
+        name,
+        source,
+        false,
+        None,
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "binding"),
+        None
+    );
+    assert_eq!(lookup(&mut index, NS_VALUE), Some(inner));
+    index.reset_body_scope(&mut Vec::new());
+    index.begin_body_scope();
+    assert_eq!(lookup(&mut index, NS_VALUE), None);
+    index.reset_body_scope(&mut Vec::new());
 }
