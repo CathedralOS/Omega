@@ -261,27 +261,9 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     |declarations|::verify(@b.session, @b.session_buffers, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
-    match true {
-        true -> {
-            let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable b.session_buffers.returned_native);
-            |pages|::check(rows_mut.length > 0u64);
-            rows_mut[0].declaration.selecting_machine = other;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    set_first_selecting_machine(b, other);
     selects(b, @input, text, 0, "");
-    match true {
-        true -> {
-            let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable b.session_buffers.returned_native);
-            |pages|::check(rows_mut.length > 0u64);
-            rows_mut[0].declaration.selecting_machine = original;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    set_first_selecting_machine(b, original);
     |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, false);
     selects(b, @input, text, 0, "");
     |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, true);
@@ -295,6 +277,16 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     b.session.native.owner.fingerprint[0] = 1;
     selects(b, @input, text, 0, "");
     page_release(move input);
+
+    machine set_first_selecting_machine(
+        buffers: @mutable |fixtures|::Buffers,
+        span: |syntax|::SyntaxSourceSpan
+    )
+        crashes? Trap {
+        let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable buffers.session_buffers.returned_native);
+        |pages|::check(rows_mut.length > 0u64);
+        rows_mut[0].declaration.selecting_machine = span;
+    }
 }
 
 public machine test_function_field_reuses_the_issuing_page_for_both_executions(
