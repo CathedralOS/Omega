@@ -928,7 +928,7 @@ impl<K: Ord, V> FlatIdSlices<K, V> {
     }
 
     pub fn insert(&mut self, key: K, items: impl IntoIterator<Item = V>) {
-        if self.entries.last().is_none_or(|(last, _, _)| *last < key) {
+        if !self.entries.last().is_some_and(|(last, _, _)| *last >= key) {
             let (start, len) = self.append_values(items);
             self.entries.push((key, start, len));
             return;
