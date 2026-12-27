@@ -1,6 +1,6 @@
 //! Optional source-checking certificates after the canonical PSIART sections.
 //! No decoded value here represents a successful judgment.
-use crate::{EvidenceSeals, ObligationEvidenceSeal, TerminalPsiIdentity};
+use crate::{CodecError, ObligationEvidenceSeal, TerminalPsiIdentity, Writer};
 use wire::{crypto::blake3, cursor::Cursor};
 
 const MAGIC: &[u8; 8] = b"PSIALN\0\0";
@@ -90,7 +90,7 @@ fn owned(slot: usize, seals: &[ObligationEvidenceSeal]) -> bool {
 
 impl ProofLedger {
     /// Return only the suffix. Hash the exact original sections without joining them.
-    pub fn encode(self, sections: &[&[u8]], module: TerminalPsiIdentity) -> Option<Vec<u8>> {
+    pub fn encode(&self, sections: &[&[u8]], module: TerminalPsiIdentity) -> Option<Vec<u8>> {
         let count = self.index.machines.len();
         if self.evidence.len() != count {
             return None;
@@ -107,26 +107,29 @@ impl ProofLedger {
         bytes.extend(self.index.compiler_binary_identity);
         bytes.extend(self.index.declarations_digest);
         bytes.resize(bytes.len() + (prefix + bytes.len()).wrapping_neg() % 64, 0);
-        let mut records = Vec::new();
-        for (slot, (key, seals)) in self.index.machines.iter().zip(self.evidence).enumerate() {
-            if !owned(slot, &seals) {
+        let mut first_seal = 0u32;
+        for (slot, (key, seals)) in self.index.machines.iter().zip(&self.evidence).enumerate() {
+            if !owned(slot, seals) {
                 return None;
             }
             bytes.extend((slot as u64 + 1).to_le_bytes());
-            bytes.extend(u32::try_from(records.len()).ok()?.to_le_bytes());
+            bytes.extend(first_seal.to_le_bytes());
             bytes.extend(u32::try_from(seals.len()).ok()?.to_le_bytes());
             bytes.extend(key.abi_hash);
             bytes.extend(key.content_sha256);
             bytes.extend([0; 48]);
-            records.extend(seals);
+            first_seal = first_seal.checked_add(u32::try_from(seals.len()).ok()?)?;
         }
         write_graph(&mut bytes, &self.index.abi_rev, count)?;
         write_graph(&mut bytes, &self.index.body_rev, count)?;
-        let evidence = EvidenceSeals {
-            module,
-            seals: records.into(),
-        };
-        bytes.extend(crate::encode_operation_evidence(&evidence).ok()?);
+        let mut writer = Writer::with_bytes(bytes);
+        let chunks = self
+            .evidence
+            .iter()
+            .flat_map(|seals| seals.chunks(64))
+            .collect();
+        crate::obligation_evidence::write_seal_chunks(&mut writer, module, chunks).ok()?;
+        let mut bytes = writer.finish();
         bytes.extend(*digest.update(&bytes).finalize().as_bytes());
         Some(bytes)
     }
@@ -169,19 +172,31 @@ impl ProofLedger {
         }
         let abi_rev = read_graph(&mut cursor, count)?;
         let body_rev = read_graph(&mut cursor, count)?;
-        let bundle =
-            crate::decode_operation_evidence(cursor.take(cursor.remaining()).ok()?).ok()?;
-        if bundle.module != module || bundle.seals.len() != offset as usize {
+        let mut evidence: Vec<Vec<ObligationEvidenceSeal>> =
+            (0..count).map(|_| Vec::new()).collect();
+        let mut slot = 0;
+        let mut accepted = 0u32;
+        let identity =
+            crate::obligation_evidence::read_seals(cursor.take(cursor.remaining()).ok()?, |seal| {
+                while slot < count && evidence[slot].len() == lengths[slot] as usize {
+                    slot += 1;
+                }
+                if slot == count {
+                    return Err(CodecError::NonCanonicalEncoding);
+                }
+                evidence[slot].push(seal);
+                accepted += 1;
+                Ok(())
+            })
+            .ok()?;
+        if identity != module
+            || accepted != offset
+            || evidence
+                .iter()
+                .enumerate()
+                .any(|(owner, seals)| !owned(owner, seals))
+        {
             return None;
-        }
-        let mut records = bundle.seals.into_vec().into_iter();
-        let mut evidence = Vec::with_capacity(count);
-        for (slot, length) in lengths.into_iter().enumerate() {
-            let seals = records.by_ref().take(length as usize).collect::<Vec<_>>();
-            if !owned(slot, &seals) {
-                return None;
-            }
-            evidence.push(seals);
         }
         Some(Self {
             index: ProofIndex {
@@ -232,7 +247,9 @@ mod tests {
         let suffix = fixture().encode(&[prefix], module()).unwrap();
         let mut file = [prefix.as_slice(), &suffix].concat();
         let decode = |input: &[u8]| ProofLedger::decode(input, prefix.len(), module());
-        assert_eq!(decode(&file).unwrap().index, fixture().index);
+        let received = decode(&file).unwrap();
+        assert_eq!(received.index, fixture().index);
+        assert_eq!(received.encode(&[prefix], module()).unwrap(), suffix);
         assert_eq!(&file[128..136], &1u64.to_le_bytes());
         for position in 0..file.len() {
             assert!(decode(&file[..position]).is_none());

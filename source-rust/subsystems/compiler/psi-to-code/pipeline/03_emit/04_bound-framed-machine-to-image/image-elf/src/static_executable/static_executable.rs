@@ -121,7 +121,7 @@ pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, D
         text.end..text.end
     };
     let final_len = if has_data { data.end } else { text.end };
-    let mut output = OutputBuffer::with_exact_capacity(final_len);
+    let mut output = OutputBuffer::with_exact_capacity(final_len)?;
     write_elf_header(
         &mut output,
         machine,
@@ -161,7 +161,7 @@ pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, D
         layout.data_address,
         "initialized-data",
     )?;
-    let bytes = output.into_image_bytes();
+    let bytes = output.into_image_bytes()?;
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {

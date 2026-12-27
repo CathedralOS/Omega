@@ -74,52 +74,96 @@ pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
     debug_assert_eq!(packed.len(), 0);
 }
 
-pub(crate) fn read(
-    reader: &mut Reader<'_>,
-    account: &mut LoadAccount,
-) -> Result<Vec<u8>, CodecError> {
-    let length = size(reader)?;
-    account.charge_bytes("expand Psi table", length)?;
-    if length <= INLINE {
-        return Ok(reader.take(length)?.to_vec());
-    }
-    let mut pages = (0..length.div_ceil(PAGE)).map(|index| {
-        let count = (length - index * PAGE).min(PAGE);
-        let packed = size(reader)?;
-        if packed < count.div_ceil(MAX_COPY) {
-            return Err(INVALID);
-        }
-        Ok((reader.take(packed)?, count))
-    });
-    if length <= PAGE {
-        return checked_page(pages.next().ok_or(INVALID)??);
-    }
-    let mut output = Vec::new();
-    // Bound expanded scratch independently of the declared table length.
-    // Reassemble in input order so a malformed page still fails deterministically.
-    while pages.len() != 0 {
-        let batch = pages.by_ref().take(8).collect::<Result<Vec<_>, _>>()?;
-        for page in terminal_semantics::ordered_work::map_batches(batch, checked_page) {
-            let page = page?;
-            output.try_reserve(page.len()).map_err(|_| INVALID)?;
-            output.extend_from_slice(&page);
-        }
-    }
-    Ok(output)
+#[allow(unsafe_code)]
+mod pages;
+
+pub(crate) enum Table<'input> {
+    Inline(&'input [u8]),
+    Compressed(pages::Pages),
 }
 
-fn checked_page((bytes, count): (&[u8], usize)) -> Result<Vec<u8>, CodecError> {
-    let mut output = Vec::with_capacity(count);
-    decode_page(bytes, &mut output, count)?;
-    // The dictionary match, literal boundary and final interval endpoint all
-    // have one spelling. Reject aliases without serializing the semantic IR.
-    let mut canonical = Writer::default();
-    encode_page(&mut canonical, &output);
-    let mut check = Reader::new(canonical.as_bytes());
-    if size(&mut check)? != bytes.len() || check.take(bytes.len())? != bytes {
-        return Err(INVALID);
+impl std::ops::Deref for Table<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Inline(bytes) => bytes,
+            Self::Compressed(pages) => pages.bytes(),
+        }
     }
-    Ok(output)
+}
+
+/// A borrowed Format 330 table. Inline bytes are already the row stream.
+/// Compressed pages point into the original input in dictionary order.
+/// Only the framing has been checked. These slices confer no execution authority.
+pub enum EncodedPsiTable<'input> {
+    Inline(&'input [u8]),
+    Compressed {
+        length: usize,
+        pages: Vec<&'input [u8]>,
+    },
+}
+
+pub(crate) fn read<'input>(
+    reader: &mut Reader<'input>,
+    account: &mut LoadAccount,
+) -> Result<Table<'input>, CodecError> {
+    EncodedPsiTable::frame(reader, account)?.expand()
+}
+
+impl<'input> EncodedPsiTable<'input> {
+    pub(crate) fn frame(
+        reader: &mut Reader<'input>,
+        account: &mut LoadAccount,
+    ) -> Result<Self, CodecError> {
+        let length = size(reader)?;
+        account.charge_bytes("expand Psi table", length)?;
+        if length <= INLINE {
+            return Ok(Self::Inline(reader.take(length)?));
+        }
+        // Require the bytes for each page before growing the directory.
+        let mut pages = Vec::new();
+        for index in 0..length.div_ceil(PAGE) {
+            let count = (length - index * PAGE).min(PAGE);
+            let packed = size(reader)?;
+            if packed < count.div_ceil(MAX_COPY).max(4) {
+                return Err(INVALID);
+            }
+            pages.push(reader.take(packed)?);
+        }
+        Ok(Self::Compressed { length, pages })
+    }
+
+    pub(crate) fn expand(self) -> Result<Table<'input>, CodecError> {
+        let (length, pages) = match self {
+            Self::Inline(bytes) => return Ok(Table::Inline(bytes)),
+            Self::Compressed { length, pages } => (length, pages),
+        };
+        let mut output = pages::Pages::new(length)?;
+        let work = pages
+            .into_iter()
+            .zip(output.bytes_mut().chunks_mut(PAGE))
+            .collect();
+        for result in
+            terminal_semantics::ordered_work::map_batches(work, |(source, destination)| {
+                decode_page(source, destination)?;
+                // Compare the canonical parse and endpoint directly against the
+                // borrowed input. Reject both truncated and overlong encodings.
+                let mut expected = source.iter().copied();
+                let mut canonical = true;
+                code_page(destination, |byte| {
+                    canonical &= expected.next() == Some(byte)
+                });
+                if !canonical || expected.next().is_some() {
+                    return Err(INVALID);
+                }
+                Ok(())
+            })
+        {
+            result?;
+        }
+        Ok(Table::Compressed(output))
+    }
 }
 
 // Every candidate is probed only when the full first word is present.
@@ -160,6 +204,13 @@ fn slots(value: u64, bits: u32) -> [usize; 2] {
 }
 
 fn encode_page(writer: &mut Writer, bytes: &[u8]) {
+    let mut codes = Vec::new();
+    code_page(bytes, |byte| codes.push(byte));
+    put(writer, codes.len() as u64);
+    writer.bytes(&codes);
+}
+
+fn code_page(bytes: &[u8], emit: impl FnMut(u8)) {
     let bits = bytes
         .len()
         .next_power_of_two()
@@ -170,7 +221,7 @@ fn encode_page(writer: &mut Writer, bytes: &[u8]) {
     let mut literal = 0;
     let mut recent = [1usize, 2, 3, 4];
     let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
-    let mut codes = Encoder::new(&mut probabilities);
+    let mut codes = Encoder::new(&mut probabilities, emit);
     let mut last = 0;
     while position + 8 <= bytes.len() {
         let keys = slots(word(bytes, position), bits);
@@ -250,9 +301,7 @@ fn encode_page(writer: &mut Writer, bytes: &[u8]) {
             0,
         );
     }
-    let codes = codes.finish();
-    put(writer, codes.len() as u64);
-    writer.bytes(&codes);
+    codes.finish();
 }
 
 // Once a long run has advanced more than 128 input bytes per emitted
@@ -267,7 +316,7 @@ fn token_context(last: usize, position: usize, emitted: usize) -> usize {
 }
 
 fn sequence(
-    writer: &mut Encoder<'_>,
+    writer: &mut Encoder<'_, impl FnMut(u8)>,
     last: &mut usize,
     bytes: &[u8],
     start: usize,
@@ -298,7 +347,9 @@ fn sequence(
     }
 }
 
-fn decode_page(bytes: &[u8], output: &mut Vec<u8>, count: usize) -> Result<(), CodecError> {
+fn decode_page(bytes: &[u8], output: &mut [u8]) -> Result<(), CodecError> {
+    let count = output.len();
+    let mut position = 0;
     let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
     let mut reader = Decoder::new(bytes, &mut probabilities)?;
     let mut recent = [1usize, 2, 3, 4];
@@ -317,12 +368,13 @@ fn decode_page(bytes: &[u8], output: &mut Vec<u8>, count: usize) -> Result<(), C
         }
         remaining = remaining.checked_sub(literals).ok_or(INVALID)?;
         for _ in 0..literals {
-            let previous = if output.is_empty() {
+            let previous = if position == 0 {
                 0
             } else {
-                output[output.len() - 1]
+                output[position - 1]
             };
-            output.push(reader.byte(usize::from(previous))?);
+            output[position] = reader.byte(usize::from(previous))?;
+            position += 1;
         }
         if remaining == 0 {
             break;
@@ -340,14 +392,15 @@ fn decode_page(bytes: &[u8], output: &mut Vec<u8>, count: usize) -> Result<(), C
         };
         recent[..=offset.min(3)].rotate_right(1);
         recent[0] = distance;
-        if distance > output.len() || length > MAX_COPY {
+        if distance > position || length > MAX_COPY {
             return Err(INVALID);
         }
-        let source = output.len() - distance;
+        let source = position - distance;
         let mut copied = 0;
         while copied < length {
             let chunk = (length - copied).min(distance + copied);
-            output.extend_from_within(source..source + chunk);
+            output.copy_within(source..source + chunk, position);
+            position += chunk;
             copied += chunk;
         }
     }
@@ -358,7 +411,18 @@ fn decode_page(bytes: &[u8], output: &mut Vec<u8>, count: usize) -> Result<(), C
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn expand(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
+
+    #[test]
+    fn inline_tables_borrow_the_input_and_consume_only_their_extent() {
+        let bytes = [3, 42, 43, 44, 17];
+        let mut reader = Reader::new(&bytes);
+        let mut account = LoadAccount::open(Default::default(), bytes.len()).unwrap();
+        let table = read(&mut reader, &mut account).unwrap();
+        assert!(std::ptr::eq(&*table, &bytes[1..4]));
+        assert_eq!(reader.u8().unwrap(), 17);
+    }
+
+    fn expand(bytes: &[u8]) -> Result<Table<'_>, CodecError> {
         let mut reader = Reader::new(bytes);
         let mut account = LoadAccount::open(Default::default(), bytes.len())?;
         let result = read(&mut reader, &mut account)?;
@@ -400,7 +464,7 @@ mod tests {
                 }
             }
             assert_eq!(ordered.as_bytes(), writer.as_bytes());
-            assert_eq!(expand(writer.as_bytes()).unwrap(), input[..length]);
+            assert_eq!(&*expand(writer.as_bytes()).unwrap(), &input[..length]);
         }
     }
     #[test]

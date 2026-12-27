@@ -28,7 +28,6 @@ wire = { path = "../../../../../../../foundation/wire" }
 component-description = { path = "../../../../verification/component-description" }
 provider-stack-contribution = { path = "../../../../verification/provider-admission/same-stack" }
 runtime-abi = { path = "../../../../targets/runtime-abi" }
-platform-custody = { path = "../../../../../../../foundation/filesystem" }
 selected-instructions = { path = "../../../../representations/selected-instructions" }
 boundary-applications = { path = "../../../../representations/operation-evidence/boundary-applications" }
 calling-conventions = { path = "../../../../targets/calling-conventions" }

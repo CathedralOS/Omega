@@ -1101,20 +1101,22 @@ fn compile_target(
                 .then(|| deployment.stage().optimizations().project_post_terminal());
             observer.finish_interval("configure_native");
             let compiled = observer.record_timeline("compile_native", || {
-                deployment.with_program(assumptions, |program| {
-                    compiler::compile_with_timings(
-                        CompileRequest::Native {
-                            program,
-                            entry_memory: &[],
-                        },
-                        compiler::CompileOptions {
-                            proof_session: None,
-                            validators: Some(&request.stage_validators),
-                            advisories: Some(&mut advisories),
-                            declaration_usage: Some(declaration_usage),
-                        },
-                        &mut timings,
-                    )
+                product_publication::in_image_directory(directory, || {
+                    deployment.with_program(assumptions, |program| {
+                        compiler::compile_with_timings(
+                            CompileRequest::Native {
+                                program,
+                                entry_memory: &[],
+                            },
+                            compiler::CompileOptions {
+                                proof_session: None,
+                                validators: Some(&request.stage_validators),
+                                advisories: Some(&mut advisories),
+                                declaration_usage: Some(declaration_usage),
+                            },
+                            &mut timings,
+                        )
+                    })
                 })
             })?;
             if timings.is_enabled() {

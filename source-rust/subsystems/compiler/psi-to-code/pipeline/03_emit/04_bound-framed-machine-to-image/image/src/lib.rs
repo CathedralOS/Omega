@@ -42,7 +42,7 @@
 // `place_executable_regions`, and `place_data_regions`. Integration tests for
 // data envelopes and relocation rejections live under `tests/`.
 
-#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(not(test), deny(unsafe_code))]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 macro_rules! image_digest {
@@ -105,7 +105,9 @@ mod dirty_buffer;
 #[path = "final_image/final_image.rs"]
 mod final_image;
 pub(crate) use ::wire::digest_encoder;
+mod mapped;
 mod obj_verify;
+pub use mapped::in_image_directory;
 mod output;
 #[path = "relocation/patch_bytes/patch_bytes.rs"]
 mod patch_bytes;
@@ -143,7 +145,7 @@ pub use obj_verify::{
     verify_elf64_image, verify_macho64_image, verify_pe64_image,
 };
 pub use output::{
-    EmittedImageOutput, ExecutableImageOutput, ImageBytes, SharedLibraryOutput,
+    EmittedImageOutput, ExecutableImageOutput, ImageBytes, ImageCommitment, SharedLibraryOutput,
     emitted_direct_executable_output,
 };
 pub use relocation_envelope::validate_final_text_relocation_envelope;

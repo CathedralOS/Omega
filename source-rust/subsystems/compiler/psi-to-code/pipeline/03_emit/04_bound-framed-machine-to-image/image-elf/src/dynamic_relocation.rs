@@ -462,7 +462,7 @@ pub(crate) fn resolve_dynamic_relocations(
     )?;
 
     // Patch the final file so rejection always returns the original input.
-    let mut output = OutputBuffer::with_zeroed(plan.total_file_size);
+    let mut output = OutputBuffer::with_zeroed(plan.total_file_size)?;
     let mut place = |offset: u64, source: &[u8]| {
         usize::try_from(offset)
             .ok()

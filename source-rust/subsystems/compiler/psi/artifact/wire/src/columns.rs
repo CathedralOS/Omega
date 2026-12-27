@@ -91,7 +91,11 @@ pub(crate) fn rows<T>(
 fn unpack_module(bytes: &[u8]) -> Tables<Vec<u8>> {
     let mut reader = Reader::new(&bytes[12..]);
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
-    std::array::from_fn(|_| crate::packed::read(&mut reader, &mut account).unwrap())
+    std::array::from_fn(|_| {
+        crate::packed::read(&mut reader, &mut account)
+            .unwrap()
+            .to_vec()
+    })
 }
 
 #[cfg(test)]

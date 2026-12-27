@@ -78,7 +78,7 @@ impl FixupSection {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fixup {
-    pub patch_offset: u32, // Exact byte offset inside `OutputBuffer::bytes` (limits containers to 4 GiB).
+    pub patch_offset: u32, // Exact byte offset inside `OutputBuffer`'s mapping (limits containers to 4 GiB).
     pub target_id: u32, // Index into `OutputBuffer::targets`, or inline `u32` value for `PatchU32Le`.
     pub kind: FixupKind,
     pub section: FixupSection,
@@ -91,78 +91,57 @@ const _: () = assert!(std::mem::size_of::<Fixup>() == 12);
 const _: () = assert!(std::mem::align_of::<Fixup>() == 4);
 
 /// Single-pass pre-sized byte stream paired with a flat 12-byte [`Fixup`] array.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub struct OutputBuffer {
-    bytes: Vec<u8>, // Pre-sized container byte stream; handed to `ImageBytes` without copying.
+    mapping: crate::mapped::MappedImage,
+    written: usize,
     fixups: Vec<Fixup>,
-    targets: Vec<u64>, // Resolved 64-bit target addresses/values indexed by `Fixup::target_id`.
+    targets: Vec<u64>,
 }
 
 impl OutputBuffer {
-    /// Create an empty buffer without pre-allocation.
-    #[inline]
-    pub const fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            fixups: Vec::new(),
-            targets: Vec::new(),
-        }
+    pub fn with_exact_capacity(byte_capacity: usize) -> Result<Self, Diagnostic> {
+        Self::with_capacity(byte_capacity, 0)
     }
 
-    /// Pre-allocate exact byte capacity for a single-pass container emission.
-    #[inline]
-    pub fn with_exact_capacity(byte_capacity: usize) -> Self {
-        Self {
-            bytes: Vec::with_capacity(byte_capacity),
-            fixups: Vec::new(),
-            targets: Vec::new(),
-        }
-    }
-
-    /// Pre-allocate exact byte capacity and flat [`Fixup`] capacity up front.
-    #[inline]
-    pub fn with_capacity(byte_capacity: usize, fixup_capacity: usize) -> Self {
-        Self {
-            bytes: Vec::with_capacity(byte_capacity),
+    pub fn with_capacity(byte_capacity: usize, fixup_capacity: usize) -> Result<Self, Diagnostic> {
+        Ok(Self {
+            mapping: crate::mapped::MappedImage::new(byte_capacity)?,
+            written: 0,
             fixups: Vec::with_capacity(fixup_capacity),
             targets: Vec::with_capacity(fixup_capacity),
-        }
+        })
     }
 
-    /// Allocate a zero-initialized container buffer of exact `byte_len` for
-    /// fixed-offset fragment emission (e.g. dynamic ELF).
-    #[inline]
-    pub fn with_zeroed(byte_len: usize) -> Self {
-        Self {
-            bytes: vec![0u8; byte_len],
-            fixups: Vec::new(),
-            targets: Vec::new(),
-        }
+    pub fn with_zeroed(byte_len: usize) -> Result<Self, Diagnostic> {
+        let mut output = Self::with_exact_capacity(byte_len)?;
+        output.written = byte_len;
+        Ok(output)
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.bytes.len()
+        self.written
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
+        self.written == 0
     }
 
     #[inline]
     pub fn capacity(&self) -> usize {
-        self.bytes.capacity()
+        self.mapping.bytes().len()
     }
 
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.mapping.bytes()[..self.written]
     }
 
     #[inline]
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
-        &mut self.bytes
+        &mut self.mapping.bytes_mut()[..self.written]
     }
 
     #[inline]
@@ -177,52 +156,49 @@ impl OutputBuffer {
 
     #[inline]
     pub fn write_u8(&mut self, value: u8) {
-        self.bytes.push(value);
+        self.write_bytes(&[value]);
     }
 
     #[inline]
     pub fn write_u16_le(&mut self, value: u16) {
-        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self.write_bytes(&value.to_le_bytes());
     }
 
     #[inline]
     pub fn write_u32_le(&mut self, value: u32) {
-        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self.write_bytes(&value.to_le_bytes());
     }
 
     #[inline]
     pub fn write_u64_le(&mut self, value: u64) {
-        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self.write_bytes(&value.to_le_bytes());
     }
 
     #[inline]
     pub fn write_bytes(&mut self, source: &[u8]) {
-        self.bytes.extend_from_slice(source);
+        let end = self
+            .written
+            .checked_add(source.len())
+            .expect("image extent overflow");
+        self.mapping.bytes_mut()[self.written..end].copy_from_slice(source);
+        self.written = end;
     }
 
+    // Every file is new and zero-filled. Padding advances the cursor without
+    // faulting in pages or writing bytes that will never be patched.
     #[inline]
     pub fn write_zeros(&mut self, count: usize) {
-        if count > 0 {
-            let new_len = self
-                .bytes
-                .len()
+        self.pad_to(
+            self.written
                 .checked_add(count)
-                .expect("OutputBuffer::write_zeros length overflow");
-            self.bytes.resize(new_len, 0);
-        }
+                .expect("image extent overflow"),
+        );
     }
 
-    /// Zero-pad the stream up to `target_offset` (no-op if already at `target_offset`).
     #[inline]
     pub fn pad_to(&mut self, target_offset: usize) {
-        assert!(
-            target_offset >= self.bytes.len(),
-            "OutputBuffer::pad_to target {target_offset} precedes current len {}",
-            self.bytes.len()
-        );
-        if target_offset > self.bytes.len() {
-            self.bytes.resize(target_offset, 0);
-        }
+        assert!((self.written..=self.capacity()).contains(&target_offset));
+        self.written = target_offset;
     }
 
     /// Write a fixed-width 8-byte NUL-padded ASCII name (PE section headers).
@@ -232,7 +208,7 @@ impl OutputBuffer {
         let source = value.as_bytes();
         let copy_len = source.len().min(field.len());
         field[..copy_len].copy_from_slice(&source[..copy_len]);
-        self.bytes.extend_from_slice(&field);
+        self.write_bytes(&field);
     }
 
     /// Write a fixed-width 16-byte NUL-padded ASCII name (Mach-O segment/section names).
@@ -245,7 +221,7 @@ impl OutputBuffer {
         );
         let mut field = [0u8; 16];
         field[..source.len()].copy_from_slice(source);
-        self.bytes.extend_from_slice(&field);
+        self.write_bytes(&field);
     }
 
     /// Write `source` at fixed `offset` inside a pre-sized buffer. Returns `None`
@@ -253,7 +229,7 @@ impl OutputBuffer {
     #[inline]
     pub fn write_at(&mut self, offset: usize, source: &[u8]) -> Option<std::ops::Range<usize>> {
         let end = offset.checked_add(source.len())?;
-        let destination = self.bytes.get_mut(offset..end)?;
+        let destination = self.as_mut_bytes().get_mut(offset..end)?;
         destination.copy_from_slice(source);
         Some(offset..end)
     }
@@ -311,7 +287,7 @@ impl OutputBuffer {
         output_name: &str,
     ) -> Result<(), Diagnostic> {
         relocate_sections(
-            &mut self.bytes,
+            self.as_mut_bytes(),
             image,
             layout,
             text_file_offset,
@@ -322,7 +298,7 @@ impl OutputBuffer {
     }
 
     /// Apply every recorded 12-byte [`Fixup`] in one linear in-place pass over
-    /// `self.bytes`, using exact `[container, text, data]` file-offset and
+    /// the mapped output, using exact `[container, text, data]` file-offset and
     /// virtual-address bases.
     pub fn apply_fixups(
         &mut self,
@@ -347,7 +323,7 @@ impl OutputBuffer {
                 self.target_at(fixup.target_id, output_name)?
             };
             patch_field(
-                &mut self.bytes,
+                self.as_mut_bytes(),
                 architecture,
                 (section_file_offset, section_address),
                 patch_offset,
@@ -373,13 +349,16 @@ impl OutputBuffer {
     }
 
     #[inline]
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
-    }
-
-    #[inline]
-    pub fn into_image_bytes(self) -> ImageBytes {
-        ImageBytes::from(self.bytes)
+    pub fn into_image_bytes(self) -> Result<ImageBytes, Diagnostic> {
+        if self.written != self.capacity() {
+            return Err(
+                Diagnostic::error("image writer did not fill the planned file extent")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ),
+            );
+        }
+        Ok(ImageBytes::mapped(self.mapping))
     }
 }
 
@@ -812,7 +791,7 @@ mod tests {
         let data_offset = text_offset + image.memory.text.len();
         let total_size = data_offset + image.memory.data.len();
 
-        let mut buffer = OutputBuffer::with_capacity(total_size, 4);
+        let mut buffer = OutputBuffer::with_capacity(total_size, 4).unwrap();
         let initial_ptr = buffer.as_bytes().as_ptr();
         buffer.write_zeros(header_size);
         buffer.record_u32_patch(8, 0x1234_5678).unwrap();
@@ -926,7 +905,8 @@ mod tests {
         let mut arm_ref = arm_image.clone();
         apply_relocations(&mut arm_ref, &arm_layout, "arm_ref").expect("arm ref");
 
-        let mut arm_buf = OutputBuffer::with_exact_capacity(64 + arm_image.memory.text.len());
+        let mut arm_buf =
+            OutputBuffer::with_exact_capacity(64 + arm_image.memory.text.len()).unwrap();
         arm_buf.write_zeros(64);
         arm_buf.write_bytes(&arm_image.memory.text);
         let allocations = crate::test_allocations::count();
@@ -940,7 +920,7 @@ mod tests {
 
     #[test]
     fn output_buffer_rejects_arch_mismatch_and_out_of_bounds_fixups() {
-        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
         buffer.write_zeros(16);
         buffer.push_fixup(Fixup {
             patch_offset: 0,
@@ -955,7 +935,7 @@ mod tests {
                 .is_err()
         );
 
-        let mut out_of_bounds = OutputBuffer::with_exact_capacity(4);
+        let mut out_of_bounds = OutputBuffer::with_exact_capacity(4).unwrap();
         out_of_bounds.write_zeros(4);
         out_of_bounds.record_u32_patch(2, 0xdead_beef).unwrap();
         assert!(
@@ -1016,7 +996,7 @@ mod tests {
             RelocationKind::X86_64Relative32,
             4,
         );
-        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
         buffer.write_bytes(&valid_text.memory.text);
         buffer.write_bytes(&valid_text.memory.data);
         buffer
@@ -1041,7 +1021,7 @@ mod tests {
             RelocationKind::X86_64Relative32,
             4,
         );
-        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
         buffer.write_bytes(&straddling_text.memory.text);
         buffer.write_bytes(&straddling_text.memory.data);
         assert!(
@@ -1060,7 +1040,7 @@ mod tests {
             RelocationKind::X86_64Relative32,
             4,
         );
-        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
         buffer.write_bytes(&spillover_text.memory.text);
         buffer.write_bytes(&spillover_text.memory.data);
         assert!(
@@ -1078,7 +1058,7 @@ mod tests {
             RelocationKind::Absolute64,
             8,
         );
-        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        let mut buffer = OutputBuffer::with_exact_capacity(16).unwrap();
         buffer.write_zeros(16);
         assert!(
             buffer

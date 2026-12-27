@@ -31,6 +31,89 @@ use crate::{
 const ARTIFACT_MAGIC: &[u8; 8] = b"PSIART\0\0";
 const ARTIFACT_FORMAT_MARKER: u16 = 4;
 
+/// Borrowed ranges of one saved Psi envelope, including any proof ledger.
+/// Parsing validates the envelope and host byte limit only. The ranges
+/// contain encoded, untrusted data until decode checks their contents.
+/// The caller may supply a read-only mapping or an in-memory slice.
+pub struct EncodedPsiSections<'input> {
+    bytes: &'input [u8],
+    semantic_bytes: &'input [u8],
+    optimization_bytes: &'input [u8],
+    debug_bytes: Option<&'input [u8]>,
+    publication: Option<&'input [u8]>,
+    ledger: &'input [u8],
+    account: terminal_wire::LoadAccount,
+}
+
+impl<'input> EncodedPsiSections<'input> {
+    pub fn parse(
+        bytes: &'input [u8],
+        limits: terminal_wire::PsiLoadLimits,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        let account = terminal_wire::LoadAccount::open(limits, bytes.len())
+            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+        let mut cursor = Cursor::new(bytes);
+        if cursor.take(ARTIFACT_MAGIC.len())? != ARTIFACT_MAGIC {
+            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidMagic.into());
+        }
+        let marker = cursor.u16()?;
+        if marker != ARTIFACT_FORMAT_MARKER {
+            return Err(
+                CanonicalTerminalArtifactEnvelopeError::UnsupportedFormatMarker(marker).into(),
+            );
+        }
+        let semantic_len = section_len(&mut cursor, "semantic")?;
+        let optimization_len = section_len(&mut cursor, "optimization")?;
+        let debug_len = match cursor.byte()? {
+            0 => None,
+            1 => Some(section_len(&mut cursor, "debug")?),
+            tag => return Err(CanonicalTerminalArtifactEnvelopeError::InvalidDebugTag(tag).into()),
+        };
+        let publication_len = section_len(&mut cursor, "publication")?;
+        let semantic_bytes = cursor.take(semantic_len)?;
+        let optimization_bytes = cursor.take(optimization_len)?;
+        let debug_bytes = debug_len.map(|len| cursor.take(len)).transpose()?;
+        let publication = (publication_len != 0)
+            .then(|| cursor.take(publication_len))
+            .transpose()?;
+        let remaining = cursor.remaining();
+        let prefix = bytes.len() - remaining;
+        if remaining != 0 && !bytes[prefix..].starts_with(b"PSIALN\0\0") {
+            return Err(CanonicalTerminalArtifactEnvelopeError::TrailingBytes(remaining).into());
+        }
+
+        Ok(Self {
+            bytes,
+            semantic_bytes,
+            optimization_bytes,
+            debug_bytes,
+            publication,
+            ledger: &bytes[prefix..],
+            account,
+        })
+    }
+
+    pub fn semantic(&self) -> &'input [u8] {
+        self.semantic_bytes
+    }
+    pub fn optimization(&self) -> &'input [u8] {
+        self.optimization_bytes
+    }
+    pub fn debug(&self) -> Option<&'input [u8]> {
+        self.debug_bytes
+    }
+    pub fn publication(&self) -> Option<&'input [u8]> {
+        self.publication
+    }
+    pub fn ledger(&self) -> &'input [u8] {
+        self.ledger
+    }
+
+    pub fn decode(self) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
+        CanonicalTerminalArtifact::decode_sections(self)
+    }
+}
+
 /// Facts needed to reopen a published program after the producing process exits.
 #[derive(Debug, Clone)]
 struct PublicationSection {
@@ -114,7 +197,7 @@ impl ArtifactHeaders {
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
-    ledger_bytes: Option<std::sync::Arc<[u8]>>,
+    ledger_bytes: Option<std::sync::Arc<std::sync::OnceLock<Vec<u8>>>>,
     ledger: Option<std::sync::Arc<crate::proof_ledger::ProofLedger>>,
     headers: std::sync::Arc<std::sync::OnceLock<ArtifactHeaders>>,
     pending: Option<PendingOptimization>,
@@ -378,50 +461,6 @@ impl CanonicalTerminalArtifact {
         Ok(self)
     }
 
-    fn with_publication_eager(
-        mut self,
-        metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
-        evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
-    ) -> Result<Self, CanonicalTerminalArtifactError> {
-        if self.publication.is_some()
-            || !metadata.validate_declarations(self.semantic_module())
-            || evidence
-                .as_ref()
-                .is_some_and(|evidence| evidence.module != self.view().identity())
-        {
-            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
-        }
-        let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| {
-                CanonicalTerminalArtifactError::Publication(error.to_string().into())
-            })?;
-        let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
-        encode_section_len(&mut bytes, metadata_bytes.len());
-        bytes.extend_from_slice(&metadata_bytes);
-        let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
-        let evidence = evidence
-            .map(|evidence| {
-                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
-            })
-            .transpose()
-            .map_err(CanonicalTerminalArtifactError::Semantic)?;
-        let published_manifest = std::sync::OnceLock::new();
-        let _ = published_manifest.set(self.headers().base_manifest.with_publication(&bytes));
-        let wire_bytes = std::sync::OnceLock::new();
-        let _ = wire_bytes.set(bytes);
-        self.published_manifest = std::sync::Arc::new(published_manifest);
-        self.ledger = None;
-        self.ledger_bytes = None;
-        self.publication = Some(PublicationSection {
-            metadata,
-            metadata_bytes,
-            evidence,
-            wire_bytes: std::sync::Arc::new(wire_bytes),
-            rebind_seed: None,
-        });
-        Ok(self)
-    }
-
     pub fn publication_metadata(
         &self,
     ) -> Option<&std::sync::Arc<psi_publication_records::PublishedEntryMetadata>> {
@@ -466,7 +505,7 @@ impl CanonicalTerminalArtifact {
         self.ledger_bytes = self.with_encoded_sections(|sections| {
             ledger
                 .encode(sections, self.view().identity())
-                .map(std::sync::Arc::from)
+                .map(|bytes| std::sync::Arc::new(std::sync::OnceLock::from(bytes)))
         });
         self
     }
@@ -522,7 +561,14 @@ impl CanonicalTerminalArtifact {
             section_count += 1;
         }
         if let Some(ledger) = &self.ledger_bytes {
-            sections[section_count] = ledger;
+            let encoded = ledger.get_or_init(|| {
+                self.ledger
+                    .as_ref()
+                    .expect("received ledger")
+                    .encode(&sections[..section_count], self.view().identity())
+                    .expect("validated ledger must encode")
+            });
+            sections[section_count] = encoded;
             section_count += 1;
         }
         consume(&sections[..section_count])
@@ -548,45 +594,30 @@ impl CanonicalTerminalArtifact {
     /// Decodes a received envelope under the receiving host's load limits.
     /// The size limit applies to the whole envelope before anything is read,
     /// and one work account covers every section, their canonical
-    /// re-encoding and, at authorization, execution preparation.
+    /// checks and, at authorization, execution preparation.
     pub fn from_bytes_within(
         bytes: &[u8],
         limits: terminal_wire::PsiLoadLimits,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
-        let mut account = terminal_wire::LoadAccount::open(limits, bytes.len())
-            .map_err(CanonicalTerminalArtifactError::Semantic)?;
-        let mut cursor = Cursor::new(bytes);
-        if cursor.take(ARTIFACT_MAGIC.len())? != ARTIFACT_MAGIC {
-            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidMagic.into());
-        }
-        let marker = cursor.u16()?;
-        if marker != ARTIFACT_FORMAT_MARKER {
-            return Err(
-                CanonicalTerminalArtifactEnvelopeError::UnsupportedFormatMarker(marker).into(),
-            );
-        }
-        let semantic_len = section_len(&mut cursor, "semantic")?;
-        let optimization_len = section_len(&mut cursor, "optimization")?;
-        let debug_len = match cursor.byte()? {
-            0 => None,
-            1 => Some(section_len(&mut cursor, "debug")?),
-            tag => return Err(CanonicalTerminalArtifactEnvelopeError::InvalidDebugTag(tag).into()),
-        };
-        let publication_len = section_len(&mut cursor, "publication")?;
-        let semantic_bytes = cursor.take(semantic_len)?;
-        let optimization_bytes = cursor.take(optimization_len)?;
-        let debug_bytes = debug_len.map(|len| cursor.take(len)).transpose()?;
-        let publication = (publication_len != 0)
-            .then(|| cursor.take(publication_len))
-            .transpose()?;
-        let remaining = cursor.remaining();
-        let prefix = bytes.len() - remaining;
-        if remaining != 0 && !bytes[prefix..].starts_with(b"PSIALN\0\0") {
-            return Err(CanonicalTerminalArtifactEnvelopeError::TrailingBytes(remaining).into());
-        }
+        EncodedPsiSections::parse(bytes, limits)?.decode()
+    }
 
-        // The companion sections are parsed once and re-encoded once to prove
-        // their canonical form; pay for both before reading them.
+    fn decode_sections(
+        sections: EncodedPsiSections<'_>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        let EncodedPsiSections {
+            bytes,
+            semantic_bytes,
+            optimization_bytes,
+            debug_bytes,
+            publication,
+            ledger,
+            mut account,
+        } = sections;
+        let remaining = ledger.len();
+        let prefix = bytes.len() - remaining;
+        let publication_len = publication.map_or(0, <[u8]>::len);
+        // Charge the companion parse and canonical checks before reading any rows.
         let companion_bytes = optimization_bytes.len()
             + debug_bytes.map_or(0, <[u8]>::len)
             + publication_len
@@ -611,15 +642,15 @@ impl CanonicalTerminalArtifact {
                     None
                 } else {
                     let evidence =
-                        crate::decode_operation_evidence(fields.take(fields.remaining())?)
+                        crate::EncodedOperationEvidence::decode(fields.take(fields.remaining())?)
                             .map_err(CanonicalTerminalArtifactError::Semantic)?;
-                    Some(std::sync::Arc::new(evidence))
+                    Some(evidence)
                 };
                 Ok((section, metadata, evidence))
             })
             .transpose();
         let seals = match &decoded_publication {
-            Ok(Some((_, _, Some(evidence)))) => evidence.seals.as_slice(),
+            Ok(Some((_, _, Some(evidence)))) => evidence.evidence().seals.as_slice(),
             _ => &[],
         };
         let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
@@ -642,22 +673,37 @@ impl CanonicalTerminalArtifact {
         Self::require_portable_scope(&closed)?;
         let mut artifact = Self::from_validated_sections(closed, optimization, canonical_debug)?;
         if let Some((section, metadata, evidence)) = decoded_publication? {
-            let metadata =
+            let declarations: psi_publication_records::PublishedEntryMetadata =
                 record_storage::decode(metadata, Default::default()).map_err(|error| {
                     CanonicalTerminalArtifactError::Publication(error.to_string().into())
                 })?;
-            artifact = artifact.with_publication_eager(std::sync::Arc::new(metadata), evidence)?;
-            if !artifact
-                .publication
-                .as_ref()
-                .is_some_and(|stored| Self::publication_bytes(stored) == section)
+            if !declarations.validate_declarations(artifact.semantic_module())
+                || evidence
+                    .as_ref()
+                    .is_some_and(|encoded| encoded.evidence().module != artifact.view().identity())
             {
+                return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+            }
+            let canonical =
+                record_storage::encode(&declarations, Default::default()).map_err(|error| {
+                    CanonicalTerminalArtifactError::Publication(error.to_string().into())
+                })?;
+            if canonical != metadata {
                 return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
             }
+            // Evidence and the semantic tables already checked their unique
+            // spellings. Commit the original section without assembling a copy.
+            let manifest = artifact.headers().base_manifest.with_publication(section);
+            artifact.published_manifest = std::sync::Arc::new(std::sync::OnceLock::from(manifest));
+            artifact.publication = Some(PublicationSection {
+                metadata: std::sync::Arc::new(declarations),
+                metadata_bytes: canonical.into(),
+                evidence,
+                wire_bytes: Default::default(),
+                rebind_seed: None,
+            });
         }
-        if artifact.semantic_bytes() != semantic_bytes
-            || artifact.optimization_bytes() != optimization_bytes
-        {
+        if artifact.optimization_bytes() != optimization_bytes {
             return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
         }
         if remaining != 0 {
@@ -665,7 +711,7 @@ impl CanonicalTerminalArtifact {
                 crate::proof_ledger::ProofLedger::decode(bytes, prefix, artifact.view().identity())
                     .ok_or(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections)?;
             artifact.ledger = Some(std::sync::Arc::new(ledger));
-            artifact.ledger_bytes = Some(std::sync::Arc::from(&bytes[prefix..]));
+            artifact.ledger_bytes = Some(Default::default());
         }
         Ok(artifact)
     }
@@ -1392,6 +1438,68 @@ mod tests {
     }
 
     #[test]
+    fn encoded_sections_borrow_the_input_and_do_not_authorize_the_payload() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let sections = EncodedPsiSections::parse(bytes, Default::default()).unwrap();
+        for range in [
+            Some(sections.semantic()),
+            Some(sections.optimization()),
+            sections.debug(),
+            sections.publication(),
+            Some(sections.ledger()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(range.as_ptr_range().start >= bytes.as_ptr_range().start);
+            assert!(range.as_ptr_range().end <= bytes.as_ptr_range().end);
+        }
+        let semantic = sections.semantic();
+        let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+        let tables = crate::EncodedPsiTables::parse(semantic, &mut account).unwrap();
+        let mut previous = semantic.as_ptr();
+        for table in [
+            tables.identities,
+            tables.declarations,
+            tables.proofs,
+            tables.machines,
+            tables.blocks,
+            tables.operations,
+        ] {
+            let mut check = |part: &[u8]| {
+                assert!(part.as_ptr_range().start >= previous);
+                assert!(part.as_ptr_range().end <= semantic.as_ptr_range().end);
+                previous = part.as_ptr_range().end;
+            };
+            match table {
+                crate::EncodedPsiTable::Inline(data) => check(data),
+                crate::EncodedPsiTable::Compressed { pages, .. } => {
+                    for page in pages {
+                        check(page);
+                    }
+                }
+            }
+        }
+        assert_eq!(previous, semantic.as_ptr_range().end);
+        let offset = sections.semantic().as_ptr() as usize - bytes.as_ptr() as usize;
+        let mut damaged = bytes.to_vec();
+        damaged[offset] ^= 1;
+        assert!(matches!(
+            EncodedPsiSections::parse(&damaged, Default::default())
+                .unwrap()
+                .decode(),
+            Err(CanonicalTerminalArtifactError::Semantic(
+                CodecError::InvalidMagic
+            ))
+        ));
+        for prefix in 0..offset {
+            assert!(EncodedPsiSections::parse(&bytes[..prefix], Default::default()).is_err());
+        }
+    }
+
+    #[test]
     fn saved_linux_program_reencodes_from_its_decoded_module_and_publication() {
         use ::wire::digest_encoder::{content_identity, hex};
 
@@ -1399,6 +1507,27 @@ mod tests {
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let received = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
+        let _ = received.manifest();
+        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
         // A fresh seal encodes the decoded fields without retaining the received semantic bytes.
         let closed = ClosedTerminalModule::new(received.semantic_module().clone()).unwrap();
         assert!(closed.semantic_bytes() == received.semantic_bytes());
@@ -1646,7 +1775,7 @@ mod tests {
     }
 
     #[test]
-    fn lazy_and_rebound_publication_sections_match_eager_bytes_and_fail_closed() {
+    fn received_and_rebound_publications_match_fresh_encoding_and_fail_closed() {
         let bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
@@ -1660,19 +1789,17 @@ mod tests {
             None,
         )
         .unwrap();
-        let eager = base_a
-            .clone()
-            .with_publication_eager(metadata.clone(), evidence.clone())
-            .unwrap();
         let lazy = base_a
             .with_publication(metadata.clone(), evidence.clone())
             .unwrap();
         // Before any manifest() call, the publication manifest hash stays deferred.
         assert!(lazy.published_manifest.get().is_none());
-        assert_eq!(lazy.manifest(), eager.manifest());
-        assert_eq!(lazy.to_bytes(), eager.to_bytes());
+        let encoded = lazy.to_bytes();
+        let decoded = CanonicalTerminalArtifact::from_bytes(&encoded).unwrap();
+        assert_eq!(lazy.manifest(), decoded.manifest());
+        assert_eq!(encoded, decoded.to_bytes());
 
-        // Rebinding onto a different module identity must match fresh eager encoding
+        // Rebinding onto a different module identity must match fresh encoding
         // whether or not `prior`'s wire bytes were already materialized.
         let mut changed = received.semantic_module().clone();
         changed.scalars.folded_constants.target = Some("linux_x86_64".into());
@@ -1687,31 +1814,47 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_publication_eager(metadata.clone(), changed_evidence.clone())
+        .with_publication(metadata.clone(), changed_evidence.clone())
         .unwrap();
-        let rebound_from_eager = CanonicalTerminalArtifact::from_closed_parts(
+        let rebound_from_encoded = CanonicalTerminalArtifact::from_closed_parts(
             changed_closed.clone(),
             changed_record.clone(),
             None,
         )
         .unwrap()
-        .with_publication_from_prior(&eager, changed_evidence.clone())
+        .with_publication_from_prior(&lazy, changed_evidence.clone())
         .unwrap();
-        assert_eq!(rebound_from_eager.manifest(), fresh.manifest());
-        assert_eq!(rebound_from_eager.to_bytes(), fresh.to_bytes());
+        assert_eq!(rebound_from_encoded.manifest(), fresh.manifest());
+        assert_eq!(rebound_from_encoded.to_bytes(), fresh.to_bytes());
 
-        let unmaterialized_prior = CanonicalTerminalArtifact::from_closed_parts(
-            received.closed_module().clone(),
-            received.optimization().clone(),
-            None,
-        )
-        .unwrap()
-        .with_publication(metadata, evidence.clone())
-        .unwrap();
+        // Two independent decodes are not the same seal allocation, even
+        // when their bytes agree. Only the originating bundle can be rebound.
+        if changed_evidence.is_some() {
+            let unrelated = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+            let base = CanonicalTerminalArtifact::from_closed_parts(
+                changed_closed.clone(),
+                changed_record.clone(),
+                None,
+            )
+            .unwrap();
+            assert!(
+                base.with_publication_from_prior(&unrelated, changed_evidence.clone())
+                    .is_err()
+            );
+        }
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
         let rebound_from_lazy =
             CanonicalTerminalArtifact::from_closed_parts(changed_closed, changed_record, None)
                 .unwrap()
-                .with_publication_from_prior(&unmaterialized_prior, changed_evidence)
+                .with_publication_from_prior(&received, changed_evidence)
                 .unwrap();
         assert_eq!(rebound_from_lazy.manifest(), fresh.manifest());
         assert_eq!(rebound_from_lazy.to_bytes(), fresh.to_bytes());

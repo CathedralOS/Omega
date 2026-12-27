@@ -2,15 +2,15 @@
 // tape, Wasm, and linked component files into a build directory and returns
 // receipts bound to the exact installed bytes.
 //
-// For flat native outputs (`publish_flat_native_files`), we verify each linked
+// For flat native outputs (`publish_flat_companions`), we verify each linked
 // component's bytes against its product record, deduplicate shared component
 // locators so two receivers referencing the same export write one file while
 // keeping separate receipts, generate `omega-components.tsv` and
 // `omega-symbols.tsv`, and check all
 // root and component companion images for filename collisions or byte
-// disagreements. Every file is staged first (`stage_exact_bytes`) and installed
-// together (`install_staged_files`) so a conflict or I/O error leaves prior
-// installed files intact. Receipts are issued only after installation succeeds.
+// disagreements. Validate the whole inventory before staging any file.
+// Wasm joins the staged companions in one installation. Native executables
+// are installed by renaming the mapped file once all readers have retired.
 // macOS GUI executables take the `.app` package route (`publish_macos_application_package`)
 // instead of flat file layout.
 
@@ -31,6 +31,7 @@ use alpha::publish_alpha_tape;
 mod components_wasm;
 mod output;
 pub mod output_directory;
+pub use native_artifact::in_image_directory;
 
 pub use native_artifact::{
     AdmittedRuntimeProgram, ExecutableContainerDigest, ExecutableInstallationEvidenceDigest,
@@ -43,7 +44,7 @@ pub use native_artifact::{
 use native_artifact::{
     DynamicElfPublicationReceipt, NativeComponentProduct, NativeComponentPublicationReceipt,
     PreparedDynamicElfPublication, PreparedExecutablePublication, WasmPublicationReceipt,
-    publish_apple_application_package,
+    apple_executable_leaf,
 };
 pub use output::{
     CompileOutputKind, CompletedProduct, LoadedPsiProgram, RetainedNativeProgram,
@@ -85,12 +86,11 @@ struct ExecutableProduct<'a> {
     components: &'a [Arc<NativeComponentProduct>], // Linked native components to publish beside a flat executable.
     intent: Option<target::HostedApplicationIntent>, // Selects `.app` bundle layout on macOS when `Gui`.
     name: Option<&'a str>, // Authored application name; required for macOS GUI `.app` packages.
-    identifier: Option<&'a target::ApplicationIdentifier>, // Authored bundle identifier; required for macOS GUI `.app` packages.
 }
 
 struct PublishedExecutable {
     receipt: ExecutablePublicationReceipt, // Receipt bound to the installed primary executable bytes.
-    package: Option<NativePackagePublicationReceipt>, // Present only for macOS `.app` package publications.
+    package: Option<target::MachoPlatform>, // Present only for macOS `.app` package publications.
     components: Vec<NativeComponentPublicationReceipt>, // Per-receiver receipts for linked components installed alongside flat outputs.
 }
 
@@ -103,7 +103,6 @@ fn publish_executable(
         components,
         intent,
         name,
-        identifier,
     } = product;
     let publication = PreparedExecutablePublication::new(artifact)?;
     let output = artifact.image().output();
@@ -132,33 +131,19 @@ fn publish_executable(
         }
         _ => None,
     };
-    let container_digest = publication.container_digest();
     if package_platform.is_some() && !components.is_empty() {
         return Err("Apple app v1 output only allows its executable and plist; companion components require a separate package".into());
     }
     let mut component_receipts = Vec::new();
-    let mut package_publication = None;
     let symbol_map = artifact.machine_symbol_map_tsv();
     let output_path = if let Some(package_platform) = package_platform {
         let application_name = name.ok_or_else(|| {
             "Apple application package publication requires the retained authored application name"
                 .to_owned()
         })?;
-        let application_identifier = identifier.ok_or_else(|| {
-            "Apple application package publication requires the retained authored application identifier"
-                .to_owned()
-        })?;
-        let receipt = publish_apple_application_package(
-            package_platform,
-            build_dir,
-            application_name,
-            application_identifier,
-            &output.bytes,
-            container_digest,
-        )?;
-        let output_path = receipt.inner_executable_path().ok_or_else(|| {
-            "Apple package publication produced no inner executable component".to_owned()
-        })?;
+        let output_path = build_dir
+            .join(format!("{application_name}.app"))
+            .join(apple_executable_leaf(package_platform, application_name));
         // Keep the `.app` bundle strictly limited to its executable and plist;
         // write the profiling symbol map beside the bundle in `build_dir`.
         let staged_symbol_map = stage_exact_bytes(
@@ -167,13 +152,11 @@ fn publish_executable(
             false,
         )?;
         install_staged_files(&[staged_symbol_map])?;
-        package_publication = Some(receipt);
         output_path
     } else {
         let output_path = build_dir.join(output.file_name.as_ref());
-        component_receipts = publish_flat_native_files(
+        component_receipts = publish_flat_companions(
             &output_path,
-            &output.bytes,
             artifact.target(),
             artifact
                 .image()
@@ -192,7 +175,7 @@ fn publish_executable(
     let receipt = publication.into_receipt(output_path)?;
     Ok(PublishedExecutable {
         receipt,
-        package: package_publication,
+        package: package_platform,
         components: component_receipts,
     })
 }
@@ -209,13 +192,7 @@ fn publish_riscv64(
         )
     })?;
     let path = build_dir.join(artifact.file_name());
-    publish_flat_native_files(
-        &path,
-        artifact.bytes(),
-        target::NativeTarget::linux_riscv64(),
-        [],
-        &[],
-    )?;
+    publish_flat_companions(&path, target::NativeTarget::linux_riscv64(), [], &[])?;
     Ok(path)
 }
 
@@ -240,9 +217,8 @@ fn publish_dynamic_elf(
     })?;
     let output_path = build_dir.join(output.file_name.as_ref());
     let symbol_map = artifact.machine_symbol_map_tsv();
-    let receipts = publish_flat_native_files(
+    let receipts = publish_flat_companions(
         &output_path,
-        &output.bytes,
         artifact.target(),
         std::iter::once(("omega-symbols.tsv", symbol_map.as_bytes())),
         components,
@@ -265,17 +241,45 @@ fn publish_wasm(
     components_wasm::publish_wasm_with_companions(artifact, components, build_dir)
 }
 
-fn publish_flat_native_files<'file>(
+fn publish_flat_companions<'file>(
     output_path: &Path,
-    output: &[u8],
     target: target::NativeTarget,
     root_companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
     components: &'file [Arc<NativeComponentProduct>],
 ) -> Result<Vec<native_artifact::NativeComponentPublicationReceipt>, String> {
+    prepare_flat_companions(output_path, target, root_companions, components)?.install()
+}
+
+struct FlatCompanions<'file> {
+    components: &'file [Arc<NativeComponentProduct>],
+    paths: Vec<std::path::PathBuf>,
+    staged: Vec<platform_custody::file_publication::StagedFile>,
+}
+
+impl FlatCompanions<'_> {
+    fn install(self) -> Result<Vec<native_artifact::NativeComponentPublicationReceipt>, String> {
+        install_staged_files(&self.staged)?;
+        self.components
+            .iter()
+            .cloned()
+            .zip(self.paths)
+            .map(|(component, path)| {
+                native_artifact::NativeComponentPublicationReceipt::verify(component, path)
+            })
+            .collect()
+    }
+}
+
+fn prepare_flat_companions<'file>(
+    output_path: &Path,
+    target: target::NativeTarget,
+    root_companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
+    components: &'file [Arc<NativeComponentProduct>],
+) -> Result<FlatCompanions<'file>, String> {
     let directory = output_path
         .parent()
         .ok_or("native process root has no directory")?;
-    let mut staged = Vec::with_capacity(components.len() + 2);
+    let mut files = Vec::with_capacity(components.len() + 2);
     let mut paths = Vec::with_capacity(components.len());
     const EXPORT_INDEX_HEADER: &str = "omega-native-components-v1\n";
     let mut export_index = String::with_capacity(EXPORT_INDEX_HEADER.len() + components.len() * 64);
@@ -299,11 +303,7 @@ fn publish_flat_native_files<'file>(
             paths.push(path);
             continue;
         }
-        staged.push(stage_exact_bytes(
-            &path,
-            component.image().image().contents(),
-            false,
-        )?);
+        files.push((path.clone(), component.image().image().contents()));
         paths.push(path);
         let requirement = &component.application().requirement_identity;
         if requirement.contains(['\t', '\r', '\n']) {
@@ -319,12 +319,10 @@ fn publish_flat_native_files<'file>(
         )
         .expect("writing to String");
     }
-    staged.push(stage_exact_bytes(
-        &directory.join("omega-components.tsv"),
+    files.push((
+        directory.join("omega-components.tsv"),
         export_index.as_bytes(),
-        false,
-    )?);
-    staged.push(stage_exact_bytes(output_path, output, true)?);
+    ));
     let component_files = components
         .iter()
         .flat_map(|component| component.image().companion_images())
@@ -347,27 +345,25 @@ fn publish_flat_native_files<'file>(
             companions.push((filename, contents));
         }
     }
-    for (filename, contents) in companions {
-        staged.push(stage_exact_bytes(
-            &directory.join(filename),
-            contents,
-            false,
-        )?);
-    }
-    install_staged_files(&staged)?;
-    components
-        .iter()
-        .cloned()
-        .zip(paths)
-        .map(|(component, path)| {
-            native_artifact::NativeComponentPublicationReceipt::verify(component, path)
-        })
-        .collect()
+    files.extend(
+        companions
+            .into_iter()
+            .map(|(filename, contents)| (directory.join(filename), contents)),
+    );
+    let staged = files
+        .into_iter()
+        .map(|(path, contents)| stage_exact_bytes(&path, contents, false))
+        .collect::<Result<_, _>>()?;
+    Ok(FlatCompanions {
+        components,
+        paths,
+        staged,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::publish_flat_native_files;
+    use super::publish_flat_companions;
     use platform_custody::temporary_directory::TemporaryDirectory;
 
     #[test]
@@ -377,7 +373,8 @@ mod tests {
         let companion = ("omega_host.dll", b"issued companion".as_slice());
         let target = target::TargetProfile::WindowsX64.native_target();
 
-        publish_flat_native_files(&output, b"first", target, [companion, companion], &[]).unwrap();
+        std::fs::write(&output, b"first").unwrap();
+        publish_flat_companions(&output, target, [companion, companion], &[]).unwrap();
         for (files, reason) in [
             (
                 [companion, (companion.0, b"substituted".as_slice())],
@@ -388,27 +385,15 @@ mod tests {
                 "already uses",
             ),
         ] {
-            let error =
-                publish_flat_native_files(&output, b"second", target, files, &[]).unwrap_err();
+            let error = publish_flat_companions(&output, target, files, &[]).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
         assert_eq!(std::fs::read(output).unwrap(), b"first");
         assert_eq!(
             std::fs::read(directory.path().join(companion.0)).unwrap(),
             companion.1
         );
-    }
-
-    #[test]
-    fn flat_wasm_publication_installs_wasm_binary() {
-        let directory = TemporaryDirectory::create("wasm-flat-publication", false).unwrap();
-        let output = directory.path().join("program.wasm");
-        let wasm_bytes = b"\0asm\x01\0\0\0";
-        let target = target::TargetProfile::Wasm32Freestanding.native_target();
-
-        let receipts = publish_flat_native_files(&output, wasm_bytes, target, [], &[]).unwrap();
-        assert!(receipts.is_empty());
-        assert_eq!(std::fs::read(&output).unwrap(), wasm_bytes);
     }
 
     #[test]

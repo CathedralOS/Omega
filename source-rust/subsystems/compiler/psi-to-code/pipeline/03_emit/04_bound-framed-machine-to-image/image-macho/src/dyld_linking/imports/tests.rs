@@ -227,10 +227,12 @@ fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
     assert_eq!(imports.thunks[0].library, install_name);
     assert_eq!(imports.thunks[0].dylib_ordinal, 2);
     assert_eq!(imports.dylibs.len(), 2);
-    let mut load_command_buffer = image::OutputBuffer::new();
+    let mut load_command_buffer =
+        image::OutputBuffer::with_exact_capacity(imports.dylibs[1].command_size().unwrap())
+            .unwrap();
     write_macho_load_dylib_command(&mut load_command_buffer, &imports.dylibs[1])
         .expect("valid dylib load command");
-    let load_command = load_command_buffer.into_bytes();
+    let load_command = load_command_buffer.into_image_bytes().unwrap();
     assert_eq!(
         &load_command[24..24 + install_name.len()],
         install_name.as_slice()

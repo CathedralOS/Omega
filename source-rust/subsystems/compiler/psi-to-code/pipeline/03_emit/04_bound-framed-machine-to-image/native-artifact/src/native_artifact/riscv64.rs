@@ -119,7 +119,7 @@ impl Riscv64Executable {
         )
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &image::ImageBytes {
         &self.output.bytes
     }
 

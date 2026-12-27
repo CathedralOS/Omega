@@ -257,8 +257,9 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
 
 fn mutate_rows(bytes: &[u8], mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
-    let mut rows =
-        crate::packed::read(&mut crate::Reader::new(&bytes[48..]), &mut account).unwrap();
+    let mut rows = crate::packed::read(&mut crate::Reader::new(&bytes[48..]), &mut account)
+        .unwrap()
+        .to_vec();
     mutate(&mut rows);
     let mut writer = crate::Writer::with_bytes(bytes[..48].to_vec());
     crate::packed::write(&mut writer, &rows).unwrap();

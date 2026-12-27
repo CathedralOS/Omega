@@ -16,13 +16,88 @@ pub struct ImageBytes {
 
 #[derive(Clone)]
 enum ImageBytesBacking {
-    Shared(Arc<[u8]>),
+    Mapped(Arc<crate::mapped::MappedImage>),
     // Keep the writer's allocation. Converting a Vec to Arc<[u8]> copies every byte.
     Owned(Arc<Vec<u8>>),
     Static(&'static [u8]),
 }
 
+/// A fixed-size commitment allows post-installation verification after
+/// every view of the private staging file has been retired.
+pub struct ImageCommitment {
+    length: usize,
+    digest: wire::crypto::blake3::Hash,
+}
+
+impl ImageCommitment {
+    pub fn verify(&self, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Read;
+        let verify = || -> std::io::Result<bool> {
+            let metadata = path.symlink_metadata()?;
+            if !metadata.is_file() || metadata.len() != self.length as u64 {
+                return Ok(false);
+            }
+            let mut file = std::fs::File::open(path)?;
+            let mut digest = wire::crypto::blake3::Hasher::new();
+            let mut buffer = [0; 65536];
+            let mut remaining = self.length;
+            while remaining > 0 {
+                let count = remaining.min(buffer.len());
+                file.read_exact(&mut buffer[..count])?;
+                digest.update(&buffer[..count]);
+                remaining -= count;
+            }
+            Ok(file.read(&mut buffer[..1])? == 0 && digest.finalize() == self.digest)
+        };
+        match verify() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!("installed image differs from {}", path.display())),
+            Err(error) => Err(format!("failed to verify {}: {error}", path.display())),
+        }
+    }
+}
+
 impl ImageBytes {
+    fn commitment(&self) -> ImageCommitment {
+        ImageCommitment {
+            length: self.len(),
+            digest: wire::crypto::blake3::hash(self),
+        }
+    }
+
+    pub(crate) fn mapped(image: crate::mapped::MappedImage) -> Self {
+        Self {
+            start: 0,
+            end: image.bytes().len(),
+            backing: ImageBytesBacking::Mapped(Arc::new(image)),
+        }
+    }
+
+    /// Install only a complete, uniquely held image. In particular, a caller
+    /// cannot expose the file while any validator holds a slice of its bytes.
+    pub fn install(
+        self,
+        destination: &std::path::Path,
+        executable: bool,
+    ) -> Result<ImageCommitment, String> {
+        let commitment = self.commitment();
+        let ImageBytesBacking::Mapped(image) = self.backing else {
+            return Err("publication requires a mapped image".into());
+        };
+        if self.start != 0 || self.end != image.bytes().len() {
+            return Err("publication requires the entire mapped image".into());
+        }
+        let image = Arc::try_unwrap(image).map_err(|_| "image still has live readers")?;
+        image
+            .install(destination, executable)
+            .map_err(|error| format!("failed to install {}: {error}", destination.display()))?;
+        if let Err(error) = commitment.verify(destination) {
+            let _ = std::fs::remove_file(destination);
+            return Err(error);
+        }
+        Ok(commitment)
+    }
+
     pub const fn new() -> Self {
         Self::from_static(&[])
     }
@@ -35,23 +110,10 @@ impl ImageBytes {
         }
     }
 
-    pub fn copy_from_slice(bytes: &[u8]) -> Self {
-        if bytes.is_empty() {
-            return Self::new();
-        }
-        let shared: Arc<[u8]> = Arc::from(bytes);
-        let len = shared.len();
-        Self {
-            backing: ImageBytesBacking::Shared(shared),
-            start: 0,
-            end: len,
-        }
-    }
-
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         let full: &[u8] = match &self.backing {
-            ImageBytesBacking::Shared(arc) => arc,
+            ImageBytesBacking::Mapped(image) => image.bytes(),
             ImageBytesBacking::Owned(bytes) => bytes,
             ImageBytesBacking::Static(slice) => slice,
         };
