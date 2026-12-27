@@ -1456,6 +1456,33 @@ mod tests {
             assert!(range.as_ptr_range().start >= bytes.as_ptr_range().start);
             assert!(range.as_ptr_range().end <= bytes.as_ptr_range().end);
         }
+        let semantic = sections.semantic();
+        let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+        let tables = crate::EncodedPsiTables::parse(semantic, &mut account).unwrap();
+        let mut previous = semantic.as_ptr();
+        for table in [
+            tables.identities,
+            tables.declarations,
+            tables.proofs,
+            tables.machines,
+            tables.blocks,
+            tables.operations,
+        ] {
+            let mut check = |part: &[u8]| {
+                assert!(part.as_ptr_range().start >= previous);
+                assert!(part.as_ptr_range().end <= semantic.as_ptr_range().end);
+                previous = part.as_ptr_range().end;
+            };
+            match table {
+                crate::EncodedPsiTable::Inline(data) => check(data),
+                crate::EncodedPsiTable::Compressed { pages, .. } => {
+                    for page in pages {
+                        check(page);
+                    }
+                }
+            }
+        }
+        assert_eq!(previous, semantic.as_ptr_range().end);
         let offset = sections.semantic().as_ptr() as usize - bytes.as_ptr() as usize;
         let mut damaged = bytes.to_vec();
         damaged[offset] ^= 1;

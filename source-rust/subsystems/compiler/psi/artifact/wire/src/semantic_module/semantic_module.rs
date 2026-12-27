@@ -182,20 +182,8 @@ pub fn decode_closed_parts_within(
     account: &mut crate::LoadAccount,
     seals: &[crate::ObligationEvidenceSeal],
 ) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
-    account.charge_bytes("parse semantic module", bytes.len())?;
     MODULE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut reader = Reader::new(bytes);
-    if reader.take(MAGIC.len())? != MAGIC {
-        return Err(CodecError::InvalidMagic);
-    }
-    let format_marker = reader.u16()?;
-    if format_marker != FORMAT_MARKER {
-        return Err(CodecError::UnsupportedFormatMarker(format_marker));
-    }
-    let (mut module, mut types) = decode_module_body(&mut reader, account)?;
-    if reader.remaining() != 0 {
-        return Err(CodecError::TrailingBytes(reader.remaining()));
-    }
+    let (mut module, mut types) = decode_module_body(bytes, account)?;
     account.charge(
         "validate semantic structure",
         crate::loading::module_positions(&module),

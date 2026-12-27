@@ -93,48 +93,77 @@ impl std::ops::Deref for Table<'_> {
     }
 }
 
-/// Frame and charge the entire table before reserving any expanded space.
-/// Even an adversarial length has to be justified by real input bytes.
+/// A borrowed Format 330 table. Inline bytes are already the row stream.
+/// Compressed pages point into the original input in dictionary order.
+/// Only the framing has been checked. These slices confer no execution authority.
+pub enum EncodedPsiTable<'input> {
+    Inline(&'input [u8]),
+    Compressed {
+        length: usize,
+        pages: Vec<&'input [u8]>,
+    },
+}
+
 pub(crate) fn read<'input>(
     reader: &mut Reader<'input>,
     account: &mut LoadAccount,
 ) -> Result<Table<'input>, CodecError> {
-    let length = size(reader)?;
-    account.charge_bytes("expand Psi table", length)?;
-    if length <= INLINE {
-        return Ok(Table::Inline(reader.take(length)?));
-    }
-    let mut pages = Vec::new();
-    for index in 0..length.div_ceil(PAGE) {
-        let count = (length - index * PAGE).min(PAGE);
-        let packed = size(reader)?;
-        if packed < count.div_ceil(MAX_COPY).max(4) {
-            return Err(INVALID);
+    EncodedPsiTable::frame(reader, account)?.expand()
+}
+
+impl<'input> EncodedPsiTable<'input> {
+    pub(crate) fn frame(
+        reader: &mut Reader<'input>,
+        account: &mut LoadAccount,
+    ) -> Result<Self, CodecError> {
+        let length = size(reader)?;
+        account.charge_bytes("expand Psi table", length)?;
+        if length <= INLINE {
+            return Ok(Self::Inline(reader.take(length)?));
         }
-        pages.push(reader.take(packed)?);
-    }
-    let mut output = pages::Pages::new(length)?;
-    let work = pages
-        .into_iter()
-        .zip(output.bytes_mut().chunks_mut(PAGE))
-        .collect();
-    for result in terminal_semantics::ordered_work::map_batches(work, |(source, destination)| {
-        decode_page(source, destination)?;
-        // Compare the canonical parse and endpoint directly against the
-        // borrowed input. Reject both truncated and overlong encodings.
-        let mut expected = source.iter().copied();
-        let mut canonical = true;
-        code_page(destination, |byte| {
-            canonical &= expected.next() == Some(byte)
-        });
-        if !canonical || expected.next().is_some() {
-            return Err(INVALID);
+        // Require the bytes for each page before growing the directory.
+        let mut pages = Vec::new();
+        for index in 0..length.div_ceil(PAGE) {
+            let count = (length - index * PAGE).min(PAGE);
+            let packed = size(reader)?;
+            if packed < count.div_ceil(MAX_COPY).max(4) {
+                return Err(INVALID);
+            }
+            pages.push(reader.take(packed)?);
         }
-        Ok(())
-    }) {
-        result?;
+        Ok(Self::Compressed { length, pages })
     }
-    Ok(Table::Compressed(output))
+
+    pub(crate) fn expand(self) -> Result<Table<'input>, CodecError> {
+        let (length, pages) = match self {
+            Self::Inline(bytes) => return Ok(Table::Inline(bytes)),
+            Self::Compressed { length, pages } => (length, pages),
+        };
+        let mut output = pages::Pages::new(length)?;
+        let work = pages
+            .into_iter()
+            .zip(output.bytes_mut().chunks_mut(PAGE))
+            .collect();
+        for result in
+            terminal_semantics::ordered_work::map_batches(work, |(source, destination)| {
+                decode_page(source, destination)?;
+                // Compare the canonical parse and endpoint directly against the
+                // borrowed input. Reject both truncated and overlong encodings.
+                let mut expected = source.iter().copied();
+                let mut canonical = true;
+                code_page(destination, |byte| {
+                    canonical &= expected.next() == Some(byte)
+                });
+                if !canonical || expected.next().is_some() {
+                    return Err(INVALID);
+                }
+                Ok(())
+            })
+        {
+            result?;
+        }
+        Ok(Table::Compressed(output))
+    }
 }
 
 // Every candidate is probed only when the full first word is present.

@@ -151,6 +151,8 @@ mod platform {
 
     impl View {
         pub(super) fn map(file: &File, length: usize) -> io::Result<Self> {
+            #[cfg(target_os = "macos")]
+            system::reserve(file, length)?;
             file.set_len(length as u64)?;
             let start = system::map(file, length)?;
             Ok(Self { start, length })
@@ -242,6 +244,26 @@ mod platform {
         use super::*;
         use std::os::fd::AsRawFd;
 
+        #[cfg(target_os = "macos")]
+        pub(super) fn reserve(file: &File, length: usize) -> io::Result<()> {
+            // Reserve blocks on the empty file before setting its logical
+            // extent. An out-of-space error during a shared write can signal
+            // SIGBUS instead of returning a recoverable I/O error.
+            let mut request = libc::fstore_t {
+                fst_flags: libc::F_ALLOCATEALL,
+                fst_posmode: libc::F_PEOFPOSMODE,
+                fst_offset: 0,
+                fst_length: length as libc::off_t,
+                fst_bytesalloc: 0,
+            };
+            // SAFETY: the live descriptor and mutable request remain valid
+            // until fcntl has returned its allocation result.
+            if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut request) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
         pub(super) fn map(file: &File, length: usize) -> io::Result<NonNull<u8>> {
             // SAFETY: the new file descriptor is valid for the full extent.
             unsafe {
@@ -271,10 +293,15 @@ mod platform {
         }
         impl View {
             pub(in super::super) fn flush(&self) -> io::Result<()> {
+                // Darwin can kill a freshly signed executable if its writable
+                // pages remain resident. Invalidate them at the final flush so
+                // execution faults in the finished file for signature checks.
+                #[cfg(target_os = "macos")]
+                let flags = libc::MS_SYNC | libc::MS_INVALIDATE;
+                #[cfg(not(target_os = "macos"))]
+                let flags = libc::MS_SYNC;
                 // SAFETY: the entire shared mapping remains alive.
-                if unsafe { libc::msync(self.start.as_ptr().cast(), self.length, libc::MS_SYNC) }
-                    != 0
-                {
+                if unsafe { libc::msync(self.start.as_ptr().cast(), self.length, flags) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())
@@ -353,6 +380,34 @@ mod tests {
         assert_eq!(installed[8192], 37);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn installed_signed_image_can_be_executed_immediately() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        let directory = directory();
+        let path = directory.join("signed");
+        let mut signed = File::open(std::env::current_exe().unwrap()).unwrap();
+        let length = usize::try_from(signed.metadata().unwrap().len()).unwrap();
+        let mut image =
+            in_image_directory(&directory, || OutputBuffer::with_zeroed(length)).unwrap();
+        signed.read_exact(image.as_mut_bytes()).unwrap();
+        image
+            .into_image_bytes()
+            .unwrap()
+            .install(&path, true)
+            .unwrap();
+        // Listing the harness avoids recursively running this test.
+        let result = Command::new(&path)
+            .arg("--list")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        assert!(result.unwrap().success());
     }
 
     #[test]

@@ -232,51 +232,37 @@ fn emit_shared_entries(
         .collect::<Result<Vec<_>, _>>()?;
     tables.sysv_hash = build_sysv_hash(&names)?;
     let mut sections = [Section::default(); SECTION_COUNT];
-    let mut output = vec![0; HEADER];
-    let dynstr = append(&mut output, 1, &tables.dynstr)?;
+    let mut read_only_end = HEADER;
+    let dynstr = reserve(&mut read_only_end, 1, tables.dynstr.len())?;
     set_section(&mut sections, 4, 3, 2, dynstr, tables.dynstr.len(), 1);
     let dynsym_size = tables
         .dynsym
         .len()
         .checked_mul(24)
         .ok_or_else(|| invalid("symbol table overflow"))?;
-    let dynsym = append_zeros(&mut output, 8, dynsym_size)?;
+    let dynsym = reserve(&mut read_only_end, 8, dynsym_size)?;
     set_section(&mut sections, 5, 11, 2, dynsym, dynsym_size, 8);
     sections[5].link = 4;
     sections[5].information = 1;
     sections[5].entry_size = 24;
-    let hash_offset = align(output.len(), 8)?;
-    let hash_word_count = 2usize
-        .saturating_add(tables.sysv_hash.buckets.len())
-        .saturating_add(tables.sysv_hash.chains.len());
-    output.reserve(
-        hash_offset
-            .saturating_sub(output.len())
-            .saturating_add(hash_word_count.saturating_mul(4)),
-    );
-    output.resize(hash_offset, 0);
-    for value in [tables.sysv_hash.bucket_count, tables.sysv_hash.chain_count]
-        .into_iter()
-        .chain(tables.sysv_hash.buckets.iter().copied())
-        .chain(tables.sysv_hash.chains.iter().copied())
-    {
-        output.extend_from_slice(&value.to_le_bytes());
-    }
-    let hash_len = output.len() - hash_offset;
+    let hash_len = tables
+        .sysv_hash
+        .buckets
+        .len()
+        .checked_add(tables.sysv_hash.chains.len())
+        .and_then(|words| words.checked_add(2))
+        .and_then(|words| words.checked_mul(4))
+        .ok_or_else(|| invalid("component hash extent overflow"))?;
+    let hash_offset = reserve(&mut read_only_end, 8, hash_len)?;
     set_section(&mut sections, 6, 5, 2, hash_offset, hash_len, 8);
     sections[6].link = 5;
     sections[6].entry_size = 4;
-    let version_offset = align(output.len(), 2)?;
-    output.reserve(
-        version_offset
-            .saturating_sub(output.len())
-            .saturating_add(tables.versym.len().saturating_mul(2)),
-    );
-    output.resize(version_offset, 0);
-    for value in &tables.versym {
-        output.extend_from_slice(&value.to_le_bytes());
-    }
-    let version_len = output.len() - version_offset;
+    let version_len = tables
+        .versym
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| invalid("component version extent overflow"))?;
+    let version_offset = reserve(&mut read_only_end, 2, version_len)?;
     macro_rules! sec {
         ($a:expr => $b:expr => $c:expr => $d:expr => $e:expr => $f:expr => $g:expr) => {
             set_section($a, $b, $c, $d, $e, $f, $g)
@@ -286,23 +272,16 @@ fn emit_shared_entries(
     sec!(&mut sections => 7 => 0x6fff_ffff => 2 => version_offset => version_len => 2);
     sections[7].link = 5;
     sections[7].entry_size = 2;
-    let need_offset = align(output.len(), 8)?;
-    output.resize(need_offset, 0);
-    for need in &tables.verneed {
-        output.extend_from_slice(&need.version.to_le_bytes());
-        output.extend_from_slice(&need.count.to_le_bytes());
-        output.extend_from_slice(&need.file.to_le_bytes());
-        output.extend_from_slice(&need.auxiliary_offset.to_le_bytes());
-        output.extend_from_slice(&need.next_offset.to_le_bytes());
-        for auxiliary in &need.auxiliaries {
-            output.extend_from_slice(&auxiliary.hash.to_le_bytes());
-            output.extend_from_slice(&auxiliary.flags.to_le_bytes());
-            output.extend_from_slice(&auxiliary.other.to_le_bytes());
-            output.extend_from_slice(&auxiliary.name.to_le_bytes());
-            output.extend_from_slice(&auxiliary.next_offset.to_le_bytes());
-        }
-    }
-    let need_len = output.len() - need_offset;
+    // Elf64_Verneed and each Elf64_Vernaux occupy 16 bytes.
+    let need_len = tables
+        .verneed
+        .iter()
+        .try_fold(tables.verneed.len(), |records, need| {
+            records.checked_add(need.auxiliaries.len())
+        })
+        .and_then(|records| records.checked_mul(16))
+        .ok_or_else(|| invalid("component version requirement extent overflow"))?;
+    let need_offset = reserve(&mut read_only_end, 8, need_len)?;
     sec!(&mut sections => 8 => 0x6fff_fffe => 2 => need_offset => need_len => 8);
     sections[8].link = 4;
     sections[8].information = tables.verneed.len() as u32;
@@ -310,7 +289,7 @@ fn emit_shared_entries(
         .len()
         .checked_mul(24)
         .ok_or_else(|| invalid("component relocation table overflow"))?;
-    let relocation_offset = append_zeros(&mut output, 8, relocation_size)?;
+    let relocation_offset = reserve(&mut read_only_end, 8, relocation_size)?;
     sec!(&mut sections => 9 => 4 => 2 => relocation_offset => relocation_size => 8);
     sections[9].link = 5;
     sections[9].information = 10;
@@ -319,13 +298,12 @@ fn emit_shared_entries(
         .len()
         .checked_mul(24)
         .ok_or_else(|| invalid("component data relocation table overflow"))?;
-    let rela_dyn_offset = append_zeros(&mut output, 8, rela_dyn_size)?;
+    let rela_dyn_offset = reserve(&mut read_only_end, 8, rela_dyn_size)?;
     sec!(&mut sections => 12 => 4 => 2 => rela_dyn_offset => rela_dyn_size => 8);
     sections[12].link = 5;
     sections[12].entry_size = 24;
-    let read_only_end = output.len();
     let page = elf_page_size(image.target.architecture) as usize;
-    let text_offset = align(output.len(), page)?;
+    let text_offset = align(read_only_end, page)?;
     let procedure_offset = align(image.memory.text.len(), 16)?;
     let text_size = procedure_offset
         .checked_add(
@@ -425,14 +403,40 @@ fn emit_shared_entries(
     let predicted_total_bytes = predicted_section_offset
         .checked_add(SECTION_COUNT * 64)
         .ok_or_else(|| invalid("component section table extent overflow"))?;
-    // Only the dynamic table prefix is built while computing the layout.
-    // Text, data, relocations and section headers occupy their final file pages.
-    let mut file = image::OutputBuffer::with_zeroed(predicted_total_bytes)?;
-    let output = {
-        let bytes = file.as_mut_bytes();
-        bytes[..output.len()].copy_from_slice(&output);
-        bytes
-    };
+    // All extents are known. Write the loader tables to the same file
+    // pages that receive the relocation fields and the section bodies.
+    let mut file = image::OutputBuffer::with_exact_capacity(predicted_total_bytes)?;
+    file.pad_to(dynstr);
+    file.write_bytes(&tables.dynstr);
+    file.pad_to(hash_offset);
+    for value in [tables.sysv_hash.bucket_count, tables.sysv_hash.chain_count]
+        .into_iter()
+        .chain(tables.sysv_hash.buckets.iter().copied())
+        .chain(tables.sysv_hash.chains.iter().copied())
+    {
+        file.write_u32_le(value);
+    }
+    file.pad_to(version_offset);
+    for &version in &tables.versym {
+        file.write_u16_le(version);
+    }
+    file.pad_to(need_offset);
+    for need in &tables.verneed {
+        file.write_bytes(&need.version.to_le_bytes());
+        file.write_bytes(&need.count.to_le_bytes());
+        file.write_bytes(&need.file.to_le_bytes());
+        file.write_bytes(&need.auxiliary_offset.to_le_bytes());
+        file.write_bytes(&need.next_offset.to_le_bytes());
+        for auxiliary in &need.auxiliaries {
+            file.write_bytes(&auxiliary.hash.to_le_bytes());
+            file.write_bytes(&auxiliary.flags.to_le_bytes());
+            file.write_bytes(&auxiliary.other.to_le_bytes());
+            file.write_bytes(&auxiliary.name.to_le_bytes());
+            file.write_bytes(&auxiliary.next_offset.to_le_bytes());
+        }
+    }
+    file.pad_to(predicted_total_bytes);
+    let output = file.as_mut_bytes();
     put64(output, got_offset, dynamic_offset as u64);
     let text = text_offset..text_offset + text_size;
     output[text_offset..text_offset + image.memory.text.len()].copy_from_slice(&image.memory.text);
@@ -659,21 +663,11 @@ fn align(value: usize, alignment: usize) -> Result<usize, Diagnostic> {
         .map(|value| value & !(alignment - 1))
         .ok_or_else(|| invalid("section alignment overflow"))
 }
-fn append(output: &mut Vec<u8>, alignment: usize, bytes: &[u8]) -> Result<usize, Diagnostic> {
-    let offset = align(output.len(), alignment)?;
-    offset
-        .checked_add(bytes.len())
+fn reserve(end: &mut usize, alignment: usize, length: usize) -> Result<usize, Diagnostic> {
+    let offset = align(*end, alignment)?;
+    *end = offset
+        .checked_add(length)
         .ok_or_else(|| invalid("section extent overflow"))?;
-    output.resize(offset, 0);
-    output.extend_from_slice(bytes);
-    Ok(offset)
-}
-fn append_zeros(output: &mut Vec<u8>, alignment: usize, len: usize) -> Result<usize, Diagnostic> {
-    let offset = align(output.len(), alignment)?;
-    let end = offset
-        .checked_add(len)
-        .ok_or_else(|| invalid("section extent overflow"))?;
-    output.resize(end, 0);
     Ok(offset)
 }
 fn set_section(

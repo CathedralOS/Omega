@@ -8,9 +8,9 @@
 // keeping separate receipts, generate `omega-components.tsv` and
 // `omega-symbols.tsv`, and check all
 // root and component companion images for filename collisions or byte
-// disagreements. Every file is staged first (`stage_exact_bytes`) and installed
-// together (`install_staged_files`) so a conflict or I/O error leaves prior
-// installed files intact. Receipts are issued only after installation succeeds.
+// disagreements. Validate the whole inventory before staging any file.
+// Wasm joins the staged companions in one installation. Native executables
+// are installed by renaming the mapped file once all readers have retired.
 // macOS GUI executables take the `.app` package route (`publish_macos_application_package`)
 // instead of flat file layout.
 
@@ -247,10 +247,39 @@ fn publish_flat_companions<'file>(
     root_companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
     components: &'file [Arc<NativeComponentProduct>],
 ) -> Result<Vec<native_artifact::NativeComponentPublicationReceipt>, String> {
+    prepare_flat_companions(output_path, target, root_companions, components)?.install()
+}
+
+struct FlatCompanions<'file> {
+    components: &'file [Arc<NativeComponentProduct>],
+    paths: Vec<std::path::PathBuf>,
+    staged: Vec<platform_custody::file_publication::StagedFile>,
+}
+
+impl FlatCompanions<'_> {
+    fn install(self) -> Result<Vec<native_artifact::NativeComponentPublicationReceipt>, String> {
+        install_staged_files(&self.staged)?;
+        self.components
+            .iter()
+            .cloned()
+            .zip(self.paths)
+            .map(|(component, path)| {
+                native_artifact::NativeComponentPublicationReceipt::verify(component, path)
+            })
+            .collect()
+    }
+}
+
+fn prepare_flat_companions<'file>(
+    output_path: &Path,
+    target: target::NativeTarget,
+    root_companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
+    components: &'file [Arc<NativeComponentProduct>],
+) -> Result<FlatCompanions<'file>, String> {
     let directory = output_path
         .parent()
         .ok_or("native process root has no directory")?;
-    let mut staged = Vec::with_capacity(components.len() + 2);
+    let mut files = Vec::with_capacity(components.len() + 2);
     let mut paths = Vec::with_capacity(components.len());
     const EXPORT_INDEX_HEADER: &str = "omega-native-components-v1\n";
     let mut export_index = String::with_capacity(EXPORT_INDEX_HEADER.len() + components.len() * 64);
@@ -274,11 +303,7 @@ fn publish_flat_companions<'file>(
             paths.push(path);
             continue;
         }
-        staged.push(stage_exact_bytes(
-            &path,
-            component.image().image().contents(),
-            false,
-        )?);
+        files.push((path.clone(), component.image().image().contents()));
         paths.push(path);
         let requirement = &component.application().requirement_identity;
         if requirement.contains(['\t', '\r', '\n']) {
@@ -294,11 +319,10 @@ fn publish_flat_companions<'file>(
         )
         .expect("writing to String");
     }
-    staged.push(stage_exact_bytes(
-        &directory.join("omega-components.tsv"),
+    files.push((
+        directory.join("omega-components.tsv"),
         export_index.as_bytes(),
-        false,
-    )?);
+    ));
     let component_files = components
         .iter()
         .flat_map(|component| component.image().companion_images())
@@ -321,22 +345,20 @@ fn publish_flat_companions<'file>(
             companions.push((filename, contents));
         }
     }
-    for (filename, contents) in companions {
-        staged.push(stage_exact_bytes(
-            &directory.join(filename),
-            contents,
-            false,
-        )?);
-    }
-    install_staged_files(&staged)?;
-    components
-        .iter()
-        .cloned()
-        .zip(paths)
-        .map(|(component, path)| {
-            native_artifact::NativeComponentPublicationReceipt::verify(component, path)
-        })
-        .collect()
+    files.extend(
+        companions
+            .into_iter()
+            .map(|(filename, contents)| (directory.join(filename), contents)),
+    );
+    let staged = files
+        .into_iter()
+        .map(|(path, contents)| stage_exact_bytes(&path, contents, false))
+        .collect::<Result<_, _>>()?;
+    Ok(FlatCompanions {
+        components,
+        paths,
+        staged,
+    })
 }
 
 #[cfg(test)]
@@ -366,6 +388,7 @@ mod tests {
             let error = publish_flat_companions(&output, target, files, &[]).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
         assert_eq!(std::fs::read(output).unwrap(), b"first");
         assert_eq!(
             std::fs::read(directory.path().join(companion.0)).unwrap(),

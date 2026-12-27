@@ -63,6 +63,13 @@ Marker 329 and older payloads must be regenerated.
 6. Operations follow block order. Neither child table repeats its parent
    keys or counts. Every table must be consumed exactly.
 
+The Rust reader exposes these six ranges through [EncodedPsiTables](src/codecs/module_wire/module_wire.rs).
+It borrows inline bytes and the encoded pages from the input slice. Reading
+the directory checks the header, lengths and input bounds. It grants no
+execution authority. Full decoding expands compressed pages into disjoint
+private mapped ranges, verifies canonical spelling, and constructs the
+owned execution rows. The mapping ends before the module packs its columns.
+
 ### Canonical table packing
 
 Unsigned varints use shortest-form little-endian base 128. Bit 7 continues

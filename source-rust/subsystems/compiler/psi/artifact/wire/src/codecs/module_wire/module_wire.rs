@@ -538,15 +538,64 @@ pub(crate) fn encode_raw_closed(
     ))
 }
 
+/// The six independent wire ranges following the semantic header.
+/// Opening the directory checks extents without decompressing any page.
+/// Read one table without allocating space for any other table's rows.
+pub struct EncodedPsiTables<'input> {
+    pub identities: packed::EncodedPsiTable<'input>,
+    pub declarations: packed::EncodedPsiTable<'input>,
+    pub proofs: packed::EncodedPsiTable<'input>,
+    pub machines: packed::EncodedPsiTable<'input>,
+    pub blocks: packed::EncodedPsiTable<'input>,
+    pub operations: packed::EncodedPsiTable<'input>,
+}
+
+impl<'input> EncodedPsiTables<'input> {
+    pub fn parse(
+        bytes: &'input [u8],
+        account: &mut crate::LoadAccount,
+    ) -> Result<Self, CodecError> {
+        account.charge_bytes("parse semantic module", bytes.len())?;
+        let mut reader = Reader::new(bytes);
+        if reader.take(MAGIC.len())? != MAGIC {
+            return Err(CodecError::InvalidMagic);
+        }
+        let format_marker = reader.u16()?;
+        if format_marker != FORMAT_MARKER {
+            return Err(CodecError::UnsupportedFormatMarker(format_marker));
+        }
+        Vocabulary::read(&mut reader)?;
+        let mut next = || packed::EncodedPsiTable::frame(&mut reader, account);
+        let ranges = Self {
+            identities: next()?,
+            declarations: next()?,
+            proofs: next()?,
+            machines: next()?,
+            blocks: next()?,
+            operations: next()?,
+        };
+        if reader.remaining() != 0 {
+            return Err(CodecError::TrailingBytes(reader.remaining()));
+        }
+        Ok(ranges)
+    }
+}
+
 pub(crate) fn decode_module_body(
-    reader: &mut Reader<'_>,
+    bytes: &[u8],
     account: &mut crate::LoadAccount,
 ) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
-    let vocabulary = Vocabulary::read(reader)?;
-    let mut next = || packed::read(reader, account);
-    let storage: Tables<_> = [next()?, next()?, next()?, next()?, next()?, next()?];
+    let ranges = EncodedPsiTables::parse(bytes, account)?;
+    let storage: Tables<_> = [
+        ranges.identities.expand()?,
+        ranges.declarations.expand()?,
+        ranges.proofs.expand()?,
+        ranges.machines.expand()?,
+        ranges.blocks.expand()?,
+        ranges.operations.expand()?,
+    ];
     let mut tables = storage.each_ref().map(|table| Reader::new(table));
-    let mut module = Module::read(&mut tables, vocabulary)?;
+    let mut module = Module::read(&mut tables, VocabularyMarker::CURRENT)?;
     let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
     for table in tables {
         if table.remaining() != 0 {
