@@ -293,9 +293,11 @@ public machine applied_type(
             current == 0 -> |type_rows|::image(@rows[..], declared),
             remaining == 0 || slot >= limit || slot >= |tside|::MAX_TYPES -> |tside|::TYPE_NONE,
             _ -> {
+                let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
                 let image: u32 = match {
-                    is_wrapper(|tside|::pool_kind_get(@typed.pool, slot)) ->
-                        wrapper_image(resolved, @typed.pool, slot, |type_rows|::image(@rows[..], |tside|::pool_data_a_get(@typed.pool, slot))),
+                    kind == |tside|::TY_KIND_ARRAY ->
+                        array_image(resolved, typed, prepared, spec, slot, |type_rows|::image(@rows[..], |tside|::pool_data_a_get(@typed.pool, slot))),
+                    is_wrapper(kind) -> wrapper_image(resolved, @typed.pool, slot, |type_rows|::image(@rows[..], |tside|::pool_data_a_get(@typed.pool, slot))),
                     applies_data(resolved, @typed.pool, slot) -> close_data(resolved, @typed.pool, @rows[..], slot, mapped),
                     _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
                 };
@@ -407,6 +409,39 @@ machine wrapper_image(
     outcome
 }
 
+// Fixed-array lengths parameterized by a const generic belong to the source
+// specialization. Resolve bound lengths to the closed array interned by Stage
+// 04, and fail closed when a parameter is unbound or uninterned.
+machine array_image(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec: u64,
+    slot: u64,
+    child: u32
+) -> u32
+    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES
+{
+    let outcome: u32 = match child == |tside|::TYPE_NONE {
+        true -> |tside|::TYPE_NONE,
+        false ->
+            match |tside|::array_length(@typed.pool, (slot + 1u64) as u32) {
+                |tside|::FixedArrayLength::ConstParameter { symbol } -> {
+                    let position: u64 = argument_position(resolved, @prepared.specs, spec, symbol);
+                    let extent: |pside|::ConstValue = argument_constant(@typed.pool, prepared, position);
+                    match extent.kind == |pside|::CONST_UINT {
+                        true -> |tside|::find_array(@typed.pool, child, |tside|::FixedArrayLength::Literal { value: extent.u64_val }),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                |tside|::FixedArrayLength::Literal { value as _ } -> wrapper_image(resolved, @typed.pool, slot, child),
+                |tside|::FixedArrayLength::Expression { module as _, type_reference as _ } -> wrapper_image(resolved, @typed.pool, slot, child),
+                |tside|::FixedArrayLength::Missing -> |tside|::TYPE_NONE
+            }
+    };
+    outcome
+}
+
 machine applies_data(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
@@ -442,9 +477,11 @@ machine project(
     match slot < limit {
         false -> {},
         true -> {
+            let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
             let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
             let image: u32 = match {
-                is_wrapper(|tside|::pool_kind_get(@typed.pool, slot)) -> wrapper_image(resolved, @typed.pool, slot, lookup(bindings, owner)),
+                kind == |tside|::TY_KIND_ARRAY -> array_image(resolved, typed, prepared, spec, slot, lookup(bindings, owner)),
+                is_wrapper(kind) -> wrapper_image(resolved, @typed.pool, slot, lookup(bindings, owner)),
                 applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
                 _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
             };

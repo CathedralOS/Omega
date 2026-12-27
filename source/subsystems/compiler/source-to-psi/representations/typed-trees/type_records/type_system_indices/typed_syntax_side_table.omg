@@ -9299,6 +9299,54 @@ public machine rebuild_length_index(
     }
 }
 
+public machine find_array(
+    pool: @TypePool,
+    element: u32,
+    length: FixedArrayLength
+) -> u32 {
+    let used: u64 = pool.length_count as u64;
+    let outcome: u32 = match {
+        element == TYPE_NONE || length in FixedArrayLength::Missing || used > MAX_TYPES || used > pool.lengths.length -> TYPE_NONE,
+        _ -> {
+            let slot: u64 = match pool.length_epoch != 0u16 && pool.length_indexed_count == pool.length_count && pool.length_buckets.length > 0u64 {
+                true -> {
+                    let probe: LengthProbeResult = probe_length(pool, length, used);
+                    match probe.found {
+                        true -> probe.slot,
+                        false -> used
+                    }
+                },
+                false -> scan(pool, length, 0u64, used)
+            };
+            match slot < used {
+                true -> find_type(pool, TY_KIND_ARRAY, element, (slot + 1u64) as u32, 0u32),
+                false -> TYPE_NONE
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        pool: @TypePool,
+        length: FixedArrayLength,
+        slot: u64,
+        limit: u64
+    ) -> u64
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        let outcome: u64 = match slot < limit {
+            false -> limit,
+            true ->
+                match same_length(pool_lengths_get(pool, slot), length) {
+                    true -> slot,
+                    false -> scan(pool, length, slot + 1u64, limit)
+                }
+        };
+        outcome
+    }
+}
+
 public machine intern_array(
     pool: @mutable TypePool,
     element: u32,

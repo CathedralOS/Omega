@@ -1794,6 +1794,10 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     let closed_arr: u32 = |side|::reference_carrier(@typed.pool, closed_ref);
                     let expected_closed: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4096u64 });
                     require_true(closed_arr == expected_closed);
+                    require_true(|side|::find_array(@typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4096u64 }) == expected_closed);
+                    require_true(|side|::find_array(@typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 9999u64 }) == |side|::TYPE_NONE);
+                    require_true(|side|::find_array(@typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Missing) == |side|::TYPE_NONE);
+                    require_true(|side|::find_array(@typed.pool, |side|::TYPE_NONE, |side|::FixedArrayLength::Literal { value: 4096u64 }) == |side|::TYPE_NONE);
 
                     // Negative twin: a PARAMETER_TYPE binder must NOT rebind a ConstParameter length.
                     let start3: u32 = typed.pool.args_count;
