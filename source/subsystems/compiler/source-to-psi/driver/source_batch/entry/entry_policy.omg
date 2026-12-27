@@ -206,28 +206,29 @@ public data StorageOutcome {
     case Ready(storage: EncodingStorage);
 }
 
+// Each writer doubles its backing capacity on overflow and needs a nonempty first run.
 public machine create_storage(
 ) -> StorageOutcome
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u8>(0) {
+    transition |dyn|::allocate::<u8>(1) {
         |dyn|::CreateOutcome::Failed -> {
             StorageOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as proof } -> {
-            transition |dyn|::allocate::<u8>(0) {
+            transition |dyn|::allocate::<u8>(1) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move proof);
                     StorageOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as argument } -> {
-                    transition |dyn|::allocate::<u8>(0) {
+                    transition |dyn|::allocate::<u8>(1) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move argument);
                             |dyn|::release::<u8>(move proof);
                             StorageOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as applied } -> {
-                            transition |dyn|::allocate::<u8>(0) {
+                            transition |dyn|::allocate::<u8>(1) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u8>(move applied);
                                     |dyn|::release::<u8>(move argument);

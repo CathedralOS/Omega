@@ -9946,8 +9946,11 @@ machine ensure_syntax_rows(
             record_capacity(resolved, CapacityTable::TypeSyms, resolved.type_syms.length, rows.type_references, 0, 0, 0, 0),
         !ensure_local_sym_len(resolved, rows.statements) ->
             record_capacity(resolved, CapacityTable::LocalSyms, resolved.local_syms.length, rows.statements, 0, 0, 0, 0),
-        !ensure_fact_len(resolved, rows.facts) -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0),
-        _ -> {}
+        _ ->
+            match ensure_fact_len(resolved, rows.facts) {
+                true -> {},
+                false -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0)
+            }
     }
 }
 
@@ -10176,7 +10179,7 @@ public machine clear_u64_rows(
             rows[end - 1u64] = 0u64;
             clear_u64_rows(rows, end - 1u64)
         },
-        _ -> {}
+        end == 0u64 -> {}
     }
 }
 
