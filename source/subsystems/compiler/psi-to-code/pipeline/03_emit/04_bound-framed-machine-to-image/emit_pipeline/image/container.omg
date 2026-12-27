@@ -1357,6 +1357,40 @@ machine emit_pe_coff_container(
     outcome
 }
 
+// Pad non-empty Mach-O bind opcodes to 8 bytes with `0x00` (`DONE`) so
+// `LC_DYLD_INFO_ONLY.bind_size` matches `emit_macho.rs:404-406` with no gap.
+// Returns `0` if `scratch` lacks room for the trailing padding bytes.
+machine pad_macho_bind_opcodes(
+    scratch: @mutable [u8],
+    data_len: u64,
+    bind_len: u64
+) -> u64
+    requires data_len <= scratch.length && bind_len > 0u64 && bind_len <= scratch.length - data_len
+    ensures data_len <= scratch.length && result <= scratch.length - data_len
+{
+    let bind_rem: u64 = bind_len & 7u64;
+    let bind_pad: u64 = match bind_rem == 0u64 {
+        true -> 0u64,
+        false -> 8u64 - bind_rem
+    };
+    let max_u64: u64 = 18446744073709551615u64;
+    let pad_start: u64 = data_len + bind_len;
+    let outcome: u64 = match bind_pad == 0u64 {
+        true -> bind_len,
+        false ->
+            match pad_start <= scratch.length && bind_pad <= scratch.length && pad_start <= scratch.length - bind_pad && bind_len <= max_u64 - bind_pad {
+                true -> {
+                    let pad_end: u64 = pad_start + bind_pad;
+                    let padded: u64 = bind_len + bind_pad;
+                    zero_bytes_prefix(@mutable scratch[pad_start..pad_end], bind_pad, 0u64);
+                    padded
+                },
+                false -> 0u64
+            }
+    };
+    outcome
+}
+
 machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
@@ -1604,13 +1638,20 @@ machine emit_container_with_unwind(
                                                                 bytes_written: 0u64
                                                             }
                                                     };
-                                                    match bind.status != |macho_imports|::IMPORT_OK || bind.bytes_written == 0u64 || bind.bytes_written > container_scratch.length - data_len {
-                                                        true ->
-                                                            |pipeline|::failed_emit(
-                                                                |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
-                                                                bind.status as u64,
-                                                                selected_profile
-                                                            ),
+                                                    let bind_valid: bool8 = bind.status == |macho_imports|::IMPORT_OK && bind.bytes_written > 0u64
+                                                        && bind.bytes_written <= container_scratch.length - data_len;
+                                                    let padded_bind_len: u64 = match bind_valid {
+                                                        true -> pad_macho_bind_opcodes(container_scratch, data_len, bind.bytes_written),
+                                                        false -> 0u64
+                                                    };
+                                                    match padded_bind_len == 0u64 {
+                                                        true -> {
+                                                            let refusal_site: u64 = match bind.status != |macho_imports|::IMPORT_OK {
+                                                                true -> bind.status as u64,
+                                                                false -> bind.bytes_written
+                                                            };
+                                                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, refusal_site, selected_profile)
+                                                        },
                                                         false -> {
                                                             let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_roster[..roster.dylib_count], 0u64, 0u64);
                                                             let plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
@@ -1620,7 +1661,7 @@ machine emit_container_with_unwind(
                                                                 bss_alignment: 16u64,
                                                                 import_count: import_count,
                                                                 rebase_size: 0u64,
-                                                                bind_size: bind.bytes_written,
+                                                                bind_size: padded_bind_len,
                                                                 dylib_count: roster.dylib_count,
                                                                 dylib_commands_size: dylib_cmds_sz,
                                                                 code_signature_identifier_len: signature_identifier.length,
@@ -1653,7 +1694,7 @@ machine emit_container_with_unwind(
                                                                         selected_profile
                                                                     ),
                                                                 false -> {
-                                                                    let sym_base: u64 = data_len + bind.bytes_written;
+                                                                    let sym_base: u64 = data_len + padded_bind_len;
                                                                     let sym_avail: u64 = container_scratch.length - sym_base;
                                                                     let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
                                                                     let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
@@ -1701,7 +1742,7 @@ machine emit_container_with_unwind(
                                                                         entry_offset,
                                                                         stack_reserve,
                                                                         empty_slice,
-                                                                        bind.bytes_written,
+                                                                        padded_bind_len,
                                                                         import_count,
                                                                         @macho_pool[..pool_total],
                                                                         @dylib_roster[..roster.dylib_count],
