@@ -731,48 +731,44 @@ machine encode_fallback_inst(
         op1_constrained: true,
         ..
     };
-    match {
-        reads_l && reads_r -> {
-            rec.op_count = 2u8;
-            rec.op0 = src_l;
+    // Pack uses in source order. A definition needs the side table only
+    // when both operand slots already hold uses.
+    match reads_l || reads_r {
+        true -> {
+            rec.op_count = 1u8;
+            rec.op0 = match reads_l {
+                true -> src_l,
+                false -> src_r
+            };
             rec.op0_access = |regs|::ACCESS_USE;
+        },
+        false -> {}
+    };
+    match reads_l && reads_r {
+        true -> {
+            rec.op_count = 2u8;
             rec.op1 = src_r;
             rec.op1_access = |regs|::ACCESS_USE;
-            match writes_d {
-                true -> bump_extra_def(extra_defs, dst),
-                false -> {}
+        },
+        false -> {}
+    };
+    match writes_d {
+        true -> {
+            match {
+                rec.op_count == 0u8 -> {
+                    rec.op_count = 1u8;
+                    rec.op0 = dst;
+                    rec.op0_access = |regs|::ACCESS_DEF;
+                },
+                rec.op_count == 1u8 -> {
+                    rec.op_count = 2u8;
+                    rec.op1 = dst;
+                    rec.op1_access = |regs|::ACCESS_DEF;
+                },
+                _ -> bump_extra_def(extra_defs, dst)
             };
         },
-        reads_l && writes_d -> {
-            rec.op_count = 2u8;
-            rec.op0 = src_l;
-            rec.op0_access = |regs|::ACCESS_USE;
-            rec.op1 = dst;
-            rec.op1_access = |regs|::ACCESS_DEF;
-        },
-        reads_l -> {
-            rec.op_count = 1u8;
-            rec.op0 = src_l;
-            rec.op0_access = |regs|::ACCESS_USE;
-        },
-        reads_r && writes_d -> {
-            rec.op_count = 2u8;
-            rec.op0 = src_r;
-            rec.op0_access = |regs|::ACCESS_USE;
-            rec.op1 = dst;
-            rec.op1_access = |regs|::ACCESS_DEF;
-        },
-        reads_r -> {
-            rec.op_count = 1u8;
-            rec.op0 = src_r;
-            rec.op0_access = |regs|::ACCESS_USE;
-        },
-        writes_d -> {
-            rec.op_count = 1u8;
-            rec.op0 = dst;
-            rec.op0_access = |regs|::ACCESS_DEF;
-        },
-        !reads_l && !reads_r && !writes_d -> {}
+        false -> {}
     };
     rec
 }
