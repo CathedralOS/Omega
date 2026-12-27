@@ -10,7 +10,8 @@ public machine needed(
     meta: @[|ir|::MachineContractRow],
     n: u64
 ) -> bool8
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 || n > meta.length -> false,
         meta[n - 1].progress.derive_termination -> true,
@@ -23,7 +24,8 @@ public machine settle(
     offsets: @[u32],
     targets: @[u32]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let n: u64 = meta.length;
     transition {
         n > 4294967294u64 || offsets.length != n + 1 || targets.length > 4294967294u64 -> false,
@@ -65,7 +67,8 @@ machine settle_part_a_step2(
     sites: |dyn|::DynamicBuffer<|graph|::ReverseCallSite>,
     n: u64
 ) -> SettleDynamicPartACreate
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|graph|::ReverseCallSite>(move sites);
@@ -101,7 +104,8 @@ machine settle_part_a_create(
     edge_count: u64
 ) -> SettleDynamicPartACreate
     reaches |vm|::OsPageMemory
-    requires n <= 4294967294u64 {
+    requires n <= 4294967294u64
+{
     transition |dyn|::allocate_zeroed::<|graph|::RankInput>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ranks } ->
@@ -126,7 +130,8 @@ machine settle_part_a_create(
 machine settle_part_a_release(
     part: SettleDynamicPartA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ranks, reverse, sites, owners, components } = move part;
     |dyn|::release::<|graph|::ComponentMeta>(move components);
     |dyn|::release::<u32>(move owners);
@@ -141,7 +146,8 @@ machine settle_part_b_step2(
     finished: |dyn|::DynamicBuffer<u32>,
     n: u64
 ) -> SettleDynamicPartBCreate
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<|graph|::DfsFrame>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move finished);
@@ -187,7 +193,8 @@ machine settle_part_b_step2(
 machine settle_part_b_create(
     n: u64
 ) -> SettleDynamicPartBCreate
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as members } ->
@@ -212,7 +219,8 @@ machine settle_part_b_create(
 machine settle_part_b_release(
     part: SettleDynamicPartB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { members, visited, finished, stack, work, slots } = move part;
     |dyn|::release::<u32>(move slots);
     |dyn|::release::<u32>(move work);
@@ -230,7 +238,8 @@ machine run_settle_dynamic(
     part_a: @mutable SettleDynamicPartA,
     part_b: @mutable SettleDynamicPartB
 ) -> bool8
-    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64 {
+    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
+{
     transition part_a.ranks.length != n || part_a.reverse.length < n + 1 || part_a.sites.length < targets.length || part_a.owners.length < n || part_a.components.length < n
             || part_b.members.length < n || part_b.visited.length < n || part_b.finished.length < n || part_b.stack.length < n || part_b.work.length < n
             || part_b.slots.length < n {
@@ -268,7 +277,8 @@ machine settle_dynamic(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64 {
+    requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
+{
     transition settle_part_a_create(n, targets.length) {
         SettleDynamicPartACreate::Failed -> false,
         SettleDynamicPartACreate::Ok { part as created_a } -> {
@@ -321,35 +331,37 @@ machine settle_with_buffers(
         && finished.length >= n
         && stack.length >= n
         && work.length >= n
-        && slots.length >= n {
-    transition n > |graph|::MAX_COMPONENT_NODES || targets.length > |graph|::MAX_COMPONENT_EDGES {
+        && slots.length >= n
+{
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
+        n,
+        targets.length,
+        offsets,
+        targets,
+        reverse,
+        sites,
+        owners,
+        components,
+        members,
+        visited,
+        finished,
+        stack,
+        work,
+        slots
+    );
+    let count: u64 = summary.component_count as u64;
+    transition !summary.ok || count > n || n > owners.length || n > members.length || count > components.length || !|graph|::rank_components(
+            offsets,
+            targets,
+            @owners[..n],
+            @members[..n],
+            ranks,
+            @mutable components[..count]
+        ) {
         true -> false,
         false -> {
-            let summary: |graph|::DiscoverySummary = |graph|::discover_components(
-                n,
-                targets.length,
-                offsets,
-                targets,
-                reverse,
-                sites,
-                owners,
-                components,
-                members,
-                visited,
-                finished,
-                stack,
-                work,
-                slots
-            );
-            let count: u64 = summary.component_count as u64;
-            transition {
-                !summary.ok || count > n || n > owners.length || n > members.length || count > components.length -> false,
-                !|graph|::rank_components(offsets, targets, @owners[..n], @members[..n], ranks, @mutable components[..count]) -> false,
-                _ -> {
-                    publish(meta, @owners[..n], @components[..count], n);
-                    true
-                }
-            }
+            publish(meta, @owners[..n], @components[..count], n);
+            true
         }
     }
 }
@@ -361,7 +373,8 @@ machine prepare(
     n: u64
 ) -> bool8
     requires n < offsets.length && n <= meta.length && n <= ranks.length
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 -> true,
         offsets[n - 1] > offsets[n] -> false,
@@ -383,7 +396,8 @@ machine publish(
     n: u64
 )
     requires n <= meta.length && n <= owners.length
-    terminates by n {
+    terminates by n
+{
     match n != 0 {
         true -> {
             let owner: u64 = owners[n - 1] as u64;

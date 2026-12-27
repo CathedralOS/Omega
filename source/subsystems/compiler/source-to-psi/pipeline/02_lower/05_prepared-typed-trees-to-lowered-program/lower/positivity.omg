@@ -79,7 +79,8 @@ machine find_row(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
             rows[index].subject == 0 || (rows[index].subject == subject && rows[index].input == input) -> index,
@@ -98,7 +99,8 @@ machine arguments(
     remaining: u64,
     input: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         first >= args.length || first >= args_count -> false,
@@ -224,7 +226,8 @@ public machine occurrences(
     owner: u32,
     field_type: u32
 ) -> Occurrences
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let kinds: @[u8] = |types|::pool_kind_slice(pool);
     let pool_count: u64 = pool.count as u64;
     transition leaf(slice_kind(kinds, pool_count, field_type)) {
@@ -250,7 +253,8 @@ machine inspect(
     owner: u32,
     field_type: u32
 ) -> Occurrences
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable rows: [PendingRow; SMALL_PENDING_ROWS];
     mutable pending: Pending;
     let result: Occurrences = begin(kinds, data_a, data_b, data_c, args, pool_count, args_count, @mutable rows[..], @mutable pending, owner, field_type);
@@ -271,7 +275,8 @@ machine inspect(
         owner: u32,
         field_type: u32
     ) -> Occurrences
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let pool_entries: u64 = match pool_count <= |types|::MAX_TYPES {
             true -> pool_count,
             false -> |types|::MAX_TYPES
@@ -340,7 +345,8 @@ machine inspect(
         position: u64,
         remaining: u64
     ) -> Occurrences
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (position as u64) -| 1u64;
         transition {
             position == 0 -> Occurrences {
@@ -397,7 +403,6 @@ const SMALL_DATA_ROWS: u64 = 128;
 const SMALL_EDGE_ROWS: u64 = 256;
 const MIN_WIDE_DATA_ROWS: u64 = 4096u64;
 const MIN_WIDE_EDGE_ROWS: u64 = 8192u64;
-const MAX_PACKED_PARAM_INDEX: u64 = 65535;
 
 data NonPosParamRow [copy] {
     key: u64;
@@ -438,7 +443,7 @@ machine find_u64_key_slot(
 ) -> u64 {
     transition rows.length > 0 && key != 0 {
         false -> rows.length,
-        true -> probe(rows, key, (key -| 1u64) % rows.length, rows.length)
+        true -> probe(rows, key, (key ^ (key >> 32u64)) % rows.length, rows.length)
     }
 
     machine probe(
@@ -447,7 +452,8 @@ machine find_u64_key_slot(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
             rows[index].key == key || rows[index].key == 0 -> index,
@@ -461,9 +467,10 @@ machine pack_param_key(
     owner: u32,
     param_index: u32
 ) -> u64 {
-    transition owner == 0 || (param_index as u64) >= MAX_PACKED_PARAM_INDEX {
+    // Nonzero owners leave zero free for the empty bucket. Both keys fit intact.
+    transition owner == 0 {
         true -> 0u64,
-        false -> (owner as u64) * 65536u64 + (param_index as u64) + 1u64
+        false -> ((owner as u64) << 32u64) | (param_index as u64)
     }
 }
 
@@ -518,7 +525,8 @@ machine find_data_head_slot(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= heads.length -> heads.length,
             heads[index].data_sym == data_sym || heads[index].data_sym == 0 -> index,
@@ -543,7 +551,8 @@ machine find_visit_slot(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
             rows[index].data_sym == data_sym || rows[index].data_sym == 0 -> index,
@@ -625,7 +634,8 @@ machine record_data_edge(
         target: u32,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (position as u64) -| 1u64;
         transition {
             position == 0 || remaining == 0 || slot >= edges.length -> false,
@@ -716,7 +726,8 @@ machine field_needs_cross_check(
         position: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (position as u64) -| 1u64;
         transition {
             position == 0 || remaining == 0 || slot >= rows.length -> false,
@@ -788,7 +799,8 @@ machine enqueue_generic_instance_args(
     remaining: u64,
     input: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || offset >= 4294967295u64 -> true,
         args_start +| offset >= pool.args.length || args_start +| offset >= (pool.args_count as u64) -> false,
@@ -857,7 +869,8 @@ machine visit_param_polarity_field(
         position: u64,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (position as u64) -| 1u64;
         transition {
             state.full || state.overflow || position == 0 || remaining == 0 || slot >= rows.length -> {},
@@ -991,7 +1004,8 @@ machine clear_pending_rows(
     index: u64,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 || index >= rows.length {
         true -> {},
         false -> {
@@ -1006,7 +1020,8 @@ machine clear_visit_rows(
     index: u64,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 || index >= rows.length {
         true -> {},
         false -> {
@@ -1087,7 +1102,8 @@ machine collect_field_edges(
         position: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (position as u64) -| 1u64;
         transition {
             state.full || position == 0 || remaining == 0 || slot >= rows.length -> |ir|::LOWER_REFUSAL_NONE,
@@ -1252,7 +1268,8 @@ machine reaches_owner(
         tail_pos: u32,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let h_slot: u64 = (head_pos as u64) -| 1u64;
         transition {
             state.full || head_pos == 0 || remaining == 0 || h_slot >= visited.length -> false,
@@ -1289,7 +1306,8 @@ machine reaches_owner(
         tail_pos: u32,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         let e_slot: u64 = (edge_pos as u64) -| 1u64;
         transition {
             edge_pos == 0 || remaining == 0 || e_slot >= edges.length -> tail_pos as u64,
@@ -1374,7 +1392,8 @@ machine run_mutual_and_generic(
         state: @mutable GraphState,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 || state.full || state.overflow {
             true -> {},
             false -> {
@@ -1397,7 +1416,8 @@ machine run_mutual_and_generic(
         slot: u64,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             state.full || state.overflow || remaining == 0 || slot >= (resolved.symbol_count as u64) -> {},
             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> {},
@@ -1432,7 +1452,8 @@ machine run_mutual_and_generic(
         slot: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             state.full || remaining == 0 || slot >= (resolved.symbol_count as u64) || slot >= 4294967295u64 -> 18446744073709551615u64,
             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> 18446744073709551615u64,
@@ -1479,7 +1500,8 @@ machine run_mutual_and_generic(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             state.full || remaining == 0 || index >= state.neg_count || index >= neg_edges.length -> 18446744073709551615u64,
             _ -> {
@@ -1498,7 +1520,8 @@ machine check_mutual_and_generic(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable params: [NonPosParamRow; SMALL_PARAM_ROWS];
     mutable heads: [DataHeadRow; SMALL_DATA_ROWS];
     mutable edges: [DataEdgeRow; SMALL_EDGE_ROWS];
@@ -1528,28 +1551,58 @@ machine check_mutual_and_generic(
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let sym_count: u64 = resolved.symbol_count as u64;
         let data_cap: u64 = match sym_count > MIN_WIDE_DATA_ROWS {
             true -> sym_count,
             false -> MIN_WIDE_DATA_ROWS
         };
         let pool_entries: u64 = typed.pool.count as u64;
-        let raw_edges: u64 = (data_cap +| pool_entries) *| 4u64;
-        let edge_cap: u64 = match raw_edges > MIN_WIDE_EDGE_ROWS {
-            true -> raw_edges,
+        // Shared type nodes can occur in many fields. Use the number of
+        // declarations as the first allocation, not a bound on edges.
+        let edge_cap: u64 = match data_cap > MIN_WIDE_EDGE_ROWS {
+            true -> data_cap,
             false -> MIN_WIDE_EDGE_ROWS
         };
         let row_count: u64 = match pool_entries == 0u64 {
             true -> 2u64,
             false -> pool_entries *| 2u64
         };
-        transition |dyn|::allocate_zeroed::<NonPosParamRow>(data_cap) {
+        run_sized(resolved, typed, program, data_cap, edge_cap, row_count);
+    }
+
+    machine run_sized(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        data_cap: u64,
+        edge_cap: u64,
+        row_count: u64
+    )
+        reaches |vm|::OsPageMemory
+        terminates by 4294967295u64 -| edge_cap
+    {
+        mutable state: GraphState;
+        match |dyn|::allocate_zeroed::<NonPosParamRow>(data_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
             |dyn|::CreateOutcome::Ok { buffer as p_buf } -> {
                 mutable params_buf: |dyn|::DynamicBuffer<NonPosParamRow> = move p_buf;
-                run_wide_with_params(resolved, typed, program, @mutable params_buf, data_cap, edge_cap, row_count);
+                run_wide_with_params(resolved, typed, program, @mutable state, @mutable params_buf, data_cap, edge_cap, row_count);
                 |dyn|::release::<NonPosParamRow>(move params_buf);
+            }
+        };
+        let next: u64 = match edge_cap < 2147483648u64 {
+            true -> edge_cap * 2u64,
+            false -> 4294967295u64
+        };
+        transition |ir|::is_ok(program) && (state.full || state.overflow) {
+            false -> {},
+            true -> {
+                transition (state.edge_count >= edge_cap || state.neg_count >= edge_cap) && next > edge_cap && next <= 4294967295u64 {
+                    true -> run_sized(resolved, typed, program, data_cap, next, row_count),
+                    false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                }
             }
         }
     }
@@ -1558,17 +1611,19 @@ machine check_mutual_and_generic(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
+        state: @mutable GraphState,
         params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<DataHeadRow>(data_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
             |dyn|::CreateOutcome::Ok { buffer as h_buf } -> {
                 mutable heads_buf: |dyn|::DynamicBuffer<DataHeadRow> = move h_buf;
-                run_wide_with_heads(resolved, typed, program, params_buf, @mutable heads_buf, data_cap, edge_cap, row_count);
+                run_wide_with_heads(resolved, typed, program, state, params_buf, @mutable heads_buf, data_cap, edge_cap, row_count);
                 |dyn|::release::<DataHeadRow>(move heads_buf);
             }
         }
@@ -1578,18 +1633,20 @@ machine check_mutual_and_generic(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
+        state: @mutable GraphState,
         params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
         heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
         data_cap: u64,
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<DataEdgeRow>(edge_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
             |dyn|::CreateOutcome::Ok { buffer as e_buf } -> {
                 mutable edges_buf: |dyn|::DynamicBuffer<DataEdgeRow> = move e_buf;
-                run_wide_with_edges(resolved, typed, program, params_buf, heads_buf, @mutable edges_buf, data_cap, edge_cap, row_count);
+                run_wide_with_edges(resolved, typed, program, state, params_buf, heads_buf, @mutable edges_buf, data_cap, edge_cap, row_count);
                 |dyn|::release::<DataEdgeRow>(move edges_buf);
             }
         }
@@ -1599,6 +1656,7 @@ machine check_mutual_and_generic(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
+        state: @mutable GraphState,
         params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
         heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
         edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
@@ -1606,12 +1664,13 @@ machine check_mutual_and_generic(
         edge_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<NegEdgeRow>(edge_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
             |dyn|::CreateOutcome::Ok { buffer as n_buf } -> {
                 mutable neg_buf: |dyn|::DynamicBuffer<NegEdgeRow> = move n_buf;
-                run_wide_with_neg(resolved, typed, program, params_buf, heads_buf, edges_buf, @mutable neg_buf, data_cap, row_count);
+                run_wide_with_neg(resolved, typed, program, state, params_buf, heads_buf, edges_buf, @mutable neg_buf, data_cap, row_count);
                 |dyn|::release::<NegEdgeRow>(move neg_buf);
             }
         }
@@ -1621,6 +1680,7 @@ machine check_mutual_and_generic(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
+        state: @mutable GraphState,
         params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
         heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
         edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
@@ -1628,7 +1688,8 @@ machine check_mutual_and_generic(
         data_cap: u64,
         row_count: u64
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<VisitRow>(data_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
             |dyn|::CreateOutcome::Ok { buffer as v_buf } -> {
@@ -1640,7 +1701,6 @@ machine check_mutual_and_generic(
                     },
                     |dyn|::CreateOutcome::Ok { buffer as r_buf } -> {
                         mutable rows_buf: |dyn|::DynamicBuffer<PendingRow> = move r_buf;
-                        mutable state: GraphState;
                         run_mutual_and_generic(
                             resolved,
                             typed,
@@ -1651,14 +1711,10 @@ machine check_mutual_and_generic(
                             |dyn|::as_mut_slice::<NegEdgeRow>(neg_buf),
                             |dyn|::as_mut_slice::<VisitRow>(@mutable visited_buf),
                             |dyn|::as_mut_slice::<PendingRow>(@mutable rows_buf),
-                            @mutable state
+                            state
                         );
                         |dyn|::release::<PendingRow>(move rows_buf);
                         |dyn|::release::<VisitRow>(move visited_buf);
-                        match |ir|::is_ok(program) && (state.full || state.overflow) {
-                            true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                            false -> {}
-                        };
                     }
                 };
             }
@@ -1672,7 +1728,8 @@ public machine check(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needs_cross: bool8 = fields(resolved, typed, program, 0, false);
     match |ir|::is_ok(program) && needs_cross {
         true -> check_mutual_and_generic(resolved, typed, program),
@@ -1686,7 +1743,8 @@ public machine check(
         slot: u64,
         needs_cross: bool8
     ) -> bool8
-        terminates by 18446744073709551615u64 - slot {
+        terminates by 18446744073709551615u64 - slot
+    {
         transition {
             !|ir|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> needs_cross,
             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> {

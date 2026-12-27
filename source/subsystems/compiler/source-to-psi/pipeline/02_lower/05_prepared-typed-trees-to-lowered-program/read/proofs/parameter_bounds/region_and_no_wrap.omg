@@ -28,7 +28,8 @@ public machine visit_region_measure_clause(
     target: |ir|::LoweredMachine,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         offset >= page.facts.length -> false,
@@ -73,8 +74,9 @@ machine retain_split_region_no_wrap(
     slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    let machine_id: u32 = match machine_index < |ir|::MAX_LOWERED_MACHINES {
+    reaches |vm|::OsPageMemory
+{
+    let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
     };
@@ -159,7 +161,8 @@ machine retain_split_region_no_wrap(
         base_local: u32,
         len_local: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |ir|::append_ensures_guard(
             program,
             |ir|::EntryGuard {
@@ -303,7 +306,8 @@ machine retain_region_measure_identity(
         rhs: u64,
         program: @|ir|::LoweredProgram
     ) -> bool8
-        requires lhs > 0 && rhs > 0 {
+        requires lhs > 0 && rhs > 0
+    {
         let lhs_sym: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
         let rhs_sym: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
         transition lhs_sym != 0 && lhs_sym == rhs_sym && is_region_measure(resolved, lhs_sym) {
@@ -500,7 +504,8 @@ machine retain_region_measure_identity(
             limit: u64
         ) -> bool8
             requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
-            terminates by limit - index {
+            terminates by limit - index
+        {
             transition index >= limit {
                 true -> false,
                 false -> {
@@ -593,8 +598,9 @@ machine retain_region_measure_identity(
         rhs: u64,
         program: @|ir|::LoweredProgram
     ) -> bool8
-        requires lhs > 0 && rhs > 0 {
-        let machine_id: u32 = match machine_index < |ir|::MAX_LOWERED_MACHINES {
+        requires lhs > 0 && rhs > 0
+    {
+        let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
@@ -683,8 +689,9 @@ machine retain_region_measure_identity(
         rhs: u64,
         program: @|ir|::LoweredProgram
     ) -> bool8
-        requires lhs > 0 && rhs > 0 {
-        let machine_id: u32 = match machine_index < |ir|::MAX_LOWERED_MACHINES {
+        requires lhs > 0 && rhs > 0
+    {
+        let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
@@ -769,7 +776,8 @@ machine retain_region_measure_identity(
         count: u64
     ) -> bool8
         requires offset <= count && p_start <= args.length && r_start <= args.length && count <= args.length - p_start && count <= args.length - r_start
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition {
             offset == count -> true,
             args[p_start + offset] != args[r_start + offset] -> false,
@@ -789,7 +797,8 @@ public machine retain_math_predicate(
     slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
         true -> true,
         false ->
@@ -828,7 +837,8 @@ machine retain_no_wrap(
     slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> false,
         owner in |pb_root|::Target::Domain || owner in |pb_root|::Target::Boundary -> false,
@@ -860,7 +870,8 @@ machine retain_no_wrap_call(
     call: |exprs|::TableCallExpression,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let head: u64 = call.callee.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
     let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
@@ -903,7 +914,8 @@ machine retain_no_wrap_args(
     len_handle: |rel|::PageHandle,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let base_idx: u64 = base_handle.arena_index as u64;
     let len_idx: u64 = len_handle.arena_index as u64;
     transition {
@@ -946,7 +958,8 @@ machine retain_no_wrap_guard(
     length_subject: |ir|::GuardSubject,
     strict_u64: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let predicate: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
         base: base_subject,
         length: length_subject,
@@ -957,7 +970,7 @@ machine retain_no_wrap_guard(
             match postcondition {
                 false -> |pb_lin|::retain_guard(program, owner, |tside|::TYPE_U64, predicate),
                 true ->
-                    match machine_index < |ir|::MAX_LOWERED_MACHINES {
+                    match machine_index < |ir|::MAX_ROW_COUNT {
                         false -> false,
                         true -> {
                             let machine_id: u32 = (machine_index + 1u64) as u32;
@@ -1062,7 +1075,8 @@ public machine retain_embedded_no_wrap(
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
@@ -1134,7 +1148,8 @@ public machine retain_pair(
     call: |exprs|::TableCallExpression,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let head: u64 = call.callee.arena_index as u64;
     let argument: u64 = call.machine_arguments.start.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;

@@ -101,7 +101,8 @@ machine poly_add_term(
         index: u64
     ) -> ParsedPoly
         requires index <= |ir|::MAX_EMBED_TERMS
-        terminates by |ir|::MAX_EMBED_TERMS - index {
+        terminates by |ir|::MAX_EMBED_TERMS - index
+    {
         let count: u64 = poly.term_count as u64;
         transition index >= count || index >= |ir|::MAX_EMBED_TERMS {
             true -> {
@@ -176,7 +177,8 @@ machine poly_combine(
         index: u64
     ) -> ParsedPoly
         requires index <= |ir|::MAX_EMBED_TERMS
-        terminates by |ir|::MAX_EMBED_TERMS - index {
+        terminates by |ir|::MAX_EMBED_TERMS - index
+    {
         let count: u64 = right.term_count as u64;
         transition !accumulator.valid || index >= count || index >= |ir|::MAX_EMBED_TERMS {
             true -> accumulator,
@@ -202,7 +204,8 @@ machine poly_combine(
 machine monomial_degree(
     term: |ir|::EmbedMonomial
 ) -> u8
-    ensures result <= 2u8 {
+    ensures result <= 2u8
+{
     let first_deg: u8 = match term.first.kind == |ir|::EMBED_ATOM_NONE {
         true -> 0u8,
         false -> 1u8
@@ -261,7 +264,8 @@ machine poly_multiply(
         left_index: u64
     ) -> ParsedPoly
         requires left_index <= |ir|::MAX_EMBED_TERMS
-        terminates by |ir|::MAX_EMBED_TERMS - left_index {
+        terminates by |ir|::MAX_EMBED_TERMS - left_index
+    {
         let left_count: u64 = left.term_count as u64;
         transition !accumulator.valid || left_index >= left_count || left_index >= |ir|::MAX_EMBED_TERMS {
             true -> accumulator,
@@ -276,7 +280,8 @@ machine poly_multiply(
         right_index: u64
     ) -> ParsedPoly
         requires right_index <= |ir|::MAX_EMBED_TERMS
-        terminates by |ir|::MAX_EMBED_TERMS - right_index {
+        terminates by |ir|::MAX_EMBED_TERMS - right_index
+    {
         let right_count: u64 = right.term_count as u64;
         transition !accumulator.valid || right_index >= right_count || right_index >= |ir|::MAX_EMBED_TERMS {
             true -> accumulator,
@@ -776,7 +781,8 @@ machine parse_embed_poly(
         stack: @mutable [PolyFrame],
         top: u64
     ) -> bool8
-        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length {
+        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length
+    {
         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
             |exprs|::ExpressionNode::Binary { expression } -> {
                 let left_idx: u64 = expression.left.arena_index as u64;
@@ -819,7 +825,8 @@ machine parse_embed_poly(
         program: @|ir|::LoweredProgram
     ) -> ParsedPoly
         requires top <= stack.length
-        terminates by fuel {
+        terminates by fuel
+    {
         let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
         transition {
             fuel == 0u64 -> invalid,
@@ -974,7 +981,7 @@ machine emit_equation(
     poly: ParsedPoly,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    let machine_id: u32 = match owner_is_machine && machine_index < |ir|::MAX_LOWERED_MACHINES {
+    let machine_id: u32 = match owner_is_machine && machine_index < |ir|::MAX_ROW_COUNT {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
     };

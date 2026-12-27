@@ -126,7 +126,8 @@ public machine inherited_bounds(
         name: @[u8],
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining < 3 || remaining > name.length -> 0,
             name[remaining - 1] == 58 && name[remaining - 2] == 58 -> remaining - 2,
@@ -289,7 +290,8 @@ machine visit(
     owner: Target,
     program: @mutable |ir|::LoweredProgram
 )
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 || !|ir|::is_ok(program) -> {},
         slot >= page.facts.length || slot >= typed.fact_values.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -914,7 +916,8 @@ machine collect_machine_binary(
     rhs: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires id > 0 {
+    requires id > 0
+{
     transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && id <= typed.call_targets.length && |tside|::call_targets_get(
             typed,
             id - 1
@@ -1056,7 +1059,8 @@ machine result_field_identity(
     ) -> bool8
         requires member < typed.expr_types.length
         requires input < tables.expressions.nodes.length && input < resolved.expr_syms.length && input < typed.expr_types.length
-        requires result_field != 0 && (result_field as u64) <= prepared.sym_field_offset.length {
+        requires result_field != 0 && (result_field as u64) <= prepared.sym_field_offset.length
+    {
         match |exprs|::expr_nodes_get(@tables.expressions, input) {
             |exprs|::ExpressionNode::Name { .. } -> {
                 let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, input));
@@ -1192,7 +1196,8 @@ machine drain_disjunction(
     fuel: u64
 ) -> bool8
     requires len <= stack.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         len == 0u64 -> true,
         fuel == 0u64 -> false,
@@ -1273,7 +1278,8 @@ machine drain_case_conjunction(
     fuel: u64
 ) -> bool8
     requires len <= stack.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         len == 0u64 -> true,
         fuel == 0u64 -> false,
@@ -1417,7 +1423,8 @@ machine const_uint_add(
         budget: u64
     ) -> |pside|::ConstValue
         requires count <= work.length
-        terminates by budget {
+        terminates by budget
+    {
         transition {
             count == 0u64 -> |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: acc, .. },
             budget == 0u64 -> |pside|::ConstValue { .. },
@@ -1724,7 +1731,8 @@ machine compare_domain_target(
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < resolved.expr_syms.length && variable < tables.expressions.nodes.length {
+    requires variable < resolved.expr_syms.length && variable < tables.expressions.nodes.length
+{
     transition {
         symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && |rside|::expr_syms_get(resolved, variable) == subject && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name -> {
             mutable bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
@@ -1787,7 +1795,8 @@ machine compare_machine_field_target(
     strict: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < tables.expressions.nodes.length {
+    requires variable < tables.expressions.nodes.length
+{
     let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
     let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
         true -> bound.i64_val as u64,
@@ -1885,7 +1894,8 @@ machine compare_machine_ensures_field(
     strict: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < tables.expressions.nodes.length {
+    requires variable < tables.expressions.nodes.length
+{
     let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
     let const_u64: u64 = match bound.kind == |pside|::CONST_UINT {
         true -> bound.u64_val,
@@ -1987,7 +1997,8 @@ machine compare_machine_target(
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < tables.expressions.nodes.length {
+    requires variable < tables.expressions.nodes.length
+{
     let unwrapped_var: u64 = |pb_bool|::unwrap_domain_removal(tables, variable);
     let widened_var: u64 = match receiver == 0 {
         true -> |pb_bool|::unwrap_widening_int_cast(tables, typed, unwrapped_var),
@@ -2153,7 +2164,8 @@ public machine crash_condition(
         generation: u32,
         literal: u64
     ) -> |ir|::CrashCondition
-        requires slot < tables.expressions.nodes.length {
+        requires slot < tables.expressions.nodes.length
+    {
         let count: u32 = parameters.count;
         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
             |exprs|::ExpressionNode::Indexed { expression } -> {
@@ -2250,7 +2262,8 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram
     )
         requires slot <= end_slot && end_slot <= clauses.items.length
-        terminates by end_slot - slot {
+        terminates by end_slot - slot
+    {
         transition slot == end_slot || !|ir|::is_ok(program) {
             true -> {},
             false -> {
@@ -2293,7 +2306,8 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram
     )
         requires slot <= end_slot && end_slot <= clauses.facts.length
-        terminates by end_slot - slot {
+        terminates by end_slot - slot
+    {
         transition slot == end_slot || !|ir|::is_ok(program) {
             true -> {},
             false -> {
@@ -2335,7 +2349,8 @@ public machine lower_boundary_requirement_clauses(
         acc: |pb_flt|::BoundaryFieldPath,
         fuel: u64
     ) -> |pb_flt|::BoundaryFieldPath
-        terminates by fuel {
+        terminates by fuel
+    {
         let idx: u64 = handle.arena_index as u64;
         transition fuel == 0 || idx == 0 || idx - 1 >= tables.expressions.nodes.length || idx - 1 >= resolved.expr_syms.length {
             true -> |pb_flt|::BoundaryFieldPath { .. },
@@ -2507,7 +2522,8 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram
     )
         requires count <= 32u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             count == 0u64 || !|ir|::is_ok(program) -> {},
             fuel == 0u64 -> append_unproved(program, member),
@@ -2611,8 +2627,8 @@ public machine parameter_path(
         remaining: u64,
         prefix: u32
     ) -> |ir|::FieldPath
-        terminates by remaining {
-        let next: u64 = program.field_prefix_count as u64;
+        terminates by remaining
+    {
         let offset: u32 = match remaining > 0 && remaining <= path.offsets.length {
             true -> path.offsets[remaining - 1],
             false -> 4294967295u32
@@ -2623,7 +2639,10 @@ public machine parameter_path(
             _ -> {
                 let id: u32 = |ir|::append_field_prefix(program, |ir|::FieldPath { field: offset + 1, prefix: prefix });
                 transition id == 0u32 {
-                    true -> |ir|::FieldPath { .. },
+                    true -> {
+                        |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, path.param_local);
+                        |ir|::FieldPath { .. }
+                    },
                     false -> collect(program, path, remaining - 1, id)
                 }
             }
@@ -2698,7 +2717,8 @@ machine retain_domain_indexed_bound(
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < tables.expressions.nodes.length {
+    requires variable < tables.expressions.nodes.length
+{
     match |exprs|::expr_nodes_get(@tables.expressions, variable) {
         |exprs|::ExpressionNode::Indexed { expression } -> {
             let col_idx: u64 = expression.collection.arena_index as u64;
@@ -3117,7 +3137,8 @@ machine narrow_float_non_nan(
     is_f64: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length {
+    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length
+{
     transition postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length {
         true -> false,
         false -> {
@@ -3320,7 +3341,8 @@ machine retain_const_set_disjunction(
         val_count: u64,
         program: @|ir|::LoweredProgram
     ) -> ConstSetScan
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             stack_len == 0u64 -> ConstSetScan {
                     valid: true,
@@ -3413,7 +3435,8 @@ machine retain_const_set_disjunction(
         cur: i128
     ) -> i128
         requires idx <= count && count <= values.length
-        terminates by count - idx {
+        terminates by count - idx
+    {
         transition idx == count {
             true -> cur,
             false -> {
@@ -3433,7 +3456,8 @@ machine retain_const_set_disjunction(
         cur: i128
     ) -> i128
         requires idx <= count && count <= values.length
-        terminates by count - idx {
+        terminates by count - idx
+    {
         transition idx == count {
             true -> cur,
             false -> {
@@ -3453,7 +3477,8 @@ machine retain_const_set_disjunction(
         want: i128
     ) -> bool8
         requires idx <= count && count <= values.length
-        terminates by count - idx {
+        terminates by count - idx
+    {
         transition idx == count {
             true -> false,
             false ->
@@ -3472,7 +3497,8 @@ machine retain_const_set_disjunction(
         acc: u64
     ) -> u64
         requires count <= values.length && remaining <= 64u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> acc,
             false -> {
@@ -3496,7 +3522,8 @@ machine retain_const_set_disjunction(
         remaining: u64
     ) -> bool8
         requires count <= values.length && remaining <= 64u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> true,
             false -> {
@@ -3666,7 +3693,8 @@ machine retain_align_of_set_disjunction(
         end: u64
     ) -> u64
         requires idx <= end && end <= program.fields.length
-        terminates by end - idx {
+        terminates by end - idx
+    {
         transition {
             idx == end -> slen,
             slen > ty_stack.length -> 4294967295u64,
@@ -3702,7 +3730,8 @@ machine retain_align_of_set_disjunction(
         end: u64
     ) -> u64
         requires idx <= end && end <= program.cases.length
-        terminates by end - idx {
+        terminates by end - idx
+    {
         transition {
             idx == end -> slen,
             slen > ty_stack.length -> 4294967295u64,
@@ -3733,7 +3762,8 @@ machine retain_align_of_set_disjunction(
         fuel: u64,
         max_align: u64
     ) -> u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             slen == 0u64 -> max_align,
             fuel == 0u64 || slen > ty_stack.length -> 0u64,
@@ -3890,7 +3920,8 @@ machine retain_align_of_set_disjunction(
         matched: bool8,
         program: @|ir|::LoweredProgram
     ) -> AlignSetScan
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             stack_len == 0u64 -> AlignSetScan {
                     valid: true,
@@ -4031,7 +4062,8 @@ machine retain_merge_extents_adj(
         acnt: u64,
         fuel: u64
     ) -> u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             slen == 0u64 -> acnt,
             fuel == 0u64 || slen > stack.length || acnt > arms.length -> 0u64,
@@ -4377,7 +4409,8 @@ machine retain_mod_zero_general(
         generation: u32,
         slot: u64
     ) -> u64
-        requires slot < tables.expressions.nodes.length {
+        requires slot < tables.expressions.nodes.length
+    {
         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
             |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                 let ce: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
@@ -4583,7 +4616,8 @@ machine retain_mod_zero_general(
         mod_slot: u64,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8
-        requires mod_slot < tables.expressions.nodes.length && mod_slot < typed.expr_types.length {
+        requires mod_slot < tables.expressions.nodes.length && mod_slot < typed.expr_types.length
+    {
         match |exprs|::expr_nodes_get(@tables.expressions, mod_slot) {
             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Modulo) -> {
                 let ml: u64 = expression.left.arena_index as u64;
