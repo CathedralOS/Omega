@@ -8,8 +8,8 @@ use terminal_psi::{
     BindingRelevance, Operation, OperationKind, OperationResult, StructuralAccess,
     StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
-    find_structural_type,
 };
+use terminal_semantics::descriptor_lifetimes::StructuralTypeIndex;
 
 use crate::abstract_lowering::operations::LoweringError;
 
@@ -18,7 +18,7 @@ use super::unique_row;
 pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
@@ -37,7 +37,7 @@ pub(crate) fn lower(
         } => lower_store(
             operation,
             machine,
-            structural_types,
+            type_index,
             module,
             packages,
             value_types,
@@ -51,13 +51,14 @@ pub(crate) fn lower(
             source,
             path,
             field,
-        } => lower_scalar_read(operation, machine, structural_types, *source, path, *field),
+        } => lower_scalar_read(operation, machine, type_index, *source, path, *field),
         _ => unreachable!("structural scalar-field router is exhaustive"),
     }
 }
 
 pub(crate) fn store_destination(
     machine: &TerminalMachine,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     destination: PlaceId,
 ) -> Option<StructuralScalarStoreDestination> {
     let declaration = machine.structural_place(destination)?;
@@ -103,15 +104,19 @@ pub(crate) fn store_destination(
                     {
                         return None;
                     }
-                    let unique_block_parameter = unique_row(
-                        machine
-                            .blocks
-                            .iter()
-                            .flat_map(|row| row.structural_parameters.iter()),
-                        |candidate| candidate.place == destination,
-                    );
-                    unique_block_parameter
+                    let is_unique = if value_types.block_param_places_unique() {
+                        true
+                    } else {
+                        unique_row(
+                            machine
+                                .blocks
+                                .iter()
+                                .flat_map(|row| row.structural_parameters.iter()),
+                            |candidate| candidate.place == destination,
+                        )
                         .is_some()
+                    };
+                    is_unique
                         .then(|| StructuralScalarStoreDestination::Parameter(parameter.clone()))
                 }
                 StructuralAccess::Owned => {
@@ -126,7 +131,13 @@ pub(crate) fn store_destination(
         StructuralPlaceKind::OperationResult {
             producer,
             structural_type,
-        } => owned_storage_destination_for(machine, destination, producer, structural_type),
+        } => owned_storage_destination_for(
+            machine,
+            value_types,
+            destination,
+            producer,
+            structural_type,
+        ),
         StructuralPlaceKind::Result
         | StructuralPlaceKind::ByteSequenceLiteral { .. }
         | StructuralPlaceKind::ProviderAttachment { .. }
@@ -134,10 +145,11 @@ pub(crate) fn store_destination(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_store(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
@@ -157,7 +169,7 @@ fn lower_store(
             "store result, access, path or selector type is incompatible",
         ));
     }
-    let destination = store_destination(machine, destination)
+    let destination = store_destination(machine, value_types, destination)
         .ok_or_else(|| invalid("destination has no exact writable storage declaration"))?;
     let scalar_type = value_types
         .get(&value)
@@ -174,7 +186,7 @@ fn lower_store(
             referent,
             access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
         }) = terminal_semantics::runtime_structural_path_tip(
-            structural_types.iter(),
+            type_index,
             carrier_type,
             &path[..crossing],
         )
@@ -184,9 +196,9 @@ fn lower_store(
                 "referent crossing has no exclusive reference carrier",
             ));
         };
-        if find_structural_type(structural_types, *referent).is_none()
+        if type_index.find(*referent).is_none()
             || !terminal_semantics::reference_source_projection_accessible(
-                structural_types.iter(),
+                type_index,
                 carrier_type,
                 destination.multiplicity(),
                 destination
@@ -203,7 +215,7 @@ fn lower_store(
         (destination.structural_type(), path)
     };
     if !terminal_semantics::scalar_field_store_preserves_domain_content(
-        structural_types.iter(),
+        type_index,
         module.types.structural_domains.iter(),
         &module.identities,
         destination.structural_type(),
@@ -217,7 +229,7 @@ fn lower_store(
         ));
     }
     if !terminal_semantics::scalar_field_store_preserves_content(
-        structural_types.iter(),
+        type_index,
         module.types.structural_domains.iter(),
         &module.identities,
         destination.structural_type(),
@@ -251,7 +263,7 @@ fn lower_store(
         ));
     }
     let declaration = terminal_semantics::projected_field_declaration(
-        structural_types.iter(),
+        type_index,
         storage_type,
         storage_path,
         field,
@@ -302,6 +314,7 @@ fn opened_store_contract(
 
 fn owned_storage_destination_for(
     machine: &TerminalMachine,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     place: PlaceId,
     producer: semantic_vocabulary::OperationId,
     structural_type: StructuralTypeId,
@@ -313,7 +326,11 @@ fn owned_storage_destination_for(
     {
         return None;
     }
-    let operation = unique_row(machine.operations(), |operation| operation.id == producer)?;
+    let operation = if value_types.operations_strictly_increasing() {
+        machine.operation(producer)?
+    } else {
+        unique_row(machine.operations(), |operation| operation.id == producer)?
+    };
     let result = operation.result.structural()?;
     (result.place == place && result.structural_type == structural_type).then(|| {
         StructuralScalarStoreDestination::OwnedResult {
@@ -325,45 +342,43 @@ fn owned_storage_destination_for(
 
 pub(crate) fn owned_storage_destination(
     machine: &TerminalMachine,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     place: PlaceId,
 ) -> Option<StructuralScalarStoreDestination> {
-    let declaration = unique_row(&machine.structural_places, |row| row.id == place)?;
+    let declaration = if value_types.places_strictly_increasing() {
+        machine.structural_place(place)?
+    } else {
+        unique_row(&machine.structural_places, |row| row.id == place)?
+    };
     let (producer, structural_type) = declaration.kind.as_operation_result()?;
-    owned_storage_destination_for(machine, place, producer, structural_type)
+    owned_storage_destination_for(machine, value_types, place, producer, structural_type)
 }
 
 fn lower_scalar_read(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     source: PlaceId,
     path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
     field: StructuralFieldId,
 ) -> Result<AbstractOperation, LoweringError> {
     let invalid = || LoweringError::InvalidScalarStructuralField(operation.id);
     let (structural_type, access) =
-        readable_source_type(machine, structural_types, source).ok_or_else(invalid)?;
+        readable_source_type(machine, type_index, source).ok_or_else(invalid)?;
     let result = operation.result.scalar().ok_or_else(invalid)?;
-    let (observed_root, access) = match find_structural_type(structural_types, structural_type)
+    let (observed_root, access) = match type_index
+        .find(structural_type)
         .map(|declaration| &declaration.shape)
     {
         Some(StructuralTypeShape::Reference { referent, access }) => (*referent, *access),
         _ => (structural_type, access),
     };
-    let access = terminal_semantics::observed_field_backing_access(
-        structural_types.iter(),
-        observed_root,
-        path,
-        access,
-    )
-    .ok_or_else(invalid)?;
-    let declaration = terminal_semantics::observed_field_declaration(
-        structural_types.iter(),
-        observed_root,
-        path,
-        field,
-    )
-    .ok_or_else(invalid)?;
+    let access =
+        terminal_semantics::observed_field_backing_access(type_index, observed_root, path, access)
+            .ok_or_else(invalid)?;
+    let declaration =
+        terminal_semantics::observed_field_declaration(type_index, observed_root, path, field)
+            .ok_or_else(invalid)?;
     // Atomic fields cannot be read through a plain shared borrow as an ordinary scalar; require mutating backing access.
     if matches!(
         declaration.field_type,
@@ -372,9 +387,7 @@ fn lower_scalar_read(
     {
         return Err(invalid());
     }
-    if observed_scalar_field(structural_types, observed_root, path, field)
-        != Some(result.scalar_type)
-    {
+    if observed_scalar_field(type_index, observed_root, path, field) != Some(result.scalar_type) {
         return Err(invalid());
     }
     Ok(AbstractOperation::StructuralScalarFieldRead {
@@ -388,12 +401,13 @@ fn lower_scalar_read(
 
 fn readable_source_type(
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     source: PlaceId,
 ) -> Option<(StructuralTypeId, StructuralAccess)> {
     let owned_storage = |structural_type, access| {
         access == StructuralAccess::Owned
-            && find_structural_type(structural_types, structural_type)
+            && type_index
+                .find(structural_type)
                 .is_some_and(|declaration| declaration.shape.is_composite_shape())
     };
     let has_entry_claim = || {
@@ -485,19 +499,17 @@ pub(crate) fn exact_parameter_ref(
 }
 
 fn observed_scalar_field(
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     root: StructuralTypeId,
     path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
     field: StructuralFieldId,
 ) -> Option<ScalarType> {
-    if let Some(carrier) =
-        terminal_semantics::case_payload_carrier(structural_types.iter(), root, path)
-    {
-        exact_structural_type(structural_types, carrier.sum)?;
+    if let Some(carrier) = terminal_semantics::case_payload_carrier(type_index, root, path) {
+        exact_structural_type(type_index, carrier.sum)?;
         return unique_relevant_scalar_field(carrier.fields, field, true);
     }
-    let carrier = terminal_semantics::record_field_carrier(structural_types.iter(), root, path)?;
-    let declaration = exact_structural_type(structural_types, carrier.structural_type)?;
+    let carrier = terminal_semantics::record_field_carrier(type_index, root, path)?;
+    let declaration = exact_structural_type(type_index, carrier.structural_type)?;
     let fields = declaration.shape.direct_fields()?;
     unique_relevant_scalar_field(fields, field, true)
 }
@@ -537,11 +549,11 @@ fn unique_relevant_scalar_field(
     }
 }
 
-fn exact_structural_type(
-    structural_types: &[StructuralTypeDeclaration],
+fn exact_structural_type<'types>(
+    type_index: &StructuralTypeIndex<'types>,
     structural_type: StructuralTypeId,
-) -> Option<&StructuralTypeDeclaration> {
-    find_structural_type(structural_types, structural_type)
+) -> Option<&'types StructuralTypeDeclaration> {
+    type_index.find(structural_type)
 }
 
 #[cfg(test)]

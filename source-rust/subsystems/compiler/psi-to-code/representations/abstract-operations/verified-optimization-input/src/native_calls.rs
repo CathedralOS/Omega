@@ -85,6 +85,23 @@ impl VerifiedPsiOptimizationInput {
             private_entries: self.collect_private_entries()?,
             ..NativeCalls::default()
         };
+        let mut owned_activation_boundaries: Vec<BoundaryMachineId> = plan
+            .boundary_machines
+            .iter()
+            .filter(|boundary| {
+                boundary.declaration.as_ref().is_some_and(|decl| {
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                    )
+                })
+            })
+            .map(|boundary| boundary.id)
+            .collect();
+        if owned_activation_boundaries.len() > 1 {
+            owned_activation_boundaries.sort_unstable();
+            owned_activation_boundaries.dedup();
+        }
         let scanned = optimization_unit::function_ranges::map_ranges::<Workers, _>(
             plan.functions.len(),
             |range| {
@@ -95,10 +112,34 @@ impl VerifiedPsiOptimizationInput {
                 let mut local_results = Vec::new();
                 let mut local_pending = Vec::new();
                 let mut local_has_borrow_at = false;
+                let mut local_call_edges: Vec<MachineId> = Vec::new();
+                let mut local_function_edges: Vec<(usize, bool)> = Vec::with_capacity(range.len());
                 for function in &plan.functions[range] {
+                    let mut reaches_opaque = false;
                     for operation in function.operations() {
                         if matches!(operation, AbstractOperation::BorrowAt { .. }) {
                             local_has_borrow_at = true;
+                            continue;
+                        }
+                        if matches!(
+                            operation,
+                            AbstractOperation::Jump { .. }
+                                | AbstractOperation::Conditional { .. }
+                                | AbstractOperation::StructuralCase { .. }
+                                | AbstractOperation::Return { .. }
+                                | AbstractOperation::ReturnUnit { .. }
+                                | AbstractOperation::ReturnStructural { .. }
+                        ) {
+                            for (_, actions) in operation.cleanup_rosters() {
+                                for action in actions {
+                                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(
+                                        cleanup,
+                                    ) = action
+                                    {
+                                        local_call_edges.push(cleanup.cleanup_machine);
+                                    }
+                                }
+                            }
                             continue;
                         }
                         let (site, result) = if let AbstractOperation::BoundaryCall {
@@ -108,6 +149,11 @@ impl VerifiedPsiOptimizationInput {
                             ..
                         } = operation
                         {
+                            if !owned_activation_boundaries.is_empty()
+                                && owned_activation_boundaries.binary_search(boundary).is_ok()
+                            {
+                                reaches_opaque = true;
+                            }
                             let key = (function.machine, (*psi_operation).into(), *boundary);
                             let provider = installed
                                 .binary_search_by_key(&key, |call| {
@@ -120,6 +166,7 @@ impl VerifiedPsiOptimizationInput {
                             };
                             plan.function(machine)
                                 .ok_or("missing checked boundary implementation")?;
+                            local_call_edges.push(machine);
                             local_bindings.push(CheckedBinding {
                                 key: (function.machine, *psi_operation, *boundary),
                                 machine,
@@ -134,10 +181,19 @@ impl VerifiedPsiOptimizationInput {
                             (*psi_operation, result)
                         } else if let AbstractOperation::CallStructural {
                             psi_operation,
-                            result: AbstractStructuralCallResult::Structural { result, .. },
+                            callee,
+                            result,
                             ..
                         } = operation
                         {
+                            match callee.machine() {
+                                Some(callee_machine) => local_call_edges.push(callee_machine),
+                                None => reaches_opaque = true,
+                            }
+                            let AbstractStructuralCallResult::Structural { result, .. } = result
+                            else {
+                                continue;
+                            };
                             (*psi_operation, result)
                         } else {
                             continue;
@@ -165,6 +221,7 @@ impl VerifiedPsiOptimizationInput {
                             origins: Vec::new(),
                         });
                     }
+                    local_function_edges.push((local_call_edges.len(), reaches_opaque));
                 }
                 Ok::<_, String>((
                     local_bindings,
@@ -172,21 +229,45 @@ impl VerifiedPsiOptimizationInput {
                     local_results,
                     local_pending,
                     local_has_borrow_at,
+                    local_call_edges,
+                    local_function_edges,
                 ))
             },
         );
         let mut pending = Vec::new();
         let mut has_borrow_at = false;
+        let mut call_graph_offsets = Vec::with_capacity(plan.functions.len() + 1);
+        call_graph_offsets.push(0usize);
+        let mut call_graph_edges: Vec<MachineId> = Vec::new();
+        let mut call_graph_opaque: Vec<bool> = Vec::with_capacity(plan.functions.len());
         for part in scanned {
-            let (local_bindings, local_bodies, local_results, local_pending, local_has_borrow_at) =
-                part?;
+            let (
+                local_bindings,
+                local_bodies,
+                local_results,
+                local_pending,
+                local_has_borrow_at,
+                local_call_edges,
+                local_function_edges,
+            ) = part?;
             has_borrow_at |= local_has_borrow_at;
             calls.bindings.extend(local_bindings);
             calls.bodies.extend(local_bodies);
             let result_base = calls.results.len();
             pending.extend(local_pending.into_iter().map(|offset| result_base + offset));
             calls.results.extend(local_results);
+            let edge_base = call_graph_edges.len();
+            call_graph_edges.extend(local_call_edges);
+            for (local_end, opaque) in local_function_edges {
+                call_graph_offsets.push(edge_base + local_end);
+                call_graph_opaque.push(opaque);
+            }
         }
+        let call_graph = DescriptorCallGraph {
+            offsets: call_graph_offsets,
+            edges: call_graph_edges,
+            opaque: call_graph_opaque,
+        };
         if calls.bindings.len() > 1 && !calls.bindings.is_sorted_by_key(|row| row.key) {
             calls.bindings.sort_unstable_by_key(|row| row.key);
         }
@@ -213,16 +294,19 @@ impl VerifiedPsiOptimizationInput {
             if pending.is_empty() {
                 return Ok(Vec::new());
             }
-            let scoped = reachable_descriptor_functions(
-                &seed,
-                plan,
-                &calls,
-                pending.iter().map(|&index| calls.results[index].key.0),
-                Some(has_borrow_at),
-            );
+            let scoped = if has_borrow_at {
+                None
+            } else {
+                call_graph.reachable_functions(
+                    &seed,
+                    pending.iter().map(|&index| calls.results[index].key.0),
+                )
+            };
             let graph = match scoped.as_deref() {
                 Some(subset) => {
-                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
+                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
+                        Workers,
+                    >(
                         subset.iter().copied(),
                         &plan.boundary_machines,
                         &plan.structural_types,
@@ -251,7 +335,9 @@ impl VerifiedPsiOptimizationInput {
                         Some(false),
                     )
                 }
-                None => optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
+                None => optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
+                    Workers,
+                >(
                     seed.functions.iter(),
                     &plan.boundary_machines,
                     &plan.structural_types,
@@ -284,20 +370,108 @@ impl VerifiedPsiOptimizationInput {
                 .map(|&index| (calls.results[index].key.0, index))
                 .collect();
             by_machine.sort_unstable_by_key(|&(machine, index)| (machine, index));
-            let mut analysis =
-                DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
-            let mut resolved = Vec::with_capacity(pending.len());
-            for &(_, index) in &by_machine {
-                let row = &calls.results[index];
-                let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
-                resolved.push((index, origins));
-            }
-            optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
+            let worker_count = Workers::workers();
+            let resolved = if worker_count <= 1 || by_machine.len() <= 1 {
+                let mut analysis =
+                    DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
+                let mut rows = Vec::with_capacity(by_machine.len());
+                for &(_, index) in &by_machine {
+                    let row = &calls.results[index];
+                    let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
+                    rows.push((index, origins));
+                }
+                rows
+            } else {
+                // Group queries by machine so every query on a machine shares its
+                // worker-local prepared dataflow snapshots. Weight each machine by
+                // its single dataflow-preparation cost plus linear query cost, then
+                // schedule each lane bottom-up (post-order callees before callers)
+                // so workers warm shared `OnceLock` summaries before heavy roots
+                // query them instead of racing on the same shared callees.
+                let postorder_ranks = call_graph.postorder_ranks(&seed);
+                let mut groups: Vec<(usize, usize, usize, u32)> = Vec::new();
+                let mut start = 0usize;
+                while start < by_machine.len() {
+                    let machine = by_machine[start].0;
+                    let mut end = start + 1;
+                    while end < by_machine.len() && by_machine[end].0 == machine {
+                        end += 1;
+                    }
+                    let flow_weight = graph
+                        .binary_search_by_key(&machine, |row| row.id)
+                        .ok()
+                        .map_or(1, |position| graph[position].flow.len().max(1));
+                    let rank = lookup_function_slot(&seed.functions, machine)
+                        .and_then(|slot| postorder_ranks.get(slot).copied())
+                        .unwrap_or(u32::MAX);
+                    let weight = flow_weight.saturating_add((end - start).saturating_mul(4));
+                    groups.push((start, end, weight, rank));
+                    start = end;
+                }
+                if groups.len() <= 1 {
+                    let mut analysis = DescriptorAnalysis::for_native_returned_views(
+                        &plan.structural_types,
+                        &graph,
+                    );
+                    let mut rows = Vec::with_capacity(by_machine.len());
+                    for &(_, index) in &by_machine {
+                        let row = &calls.results[index];
+                        let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
+                        rows.push((index, origins));
+                    }
+                    rows
+                } else {
+                    groups.sort_unstable_by_key(|group| std::cmp::Reverse(group.2));
+                    let lane_count = worker_count.min(groups.len());
+                    let mut lanes: Vec<Vec<(usize, usize, usize, u32)>> =
+                        vec![Vec::new(); lane_count];
+                    let mut lane_loads: Vec<usize> = vec![0; lane_count];
+                    for group in groups {
+                        let mut lightest_lane = 0usize;
+                        for candidate in 1..lane_count {
+                            if lane_loads[candidate] < lane_loads[lightest_lane] {
+                                lightest_lane = candidate;
+                            }
+                        }
+                        lanes[lightest_lane].push(group);
+                        lane_loads[lightest_lane] =
+                            lane_loads[lightest_lane].saturating_add(group.2);
+                    }
+                    for lane in &mut lanes {
+                        lane.sort_unstable_by_key(|&(_, _, weight, rank)| (rank, weight));
+                    }
+                    let shared_table =
+                        DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
+                    let lane_results = Workers::map(lanes, |lane| {
+                        let mut analysis = DescriptorAnalysis::for_native_returned_views_shared(
+                            &shared_table,
+                            &graph,
+                        );
+                        let mut local_rows = Vec::new();
+                        for (group_start, group_end, _, _) in lane {
+                            for &(_, index) in &by_machine[group_start..group_end] {
+                                let row = &calls.results[index];
+                                let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
+                                local_rows.push((index, origins));
+                            }
+                        }
+                        Ok::<_, &'static str>(local_rows)
+                    });
+                    let mut rows = Vec::with_capacity(by_machine.len());
+                    for lane in lane_results {
+                        rows.extend(lane?);
+                    }
+                    rows
+                }
+            };
+            optimization_unit_semantics::descriptor_results::release_reference_graph::<Workers>(
+                graph,
+            );
             Ok(resolved)
         };
         let view_origins = compute_views();
         let (reference_slots, reusable_reference_graph) =
-            crate::reference_slots::catalog(self, &seed, &calls);
+            crate::reference_slots::catalog::<Workers>(self, &seed, &calls, &call_graph);
         for (index, origins) in view_origins? {
             calls.results[index].origins = origins;
         }
@@ -338,140 +512,128 @@ impl NativeCalls {
     }
 }
 
-/// Fail-closed reachable function closure for descriptor graph construction.
-/// Returns `None` (falling back to the full unit) if any function carries
-/// `BorrowAt` (which enables module-wide native address tracking) or reaches
-/// an `OwnedActivation` boundary.
-pub(super) fn reachable_descriptor_functions<'a>(
-    seed: &'a optimization_unit::PsiOptimizationUnit,
-    plan: &abstract_operations::AbstractOperationPlan,
-    calls: &NativeCalls,
-    roots: impl IntoIterator<Item = MachineId>,
-    known_has_borrow_at: Option<bool>,
-) -> Option<Vec<&'a optimization_unit::PsiOptimizationFunction>> {
-    let functions = &seed.functions[..];
-    if functions.is_empty() {
-        return Some(Vec::new());
-    }
-    let has_borrow_at = match known_has_borrow_at {
-        Some(known) => known,
-        None => functions.iter().any(|function| {
-            function
-                .block_nodes()
-                .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
-        }),
-    };
-    if has_borrow_at {
-        return None;
-    }
-    if !functions
-        .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine)
+#[inline]
+fn lookup_function_slot(
+    functions: &[optimization_unit::PsiOptimizationFunction],
+    machine: MachineId,
+) -> Option<usize> {
+    if let Some(slot) = usize::try_from(machine.get())
+        .ok()
+        .and_then(|raw| raw.checked_sub(1))
+        && functions
+            .get(slot)
+            .is_some_and(|function| function.machine == machine)
     {
-        return None;
+        return Some(slot);
     }
-    let mut owned_activation_boundaries: Vec<BoundaryMachineId> = plan
-        .boundary_machines
-        .iter()
-        .filter(|boundary| {
-            boundary.declaration.as_ref().is_some_and(|decl| {
-                matches!(
-                    decl.execution,
-                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-                )
-            })
-        })
-        .map(|boundary| boundary.id)
-        .collect();
-    if owned_activation_boundaries.len() > 1 {
-        owned_activation_boundaries.sort_unstable();
-        owned_activation_boundaries.dedup();
-    }
-    let lookup = |machine: MachineId| {
-        if let Some(slot) = usize::try_from(machine.get())
-            .ok()
-            .and_then(|raw| raw.checked_sub(1))
-            && functions
-                .get(slot)
-                .is_some_and(|function| function.machine == machine)
+    functions
+        .binary_search_by_key(&machine, |function| function.machine)
+        .ok()
+}
+
+/// Compact CSR descriptor-call adjacency graph built during the parallel
+/// `seal_native_calls` scan so reachability closures and bottom-up worker
+/// scheduling never rescan full `OptimizationNode` bodies on one thread.
+pub(super) struct DescriptorCallGraph {
+    offsets: Vec<usize>,
+    edges: Vec<MachineId>,
+    opaque: Vec<bool>,
+}
+
+impl DescriptorCallGraph {
+    /// Fail-closed reachable function closure for descriptor graph construction.
+    /// Returns `None` (falling back to the full unit) if any reached function
+    /// contains a dynamic `Callable` target or an `OwnedActivation` boundary.
+    pub(super) fn reachable_functions<'a>(
+        &self,
+        seed: &'a optimization_unit::PsiOptimizationUnit,
+        roots: impl IntoIterator<Item = MachineId>,
+    ) -> Option<Vec<&'a optimization_unit::PsiOptimizationFunction>> {
+        let functions = &seed.functions[..];
+        if functions.is_empty() {
+            return Some(Vec::new());
+        }
+        if functions.len() != self.opaque.len()
+            || !functions
+                .windows(2)
+                .all(|pair| pair[0].machine < pair[1].machine)
         {
-            return Some(slot);
+            return None;
         }
-        functions
-            .binary_search_by_key(&machine, |function| function.machine)
-            .ok()
-    };
-    let mut visited = vec![false; functions.len()];
-    let mut worklist = Vec::new();
-    for root in roots {
-        let slot = lookup(root)?;
-        if !visited[slot] {
-            visited[slot] = true;
-            worklist.push(slot);
+        let mut visited = vec![false; functions.len()];
+        let mut worklist = Vec::new();
+        for root in roots {
+            let slot = lookup_function_slot(functions, root)?;
+            if !visited[slot] {
+                visited[slot] = true;
+                worklist.push(slot);
+            }
         }
-    }
-    while let Some(slot) = worklist.pop() {
-        let function = &functions[slot];
-        for block in &function.blocks {
-            for node in &block.nodes {
-                let target_machine = if let AbstractOperation::Call { callee, .. } = &node.operation
-                {
-                    Some(*callee)
-                } else if let AbstractOperation::CallStructural { callee, .. } = &node.operation {
-                    Some(callee.machine()?)
-                } else if let AbstractOperation::BoundaryCall {
-                    psi_operation,
-                    boundary,
-                    ..
-                } = &node.operation
-                {
-                    if owned_activation_boundaries.binary_search(boundary).is_ok() {
-                        return None;
-                    }
-                    calls.checked_body(function.machine, *psi_operation, *boundary)
-                } else {
-                    None
-                };
-                if let Some(callee_id) = target_machine
-                    && let Some(callee_slot) = lookup(callee_id)
+        while let Some(slot) = worklist.pop() {
+            if self.opaque[slot] {
+                return None;
+            }
+            let start = self.offsets[slot];
+            let end = self.offsets[slot + 1];
+            for &callee_id in &self.edges[start..end] {
+                if let Some(callee_slot) = lookup_function_slot(functions, callee_id)
                     && !visited[callee_slot]
                 {
                     visited[callee_slot] = true;
                     worklist.push(callee_slot);
                 }
-                for edge in &node.successors {
-                    for action in &edge.cleanup_actions {
-                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                            && let Some(callee_slot) = lookup(cleanup.cleanup_machine)
-                            && !visited[callee_slot]
-                        {
-                            visited[callee_slot] = true;
-                            worklist.push(callee_slot);
-                        }
-                    }
+            }
+        }
+        let subset: Vec<&optimization_unit::PsiOptimizationFunction> = visited
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &reached)| reached.then_some(&functions[slot]))
+            .collect();
+        Some(subset)
+    }
+
+    /// Iterative post-order completion ranks (leaves first, callers after callees)
+    /// used to order `try_call_origins` worker lanes bottom-up.
+    fn postorder_ranks(&self, seed: &optimization_unit::PsiOptimizationUnit) -> Vec<u32> {
+        let functions = &seed.functions[..];
+        let count = functions.len();
+        if count != self.opaque.len() {
+            return Vec::new();
+        }
+        let mut state = vec![0u8; count];
+        let mut ranks = vec![0u32; count];
+        let mut stack: Vec<(usize, bool)> = Vec::with_capacity(count.min(256));
+        let mut next_rank = 0u32;
+        for start_slot in 0..count {
+            if state[start_slot] != 0 {
+                continue;
+            }
+            stack.push((start_slot, false));
+            while let Some((slot, exiting)) = stack.pop() {
+                if exiting {
+                    ranks[slot] = next_rank;
+                    next_rank = next_rank.saturating_add(1);
+                    state[slot] = 2;
+                    continue;
                 }
-                for (_, actions) in node.operation.cleanup_rosters() {
-                    for action in actions {
-                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                            && let Some(callee_slot) = lookup(cleanup.cleanup_machine)
-                            && !visited[callee_slot]
-                        {
-                            visited[callee_slot] = true;
-                            worklist.push(callee_slot);
-                        }
+                if state[slot] != 0 {
+                    continue;
+                }
+                state[slot] = 1;
+                stack.push((slot, true));
+                let edge_start = self.offsets[slot];
+                let edge_end = self.offsets[slot + 1];
+                for &callee_id in &self.edges[edge_start..edge_end] {
+                    if let Some(callee_slot) = lookup_function_slot(functions, callee_id)
+                        && state[callee_slot] == 0
+                    {
+                        stack.push((callee_slot, false));
                     }
                 }
             }
         }
+        ranks
     }
-    let subset: Vec<&optimization_unit::PsiOptimizationFunction> = visited
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &reached)| reached.then_some(&functions[slot]))
-        .collect();
-    Some(subset)
 }
 
 impl AdmittedLoweringFacts {

@@ -23,7 +23,13 @@ impl ScalarExpressions<'_> {
     ) {
         let mut conditions = Vec::new();
         let mut active = Vec::new();
-        for &(_, block) in &self.blocks {
+        let block_iter = self.blocks.iter().filter(|block| {
+            self.blocks_strictly_sorted
+                || self
+                    .block(block.id)
+                    .is_some_and(|selected| std::ptr::eq(selected, *block))
+        });
+        for block in block_iter {
             for (index, node) in block.nodes.iter().enumerate() {
                 let O::Conditional {
                     condition,

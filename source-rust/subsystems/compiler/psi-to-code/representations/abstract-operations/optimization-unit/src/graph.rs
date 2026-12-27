@@ -2,10 +2,10 @@
 
 use super::MachineId;
 use super::{
-    AbstractFunctionResult, AbstractOperation, BlockId, ClaimId, ContentEntryClaim, EdgeId,
-    EntryClaim, EvidenceContractLane, IntegerValue, MachineContract, ObligationId, OperationId,
-    PlaceId, ServiceId, StructuralParameterDeclaration, StructuralPlaceDeclaration,
-    StructuralTypeId, TerminalAffineCleanupAction, ValueBinding, ValueId,
+    AbstractFunctionResult, AbstractOperation, BlockId, ClaimId, EdgeId, EntryClaim, IntegerValue,
+    ObligationId, OperationId, PlaceId, ServiceId, StructuralParameterDeclaration,
+    StructuralPlaceDeclaration, StructuralTypeId, TerminalAffineCleanupAction, ValueBinding,
+    ValueId,
 };
 pub use operation_evidence::provenance::{
     EffectLink, OwnershipEvent, PsiProvenance, ValueDefinition, ValueDefinitionSite, WorkSettlement,
@@ -299,12 +299,9 @@ pub struct PsiOptimizationFunction {
     pub declared_places: Vec<PlaceId>,
     pub entry_claim_declarations: std::sync::Arc<[EntryClaim]>,
     pub block_entry_claims: std::sync::Arc<[EntryClaim]>,
-    pub content_entry_claims: Vec<ContentEntryClaim>,
-    pub verified_contract: Option<MachineContract>,
-    pub evidence_contract_lanes: Vec<EvidenceContractLane>,
+    pub(crate) contract_custody_digest: Option<[u8; 32]>, // 256-bit custody digest of `source.contract` + machine `evidence_contract_lanes`; verified by `validate_runtime_evidence_context`.
     pub entry_claims: Vec<ClaimId>,
     pub published_service_ceiling: std::sync::Arc<[ServiceId]>,
-    pub declared_service_reach: Vec<ServiceId>,
     pub facts: Vec<OptimizationFact>,
     pub blocks: Vec<OptimizationBlock>,
 }

@@ -231,7 +231,7 @@ impl<'request> NativeScopePreparation<'request> {
             selection.hoist_loop_lengths,
         )
         .map_err(ArtifactLoweringError::Lowering)?;
-        let optimization_input = VerifiedPsiOptimizationInput::lowered(
+        let optimization_input = VerifiedPsiOptimizationInput::lowered::<Workers>(
             plan,
             authorization.clone(),
             Some(verified_optimization_input::NativeLoweringSelection {
@@ -450,14 +450,16 @@ impl VerifiedNativeArtifactInput {
             .retain_admitted_installed_interrupts(entries);
     }
 
-    pub(crate) fn bind_boundary_calls(
+    pub(crate) fn bind_boundary_calls<
+        Workers: optimization_core::function_ranges::FunctionRanges,
+    >(
         &mut self,
         coverage: Option<&boundary_applications::TerminalBoundaryApplicationCoverage>,
         selection: &build_providers::selections::SelectedProviderPlanFacts,
         providers: &provider_admission::AdmittedNativeProviders<'_>,
     ) -> Result<(), &'static str> {
         self.optimization_input
-            .bind_boundary_calls(selection, providers, coverage)
+            .bind_boundary_calls::<Workers>(selection, providers, coverage)
     }
 
     pub fn retain_program_entry(

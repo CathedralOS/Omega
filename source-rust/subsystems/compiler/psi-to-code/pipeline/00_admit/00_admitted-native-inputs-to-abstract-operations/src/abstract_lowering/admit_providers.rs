@@ -388,7 +388,7 @@ pub fn admit_prepared_native_realization_with_analyses<
         })?;
     }
     input
-        .bind_boundary_calls(
+        .bind_boundary_calls::<Workers>(
             request.boundary_application_coverage,
             scoped_providers.selected_provider_plans,
             &providers,

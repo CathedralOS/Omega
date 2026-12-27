@@ -374,18 +374,48 @@ struct PlaceTarget {
 }
 
 fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
-    let conditional_block_count = function
+    // Necessary condition for `recognize_counted_loop`: at least two non-entry
+    // conditional headers whose `when_true` target is a single-block loop body
+    // jumping directly back to the header with empty cleanup rosters. Checking
+    // this in O(|blocks|) avoids allocating predecessor/constant/def tables on
+    // functions without two single-block loops.
+    let single_block_loop_candidates = function
         .blocks
         .iter()
         .filter(|block| {
-            matches!(
-                block.operations.last(),
-                Some(AbstractOperation::Conditional { .. })
-            )
+            if block.block == function.entry {
+                return false;
+            }
+            let Some(AbstractOperation::Conditional {
+                when_true,
+                when_false,
+                ..
+            }) = block.operations.last()
+            else {
+                return false;
+            };
+            if !when_true.cleanup_actions.is_empty()
+                || !when_false.cleanup_actions.is_empty()
+                || when_true.target == block.block
+                || when_false.target == block.block
+                || when_false.target == when_true.target
+            {
+                return false;
+            }
+            function.block(when_true.target).is_some_and(|body| {
+                matches!(
+                    body.operations.last(),
+                    Some(AbstractOperation::Jump {
+                        target,
+                        cleanup_actions,
+                        ..
+                    }) if *target == block.block && cleanup_actions.is_empty()
+                )
+            })
         })
         .take(2)
         .count();
-    if conditional_block_count < 2 {
+    if single_block_loop_candidates < 2 {
         return None;
     }
 

@@ -34,11 +34,9 @@ pub(crate) fn lower_default_entry(
         false,
     )
     .map_err(ArtifactLoweringError::Lowering)?;
-    verified_optimization_input::VerifiedPsiOptimizationInput::lowered(
-        plan,
-        authorization.clone(),
-        None,
-    )
+    verified_optimization_input::VerifiedPsiOptimizationInput::lowered::<
+        optimization_core::function_ranges::SingleRange,
+    >(plan, authorization.clone(), None)
     .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))
 }
 

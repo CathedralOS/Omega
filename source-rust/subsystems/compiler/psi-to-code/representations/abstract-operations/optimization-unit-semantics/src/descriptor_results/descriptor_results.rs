@@ -43,8 +43,21 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::runtime_structural_path_tip;
 
-/// Drop per-machine flow tables.
-pub fn release_reference_graph(graph: Vec<DescriptorMachine>) {
+/// Drop per-machine flow tables across `Workers`.
+pub fn release_reference_graph<Workers: optimization_unit::function_ranges::FunctionRanges>(
+    mut graph: Vec<DescriptorMachine>,
+) {
+    if Workers::workers() <= 1 || graph.len() <= 1 {
+        drop(graph);
+        return;
+    }
+    let _ =
+        optimization_unit::function_ranges::map_chunks_mut::<Workers, _, _>(&mut graph, |chunk| {
+            for machine in chunk {
+                let vacant = empty_descriptor_machine(machine.id, machine.entry, 0);
+                *machine = vacant;
+            }
+        });
     drop(graph);
 }
 
@@ -55,10 +68,9 @@ mod indexed_queries;
 mod operations;
 pub(crate) mod scalar_expressions;
 
-pub(crate) use calls::scalar_call_guarantees;
-
 struct CohortAdaptation<'a> {
     slot_kind: kernel::DescriptorSlotKind,
+    retain_scalar_reachability: bool,
     known_native_address_effects: Option<bool>,
     reusable: Option<ReusableReferenceGraph>,
     invalidated_machines: &'a [MachineId],
@@ -69,6 +81,7 @@ impl CohortAdaptation<'_> {
     fn references() -> Self {
         Self {
             slot_kind: kernel::DescriptorSlotKind::References,
+            retain_scalar_reachability: true,
             known_native_address_effects: None,
             reusable: None,
             invalidated_machines: &[],
@@ -80,7 +93,9 @@ impl CohortAdaptation<'_> {
         Self {
             // Match DescriptorAnalysis::for_native_returned_views. A later
             // view may be drawn from an earlier call's returned reference.
+            // Returned-view queries never run payload scalar reachability.
             slot_kind: kernel::DescriptorSlotKind::BorrowedStorage,
+            retain_scalar_reachability: false,
             known_native_address_effects,
             reusable: None,
             invalidated_machines: &[],
@@ -101,7 +116,7 @@ pub fn abstract_reference_catalog_graph<'function, 'boundary>(
         .map(reconstruct_psi_optimization_function_seed)
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    let (machines, _, _) = adapt_catalog_cohort(
+    let (machines, _, _) = adapt_catalog_cohort::<optimization_unit::function_ranges::SingleRange>(
         functions.iter(),
         boundaries,
         types,
@@ -113,10 +128,14 @@ pub fn abstract_reference_catalog_graph<'function, 'boundary>(
     Some(machines)
 }
 
-/// Build the borrowed-storage descriptor graph. Callers that already scanned
-/// for `BorrowAt` may pass `Some(track_native_address_effects)` to skip a
-/// redundant whole-unit scan.
-pub fn optimized_catalog_graph<'function, 'boundary>(
+/// Build the borrowed-storage descriptor graph across `Workers`. Callers that
+/// already scanned for `BorrowAt` may pass `Some(track_native_address_effects)`
+/// to skip a redundant whole-unit scan.
+pub fn optimized_catalog_graph<
+    'function,
+    'boundary,
+    Workers: optimization_unit::function_ranges::FunctionRanges,
+>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -128,7 +147,7 @@ pub fn optimized_catalog_graph<'function, 'boundary>(
     + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<Vec<DescriptorMachine>> {
-    let (machines, _, _) = adapt_catalog_cohort(
+    let (machines, _, _) = adapt_catalog_cohort::<Workers>(
         functions,
         boundaries,
         types,
@@ -151,7 +170,7 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     ) -> Option<Cow<'node, O>>
     + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
-    let (machines, _, _) = adapt_catalog_cohort(
+    let (machines, _, _) = adapt_catalog_cohort::<optimization_unit::function_ranges::SingleRange>(
         functions,
         boundaries,
         types,
@@ -178,7 +197,11 @@ impl ReusableReferenceGraph {
     }
 }
 
-pub fn optimized_reference_catalog_graph_tracked<'function, 'boundary>(
+pub fn optimized_reference_catalog_graph_tracked<
+    'function,
+    'boundary,
+    Workers: optimization_unit::function_ranges::FunctionRanges,
+>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -191,7 +214,7 @@ pub fn optimized_reference_catalog_graph_tracked<'function, 'boundary>(
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<ReusableReferenceGraph> {
-    let (machines, boundary_adjusted, has_native_address_effects) = adapt_catalog_cohort(
+    let (machines, boundary_adjusted, has_native_address_effects) = adapt_catalog_cohort::<Workers>(
         functions,
         boundaries,
         types,
@@ -210,7 +233,11 @@ pub fn optimized_reference_catalog_graph_tracked<'function, 'boundary>(
     })
 }
 
-fn adapt_catalog_cohort<'function, 'boundary>(
+fn adapt_catalog_cohort<
+    'function,
+    'boundary,
+    Workers: optimization_unit::function_ranges::FunctionRanges,
+>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -223,21 +250,127 @@ fn adapt_catalog_cohort<'function, 'boundary>(
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     adaptation: CohortAdaptation<'_>,
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
-    let (flows, track_native_address_effects) = catalog_flows(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        preserves_boundary,
-        adaptation,
-    )?;
-    let mut machines = Vec::with_capacity(flows.len());
-    let mut adjusted = Vec::with_capacity(flows.len());
-    for row in flows {
-        let (machine, boundary_adjusted) = row?;
-        machines.push(machine);
-        adjusted.push(boundary_adjusted);
+    let CohortAdaptation {
+        slot_kind,
+        retain_scalar_reachability,
+        known_native_address_effects,
+        reusable,
+        invalidated_machines,
+        minimal_for_callable_free,
+    } = adaptation;
+    let functions = functions.into_iter().collect::<Vec<_>>();
+    let boundaries = boundaries.into_iter().collect::<Vec<_>>();
+    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let sorted_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> =
+        if boundaries_strictly_sorted {
+            Vec::new()
+        } else {
+            let mut entries: Vec<_> = boundaries
+                .iter()
+                .enumerate()
+                .map(|(boundary_index, declaration)| (declaration.id, boundary_index))
+                .collect();
+            entries.sort_unstable_by_key(|&(id, _)| id);
+            entries
+        };
+    let functions_sorted = functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
+    let sorted_functions: Vec<(MachineId, usize)> = if functions_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(function_index, function)| (function.machine, function_index))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, _)| machine);
+        if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        entries
+    };
+    let track_native_address_effects = match known_native_address_effects {
+        Some(known) => known,
+        None => functions.iter().any(|function| {
+            function
+                .block_nodes()
+                .any(|node| matches!(node.operation, O::BorrowAt { .. }))
+        }),
+    };
+    let type_index = StructuralTypeIndex::new(types);
+    if Workers::workers() <= 1
+        || functions.len() <= 1
+        || reusable.is_some()
+        || minimal_for_callable_free
+    {
+        let (flows, tracked) = catalog_flows(
+            functions,
+            boundaries,
+            types,
+            callables,
+            operation,
+            preserves_boundary,
+            CohortAdaptation {
+                slot_kind,
+                retain_scalar_reachability,
+                known_native_address_effects: Some(track_native_address_effects),
+                reusable,
+                invalidated_machines,
+                minimal_for_callable_free,
+            },
+        )?;
+        let mut machines = Vec::with_capacity(flows.len());
+        let mut adjusted = Vec::with_capacity(flows.len());
+        for row in flows {
+            let (machine, boundary_adjusted) = row?;
+            machines.push(machine);
+            adjusted.push(boundary_adjusted);
+        }
+        return Some((machines, adjusted, tracked));
+    }
+    let ranges = optimization_unit::function_ranges::instruction_ranges(
+        functions.iter().map(|function| {
+            function
+                .blocks
+                .iter()
+                .map(|block| block.nodes.len())
+                .sum::<usize>()
+                .max(1)
+        }),
+        Workers::workers(),
+    );
+    let parts = Workers::map(ranges, |(range, _)| {
+        let mut local_machines = Vec::with_capacity(range.len());
+        let mut local_adjusted = Vec::with_capacity(range.len());
+        for &function in &functions[range] {
+            let (machine, boundary_adjusted) = adapt(
+                types,
+                &type_index,
+                &boundaries,
+                boundaries_strictly_sorted,
+                &sorted_boundaries,
+                callables,
+                &functions,
+                &sorted_functions,
+                function,
+                &operation,
+                slot_kind,
+                retain_scalar_reachability,
+                &preserves_boundary,
+                track_native_address_effects,
+            )?;
+            local_machines.push(machine);
+            local_adjusted.push(boundary_adjusted);
+        }
+        Some((local_machines, local_adjusted))
+    });
+    let mut machines = Vec::with_capacity(functions.len());
+    let mut adjusted = Vec::with_capacity(functions.len());
+    for part in parts {
+        let (local_machines, local_adjusted) = part?;
+        machines.extend(local_machines);
+        adjusted.extend(local_adjusted);
     }
     Some((machines, adjusted, track_native_address_effects))
 }
@@ -263,6 +396,7 @@ fn catalog_flows<'function, 'boundary>(
 )> {
     let CohortAdaptation {
         slot_kind,
+        retain_scalar_reachability,
         known_native_address_effects,
         reusable,
         invalidated_machines,
@@ -372,6 +506,7 @@ fn catalog_flows<'function, 'boundary>(
             function,
             &operation,
             slot_kind,
+            retain_scalar_reachability,
             &preserves_boundary,
             track_native_address_effects,
         )
@@ -1025,9 +1160,13 @@ struct UnitFlowAdapter<'a, F, P> {
     sorted_blocks: &'a [(BlockId, usize)],
     operation_projection: &'a F, // Projects each `OptimizationNode` to the `AbstractOperation` view being analyzed.
     slot_kind: kernel::DescriptorSlotKind,
+    retain_scalar_reachability: bool, // Populate scalar definitions/parameters/bindings needed by payload reachability.
     preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
     boundary_adjusted: bool, // True if `operation_projection` returned `Cow::Owned` or `preserves_boundary` returned `true`.
     track_native_address_effects: bool, // Enabled only when at least one function in the cohort contains `BorrowAt`.
+    has_case_membership: bool,
+    has_conditional: bool,
+    flow_rows: Vec<((BlockId, u32), DescriptorFlowStep)>,
     scalar_expressions: ScalarExpressions<'a>,
     graph: DescriptorMachine,
 }
@@ -1118,6 +1257,7 @@ fn adapt<'a>(
         &'node OptimizationNode,
     ) -> Option<Cow<'node, O>>,
     slot_kind: kernel::DescriptorSlotKind,
+    retain_scalar_reachability: bool,
     preserves_boundary: &impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
     track_native_address_effects: bool,
 ) -> Option<(DescriptorMachine, bool)> {
@@ -1138,28 +1278,6 @@ fn adapt<'a>(
             )
         })
         .map(|_| Vec::new());
-    graph.payload_entry_predicates = function.verified_contract.as_ref().and_then(|contract| {
-        Some((
-            semantic_vocabulary::PropositionContext::from_value_types_and_places(
-                function
-                    .parameters
-                    .iter()
-                    .map(|value| (value.value, value.scalar_type))
-                    .chain(
-                        contract
-                            .erased_scalar_formals
-                            .iter()
-                            .map(|value| (value.id, value.scalar_type)),
-                    ),
-                function
-                    .structural_places
-                    .iter()
-                    .map(|place| (place.id, place.kind)),
-            )
-            .ok()?,
-            contract.requires.clone(),
-        ))
-    });
     let places_sorted = function
         .structural_places
         .windows(2)
@@ -1178,6 +1296,9 @@ fn adapt<'a>(
             find_unique_place_in_slice(sorted_places.as_slice(), place)
         }
     };
+    let mut place_type_rows: Vec<(PlaceId, StructuralTypeId)> =
+        Vec::with_capacity(function.structural_places.len());
+    let mut total_nodes = 0usize;
     for (position, parameter) in function.structural_parameters.iter().enumerate() {
         if declaration(parameter.place)?.kind
             != (StructuralPlaceKind::Parameter {
@@ -1186,13 +1307,7 @@ fn adapt<'a>(
         {
             return None;
         }
-        if graph
-            .place_types
-            .insert(parameter.place, parameter.structural_type)
-            .is_some()
-        {
-            return None;
-        }
+        place_type_rows.push((parameter.place, parameter.structural_type));
         graph.places.push(DescriptorPlace {
             producer: None,
             place: parameter.place,
@@ -1204,7 +1319,8 @@ fn adapt<'a>(
         });
     }
     for block in &function.blocks {
-        if !block.parameters.is_empty() {
+        total_nodes += block.nodes.len();
+        if retain_scalar_reachability && !block.parameters.is_empty() {
             graph.payload_scalar_parameters.insert(
                 block.id,
                 block.parameters.iter().map(|value| value.value).collect(),
@@ -1219,13 +1335,7 @@ fn adapt<'a>(
             {
                 return None;
             }
-            if graph
-                .place_types
-                .insert(parameter.place, parameter.structural_type)
-                .is_some()
-            {
-                return None;
-            }
+            place_type_rows.push((parameter.place, parameter.structural_type));
             graph.places.push(DescriptorPlace {
                 producer: None,
                 place: parameter.place,
@@ -1241,14 +1351,10 @@ fn adapt<'a>(
                 ..
             ) = &node.operation
             {
-                if declaration(place.id)? != place
-                    || graph
-                        .place_types
-                        .insert(place.id, structural_type.id)
-                        .is_some()
-                {
+                if declaration(place.id)? != place {
                     return None;
                 }
+                place_type_rows.push((place.id, structural_type.id));
                 graph.places.push(DescriptorPlace {
                     producer: None,
                     place: place.id,
@@ -1265,13 +1371,10 @@ fn adapt<'a>(
                         producer,
                         structural_type: result.structural_type,
                     })
-                    || graph
-                        .place_types
-                        .insert(result.place, result.structural_type)
-                        .is_some()
                 {
                     return None;
                 }
+                place_type_rows.push((result.place, result.structural_type));
                 graph.places.push(DescriptorPlace {
                     producer: None,
                     place: result.place,
@@ -1280,13 +1383,23 @@ fn adapt<'a>(
             }
         }
     }
-    for place in function.structural_places.iter() {
-        if graph.place_types.contains_key(&place.id) {
-            continue;
+    if place_type_rows.len() > 1 {
+        if !place_type_rows.is_sorted_by_key(|row| row.0) {
+            place_type_rows.sort_unstable_by_key(|row| row.0);
         }
+        if place_type_rows
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return None;
+        }
+    }
+    graph.place_types = place_type_rows.into_iter().collect();
+    for place in function.structural_places.iter() {
         if let StructuralPlaceKind::TrivialAffineLocal {
             structural_type, ..
         } = place.kind
+            && !graph.place_types.contains_key(&place.id)
         {
             type_index.find(structural_type)?;
             graph.place_types.insert(place.id, structural_type);
@@ -1330,9 +1443,13 @@ fn adapt<'a>(
         sorted_blocks: &sorted_blocks,
         operation_projection,
         slot_kind,
+        retain_scalar_reachability,
         preserves_boundary,
         boundary_adjusted: false,
         track_native_address_effects,
+        has_case_membership: false,
+        has_conditional: false,
+        flow_rows: Vec::with_capacity(total_nodes),
         scalar_expressions,
         graph,
     };
@@ -1341,9 +1458,22 @@ fn adapt<'a>(
             adapter.adapt_node(block, index, node)?;
         }
     }
-    adapter
-        .scalar_expressions
-        .retain_case_conditions(types, &mut adapter.graph);
+    if !blocks_strictly_sorted && adapter.flow_rows.len() > 1 {
+        adapter.flow_rows.sort_unstable_by_key(|row| row.0);
+        if adapter
+            .flow_rows
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return None;
+        }
+    }
+    adapter.graph.flow = adapter.flow_rows.into_iter().collect();
+    if adapter.has_case_membership && adapter.has_conditional {
+        adapter
+            .scalar_expressions
+            .retain_case_conditions(types, &mut adapter.graph);
+    }
     let graph = adapter.graph.finish_index_literals()?;
     Some((graph, adapter.boundary_adjusted))
 }

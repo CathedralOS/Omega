@@ -218,7 +218,7 @@ where
             if target.structural_parameters.len() != edge.structural_bindings.len() {
                 return None;
             }
-            let scalar_bindings = if let O::StructuralCase {
+            if let O::StructuralCase {
                 source,
                 path,
                 cases,
@@ -266,9 +266,13 @@ where
                         return None;
                     }
                 }
-                Vec::new()
-            } else {
-                target
+                if self.retain_scalar_reachability {
+                    self.graph
+                        .payload_scalar_bindings
+                        .insert((position, step.successors.len()), Vec::new());
+                }
+            } else if self.retain_scalar_reachability {
+                let scalar_bindings = target
                     .parameters
                     .iter()
                     .map(|parameter| {
@@ -277,11 +281,20 @@ where
                         (value.scalar_type() == parameter.scalar_type)
                             .then_some((parameter.value, value))
                     })
-                    .collect::<Option<Vec<_>>>()?
-            };
-            self.graph
-                .payload_scalar_bindings
-                .insert((position, step.successors.len()), scalar_bindings);
+                    .collect::<Option<Vec<_>>>()?;
+                self.graph
+                    .payload_scalar_bindings
+                    .insert((position, step.successors.len()), scalar_bindings);
+            } else {
+                for parameter in &target.parameters {
+                    let binding = edge.binding(parameter.value)?;
+                    if self.scalar_expressions.scalar_type(binding.argument)
+                        != Some(parameter.scalar_type)
+                    {
+                        return None;
+                    }
+                }
+            }
             let parameters = target
                 .structural_parameters
                 .iter()

@@ -308,7 +308,9 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
     assert!(compact.graph[1].flow.is_empty());
 
     for invalidated in [&[][..], &[machine(1)][..]] {
-        let full = crate::descriptor_results::optimized_reference_catalog_graph_tracked(
+        let full = crate::descriptor_results::optimized_reference_catalog_graph_tracked::<
+            optimization_unit::function_ranges::SingleRange,
+        >(
             &functions,
             [],
             &[],

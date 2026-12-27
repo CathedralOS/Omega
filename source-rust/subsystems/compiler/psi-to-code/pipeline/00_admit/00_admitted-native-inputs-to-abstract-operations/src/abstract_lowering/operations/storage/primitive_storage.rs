@@ -4,7 +4,7 @@ use abstract_operations::{AbstractOperation, AbstractResult};
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::{
     Operation, OperationKind, StructuralAccess, StructuralMultiplicity, StructuralOperationResult,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
+    StructuralTypeShape, TerminalMachine,
 };
 
 use crate::abstract_lowering::operations::LoweringError;
@@ -93,10 +93,10 @@ fn owned_result(
 }
 
 pub(crate) fn scalar_type(
-    types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     identity: StructuralTypeId,
 ) -> Option<ScalarType> {
-    match terminal_psi::find_structural_type(types, identity)?.shape {
+    match type_index.find(identity)?.shape {
         StructuralTypeShape::PrimitiveScalar(scalar_type) => Some(scalar_type),
         StructuralTypeShape::Opaque
         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -117,7 +117,7 @@ pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
     packages: &terminal_semantics::packages::CheckedPackageSites,
-    types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     values: &crate::abstract_lowering::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     #[allow(
@@ -134,7 +134,8 @@ pub(crate) fn lower(
             if local(machine, result.place) != Some(result) {
                 return Err(invalid());
             }
-            let scalar_type = scalar_type(types, result.structural_type).ok_or_else(invalid)?;
+            let scalar_type =
+                scalar_type(type_index, result.structural_type).ok_or_else(invalid)?;
             if values.get(&value) != Some(&scalar_type) {
                 return Err(invalid());
             }
@@ -162,7 +163,7 @@ pub(crate) fn lower(
                 })
                 .ok_or_else(invalid)?;
             let storage_scalar =
-                super::primitive_projection::read_leaf_type(types, identity, path, |index| {
+                super::primitive_projection::read_leaf_type(type_index, identity, path, |index| {
                     values.get(&index).copied()
                 })
                 .ok_or_else(invalid)?;
