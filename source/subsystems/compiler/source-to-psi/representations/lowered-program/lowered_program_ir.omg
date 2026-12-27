@@ -683,16 +683,19 @@ public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
 public const BOUNDARY_REQ_LENGTH_BOUND: u8 = 4u8;
+public const BOUNDARY_REQ_SCALAR_VS_PARAM_LEN: u8 = 5u8;
 
 public data BoundaryRequirementPrecondition [copy] {
     member: u32;
     kind: u8;
     param_index: u32;
+    other_param_index: u32;
     offsets: [u32; 16];
     depth: u64;
     lower: bool8;
     upper: bool8;
     strict: bool8;
+    require_nonneg: bool8;
     endpoint: i128;
 }
 

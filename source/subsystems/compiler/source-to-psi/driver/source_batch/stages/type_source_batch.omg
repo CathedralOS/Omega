@@ -1713,12 +1713,57 @@ machine validate_dispatch_operators(
             let issue: |dispatch_rules|::Violation = |dispatch_rules|::check_operands(@roots.tables, |tside|::call_targets_slice(@$typed));
             match issue.kind {
                 |dispatch_rules|::Kind::Clean -> {},
-                |dispatch_rules|::Kind::Operator -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DISPATCH_OPERATOR, issue.start, issue.end, 0u32, 0u32),
+                |dispatch_rules|::Kind::Operator -> {
+                    // Core installed numeric policy operators (Wrapping/Saturating/Trapping)
+                    // are built-in primitive operations rather than user-defined operator calls.
+                    let count: u64 = roots.tables.expressions.count;
+                    match |dyn|::allocate_zeroed::<u32>(count) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, issue.start, issue.end, 0u32, 0u32),
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable filtered: |dyn|::DynamicBuffer<u32> = move buffer;
+                            copy_non_policy_targets(@$typed, |dyn|::as_mut_slice::<u32>(@mutable filtered), 0u64);
+                            let verified: |dispatch_rules|::Violation = |dispatch_rules|::check_operands(@roots.tables, |dyn|::as_slice::<u32>(@filtered));
+                            |dyn|::release::<u32>(move filtered);
+                            match verified.kind {
+                                |dispatch_rules|::Kind::Clean -> {},
+                                |dispatch_rules|::Kind::Operator ->
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DISPATCH_OPERATOR, verified.start, verified.end, 0u32, 0u32),
+                                _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, verified.start, verified.end, 0u32, 0u32)
+                            };
+                        }
+                    };
+                },
                 _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, issue.start, issue.end, 0u32, 0u32)
             };
         },
         false -> {}
     };
+
+    machine copy_non_policy_targets(
+        typed: @|tside|::TypedSyntaxSideTable,
+        destination: @mutable [u32],
+        position: u64
+    )
+        requires position <= destination.length
+        terminates by destination.length - position
+    {
+        match position < destination.length {
+            false -> {},
+            true -> {
+                let targets: @[u32] = |tside|::call_targets_slice(typed);
+                let target: u32 = match position < targets.length {
+                    true -> targets[position],
+                    false -> 0u32
+                };
+                let is_policy: bool8 = target > 0u32 && |tside|::policy_operators_get(typed, (target as u64) - 1u64).owner != 0u32;
+                destination[position] = match is_policy {
+                    true -> 0u32,
+                    false -> target
+                };
+                copy_non_policy_targets(typed, destination, position + 1u64)
+            }
+        };
+    }
 }
 
 machine type_bodies(
