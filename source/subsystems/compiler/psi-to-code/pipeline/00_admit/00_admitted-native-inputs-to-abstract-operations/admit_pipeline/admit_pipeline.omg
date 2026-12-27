@@ -23,6 +23,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/operations/calls.omg as abstract_calls;
 use {native_abstract_operations}/operations/control_flow.omg as abstract_cf;
 use {native_execution_scope}/execution_scope.omg as exec_scope;
+use numeric_float_admission.omg as float_admit;
 
 machine to_execution_scope_arch(
     target_arch: u8
@@ -762,7 +763,7 @@ machine lower_operation_entry(
                     let is_scalar_float: bool8 = op_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT;
                     let scalar_float_ok: bool8 = !is_scalar_float || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate
                         && !source_op.immediate_negative && source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && source_op.left_value_id != 0u64
-                        && source_op.result_value_id != 0u64 && source_op.arguments.count == 0u32 && source_op.result_field_count == 0u32 && |abstract_ir|::valid_scalar_float_op(
+                        && source_op.result_value_id != 0u64 && source_op.arguments.count == 0u32 && source_op.result_field_count == 0u32 && |float_admit|::admit_scalar_float_op(
                         source_op.immediate_magnitude,
                         source_op.result_scalar_type,
                         source_op.right_value_id != 0u64

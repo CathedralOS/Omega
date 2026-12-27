@@ -505,10 +505,10 @@ public machine local_dependency(
             && (stage_index_of(dependency, half_index) == 0i64 || stage_index_of(dependency, half_index) == 1i64)) || (|byte_buffers|::slice_equal(
             relative_area,
             "pipeline"
-        ) && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64 && stage_index_of(file, half_index) == 0i64 && |byte_buffers|::slice_equal(
+        ) && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64 && stage_index_of(file, half_index) == 0i64 && (|byte_buffers|::slice_equal(
             provider,
             "verification/target-providers"
-        )) || (|byte_buffers|::slice_equal(relative_area, "verification") && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64)
+        ) || |byte_buffers|::slice_equal(provider, "verification/numeric-intrinsics"))) || (|byte_buffers|::slice_equal(relative_area, "verification") && |byte_buffers|::slice_equal(provider_area, "verification") && half_index == 1u64)
             || (|byte_buffers|::slice_equal(relative_area, "pipeline") && |byte_buffers|::slice_equal(provider_area, "pipeline") && stage_index_of(
             file,
             half_index

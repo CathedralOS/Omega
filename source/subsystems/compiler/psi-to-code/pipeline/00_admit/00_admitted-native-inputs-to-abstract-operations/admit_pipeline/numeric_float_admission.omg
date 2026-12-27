@@ -1,0 +1,218 @@
+// Validates Stage 00 `ADMIT_OP_SCALAR_FLOAT` operations through the canonical
+// `backend_numeric_intrinsics` realization catalog.
+
+use {compiler_foundation}/numerics/arithmetic.omg as arith;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {backend_numeric_intrinsics}/catalog.omg as ni_cat;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+data ScalarFloatSpec [copy] {
+    identity: |ni_cat|::CompilerIntrinsicExecutionIdentity;
+    params: [|sc|::ScalarTypeDesc; 2];
+    param_count: u64;
+}
+
+data OptScalarFloatSpec [copy] {
+    some: bool8;
+    value: ScalarFloatSpec;
+}
+
+data OptScalarDesc [copy] {
+    some: bool8;
+    value: |sc|::ScalarTypeDesc;
+}
+
+machine empty_scalar_desc(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: 0u8,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    }
+}
+
+machine empty_exec_identity(
+) -> |ni_cat|::CompilerIntrinsicExecutionIdentity {
+    |ni_cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |ni_cat|::EXEC_ID_NONE,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |ni_cat|::empty_numeric_type(),
+        conv_target: |ni_cat|::empty_numeric_type(),
+        conv_domain: |arith|::ARITH_NONE
+    }
+}
+
+machine binary_float_spec(
+    primitive_op: u8,
+    format: u8
+) -> OptScalarFloatSpec {
+    let operand: |sc|::ScalarTypeDesc = |ni_cat|::scalar_float(format);
+    OptScalarFloatSpec {
+        some: true,
+        value: ScalarFloatSpec {
+            identity: |ni_cat|::CompilerIntrinsicExecutionIdentity {
+                kind: |ni_cat|::EXEC_ID_PRIMITIVE_FLOAT_BINARY,
+                primitive_op: primitive_op,
+                format: format,
+                builtin_ordinal: 0u64,
+                conv_source: |ni_cat|::empty_numeric_type(),
+                conv_target: |ni_cat|::empty_numeric_type(),
+                conv_domain: |arith|::ARITH_NONE
+            },
+            params: [operand, operand],
+            param_count: 2u64
+        }
+    }
+}
+
+machine conversion_float_spec(
+    source_numeric: |ni_cat|::CompilerNumericType,
+    target_numeric: |ni_cat|::CompilerNumericType,
+    domain: u8,
+    source_scalar: |sc|::ScalarTypeDesc
+) -> OptScalarFloatSpec {
+    OptScalarFloatSpec {
+        some: true,
+        value: ScalarFloatSpec {
+            identity: |ni_cat|::CompilerIntrinsicExecutionIdentity {
+                kind: |ni_cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+                primitive_op: 0u8,
+                format: 0u8,
+                builtin_ordinal: 0u64,
+                conv_source: source_numeric,
+                conv_target: target_numeric,
+                conv_domain: domain
+            },
+            params: [source_scalar, empty_scalar_desc()],
+            param_count: 1u64
+        }
+    }
+}
+
+machine scalar_float_spec(
+    sub_op: u8
+) -> OptScalarFloatSpec {
+    let fmt32: u8 = |sc|::IEEE_FMT_BINARY32;
+    let fmt64: u8 = |sc|::IEEE_FMT_BINARY64;
+    let f32_desc: |sc|::ScalarTypeDesc = |ni_cat|::scalar_float(fmt32);
+    let f64_desc: |sc|::ScalarTypeDesc = |ni_cat|::scalar_float(fmt64);
+    let i32_desc: |sc|::ScalarTypeDesc = |ni_cat|::carrier_to_scalar(|ni_cat|::CARRIER_I32);
+    let i64_desc: |sc|::ScalarTypeDesc = |ni_cat|::carrier_to_scalar(|ni_cat|::CARRIER_I64);
+    let outcome: OptScalarFloatSpec = match sub_op {
+        |abstract_ir|::FLOAT_OP_ADD_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_ADD, fmt32),
+        |abstract_ir|::FLOAT_OP_ADD_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_ADD, fmt64),
+        |abstract_ir|::FLOAT_OP_SUB_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_SUBTRACT, fmt32),
+        |abstract_ir|::FLOAT_OP_SUB_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_SUBTRACT, fmt64),
+        |abstract_ir|::FLOAT_OP_MUL_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_MULTIPLY, fmt32),
+        |abstract_ir|::FLOAT_OP_MUL_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_MULTIPLY, fmt64),
+        |abstract_ir|::FLOAT_OP_DIV_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_DIVIDE, fmt32),
+        |abstract_ir|::FLOAT_OP_DIV_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_DIVIDE, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_EQ_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_EQUAL, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_EQ_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_EQUAL, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_NE_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_NOT_EQUAL, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_NE_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_NOT_EQUAL, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_LT_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_LESS, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_LT_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_LESS, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_LE_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_LESS_OR_EQUAL, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_LE_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_LESS_OR_EQUAL, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_GT_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_GREATER, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_GT_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_GREATER, fmt64),
+        |abstract_ir|::FLOAT_OP_CMP_GE_F32 -> binary_float_spec(|ni_cat|::PRIM_FBIN_GREATER_OR_EQUAL, fmt32),
+        |abstract_ir|::FLOAT_OP_CMP_GE_F64 -> binary_float_spec(|ni_cat|::PRIM_FBIN_GREATER_OR_EQUAL, fmt64),
+        |abstract_ir|::FLOAT_OP_FROM_I32_F32 ->
+            conversion_float_spec(|ni_cat|::numeric_int(true, 32u64), |ni_cat|::numeric_f32(), |arith|::ARITH_EXACT, i32_desc),
+        |abstract_ir|::FLOAT_OP_FROM_I32_F64 ->
+            conversion_float_spec(|ni_cat|::numeric_int(true, 32u64), |ni_cat|::numeric_f64(), |arith|::ARITH_EXACT, i32_desc),
+        |abstract_ir|::FLOAT_OP_FROM_I64_F32 ->
+            conversion_float_spec(|ni_cat|::numeric_int(true, 64u64), |ni_cat|::numeric_f32(), |arith|::ARITH_EXACT, i64_desc),
+        |abstract_ir|::FLOAT_OP_FROM_I64_F64 ->
+            conversion_float_spec(|ni_cat|::numeric_int(true, 64u64), |ni_cat|::numeric_f64(), |arith|::ARITH_EXACT, i64_desc),
+        |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 ->
+            conversion_float_spec(|ni_cat|::numeric_f32(), |ni_cat|::numeric_int(true, 32u64), |arith|::ARITH_SATURATING, f32_desc),
+        |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 ->
+            conversion_float_spec(|ni_cat|::numeric_f64(), |ni_cat|::numeric_int(true, 32u64), |arith|::ARITH_SATURATING, f64_desc),
+        |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 ->
+            conversion_float_spec(|ni_cat|::numeric_f32(), |ni_cat|::numeric_int(true, 64u64), |arith|::ARITH_SATURATING, f32_desc),
+        |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 ->
+            conversion_float_spec(|ni_cat|::numeric_f64(), |ni_cat|::numeric_int(true, 64u64), |arith|::ARITH_SATURATING, f64_desc),
+        |abstract_ir|::FLOAT_OP_F32_TO_F64 -> conversion_float_spec(|ni_cat|::numeric_f32(), |ni_cat|::numeric_f64(), |arith|::ARITH_EXACT, f32_desc),
+        |abstract_ir|::FLOAT_OP_F64_TO_F32 -> conversion_float_spec(|ni_cat|::numeric_f64(), |ni_cat|::numeric_f32(), |arith|::ARITH_EXACT, f64_desc),
+        _ ->
+            OptScalarFloatSpec {
+                some: false,
+                value: ScalarFloatSpec {
+                    identity: empty_exec_identity(),
+                    params: [empty_scalar_desc(), empty_scalar_desc()],
+                    param_count: 0u64
+                }
+            }
+    };
+    outcome
+}
+
+machine scalar_type_to_desc(
+    scalar_type: u8
+) -> OptScalarDesc {
+    let outcome: OptScalarDesc = match scalar_type {
+        |abstract_ir|::SCALAR_TYPE_BOOL -> OptScalarDesc { some: true, value: |ni_cat|::scalar_bool() },
+        |abstract_ir|::SCALAR_TYPE_I32 -> OptScalarDesc {
+                some: true,
+                value: |ni_cat|::carrier_to_scalar(|ni_cat|::CARRIER_I32)
+            },
+        |abstract_ir|::SCALAR_TYPE_I64 -> OptScalarDesc {
+                some: true,
+                value: |ni_cat|::carrier_to_scalar(|ni_cat|::CARRIER_I64)
+            },
+        |abstract_ir|::SCALAR_TYPE_F32 -> OptScalarDesc {
+                some: true,
+                value: |ni_cat|::scalar_float(|sc|::IEEE_FMT_BINARY32)
+            },
+        |abstract_ir|::SCALAR_TYPE_F64 -> OptScalarDesc {
+                some: true,
+                value: |ni_cat|::scalar_float(|sc|::IEEE_FMT_BINARY64)
+            },
+        _ -> OptScalarDesc { some: false, value: empty_scalar_desc() }
+    };
+    outcome
+}
+
+public machine admit_scalar_float_op(
+    sub_op_raw: u64,
+    result_scalar_type: u8,
+    has_right: bool8
+) -> bool8 {
+    let outcome: bool8 = match sub_op_raw < (|abstract_ir|::FLOAT_OP_COUNT as u64) {
+        false -> false,
+        true -> {
+            let spec_opt: OptScalarFloatSpec = scalar_float_spec(sub_op_raw as u8);
+            let result_opt: OptScalarDesc = scalar_type_to_desc(result_scalar_type);
+            match !spec_opt.some || !result_opt.some {
+                true -> false,
+                false -> {
+                    let spec: ScalarFloatSpec = spec_opt.value;
+                    let count_valid: bool8 = (spec.param_count == 1u64 && !has_right) || (spec.param_count == 2u64 && has_right);
+                    match !count_valid {
+                        true -> false,
+                        false -> {
+                            let resolved: |ni_cat|::OptRealization = |ni_cat|::catalog_realization(spec.identity, false, 0u8);
+                            match !resolved.some {
+                                true -> false,
+                                false ->
+                                    match spec.param_count == 2u64 {
+                                        true -> |ni_cat|::realization_signature_matches(resolved.value, @spec.params[..2u64], result_opt.value),
+                                        false -> |ni_cat|::realization_signature_matches(resolved.value, @spec.params[..1u64], result_opt.value)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
