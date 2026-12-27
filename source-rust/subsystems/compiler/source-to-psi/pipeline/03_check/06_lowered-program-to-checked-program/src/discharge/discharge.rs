@@ -1806,6 +1806,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         structures,
         activity,
         |id, tables, owned_formed, activity| {
+            activity.scratch.begin_machine();
             // A requirement has no body, so each implementation proves its
             // guarantees. Refuse them here rather than leaving them vacuously valid.
             let inputs = inputs.for_machine(id)?;

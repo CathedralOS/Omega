@@ -323,12 +323,17 @@ fn arrival_goal_inner<'a>(
             }
         })
         .collect::<Checked<Vec<_>>>()?;
-    let renaming: Vec<(ValueId, ValueId)> = join
-        .parameters
-        .iter()
-        .map(|parameter| parameter.id)
-        .zip(arguments.iter().copied())
-        .collect();
+    let parameters = || {
+        join.parameters
+            .iter()
+            .map(|parameter| parameter.id)
+            .zip(arguments.iter().copied())
+    };
+    let actual = |value| {
+        parameters()
+            .find(|&(formal, _)| formal == value)
+            .map_or(value, |(_, actual)| actual)
+    };
     let entry_reads = prepared.entry_reads.as_slice();
     // Keep the original declared invariant as an arrival goal alongside substituted facts.
     let original = match predicates {
@@ -361,9 +366,10 @@ fn arrival_goal_inner<'a>(
                             })
                     })))
     {
-        return rename(predicate.clone(), &renaming)
+        return rename(predicate.clone(), actual)
             .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail));
     }
+    let renaming: Vec<_> = parameters().collect();
     let observable = !storage.edge_cleanup_writes(edge);
     let mut bindings = storage
         .at_join(
@@ -416,7 +422,7 @@ fn arrival_goal_inner<'a>(
                 .collect();
             let incoming =
                 terminal_semantics::substitution::substitute_proposition_structural_places(
-                    &rename(original.predicate.clone(), &renaming).map_err(|detail| {
+                    &rename(original.predicate.clone(), actual).map_err(|detail| {
                         refusal(RefusalReason::ForeignIdentity, id, concerns, detail)
                     })?,
                     roots.as_slice(),

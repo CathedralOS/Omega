@@ -284,13 +284,13 @@ impl<'a> Prover<'a> {
 
     fn bound_slot(&self, value: ValueId, direction: Direction) -> Option<&Slot> {
         if self.assumptions.scoped_depth == 0 {
-            match &self.bounds {
-                Some(bounds) => bounds.get(value)?.get(direction.index()),
-                None => {
-                    self.definitions.get(value)?;
-                    Some(&Slot::Unknown)
-                }
-            }
+            self.definitions.get(value)?;
+            Some(
+                self.bounds
+                    .as_ref()
+                    .and_then(|bounds| bounds.get(value))
+                    .map_or(&Slot::Unknown, |row| &row[direction.index()]),
+            )
         } else {
             self.definitions.get(value)?;
             Some(
@@ -307,16 +307,27 @@ impl<'a> Prover<'a> {
 
     fn set_bound_slot(&mut self, value: ValueId, direction: Direction, slot: Slot) -> Option<()> {
         if self.assumptions.scoped_depth == 0 {
+            self.definitions.get(value)?;
             let bounds = self.bounds.get_or_insert_with(|| {
-                let rows = self.definitions.like([Slot::Unknown, Slot::Unknown]);
+                let mut table = self
+                    .activity
+                    .scratch
+                    .worker()
+                    .spare_bounds
+                    .take()
+                    .unwrap_or_default();
+                table.family = self.definitions.family().clone();
+                table
+                    .rows
+                    .resize_with(table.family.len(), || [Slot::Unknown, Slot::Unknown]);
                 #[cfg(test)]
                 {
                     self.activity.value_rows =
-                        self.activity.value_rows.saturating_add(rows.row_count());
+                        self.activity.value_rows.saturating_add(table.rows.len());
                 }
-                rows
+                table
             });
-            bounds.get_mut(value)?[direction.index()] = slot;
+            bounds.set(value, direction, slot);
         } else {
             self.definitions.get(value)?;
             self.scoped_bounds.insert(

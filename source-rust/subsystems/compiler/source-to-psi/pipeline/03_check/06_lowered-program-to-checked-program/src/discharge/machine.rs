@@ -67,21 +67,27 @@ fn check_operation_batches<Operation: Sync, Output: Send>(
     // consecutive batches to different jobs.
     let workers = worker_budget::current_workers().min(3);
     let window_size = OPERATIONS_PER_BATCH * workers * 16;
+    let mut lanes: Vec<_> = (0..workers)
+        .map(|_| crate::CheckingScratch::default())
+        .collect();
     for window in operations.chunks(window_size) {
         if activity.exhausted_steps() != 0 {
             break;
         }
-        let mut batches: Vec<_> = (0..workers)
-            .into_par_iter()
-            .flat_map(|worker| {
+        let mut batches: Vec<_> = lanes
+            .par_iter_mut()
+            .enumerate()
+            .flat_map(|(worker, scratch)| {
                 window
                     .chunks(OPERATIONS_PER_BATCH)
                     .enumerate()
                     .skip(worker)
                     .step_by(workers)
                     .map(|(index, chunk)| {
-                        let mut local = activity.continuation();
+                        let mut local =
+                            activity.independent_scope_with_scratch(std::mem::take(scratch));
                         let output = check(chunk, &mut local);
+                        *scratch = std::mem::take(&mut local.scratch);
                         (index, chunk.len(), local, output)
                     })
                     .collect::<Vec<_>>()
@@ -1162,13 +1168,17 @@ fn check_prepared_machine(
             &deferred,
             activity,
             |chunk, local| {
-                let mut scratch = KnowledgeIndex::from_shared(shared.clone());
+                let mut scratch = local
+                    .scratch
+                    .take_knowledge()
+                    .unwrap_or_else(|| KnowledgeIndex::from_shared(shared.clone()));
                 let mut examples = Vec::new();
                 let results: Vec<_> = chunk
                     .iter()
                     .cloned()
                     .map(|item| check_deferred(item, &mut scratch, local, &mut examples))
                     .collect();
+                local.scratch.return_knowledge(scratch);
                 (results, examples)
             },
             |(results, examples)| {

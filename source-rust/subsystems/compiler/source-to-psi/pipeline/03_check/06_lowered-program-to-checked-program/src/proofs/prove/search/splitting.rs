@@ -1327,7 +1327,7 @@ impl<'a> Prover<'a> {
                 premises,
                 base_assumption_index,
                 &mut self.facts,
-                &mut self.activity.scratch.known,
+                &mut self.activity.scratch.worker().known,
             );
             if !new_def_ids.is_empty() {
                 if self.fact_users.is_none() {
@@ -1503,6 +1503,7 @@ impl<'a> Prover<'a> {
             self.float_meaning_index = saved_float_meaning_index;
             self.transport = saved_transport;
             let recycled = ProverScratchPool {
+                exact_facts: child_scratch.exact_facts,
                 scoped_bounds: std::mem::replace(&mut self.scoped_bounds, saved_scoped_bounds),
                 facts_bounding: std::mem::replace(&mut self.facts_bounding, saved_facts_bounding),
                 arithmetic_image_table: std::mem::replace(

@@ -699,43 +699,100 @@ pub(crate) fn project(
     }
 }
 
-/// Rename scalar identities simultaneously. Storage observations retain
-/// their subject and are resolved at the actual arrival point.
-pub(super) fn rename(
-    proposition: Proposition,
-    renaming: &[(ValueId, ValueId)],
-) -> Result<Proposition, &'static str> {
-    if renaming.is_empty()
-        || !proposition.any_value_id(|value| {
-            renaming
-                .iter()
-                .any(|(from, to)| from != to && *from == value)
-        })
-    {
-        return Ok(proposition);
-    }
-    proposition.remapped_value_ids(|value| {
-        renaming
-            .iter()
-            .find(|(from, _)| *from == value)
-            .map_or(value, |(_, to)| *to)
-    })
+/// Simultaneous substitution for one arrival. Several parameters may take
+/// the same argument. Its first binding wins, even when that is an identity.
+/// Each worker only clears the slots written by the preceding edge.
+#[derive(Default)]
+pub(super) struct Renaming {
+    targets: Vec<Option<ValueId>>,
+    written: Vec<usize>,
 }
 
-/// Rename `proposition` only when it actually names a value that `renaming`
-/// maps to a different value. Avoids cloning, comparing, and dropping the
-/// majority of dominating knowledge rows that do not mention any arrival argument.
+impl Renaming {
+    pub(super) fn reset(
+        &mut self,
+        value_count: usize,
+        bindings: impl IntoIterator<Item = (ValueId, ValueId)>,
+    ) -> Result<(), &'static str> {
+        for slot in self.written.drain(..) {
+            self.targets[slot] = None;
+        }
+        if self.targets.len() < value_count {
+            self.targets.resize(value_count, None);
+        }
+        for (from, to) in bindings {
+            let slot = usize::try_from(from.get() - 1)
+                .ok()
+                .filter(|&slot| slot < value_count)
+                .ok_or("an arrival argument is outside the machine value table")?;
+            if self.targets[slot].is_none() {
+                self.targets[slot] = Some(to);
+                self.written.push(slot);
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn target(&self, value: ValueId) -> ValueId {
+        usize::try_from(value.get() - 1)
+            .ok()
+            .and_then(|slot| self.targets.get(slot).copied().flatten())
+            .unwrap_or(value)
+    }
+
+    #[inline]
+    pub(super) fn hits(&self, inputs: &[ValueId]) -> bool {
+        !self.written.is_empty() && inputs.iter().any(|&value| self.target(value) != value)
+    }
+
+    pub(super) fn mentions_change(&self, proposition: &Proposition) -> bool {
+        !self.written.is_empty() && proposition.any_value_id(|value| self.target(value) != value)
+    }
+
+    pub(super) fn remap(&self, proposition: Proposition) -> Result<Proposition, &'static str> {
+        proposition.remapped_value_ids(|value| self.target(value))
+    }
+}
+
+/// Storage observations keep their subjects and resolve at the arrival point.
+pub(super) fn rename(
+    proposition: Proposition,
+    target: impl Fn(ValueId) -> ValueId,
+) -> Result<Proposition, &'static str> {
+    if proposition.any_value_id(|value| target(value) != value) {
+        proposition.remapped_value_ids(target)
+    } else {
+        Ok(proposition)
+    }
+}
+
 pub(super) fn rename_if_changed(
     proposition: &Proposition,
     inputs: &[ValueId],
-    renaming: &[(ValueId, ValueId)],
+    renaming: &Renaming,
 ) -> Result<Option<Proposition>, &'static str> {
-    let hits = renaming
-        .iter()
-        .any(|(from, to)| from != to && inputs.binary_search(from).is_ok());
-    if !hits {
+    if !renaming.hits(inputs) {
         return Ok(None);
     }
-    let renamed = rename(proposition.clone(), renaming)?;
+    let renamed = renaming.remap(proposition.clone())?;
     Ok((renamed != *proposition).then_some(renamed))
+}
+
+#[test]
+fn first_binding_wins_and_reset_forgets_the_previous_edge() {
+    let source = ValueId::new(1).unwrap();
+    let destination = ValueId::new(2).unwrap();
+    let mut renaming = Renaming::default();
+    renaming
+        .reset(2, [(source, source), (source, destination)])
+        .unwrap();
+    assert!(!renaming.hits(&[source]));
+    renaming
+        .reset(2, [(source, destination), (source, source)])
+        .unwrap();
+    assert_eq!(renaming.target(source), destination);
+    renaming.reset(1, []).unwrap();
+    assert!(!renaming.hits(&[source, destination]));
+    assert!(renaming.reset(1, [(destination, source)]).is_err());
 }

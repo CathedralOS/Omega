@@ -262,20 +262,28 @@ impl ImplicationConclusions {
 /// Hashes only choose candidates: existing equality decides them, in original
 /// ordinal order even when hashes collide. Store no cloned propositions or
 /// answers that could cross a branch's premise context.
+#[derive(Default)]
 pub(in crate::proofs::prove) struct ExactFacts<S = CandidateHash> {
     pub(in crate::proofs::prove) hash_builder: S,
-    pub(in crate::proofs::prove) positions: std::sync::Arc<[(ExactKey, usize)]>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
+    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
     tail: Vec<(ExactKey, usize)>, // Small unsorted branch-local suffix in increasing fact ordinal order (avoids cloning/merging `positions` on child splits).
     first_falsehood: Option<usize>, // Earliest `Proposition::Falsehood` fact ordinal, if any.
 }
 
 impl ExactFacts {
+    #[cfg(test)]
     pub(in crate::proofs::prove) fn new(facts: &[Fact]) -> Self {
         Self::with_hasher(facts, CandidateHash::default())
     }
 
-    /// Builds a child branch's `ExactFacts` by `Arc`-sharing `parent.positions`
-    /// and appending only `facts[parent_len..]` to the small branch-local `tail`,
+    pub(in crate::proofs::prove) fn clear(&mut self) {
+        self.positions.clear();
+        self.tail.clear();
+        self.first_falsehood = None;
+    }
+
+    /// Reuse the immutable parent prefix in place for a child branch
+    /// and append only `facts[parent_len..]` to the small branch-local `tail`,
     /// eliminating O(parent) allocation and merge work on every case split.
     pub(in crate::proofs::prove) fn push_range(
         &mut self,
@@ -310,31 +318,33 @@ impl ExactFacts {
 }
 
 impl<S: BuildHasher> ExactFacts<S> {
+    #[cfg(test)]
     pub(in crate::proofs::prove) fn with_hasher(facts: &[Fact], hash_builder: S) -> Self {
-        let mut positions = Vec::with_capacity(facts.len());
-        let mut first_falsehood = None;
-        let result = Self {
+        let mut index = Self {
             hash_builder,
-            positions: std::sync::Arc::from([]),
+            positions: Vec::new(),
             tail: Vec::new(),
             first_falsehood: None,
         };
+        index.prepare(facts);
+        index
+    }
+
+    pub(in crate::proofs::prove) fn prepare(&mut self, facts: &[Fact]) {
+        debug_assert!(
+            self.positions.is_empty() && self.tail.is_empty() && self.first_falsehood.is_none()
+        );
+        self.positions.reserve(facts.len());
         for (ordinal, fact) in facts.iter().enumerate() {
-            if matches!(fact.proposition(), Proposition::Falsehood) && first_falsehood.is_none() {
-                first_falsehood = Some(ordinal);
+            if matches!(fact.proposition(), Proposition::Falsehood)
+                && self.first_falsehood.is_none()
+            {
+                self.first_falsehood = Some(ordinal);
             }
-            let key = result.key(fact.proposition());
-            positions.push((key, ordinal));
+            self.positions.push((self.key(fact.proposition()), ordinal));
         }
-        // Both keys are primitive integers; never order a recursive proposition.
-        if positions.len() > 1 && !positions.is_sorted() {
-            positions.sort_unstable();
-        }
-        Self {
-            hash_builder: result.hash_builder,
-            positions: std::sync::Arc::from(positions),
-            tail: Vec::new(),
-            first_falsehood,
+        if !self.positions.is_sorted() {
+            self.positions.sort_unstable();
         }
     }
 
@@ -1420,6 +1430,17 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
 /// so checking holds no hidden interior mutable state.
 #[derive(Default)]
 pub(crate) struct CheckingScratch {
+    worker: Option<Box<WorkerBuffers>>,
+}
+
+// Move one pointer between machine, arrival and narrowed search scopes. In
+// particular, empty result slots do not embed every normalization vector.
+#[derive(Default)]
+pub(crate) struct WorkerBuffers {
+    pub(crate) join_description: crate::control_flow::joins::DescriptionScratch,
+    pub(crate) flat: crate::prove::FlatFacts,
+    pub(in crate::proofs::prove) goals: Option<Box<terminal_check_tables::MachinePropositions>>,
+    pub(in crate::proofs::prove) spare_bounds: Option<Box<crate::prove::BoundTable>>,
     pub(crate) knowledge: Option<crate::KnowledgeIndex>,
     pub(crate) known: crate::known::KnownScratch,
     pub(crate) prover_pool: Vec<crate::prove::ProverScratchPool>,
@@ -1432,24 +1453,45 @@ impl std::fmt::Debug for CheckingScratch {
 }
 
 impl CheckingScratch {
-    pub(crate) fn take_knowledge(&mut self) -> Option<crate::KnowledgeIndex> {
-        self.knowledge.take()
+    pub(crate) fn worker(&mut self) -> &mut WorkerBuffers {
+        self.worker.get_or_insert_with(Default::default)
     }
 
-    pub(crate) fn return_knowledge(&mut self, index: crate::KnowledgeIndex) {
-        if self.knowledge.is_none() {
-            self.knowledge = Some(index);
+    // Goal identity is purely structural. Only the interner is shared across
+    // scopes. Every proof and failure remains private to its premise set.
+    pub(in crate::proofs::prove) fn intern_goal(
+        &mut self,
+        goal: &Proposition,
+    ) -> terminal_check_tables::PropId {
+        self.worker()
+            .goals
+            .get_or_insert_with(Default::default)
+            .intern_ref(goal)
+    }
+
+    pub(crate) fn begin_machine(&mut self) {
+        if let Some(worker) = &mut self.worker {
+            worker.goals = None;
         }
     }
 
+    pub(crate) fn take_knowledge(&mut self) -> Option<crate::KnowledgeIndex> {
+        self.worker.as_mut()?.knowledge.take()
+    }
+
+    pub(crate) fn return_knowledge(&mut self, index: crate::KnowledgeIndex) {
+        self.worker().knowledge.get_or_insert(index);
+    }
+
     pub(crate) fn acquire_prover(&mut self) -> crate::prove::ProverScratchPool {
-        self.prover_pool.pop().unwrap_or_default()
+        self.worker().prover_pool.pop().unwrap_or_default()
     }
 
     pub(crate) fn release_prover(&mut self, mut scratch: crate::prove::ProverScratchPool) {
         scratch.clear_for_reuse();
-        if self.prover_pool.len() < crate::prove::MAX_PROVER_SCRATCH_POOL_SLOTS {
-            self.prover_pool.push(scratch);
+        let pool = &mut self.worker().prover_pool;
+        if pool.len() < crate::prove::MAX_PROVER_SCRATCH_POOL_SLOTS {
+            pool.push(scratch);
         }
     }
 }
@@ -1565,6 +1607,22 @@ impl ProofSearchActivity {
         }
     }
 
+    /// A sequential probe has an independent allowance but borrows the
+    /// current lane's storage. Parallel continuations still own separate lanes.
+    pub(crate) fn take_probe(&mut self) -> Self {
+        let mut probe = self.continuation();
+        probe.scratch = std::mem::take(&mut self.scratch);
+        probe
+    }
+
+    pub(crate) fn finish_probe(&mut self, mut probe: Self, charge_exhaustion: bool) {
+        if !charge_exhaustion {
+            probe.exhausted_steps = 0;
+        }
+        std::mem::swap(&mut self.scratch, &mut probe.scratch);
+        self.merge(probe);
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
@@ -1600,13 +1658,8 @@ impl ProofSearchActivity {
     pub(crate) fn merge(&mut self, other: Self) {
         self.started = self.started.saturating_add(other.started);
         self.exhausted_steps = self.exhausted_steps.saturating_add(other.exhausted_steps);
-        if self.scratch.knowledge.is_none()
-            && let Some(knowledge) = other.scratch.knowledge
-        {
-            self.scratch.knowledge = Some(knowledge);
-        }
-        if self.scratch.prover_pool.is_empty() && !other.scratch.prover_pool.is_empty() {
-            self.scratch.prover_pool = other.scratch.prover_pool;
+        if self.scratch.worker.is_none() {
+            self.scratch = other.scratch;
         }
         #[cfg(test)]
         {

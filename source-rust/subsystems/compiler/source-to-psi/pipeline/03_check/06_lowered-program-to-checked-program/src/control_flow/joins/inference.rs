@@ -87,7 +87,7 @@ pub(super) fn prepare<'a, 'proof>(
     invariants: &'proof [ScalarBlockInvariant],
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-    allow_nested_parallel: bool,
+    _allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'proof>,
 ) -> Checked<Option<crate::KnowledgeIndex>> {
@@ -95,17 +95,7 @@ pub(super) fn prepare<'a, 'proof>(
         lowered, id, tables, graph, invariants, storage, references, predicates,
     )?;
     infer(
-        plan,
-        lowered,
-        id,
-        tables,
-        graph,
-        context,
-        storage,
-        references,
-        allow_nested_parallel,
-        activity,
-        predicates,
+        plan, lowered, id, tables, graph, context, storage, references, activity, predicates,
     )
 }
 
@@ -120,7 +110,6 @@ fn infer<'a>(
     context: &PropositionContext,
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-    allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'_>,
 ) -> Checked<Option<crate::KnowledgeIndex>> {
@@ -211,10 +200,7 @@ fn infer<'a>(
             }
         }
         let mut disjuncts = Vec::new();
-        let parallel = false;
-        // Snapshot reads use mutable descriptor analysis. Gather them and decode
-        // dominating rows in edge order, then share that frozen prefix until
-        // every edge in the batch has finished reading it.
+        // Snapshot reads use mutable descriptor analysis in edge order.
         let mut prepare_edge = |edge: EdgeId, source: usize| {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
@@ -280,69 +266,43 @@ fn infer<'a>(
             }
             Ok((arguments, snapshot_bindings))
         };
-        let mut knowledge = if need_knowledge {
-            cached_knowledge.take()
-        } else {
-            None
-        };
-        let pool: Option<crate::KnowledgeIndexPool> = None;
-        let batch_size = 1;
-        for batch in incoming.chunks(batch_size) {
-            let mut preparation_error = None;
-            for &(edge, source) in batch {
-                let (arguments, snapshot_bindings) = match prepare_edge(edge, source) {
-                    Ok(inputs) => inputs,
-                    Err(error) => {
-                        preparation_error = Some(error);
-                        break;
-                    }
-                };
-                if skip {
-                    continue;
-                }
-                let at_edge = ProgramPoint::Edge(edge);
-                let index = dom_index
-                    .as_mut()
-                    .expect("non-skipped incoming edges have a dominance index");
-                if let Err(error) =
-                    index.prepare_rows(graph, tables, id, at_edge, join.id, &mut dominating_rows)
-                {
-                    preparation_error = Some(error);
-                    break;
-                }
-                let _ = parallel;
-                let bounds = knowledge.as_mut().map_or_else(Vec::new, |knowledge| {
+        for &(edge, source) in incoming {
+            let (arguments, snapshot_bindings) = prepare_edge(edge, source)?;
+            if skip {
+                continue;
+            }
+            let at_edge = ProgramPoint::Edge(edge);
+            let index = dom_index
+                .as_mut()
+                .expect("non-skipped incoming edges have a dominance index");
+            index.prepare_rows(graph, tables, id, at_edge, join.id, &mut dominating_rows)?;
+            let bounds = cached_knowledge
+                .as_mut()
+                .filter(|_| need_knowledge)
+                .map_or_else(Vec::new, |knowledge| {
                     argument_bounds(
                         id, tables, graph, knowledge, context, join, edge, at_edge, arguments,
                         activity,
                     )
                 });
-                let description = describe(
-                    lowered,
-                    id,
-                    tables,
-                    graph,
-                    index,
-                    &dominating_rows,
-                    context,
-                    join,
-                    dominating_facts,
-                    binding_scope,
-                    arguments,
-                    snapshot_bindings,
-                    &entry_read_values,
-                    bounds,
-                    allow_nested_parallel,
-                )?;
-                disjuncts.push(description);
-            }
-            if let Some(error) = preparation_error {
-                return Err(error);
-            }
-        }
-        if need_knowledge {
-            cached_knowledge =
-                knowledge.or_else(|| pool.map(crate::KnowledgeIndexPool::into_index));
+            let description = describe(
+                lowered,
+                id,
+                tables,
+                graph,
+                index,
+                &dominating_rows,
+                context,
+                join,
+                dominating_facts,
+                binding_scope,
+                arguments,
+                snapshot_bindings,
+                &entry_read_values,
+                bounds,
+                &mut activity.scratch.worker().join_description,
+            )?;
+            disjuncts.push(description);
         }
         let predicate = if skip || disjuncts.is_empty() {
             let recurrence = candidate

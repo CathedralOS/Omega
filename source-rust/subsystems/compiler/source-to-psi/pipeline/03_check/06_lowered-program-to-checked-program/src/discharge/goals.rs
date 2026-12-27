@@ -1081,7 +1081,7 @@ pub(crate) fn decide_indexed_with_arrivals(
     if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses)
         && assumptions.len() < hypotheses.assumptions.len()
     {
-        let mut probe = activity.continuation();
+        let mut probe = activity.take_probe();
         let result = search_proof_evidence_compact_fast_path(
             context,
             &tables.values,
@@ -1093,7 +1093,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             unreached,
             &mut probe,
         );
-        activity.record_continuation_work(&mut probe);
+        activity.finish_probe(probe, false);
         if let Ok(proof) = result {
             let (NarrowedKnowledge::Narrowed(original) | NarrowedKnowledge::All(original)) =
                 available;
@@ -1107,7 +1107,7 @@ pub(crate) fn decide_indexed_with_arrivals(
     }
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            let mut narrowed_activity = activity.continuation();
+            let mut narrowed_activity = activity.take_probe();
             let narrowed_result = if diagnose {
                 search_proof_evidence_full_budget(
                     context,
@@ -1135,7 +1135,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     false,
                 )
             };
-            activity.record_continuation_work(&mut narrowed_activity);
+            activity.finish_probe(narrowed_activity, false);
             if let Ok(proof_evidence) = narrowed_result {
                 return verify_and_finish(goal, narrowed, proof_evidence);
             }
@@ -1147,7 +1147,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             if let Some(disconnected) =
                 knowledge.disconnected_from_last_narrow(tables, graph, point)?
             {
-                let mut disjoint_activity = activity.continuation();
+                let mut disjoint_activity = activity.take_probe();
                 let disjoint_absurd = search_proof_evidence(
                     context,
                     &tables.values,
@@ -1161,7 +1161,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     None,
                     false,
                 );
-                activity.record_continuation_work(&mut disjoint_activity);
+                activity.finish_probe(disjoint_activity, false);
                 if let Ok(mut absurd) = disjoint_absurd {
                     let both = proof_admission::ProofNode {
                         conclusion: Proposition::Conjunction(vec![
@@ -1354,7 +1354,7 @@ pub(crate) fn decide_indexed_discharged(
     };
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            let mut narrowed_activity = activity.continuation();
+            let mut narrowed_activity = activity.take_probe();
             let narrowed_result = search_proof_evidence_full_budget(
                 context,
                 &tables.values,
@@ -1366,7 +1366,7 @@ pub(crate) fn decide_indexed_discharged(
                 unreached,
                 &mut narrowed_activity,
             );
-            activity.record_continuation_work(&mut narrowed_activity);
+            activity.finish_probe(narrowed_activity, false);
             if let Ok(proof_evidence) = narrowed_result {
                 return finish_verify(goal, narrowed, proof_evidence);
             }
@@ -1504,14 +1504,15 @@ pub(super) fn decide_storage_predicate(
         {
             return true;
         }
-        let proved = prove::Prover::from_slice(
+        let mut prover = prove::Prover::from_slice(
             context,
             prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
             &hypotheses.axioms,
             &tables.values,
             search_activity,
-        )
-        .prove(statement);
+        );
+        let proved = prover.prove(statement);
+        prover.recycle_scratch();
         proved.is_ok_and(|proof| {
             accept_borrowed_storage_proof(context, statement, &mut hypotheses, proof)
         })
@@ -1519,9 +1520,9 @@ pub(super) fn decide_storage_predicate(
     Ok(
         match knowledge.borrowed_cone(graph, tables, id, at, point, statement)? {
             NarrowedKnowledge::Narrowed(narrowed) => {
-                let mut narrowed_activity = activity.continuation();
+                let mut narrowed_activity = activity.take_probe();
                 let hit = accepted(narrowed, &mut narrowed_activity);
-                activity.record_continuation_work(&mut narrowed_activity);
+                activity.finish_probe(narrowed_activity, false);
                 hit || {
                     let full = knowledge.full_borrowed(graph, tables, id, at, point)?;
                     accepted(full, activity)
@@ -1721,6 +1722,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     search_activity,
                 );
                 let Some(candidate) = prover.proved_constant_u64(index, u64::MAX) else {
+                    prover.recycle_scratch();
                     return Ok(None);
                 };
                 let Some(statement) = index_relation(
@@ -1731,10 +1733,11 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     IndexSelector::Fixed(candidate),
                 )?
                 else {
+                    prover.recycle_scratch();
                     return Ok(None);
                 };
                 let proof = prover.prove(&statement);
-                drop(prover);
+                prover.recycle_scratch();
                 let accepted = proof.is_ok_and(|proof| {
                     accept_borrowed_storage_proof(self.context, &statement, &mut hypotheses, proof)
                 });
@@ -1749,10 +1752,10 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                 &probe,
             )? {
                 NarrowedKnowledge::Narrowed(narrowed) => {
-                    let mut narrowed_activity = self.activity.continuation();
-                    let found = try_resolve(narrowed, &mut narrowed_activity)?;
-                    self.activity
-                        .record_continuation_work(&mut narrowed_activity);
+                    let mut narrowed_activity = self.activity.take_probe();
+                    let found = try_resolve(narrowed, &mut narrowed_activity);
+                    self.activity.finish_probe(narrowed_activity, false);
+                    let found = found?;
                     if found.is_some() {
                         Ok(found)
                     } else {
