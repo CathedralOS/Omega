@@ -254,6 +254,23 @@ machine map_name_status(
     }
 }
 
+machine cursor_result(
+    status: u8,
+    next_cursor: u64
+) -> CursorResult
+    ensures result.status == status && result.next_cursor == next_cursor {
+    CursorResult { status: status, next_cursor: next_cursor }
+}
+
+machine kind_result(
+    status: u8,
+    kind: u8,
+    next_cursor: u64
+) -> KindStepResult
+    ensures result.status == status && result.kind == kind && result.next_cursor == next_cursor {
+    KindStepResult { status: status, kind: kind, next_cursor: next_cursor }
+}
+
 machine read_u8_bounded(
     bytes: @[u8],
     cursor: u64,
@@ -335,10 +352,7 @@ machine read_utf8_name_bounded(
     ensures result.next_cursor <= end_limit {
     let name_decoded: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@bytes[0..end_limit], cursor);
     match name_decoded.status != |leb|::CODEC_OK {
-        true -> CursorResult {
-                status: map_name_status(name_decoded.status),
-                next_cursor: cursor
-            },
+        true -> cursor_result(map_name_status(name_decoded.status), cursor),
         false ->
             match (name_decoded.next_cursor > cursor) && (name_decoded.next_cursor <= end_limit) {
                 true -> CursorResult { status: COMP_VAL_OK, next_cursor: name_decoded.next_cursor },
@@ -932,10 +946,7 @@ machine validate_component_valtype(
                 false -> {
                     let signed_dec: |leb|::DecodeU64Result = |leb|::decode_i64_bits(@bytes[0..end_limit], cursor);
                     match signed_dec.status != |leb|::CODEC_OK {
-                        true -> CursorResult {
-                                status: map_leb_status(signed_dec.status),
-                                next_cursor: cursor
-                            },
+                        true -> cursor_result(map_leb_status(signed_dec.status), cursor),
                         false -> {
                             let is_negative: bool8 = (signed_dec.value & 0x8000000000000000u64) != 0u64;
                             let out_of_bounds: bool8 = is_negative || (signed_dec.value >= (active_comp_types as u64));
@@ -943,10 +954,7 @@ machine validate_component_valtype(
                                 true -> CursorResult { status: COMP_VAL_ERR_BAD_LEB128, next_cursor: cursor },
                                 false ->
                                     match out_of_bounds {
-                                        true -> CursorResult {
-                                                status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                                next_cursor: signed_dec.next_cursor
-                                            },
+                                        true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, signed_dec.next_cursor),
                                         false -> CursorResult { status: COMP_VAL_OK, next_cursor: signed_dec.next_cursor }
                                     }
                             }
@@ -967,28 +975,16 @@ machine validate_extern_kind_index_full(
     ensures result.next_cursor <= end_limit {
     let sort_res: U8ReadResult = read_u8_bounded(bytes, cursor, end_limit);
     match sort_res.status != COMP_VAL_OK {
-        true -> KindStepResult {
-                status: sort_res.status,
-                kind: 0u8,
-                next_cursor: sort_res.next_cursor
-            },
+        true -> kind_result(sort_res.status, 0u8, sort_res.next_cursor),
         false ->
             match sort_res.value == |cm|::COMP_SORT_CORE {
                 true -> {
                     let core_sort_res: U8ReadResult = read_u8_bounded(bytes, sort_res.next_cursor, end_limit);
                     match core_sort_res.status != COMP_VAL_OK {
-                        true -> KindStepResult {
-                                status: core_sort_res.status,
-                                kind: 0u8,
-                                next_cursor: core_sort_res.next_cursor
-                            },
+                        true -> kind_result(core_sort_res.status, 0u8, core_sort_res.next_cursor),
                         false ->
                             match core_sort_res.value != |cm|::CORE_SORT_MODULE {
-                                true -> KindStepResult {
-                                        status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                                        kind: 0u8,
-                                        next_cursor: core_sort_res.next_cursor
-                                    },
+                                true -> kind_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, 0u8, core_sort_res.next_cursor),
                                 false -> read_and_check_kind_index(bytes, core_sort_res.next_cursor, end_limit, COMP_KIND_CORE_MODULE, spaces)
                             }
                     }
@@ -1000,11 +996,7 @@ machine validate_extern_kind_index_full(
                         0x03u8 -> read_and_check_kind_index(bytes, sort_res.next_cursor, end_limit, COMP_KIND_TYPE, spaces),
                         0x04u8 -> read_and_check_kind_index(bytes, sort_res.next_cursor, end_limit, COMP_KIND_COMPONENT, spaces),
                         0x05u8 -> read_and_check_kind_index(bytes, sort_res.next_cursor, end_limit, COMP_KIND_INSTANCE, spaces),
-                        _ -> KindStepResult {
-                                status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                                kind: 0u8,
-                                next_cursor: sort_res.next_cursor
-                            }
+                        _ -> kind_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, 0u8, sort_res.next_cursor)
                     }
             }
     }
@@ -1020,24 +1012,12 @@ machine validate_extern_kind_index_full(
         ensures result.next_cursor <= limit_end {
         let idx_res: U32ReadResult = read_u32_leb_bounded(buffer, index_cursor, limit_end);
         match idx_res.status != COMP_VAL_OK {
-            true -> KindStepResult {
-                    status: idx_res.status,
-                    kind: component_kind,
-                    next_cursor: idx_res.next_cursor
-                },
+            true -> kind_result(idx_res.status, component_kind, idx_res.next_cursor),
             false -> {
                 let space_limit: u32 = component_kind_space_limit(component_kind, current_spaces);
                 match idx_res.value >= space_limit {
-                    true -> KindStepResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            kind: component_kind,
-                            next_cursor: idx_res.next_cursor
-                        },
-                    false -> KindStepResult {
-                            status: COMP_VAL_OK,
-                            kind: component_kind,
-                            next_cursor: idx_res.next_cursor
-                        }
+                    true -> kind_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, component_kind, idx_res.next_cursor),
+                    false -> kind_result(COMP_VAL_OK, component_kind, idx_res.next_cursor)
                 }
             }
         }
@@ -1054,35 +1034,19 @@ machine validate_extern_desc_no_inc(
     ensures result.next_cursor <= end_limit {
     let tag_res: U8ReadResult = read_u8_bounded(bytes, cursor, end_limit);
     match tag_res.status != COMP_VAL_OK {
-        true -> KindStepResult {
-                status: tag_res.status,
-                kind: 0u8,
-                next_cursor: tag_res.next_cursor
-            },
+        true -> kind_result(tag_res.status, 0u8, tag_res.next_cursor),
         false ->
             match tag_res.value {
                 0x00u8 -> {
                     let sub_res: U8ReadResult = read_u8_bounded(bytes, tag_res.next_cursor, end_limit);
                     match sub_res.status != COMP_VAL_OK {
-                        true -> KindStepResult {
-                                status: sub_res.status,
-                                kind: COMP_KIND_CORE_MODULE,
-                                next_cursor: sub_res.next_cursor
-                            },
+                        true -> kind_result(sub_res.status, COMP_KIND_CORE_MODULE, sub_res.next_cursor),
                         false ->
                             match sub_res.value != |cm|::CORE_SORT_MODULE {
-                                true -> KindStepResult {
-                                        status: COMP_VAL_ERR_BAD_EXTERN_DESC,
-                                        kind: COMP_KIND_CORE_MODULE,
-                                        next_cursor: sub_res.next_cursor
-                                    },
+                                true -> kind_result(COMP_VAL_ERR_BAD_EXTERN_DESC, COMP_KIND_CORE_MODULE, sub_res.next_cursor),
                                 false -> {
                                     let type_idx_res: U32ReadResult = read_u32_leb_bounded(bytes, sub_res.next_cursor, end_limit);
-                                    KindStepResult {
-                                        status: type_idx_res.status,
-                                        kind: COMP_KIND_CORE_MODULE,
-                                        next_cursor: type_idx_res.next_cursor
-                                    }
+                                    kind_result(type_idx_res.status, COMP_KIND_CORE_MODULE, type_idx_res.next_cursor)
                                 }
                             }
                     }
@@ -1090,43 +1054,23 @@ machine validate_extern_desc_no_inc(
                 0x01u8 -> check_extern_type_index(bytes, tag_res.next_cursor, end_limit, COMP_KIND_FUNC, active_comp_types),
                 0x02u8 -> {
                     let val_res: CursorResult = validate_component_valtype(bytes, tag_res.next_cursor, end_limit, active_comp_types);
-                    KindStepResult {
-                        status: val_res.status,
-                        kind: COMP_KIND_VALUE,
-                        next_cursor: val_res.next_cursor
-                    }
+                    kind_result(val_res.status, COMP_KIND_VALUE, val_res.next_cursor)
                 },
                 0x03u8 -> {
                     let bound_res: U8ReadResult = read_u8_bounded(bytes, tag_res.next_cursor, end_limit);
                     match bound_res.status != COMP_VAL_OK {
-                        true -> KindStepResult {
-                                status: bound_res.status,
-                                kind: COMP_KIND_TYPE,
-                                next_cursor: bound_res.next_cursor
-                            },
+                        true -> kind_result(bound_res.status, COMP_KIND_TYPE, bound_res.next_cursor),
                         false ->
                             match bound_res.value {
                                 0x00u8 -> check_extern_type_index(bytes, bound_res.next_cursor, end_limit, COMP_KIND_TYPE, active_comp_types),
-                                0x01u8 -> KindStepResult {
-                                        status: COMP_VAL_OK,
-                                        kind: COMP_KIND_TYPE,
-                                        next_cursor: bound_res.next_cursor
-                                    },
-                                _ -> KindStepResult {
-                                        status: COMP_VAL_ERR_BAD_EXTERN_DESC,
-                                        kind: COMP_KIND_TYPE,
-                                        next_cursor: bound_res.next_cursor
-                                    }
+                                0x01u8 -> kind_result(COMP_VAL_OK, COMP_KIND_TYPE, bound_res.next_cursor),
+                                _ -> kind_result(COMP_VAL_ERR_BAD_EXTERN_DESC, COMP_KIND_TYPE, bound_res.next_cursor)
                             }
                     }
                 },
                 0x04u8 -> check_extern_type_index(bytes, tag_res.next_cursor, end_limit, COMP_KIND_COMPONENT, active_comp_types),
                 0x05u8 -> check_extern_type_index(bytes, tag_res.next_cursor, end_limit, COMP_KIND_INSTANCE, active_comp_types),
-                _ -> KindStepResult {
-                        status: COMP_VAL_ERR_BAD_EXTERN_DESC,
-                        kind: 0u8,
-                        next_cursor: tag_res.next_cursor
-                    }
+                _ -> kind_result(COMP_VAL_ERR_BAD_EXTERN_DESC, 0u8, tag_res.next_cursor)
             }
     }
 
@@ -1141,23 +1085,11 @@ machine validate_extern_desc_no_inc(
         ensures result.next_cursor <= limit_end {
         let idx_res: U32ReadResult = read_u32_leb_bounded(buffer, index_cursor, limit_end);
         match idx_res.status != COMP_VAL_OK {
-            true -> KindStepResult {
-                    status: idx_res.status,
-                    kind: component_kind,
-                    next_cursor: idx_res.next_cursor
-                },
+            true -> kind_result(idx_res.status, component_kind, idx_res.next_cursor),
             false ->
                 match idx_res.value >= type_limit {
-                    true -> KindStepResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            kind: component_kind,
-                            next_cursor: idx_res.next_cursor
-                        },
-                    false -> KindStepResult {
-                            status: COMP_VAL_OK,
-                            kind: component_kind,
-                            next_cursor: idx_res.next_cursor
-                        }
+                    true -> kind_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, component_kind, idx_res.next_cursor),
+                    false -> kind_result(COMP_VAL_OK, component_kind, idx_res.next_cursor)
                 }
         }
     }
@@ -1237,10 +1169,7 @@ machine validate_core_instance_section(
                             true -> CursorResult { status: mod_res.status, next_cursor: mod_res.next_cursor },
                             false ->
                                 match mod_res.value >= spaces.core_modules {
-                                    true -> CursorResult {
-                                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                            next_cursor: mod_res.next_cursor
-                                        },
+                                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, mod_res.next_cursor),
                                     false -> {
                                         let argc_res: U32ReadResult = read_u32_leb_bounded(buffer, mod_res.next_cursor, limit_end);
                                         match argc_res.status != COMP_VAL_OK {
@@ -1254,17 +1183,11 @@ machine validate_core_instance_section(
                     0x01u8 -> {
                         let exp_count_res: U32ReadResult = read_u32_leb_bounded(buffer, tag_res.next_cursor, limit_end);
                         match exp_count_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: exp_count_res.status,
-                                    next_cursor: exp_count_res.next_cursor
-                                },
+                            true -> cursor_result(exp_count_res.status, exp_count_res.next_cursor),
                             false -> from_exports_loop(buffer, exp_count_res.next_cursor, limit_end, exp_count_res.value, spaces)
                         }
                     },
-                    _ -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG,
-                            next_cursor: tag_res.next_cursor
-                        }
+                    _ -> cursor_result(COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG, tag_res.next_cursor)
                 }
         }
     }
@@ -1289,20 +1212,12 @@ machine validate_core_instance_section(
                         let kind_res: U8ReadResult = read_u8_bounded(buffer, name_res.next_cursor, limit_end);
                         match {
                             kind_res.status != COMP_VAL_OK -> CursorResult { status: kind_res.status, next_cursor: kind_res.next_cursor },
-                            kind_res.value != |cm|::CORE_SORT_INSTANCE ->
-                                CursorResult {
-                                    status: COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG,
-                                    next_cursor: kind_res.next_cursor
-                                },
+                            kind_res.value != |cm|::CORE_SORT_INSTANCE -> cursor_result(COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG, kind_res.next_cursor),
                             _ -> {
                                 let inst_res: U32ReadResult = read_u32_leb_bounded(buffer, kind_res.next_cursor, limit_end);
                                 match {
                                     inst_res.status != COMP_VAL_OK -> CursorResult { status: inst_res.status, next_cursor: inst_res.next_cursor },
-                                    inst_res.value >= core_instance_limit ->
-                                        CursorResult {
-                                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                            next_cursor: inst_res.next_cursor
-                                        },
+                                    inst_res.value >= core_instance_limit -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, inst_res.next_cursor),
                                     _ -> instantiate_arg_loop(buffer, inst_res.next_cursor, limit_end, remaining - 1u32, core_instance_limit)
                                 }
                             }
@@ -1396,10 +1311,7 @@ machine skip_core_import_desc(
             match kind_res.value {
                 0x00u8 -> {
                     let type_idx_res: U32ReadResult = read_u32_leb_bounded(bytes, kind_res.next_cursor, end_limit);
-                    CursorResult {
-                        status: type_idx_res.status,
-                        next_cursor: type_idx_res.next_cursor
-                    }
+                    cursor_result(type_idx_res.status, type_idx_res.next_cursor)
                 },
                 0x01u8 -> {
                     let elem_res: U8ReadResult = read_u8_bounded(bytes, kind_res.next_cursor, end_limit);
@@ -1410,10 +1322,7 @@ machine skip_core_import_desc(
                 },
                 0x02u8 -> skip_core_limits(bytes, kind_res.next_cursor, end_limit),
                 0x03u8 -> skip_bytes_bounded(kind_res.next_cursor, end_limit, 2u64),
-                _ -> CursorResult {
-                        status: COMP_VAL_ERR_BAD_CORE_TYPE_TAG,
-                        next_cursor: kind_res.next_cursor
-                    }
+                _ -> cursor_result(COMP_VAL_ERR_BAD_CORE_TYPE_TAG, kind_res.next_cursor)
             }
     }
 }
@@ -1456,10 +1365,7 @@ machine validate_core_type_entry(
         ensures result.next_cursor <= limit_end {
         let param_count_res: U32ReadResult = read_u32_leb_bounded(buffer, body_cursor, limit_end);
         match param_count_res.status != COMP_VAL_OK {
-            true -> CursorResult {
-                    status: param_count_res.status,
-                    next_cursor: param_count_res.next_cursor
-                },
+            true -> cursor_result(param_count_res.status, param_count_res.next_cursor),
             false -> {
                 let after_params: CursorResult = skip_bytes_bounded(param_count_res.next_cursor, limit_end, param_count_res.value as u64);
                 match after_params.status != COMP_VAL_OK {
@@ -1467,10 +1373,7 @@ machine validate_core_type_entry(
                     false -> {
                         let result_count_res: U32ReadResult = read_u32_leb_bounded(buffer, after_params.next_cursor, limit_end);
                         match result_count_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: result_count_res.status,
-                                    next_cursor: result_count_res.next_cursor
-                                },
+                            true -> cursor_result(result_count_res.status, result_count_res.next_cursor),
                             false -> skip_bytes_bounded(result_count_res.next_cursor, limit_end, result_count_res.value as u64)
                         }
                     }
@@ -1508,16 +1411,10 @@ machine validate_core_type_entry(
                     false -> {
                         let outer_cnt_res: U32ReadResult = read_u32_leb_bounded(buffer, sort_res.next_cursor, limit_end);
                         match outer_cnt_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: outer_cnt_res.status,
-                                    next_cursor: outer_cnt_res.next_cursor
-                                },
+                            true -> cursor_result(outer_cnt_res.status, outer_cnt_res.next_cursor),
                             false -> {
                                 let outer_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, outer_cnt_res.next_cursor, limit_end);
-                                CursorResult {
-                                    status: outer_idx_res.status,
-                                    next_cursor: outer_idx_res.next_cursor
-                                }
+                                cursor_result(outer_idx_res.status, outer_idx_res.next_cursor)
                             }
                         }
                     }
@@ -1530,10 +1427,7 @@ machine validate_core_type_entry(
                     false -> skip_core_import_desc(buffer, exp_name_res.next_cursor, limit_end)
                 }
             },
-            _ -> CursorResult {
-                    status: COMP_VAL_ERR_BAD_CORE_TYPE_TAG,
-                    next_cursor: body_cursor
-                }
+            _ -> cursor_result(COMP_VAL_ERR_BAD_CORE_TYPE_TAG, body_cursor)
         }
     }
 
@@ -1823,16 +1717,10 @@ machine validate_comp_instance_section(
                     0x00u8 -> {
                         let comp_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, tag_res.next_cursor, limit_end);
                         match comp_idx_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: comp_idx_res.status,
-                                    next_cursor: comp_idx_res.next_cursor
-                                },
+                            true -> cursor_result(comp_idx_res.status, comp_idx_res.next_cursor),
                             false ->
                                 match comp_idx_res.value >= spaces.components {
-                                    true -> CursorResult {
-                                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                            next_cursor: comp_idx_res.next_cursor
-                                        },
+                                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, comp_idx_res.next_cursor),
                                     false -> {
                                         let argc_res: U32ReadResult = read_u32_leb_bounded(buffer, comp_idx_res.next_cursor, limit_end);
                                         match argc_res.status != COMP_VAL_OK {
@@ -1846,17 +1734,11 @@ machine validate_comp_instance_section(
                     0x01u8 -> {
                         let export_count_res: U32ReadResult = read_u32_leb_bounded(buffer, tag_res.next_cursor, limit_end);
                         match export_count_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: export_count_res.status,
-                                    next_cursor: export_count_res.next_cursor
-                                },
+                            true -> cursor_result(export_count_res.status, export_count_res.next_cursor),
                             false -> exports_args_loop(buffer, export_count_res.next_cursor, limit_end, export_count_res.value, spaces)
                         }
                     },
-                    _ -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_COMP_INSTANCE_TAG,
-                            next_cursor: tag_res.next_cursor
-                        }
+                    _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_INSTANCE_TAG, tag_res.next_cursor)
                 }
         }
     }
@@ -1914,10 +1796,7 @@ machine validate_comp_instance_section(
                         },
                     false ->
                         match ext_name_res.next_cursor <= limit_end {
-                            false -> CursorResult {
-                                    status: COMP_VAL_ERR_SECTION_TRUNCATED,
-                                    next_cursor: limit_end
-                                },
+                            false -> cursor_result(COMP_VAL_ERR_SECTION_TRUNCATED, limit_end),
                             _ -> {
                                 let kind_res: KindStepResult = validate_extern_kind_index_full(buffer, ext_name_res.next_cursor, limit_end, spaces);
                                 match kind_res.status != COMP_VAL_OK {
@@ -2110,10 +1989,7 @@ machine validate_comp_type_leaf_body(
                 0x68u8 -> validate_resource_handle_index(bytes, body_cursor, end_limit, active_comp_types),
                 0x40u8 -> validate_comp_func_type(bytes, body_cursor, end_limit, active_comp_types),
                 0x3Fu8 -> validate_resource_type_decl(bytes, body_cursor, end_limit),
-                _ -> CursorResult {
-                        status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                        next_cursor: body_cursor
-                    }
+                _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, body_cursor)
             }
     }
 
@@ -2283,10 +2159,7 @@ machine validate_comp_type_leaf_body(
             false -> {
                 let has_ty_res: U8ReadResult = read_u8_bounded(buffer, name_res.next_cursor, limit_end);
                 match has_ty_res.status != COMP_VAL_OK {
-                    true -> CursorResult {
-                            status: has_ty_res.status,
-                            next_cursor: has_ty_res.next_cursor
-                        },
+                    true -> cursor_result(has_ty_res.status, has_ty_res.next_cursor),
                     false ->
                         match has_ty_res.value {
                             0x00u8 -> validate_variant_refines(buffer, has_ty_res.next_cursor, limit_end),
@@ -2297,10 +2170,7 @@ machine validate_comp_type_leaf_body(
                                     false -> validate_variant_refines(buffer, val_res.next_cursor, limit_end)
                                 }
                             },
-                            _ -> CursorResult {
-                                    status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                                    next_cursor: has_ty_res.next_cursor
-                                }
+                            _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, has_ty_res.next_cursor)
                         }
                 }
             }
@@ -2316,24 +2186,15 @@ machine validate_comp_type_leaf_body(
         ensures result.next_cursor <= limit_end {
         let has_ref_res: U8ReadResult = read_u8_bounded(buffer, cursor, limit_end);
         match has_ref_res.status != COMP_VAL_OK {
-            true -> CursorResult {
-                    status: has_ref_res.status,
-                    next_cursor: has_ref_res.next_cursor
-                },
+            true -> cursor_result(has_ref_res.status, has_ref_res.next_cursor),
             false ->
                 match has_ref_res.value {
                     0x00u8 -> CursorResult { status: COMP_VAL_OK, next_cursor: has_ref_res.next_cursor },
                     0x01u8 -> {
                         let ref_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, has_ref_res.next_cursor, limit_end);
-                        CursorResult {
-                            status: ref_idx_res.status,
-                            next_cursor: ref_idx_res.next_cursor
-                        }
+                        cursor_result(ref_idx_res.status, ref_idx_res.next_cursor)
                     },
-                    _ -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                            next_cursor: has_ref_res.next_cursor
-                        }
+                    _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, has_ref_res.next_cursor)
                 }
         }
     }
@@ -2353,10 +2214,7 @@ machine validate_comp_type_leaf_body(
                 match flag_res.value {
                     0x00u8 -> CursorResult { status: COMP_VAL_OK, next_cursor: flag_res.next_cursor },
                     0x01u8 -> validate_component_valtype(buffer, flag_res.next_cursor, limit_end, type_limit),
-                    _ -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                            next_cursor: flag_res.next_cursor
-                        }
+                    _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, flag_res.next_cursor)
                 }
         }
     }
@@ -2389,10 +2247,7 @@ machine validate_comp_type_leaf_body(
             true -> CursorResult { status: idx_res.status, next_cursor: idx_res.next_cursor },
             false ->
                 match idx_res.value >= type_limit {
-                    true -> CursorResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            next_cursor: idx_res.next_cursor
-                        },
+                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, idx_res.next_cursor),
                     false -> CursorResult { status: COMP_VAL_OK, next_cursor: idx_res.next_cursor }
                 }
         }
@@ -2412,18 +2267,12 @@ machine validate_comp_type_leaf_body(
             false -> {
                 let res_tag_res: U8ReadResult = read_u8_bounded(buffer, params_res.next_cursor, limit_end);
                 match res_tag_res.status != COMP_VAL_OK {
-                    true -> CursorResult {
-                            status: res_tag_res.status,
-                            next_cursor: res_tag_res.next_cursor
-                        },
+                    true -> cursor_result(res_tag_res.status, res_tag_res.next_cursor),
                     false ->
                         match res_tag_res.value {
                             0x00u8 -> validate_component_valtype(buffer, res_tag_res.next_cursor, limit_end, type_limit),
                             0x01u8 -> validate_named_valtypes_list(buffer, res_tag_res.next_cursor, limit_end, type_limit),
-                            _ -> CursorResult {
-                                    status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                                    next_cursor: res_tag_res.next_cursor
-                                }
+                            _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, res_tag_res.next_cursor)
                         }
                 }
             }
@@ -2442,31 +2291,19 @@ machine validate_comp_type_leaf_body(
             true -> CursorResult { status: rep_res.status, next_cursor: rep_res.next_cursor },
             false ->
                 match rep_res.value != 0x7Fu8 {
-                    true -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                            next_cursor: rep_res.next_cursor
-                        },
+                    true -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, rep_res.next_cursor),
                     false -> {
                         let dtor_flag_res: U8ReadResult = read_u8_bounded(buffer, rep_res.next_cursor, limit_end);
                         match dtor_flag_res.status != COMP_VAL_OK {
-                            true -> CursorResult {
-                                    status: dtor_flag_res.status,
-                                    next_cursor: dtor_flag_res.next_cursor
-                                },
+                            true -> cursor_result(dtor_flag_res.status, dtor_flag_res.next_cursor),
                             false ->
                                 match dtor_flag_res.value {
                                     0x00u8 -> CursorResult { status: COMP_VAL_OK, next_cursor: dtor_flag_res.next_cursor },
                                     0x01u8 -> {
                                         let dtor_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, dtor_flag_res.next_cursor, limit_end);
-                                        CursorResult {
-                                            status: dtor_idx_res.status,
-                                            next_cursor: dtor_idx_res.next_cursor
-                                        }
+                                        cursor_result(dtor_idx_res.status, dtor_idx_res.next_cursor)
                                     },
-                                    _ -> CursorResult {
-                                            status: COMP_VAL_ERR_BAD_COMP_TYPE_TAG,
-                                            next_cursor: dtor_flag_res.next_cursor
-                                        }
+                                    _ -> cursor_result(COMP_VAL_ERR_BAD_COMP_TYPE_TAG, dtor_flag_res.next_cursor)
                                 }
                         }
                     }
@@ -2554,31 +2391,14 @@ machine validate_comp_type_entry(
         ensures result.next_cursor <= limit_end {
         let outer_cnt_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
         match outer_cnt_res.status != COMP_VAL_OK {
-            true -> KindStepResult {
-                    status: outer_cnt_res.status,
-                    kind: sort_value,
-                    next_cursor: outer_cnt_res.next_cursor
-                },
+            true -> kind_result(outer_cnt_res.status, sort_value, outer_cnt_res.next_cursor),
             false -> {
                 let outer_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, outer_cnt_res.next_cursor, limit_end);
                 match {
-                    outer_idx_res.status != COMP_VAL_OK ->
-                        KindStepResult {
-                            status: outer_idx_res.status,
-                            kind: sort_value,
-                            next_cursor: outer_idx_res.next_cursor
-                        },
+                    outer_idx_res.status != COMP_VAL_OK -> kind_result(outer_idx_res.status, sort_value, outer_idx_res.next_cursor),
                     (sort_value == |cm|::COMP_SORT_TYPE) && (outer_idx_res.value >= enclosing_outer_types) ->
-                        KindStepResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            kind: sort_value,
-                            next_cursor: outer_idx_res.next_cursor
-                        },
-                    _ -> KindStepResult {
-                            status: COMP_VAL_OK,
-                            kind: sort_value,
-                            next_cursor: outer_idx_res.next_cursor
-                        }
+                        kind_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, sort_value, outer_idx_res.next_cursor),
+                    _ -> kind_result(COMP_VAL_OK, sort_value, outer_idx_res.next_cursor)
                 }
             }
         }
@@ -2594,45 +2414,24 @@ machine validate_comp_type_entry(
         ensures result.next_cursor <= limit_end {
         let sort_res: U8ReadResult = read_u8_bounded(buffer, body_cursor, limit_end);
         match {
-            sort_res.status != COMP_VAL_OK -> KindStepResult {
-                    status: sort_res.status,
-                    kind: 0u8,
-                    next_cursor: sort_res.next_cursor
-                },
-            sort_res.value > |cm|::COMP_SORT_INSTANCE ->
-                KindStepResult {
-                    status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                    kind: 0u8,
-                    next_cursor: sort_res.next_cursor
-                },
+            sort_res.status != COMP_VAL_OK -> kind_result(sort_res.status, 0u8, sort_res.next_cursor),
+            sort_res.value > |cm|::COMP_SORT_INSTANCE -> kind_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, 0u8, sort_res.next_cursor),
             _ -> {
                 let after_sort: CursorResult = match sort_res.value == |cm|::COMP_SORT_CORE {
                     true -> read_core_sort_byte(buffer, sort_res.next_cursor, limit_end),
                     false -> CursorResult { status: COMP_VAL_OK, next_cursor: sort_res.next_cursor }
                 };
                 match after_sort.status != COMP_VAL_OK {
-                    true -> KindStepResult {
-                            status: after_sort.status,
-                            kind: 0u8,
-                            next_cursor: after_sort.next_cursor
-                        },
+                    true -> kind_result(after_sort.status, 0u8, after_sort.next_cursor),
                     false -> {
                         let target_res: U8ReadResult = read_u8_bounded(buffer, after_sort.next_cursor, limit_end);
                         match {
-                            target_res.status != COMP_VAL_OK -> KindStepResult {
-                                    status: target_res.status,
-                                    kind: 0u8,
-                                    next_cursor: target_res.next_cursor
-                                },
+                            target_res.status != COMP_VAL_OK -> kind_result(target_res.status, 0u8, target_res.next_cursor),
                             target_res.value == 0x00u8 || target_res.value == 0x01u8 ->
                                 parse_instance_export_alias_tail(buffer, target_res.next_cursor, limit_end, sort_res.value),
                             target_res.value == 0x02u8 ->
                                 parse_instance_outer_alias_tail(buffer, target_res.next_cursor, limit_end, sort_res.value, enclosing_outer_types),
-                            _ -> KindStepResult {
-                                    status: COMP_VAL_ERR_BAD_ALIAS_TARGET,
-                                    kind: sort_res.value,
-                                    next_cursor: target_res.next_cursor
-                                }
+                            _ -> kind_result(COMP_VAL_ERR_BAD_ALIAS_TARGET, sort_res.value, target_res.next_cursor)
                         }
                     }
                 }
@@ -2655,10 +2454,7 @@ machine validate_comp_type_entry(
                     || (byte_res.value == |cm|::CORE_SORT_INSTANCE);
                 match valid_core_sort {
                     true -> CursorResult { status: COMP_VAL_OK, next_cursor: byte_res.next_cursor },
-                    false -> CursorResult {
-                            status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                            next_cursor: byte_res.next_cursor
-                        }
+                    false -> cursor_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, byte_res.next_cursor)
                 }
             }
         }
@@ -2674,18 +2470,10 @@ machine validate_comp_type_entry(
         ensures result.next_cursor <= limit_end {
         let inst_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
         match inst_res.status != COMP_VAL_OK {
-            true -> KindStepResult {
-                    status: inst_res.status,
-                    kind: sort_value,
-                    next_cursor: inst_res.next_cursor
-                },
+            true -> kind_result(inst_res.status, sort_value, inst_res.next_cursor),
             false -> {
                 let name_res: CursorResult = read_utf8_name_bounded(buffer, inst_res.next_cursor, limit_end);
-                KindStepResult {
-                    status: name_res.status,
-                    kind: sort_value,
-                    next_cursor: name_res.next_cursor
-                }
+                kind_result(name_res.status, sort_value, name_res.next_cursor)
             }
         }
     }
@@ -3178,10 +2966,7 @@ machine validate_canon_section(
         ensures result.next_cursor <= limit_end {
         let opt_count_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
         match opt_count_res.status != COMP_VAL_OK {
-            true -> CursorResult {
-                    status: opt_count_res.status,
-                    next_cursor: opt_count_res.next_cursor
-                },
+            true -> cursor_result(opt_count_res.status, opt_count_res.next_cursor),
             false -> canon_opt_loop(buffer, opt_count_res.next_cursor, limit_end, opt_count_res.value, spaces)
         }
     }
@@ -3231,20 +3016,14 @@ machine validate_canon_section(
                             true -> CursorResult { status: mem_res.status, next_cursor: mem_res.next_cursor },
                             false ->
                                 match mem_res.value >= spaces.core_memories {
-                                    true -> CursorResult {
-                                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                            next_cursor: mem_res.next_cursor
-                                        },
+                                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, mem_res.next_cursor),
                                     false -> CursorResult { status: COMP_VAL_OK, next_cursor: mem_res.next_cursor }
                                 }
                         }
                     },
                     0x04u8 -> validate_canon_opt_func(buffer, tag_res.next_cursor, limit_end, spaces.core_funcs),
                     0x05u8 -> validate_canon_opt_func(buffer, tag_res.next_cursor, limit_end, spaces.core_funcs),
-                    _ -> CursorResult {
-                            status: COMP_VAL_ERR_BAD_CANON_OP,
-                            next_cursor: tag_res.next_cursor
-                        }
+                    _ -> cursor_result(COMP_VAL_ERR_BAD_CANON_OP, tag_res.next_cursor)
                 }
         }
     }
@@ -3262,10 +3041,7 @@ machine validate_canon_section(
             true -> CursorResult { status: fn_res.status, next_cursor: fn_res.next_cursor },
             false ->
                 match fn_res.value >= core_func_limit {
-                    true -> CursorResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            next_cursor: fn_res.next_cursor
-                        },
+                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, fn_res.next_cursor),
                     false -> CursorResult { status: COMP_VAL_OK, next_cursor: fn_res.next_cursor }
                 }
         }
@@ -3350,16 +3126,10 @@ machine validate_start_section(
             false -> {
                 let val_idx_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
                 match val_idx_res.status != COMP_VAL_OK {
-                    true -> CursorResult {
-                            status: val_idx_res.status,
-                            next_cursor: val_idx_res.next_cursor
-                        },
+                    true -> cursor_result(val_idx_res.status, val_idx_res.next_cursor),
                     false ->
                         match val_idx_res.value >= value_limit {
-                            true -> CursorResult {
-                                    status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                                    next_cursor: val_idx_res.next_cursor
-                                },
+                            true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, val_idx_res.next_cursor),
                             false -> start_args_loop(buffer, val_idx_res.next_cursor, limit_end, remaining - 1u32, value_limit)
                         }
                 }
@@ -3754,10 +3524,7 @@ machine validate_export_section(
                 let desc_res: KindStepResult = validate_extern_desc_no_inc(buffer, cursor, limit_end, active_comp_types);
                 CursorResult { status: desc_res.status, next_cursor: desc_res.next_cursor }
             },
-            _ -> CursorResult {
-                    status: COMP_VAL_ERR_BAD_EXPORT_TYPE_FLAG,
-                    next_cursor: cursor
-                }
+            _ -> cursor_result(COMP_VAL_ERR_BAD_EXPORT_TYPE_FLAG, cursor)
         }
     }
 }
@@ -3935,10 +3702,7 @@ public machine is_component_helper_core_module(
                     true -> CursorResult { status: byte_res.status, next_cursor: byte_res.next_cursor },
                     false ->
                         match is_valid_core_valtype_byte(byte_res.value) {
-                            false -> CursorResult {
-                                    status: COMP_VAL_ERR_BAD_CORE_TYPE_TAG,
-                                    next_cursor: byte_res.next_cursor
-                                },
+                            false -> cursor_result(COMP_VAL_ERR_BAD_CORE_TYPE_TAG, byte_res.next_cursor),
                             _ -> validate_valtype_bytes_loop(buffer, byte_res.next_cursor, limit_end, remaining - 1u32)
                         }
                 }
@@ -3969,17 +3733,11 @@ public machine is_component_helper_core_module(
         ensures result.next_cursor <= limit_end {
         let tag_res: U8ReadResult = read_u8_bounded(buffer, cursor, limit_end);
         match (tag_res.status != COMP_VAL_OK) || (tag_res.value != CORE_TYPE_TAG_FUNC) {
-            true -> CursorResult {
-                    status: COMP_VAL_ERR_BAD_CORE_TYPE_TAG,
-                    next_cursor: tag_res.next_cursor
-                },
+            true -> cursor_result(COMP_VAL_ERR_BAD_CORE_TYPE_TAG, tag_res.next_cursor),
             false -> {
                 let param_cnt_res: U32ReadResult = read_u32_leb_bounded(buffer, tag_res.next_cursor, limit_end);
                 match param_cnt_res.status != COMP_VAL_OK {
-                    true -> CursorResult {
-                            status: param_cnt_res.status,
-                            next_cursor: param_cnt_res.next_cursor
-                        },
+                    true -> cursor_result(param_cnt_res.status, param_cnt_res.next_cursor),
                     false -> {
                         let params_res: CursorResult = validate_valtype_bytes_loop(buffer, param_cnt_res.next_cursor, limit_end, param_cnt_res.value);
                         match params_res.status != COMP_VAL_OK {
@@ -3987,10 +3745,7 @@ public machine is_component_helper_core_module(
                             false -> {
                                 let res_cnt_res: U32ReadResult = read_u32_leb_bounded(buffer, params_res.next_cursor, limit_end);
                                 match res_cnt_res.status != COMP_VAL_OK {
-                                    true -> CursorResult {
-                                            status: res_cnt_res.status,
-                                            next_cursor: res_cnt_res.next_cursor
-                                        },
+                                    true -> cursor_result(res_cnt_res.status, res_cnt_res.next_cursor),
                                     false -> validate_valtype_bytes_loop(buffer, res_cnt_res.next_cursor, limit_end, res_cnt_res.value)
                                 }
                             }
@@ -4074,10 +3829,7 @@ public machine is_component_helper_core_module(
             (mod_name.status != |leb|::CODEC_OK) || (mod_name.next_cursor > limit_end) ->
                 CursorResult { status: COMP_VAL_ERR_SECTION_TRUNCATED, next_cursor: cursor },
             !byte_spans_equal(buffer, mod_name.start_offset, mod_name.byte_length, @expected_mod_bytes[..], 0u64, 3u64) ->
-                CursorResult {
-                    status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                    next_cursor: mod_name.next_cursor
-                },
+                cursor_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, mod_name.next_cursor),
             _ -> {
                 let field_name_res: CursorResult = read_utf8_name_bounded(buffer, mod_name.next_cursor, limit_end);
                 match field_name_res.status != COMP_VAL_OK {
@@ -4132,35 +3884,23 @@ public machine is_component_helper_core_module(
             0x00u8 -> {
                 let tidx_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
                 match (tidx_res.status != COMP_VAL_OK) || (tidx_res.value >= type_count) {
-                    true -> CursorResult {
-                            status: COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS,
-                            next_cursor: tidx_res.next_cursor
-                        },
+                    true -> cursor_result(COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS, tidx_res.next_cursor),
                     false -> CursorResult { status: COMP_VAL_OK, next_cursor: tidx_res.next_cursor }
                 }
             },
             0x01u8 -> {
                 let reftype_res: U8ReadResult = read_u8_bounded(buffer, cursor, limit_end);
                 match reftype_res.status != COMP_VAL_OK {
-                    true -> CursorResult {
-                            status: reftype_res.status,
-                            next_cursor: reftype_res.next_cursor
-                        },
+                    true -> cursor_result(reftype_res.status, reftype_res.next_cursor),
                     false ->
                         match (reftype_res.value != 0x70u8) && (reftype_res.value != 0x6Fu8) {
-                            true -> CursorResult {
-                                    status: COMP_VAL_ERR_BAD_CORE_TYPE_TAG,
-                                    next_cursor: reftype_res.next_cursor
-                                },
+                            true -> cursor_result(COMP_VAL_ERR_BAD_CORE_TYPE_TAG, reftype_res.next_cursor),
                             false -> skip_core_limits(buffer, reftype_res.next_cursor, limit_end)
                         }
                 }
             },
             0x02u8 -> skip_core_limits(buffer, cursor, limit_end),
-            _ -> CursorResult {
-                    status: COMP_VAL_ERR_INVALID_EXTERN_KIND,
-                    next_cursor: cursor
-                }
+            _ -> cursor_result(COMP_VAL_ERR_INVALID_EXTERN_KIND, cursor)
         }
     }
 
@@ -4173,12 +3913,7 @@ public machine is_component_helper_core_module(
         requires limit_end <= buffer.length && cursor <= limit_end {
         let count_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor, limit_end);
         match count_res.status != COMP_VAL_OK {
-            true -> HelperScanState {
-                    valid: false,
-                    type_count: 0u32,
-                    saw_any_import: false,
-                    exports_shim_table: false
-                },
+            true -> helper_scan_invalid(),
             false -> export_entries_loop(buffer, count_res.next_cursor, limit_end, count_res.value, state)
         }
     }
@@ -4196,40 +3931,20 @@ public machine is_component_helper_core_module(
             true ->
                 match cursor == limit_end {
                     true -> state,
-                    false -> HelperScanState {
-                            valid: false,
-                            type_count: 0u32,
-                            saw_any_import: false,
-                            exports_shim_table: false
-                        }
+                    false -> helper_scan_invalid()
                 },
             false -> {
                 let exp_name: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buffer[0..limit_end], cursor);
                 match (exp_name.status != |leb|::CODEC_OK) || (exp_name.next_cursor > limit_end) {
-                    true -> HelperScanState {
-                            valid: false,
-                            type_count: 0u32,
-                            saw_any_import: false,
-                            exports_shim_table: false
-                        },
+                    true -> helper_scan_invalid(),
                     false -> {
                         let kind_res: U8ReadResult = read_u8_bounded(buffer, exp_name.next_cursor, limit_end);
                         match (kind_res.status != COMP_VAL_OK) || (kind_res.value > 3u8) {
-                            true -> HelperScanState {
-                                    valid: false,
-                                    type_count: 0u32,
-                                    saw_any_import: false,
-                                    exports_shim_table: false
-                                },
+                            true -> helper_scan_invalid(),
                             false -> {
                                 let idx_res: U32ReadResult = read_u32_leb_bounded(buffer, kind_res.next_cursor, limit_end);
                                 match idx_res.status != COMP_VAL_OK {
-                                    true -> HelperScanState {
-                                            valid: false,
-                                            type_count: 0u32,
-                                            saw_any_import: false,
-                                            exports_shim_table: false
-                                        },
+                                    true -> helper_scan_invalid(),
                                     false -> {
                                         let shim_name_bytes: [u8; 8] = [0x24u8, 0x69u8, 0x6Du8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x73u8]; // "$imports"
                                         let is_shim: bool8 = (kind_res.value == 0x01u8) && byte_spans_equal(

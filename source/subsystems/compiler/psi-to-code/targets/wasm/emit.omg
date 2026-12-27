@@ -2501,6 +2501,19 @@ machine transfer(
     }
 }
 
+data LoadStoreSpec [copy] {
+    valid: bool8;
+    is_load: bool8;
+    value_type: u8;
+    max_align: u32;
+}
+
+data StackOpSpec [copy] {
+    valid: bool8;
+    arg_type: u8;
+    result_type: u8;
+}
+
 // Polymorphically validates a lowered function's `WasmOp` stream using canonical
 // `{backend_wasm}/validator_binary.omg` control-frame & operand stack checking.
 public machine validate_function_wasm_ops(
@@ -2889,6 +2902,126 @@ public machine validate_function_wasm_ops(
         }
     }
 
+    machine ls_spec(
+        is_load: bool8,
+        value_type: u8,
+        max_align: u32
+    ) -> LoadStoreSpec {
+        LoadStoreSpec {
+            valid: true,
+            is_load: is_load,
+            value_type: value_type,
+            max_align: max_align
+        }
+    }
+
+    machine stack_op(
+        arg_type: u8,
+        result_type: u8
+    ) -> StackOpSpec {
+        StackOpSpec { valid: true, arg_type: arg_type, result_type: result_type }
+    }
+
+    machine classify_load_store_op(
+        kind: u8
+    ) -> LoadStoreSpec {
+        match kind {
+            |atomics|::OP_I32_LOAD8_U -> ls_spec(true, |atomics|::VALTYPE_I32, 0u32),
+            |atomics|::OP_I32_LOAD16_U -> ls_spec(true, |atomics|::VALTYPE_I32, 1u32),
+            |atomics|::OP_I32_LOAD -> ls_spec(true, |atomics|::VALTYPE_I32, 2u32),
+            |atomics|::OP_I64_LOAD -> ls_spec(true, |atomics|::VALTYPE_I64, 3u32),
+            |atomics|::OP_F32_LOAD -> ls_spec(true, |atomics|::VALTYPE_F32, 2u32),
+            |atomics|::OP_F64_LOAD -> ls_spec(true, |atomics|::VALTYPE_F64, 3u32),
+            |atomics|::OP_I32_STORE8 -> ls_spec(false, |atomics|::VALTYPE_I32, 0u32),
+            |atomics|::OP_I32_STORE16 -> ls_spec(false, |atomics|::VALTYPE_I32, 1u32),
+            |atomics|::OP_I32_STORE -> ls_spec(false, |atomics|::VALTYPE_I32, 2u32),
+            |atomics|::OP_I64_STORE -> ls_spec(false, |atomics|::VALTYPE_I64, 3u32),
+            |atomics|::OP_F32_STORE -> ls_spec(false, |atomics|::VALTYPE_F32, 2u32),
+            |atomics|::OP_F64_STORE -> ls_spec(false, |atomics|::VALTYPE_F64, 3u32),
+            _ -> LoadStoreSpec {
+                    valid: false,
+                    is_load: false,
+                    value_type: 0u8,
+                    max_align: 0u32
+                }
+        }
+    }
+
+    machine classify_unary_op(
+        kind: u8
+    ) -> StackOpSpec {
+        match kind {
+            |atomics|::OP_I32_EQZ -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_CLZ -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_CTZ -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_POPCNT -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_EXTEND8_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_EXTEND16_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_WRAP_I64 -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_CLZ -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_CTZ -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_POPCNT -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_EXTEND_I32_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_EXTEND_I32_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_EQZ -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            _ -> StackOpSpec { valid: false, arg_type: 0u8, result_type: 0u8 }
+        }
+    }
+
+    machine classify_binary_op(
+        kind: u8
+    ) -> StackOpSpec {
+        match kind {
+            |atomics|::OP_I32_NE -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_EQ -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_LT_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_LT_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_LE_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_LE_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_GT_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_GT_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_GE_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_GE_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_ADD -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_SUB -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_MUL -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_AND -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_OR -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_XOR -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_SHL -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_SHR_S -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_SHR_U -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_ROTL -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I32_ROTR -> stack_op(|atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_NE -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_EQ -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_LT_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_GT_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_GT_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_LT_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_LE_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_LE_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_GE_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_GE_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32),
+            |atomics|::OP_I64_ADD -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_SUB -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_MUL -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_DIV_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_DIV_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_REM_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_REM_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_AND -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_OR -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_XOR -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_SHL -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_SHR_S -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_SHR_U -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_ROTL -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            |atomics|::OP_I64_ROTR -> stack_op(|atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64),
+            _ -> StackOpSpec { valid: false, arg_type: 0u8, result_type: 0u8 }
+        }
+    }
+
     machine check_simd_prefixed_op(
         stack: |validator|::StackCheckerState,
         operation: |atomics|::WasmOp,
@@ -2910,19 +3043,27 @@ public machine validate_function_wasm_ops(
             true -> mismatch(stack),
             false -> {
                 let sub: u32 = operation.subopcode;
+                let mem_ok: bool8 = operation.has_memarg && operation.imm_len == 0u8;
+                let v128: u8 = |module_codec|::VALTYPE_V128;
                 let simple_v128_binop: bool8 = sub == |simd|::SUBOP_I64X2_ADD || sub == |simd|::SUBOP_V128_AND || sub == |simd|::SUBOP_V128_ANDNOT
                     || sub == |simd|::SUBOP_V128_OR || sub == |simd|::SUBOP_V128_XOR;
+                let ls_align: u32 = match {
+                    sub == |simd|::SUBOP_V128_LOAD || sub == |simd|::SUBOP_V128_STORE -> 4u32,
+                    sub == |simd|::SUBOP_V128_LOAD32_SPLAT || sub == |simd|::SUBOP_V128_LOAD32_ZERO -> 2u32,
+                    sub == |simd|::SUBOP_V128_LOAD64_SPLAT || sub == |simd|::SUBOP_V128_LOAD64_ZERO -> 3u32,
+                    _ -> 99u32
+                };
                 transition {
-                    sub == |simd|::SUBOP_V128_LOAD ->
-                        match operation.has_memarg && operation.imm_len == 0u8 {
+                    ls_align <= 4u32 ->
+                        match mem_ok {
                             true ->
                                 check_load_store(
                                     stack,
                                     operation,
                                     memory,
-                                    true,
-                                    |module_codec|::VALTYPE_V128,
-                                    4u32,
+                                    sub != |simd|::SUBOP_V128_STORE,
+                                    v128,
+                                    ls_align,
                                     func_types,
                                     val_type_pool,
                                     locals_pool,
@@ -2932,95 +3073,10 @@ public machine validate_function_wasm_ops(
                                 ),
                             false -> mismatch(stack)
                         },
-                    sub == |simd|::SUBOP_V128_STORE ->
-                        match operation.has_memarg && operation.imm_len == 0u8 {
-                            true ->
-                                check_load_store(
-                                    stack,
-                                    operation,
-                                    memory,
-                                    false,
-                                    |module_codec|::VALTYPE_V128,
-                                    4u32,
-                                    func_types,
-                                    val_type_pool,
-                                    locals_pool,
-                                    ops_pool,
-                                    stack_vals,
-                                    ctrl_frames
-                                ),
-                            false -> mismatch(stack)
-                        },
-                    sub == |simd|::SUBOP_V128_LOAD32_SPLAT || sub == |simd|::SUBOP_V128_LOAD32_ZERO ->
-                        match operation.has_memarg && operation.imm_len == 0u8 {
-                            true ->
-                                check_load_store(
-                                    stack,
-                                    operation,
-                                    memory,
-                                    true,
-                                    |module_codec|::VALTYPE_V128,
-                                    2u32,
-                                    func_types,
-                                    val_type_pool,
-                                    locals_pool,
-                                    ops_pool,
-                                    stack_vals,
-                                    ctrl_frames
-                                ),
-                            false -> mismatch(stack)
-                        },
-                    sub == |simd|::SUBOP_V128_LOAD64_SPLAT || sub == |simd|::SUBOP_V128_LOAD64_ZERO ->
-                        match operation.has_memarg && operation.imm_len == 0u8 {
-                            true ->
-                                check_load_store(
-                                    stack,
-                                    operation,
-                                    memory,
-                                    true,
-                                    |module_codec|::VALTYPE_V128,
-                                    3u32,
-                                    func_types,
-                                    val_type_pool,
-                                    locals_pool,
-                                    ops_pool,
-                                    stack_vals,
-                                    ctrl_frames
-                                ),
-                            false -> mismatch(stack)
-                        },
-                    simple_v128_binop ->
-                        match !operation.has_memarg && operation.imm_len == 0u8 {
-                            true ->
-                                check_binary_op(
-                                    stack,
-                                    |module_codec|::VALTYPE_V128,
-                                    |module_codec|::VALTYPE_V128,
-                                    func_types,
-                                    val_type_pool,
-                                    locals_pool,
-                                    ops_pool,
-                                    stack_vals,
-                                    ctrl_frames
-                                ),
-                            false -> mismatch(stack)
-                        },
-                    sub == |simd|::SUBOP_I64X2_EXTRACT_LANE ->
-                        match !operation.has_memarg && operation.imm_len == 1u8 && operation.imm0 < 2u8 {
-                            true ->
-                                check_unary_op(
-                                    stack,
-                                    |module_codec|::VALTYPE_V128,
-                                    |atomics|::VALTYPE_I64,
-                                    func_types,
-                                    val_type_pool,
-                                    locals_pool,
-                                    ops_pool,
-                                    stack_vals,
-                                    ctrl_frames
-                                ),
-                            false -> mismatch(stack)
-                        },
+                    simple_v128_binop && !operation.has_memarg && operation.imm_len == 0u8 ->
+                        check_binary_op(stack, v128, v128, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+                    sub == |simd|::SUBOP_I64X2_EXTRACT_LANE && !operation.has_memarg && operation.imm_len == 1u8 && operation.imm0 < 2u8 ->
+                        check_unary_op(stack, v128, |atomics|::VALTYPE_I64, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
                     _ -> mismatch(stack)
                 }
             }
@@ -3066,14 +3122,14 @@ public machine validate_function_wasm_ops(
                 let kind: u8 = instruction.kind;
                 let next_state: |validator|::StackCheckerState = match kind {
                     |atomics|::OP_UNREACHABLE -> |validator|::stack_mark_unreachable(ctrl_frames, checker_state),
-                    |atomics|::OP_LOOP -> open_frame(checker_state, instruction, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_BLOCK -> open_frame(checker_state, instruction, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_IF -> open_frame(checker_state, instruction, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
                     |atomics|::OP_ELSE -> |validator|::stack_step_else(stack_vals, ctrl_frames, checker_state),
                     |atomics|::OP_END -> |validator|::stack_step_end(stack_vals, @ctrl_frames[..], checker_state),
                     |atomics|::OP_BR -> |validator|::stack_step_branch(stack_vals, ctrl_frames, checker_state, instruction.imm_u32, false),
                     |atomics|::OP_BR_TABLE_RANGE -> |validator|::stack_step_branch_table(stack_vals, ctrl_frames, checker_state, instruction.imm_u32),
                     |atomics|::OP_BR_IF -> |validator|::stack_step_branch(stack_vals, ctrl_frames, checker_state, instruction.imm_u32, true),
+                    |atomics|::OP_DROP -> |validator|::stack_pop_val(@stack_vals[..], @ctrl_frames[..], checker_state).next_state,
+                    |atomics|::OP_I32_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I32),
+                    |atomics|::OP_I64_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I64),
                     |atomics|::OP_RETURN -> {
                         let after_ret_val: |validator|::StackCheckerState = match has_ret {
                             true -> |validator|::stack_pop_expect(@stack_vals[..], @ctrl_frames[..], checker_state, ret_ty),
@@ -3081,40 +3137,23 @@ public machine validate_function_wasm_ops(
                         };
                         |validator|::stack_mark_unreachable(ctrl_frames, after_ret_val)
                     },
-                    // A call transforms the stack. Continue checking the
-                    // instructions that consume its result.
                     |atomics|::OP_CALL -> {
                         let callee_idx: u64 = instruction.imm_u32 as u64;
-                        match callee_idx >= fn_count {
-                            true ->
-                                |validator|::StackCheckerState {
-                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                    val_depth: checker_state.val_depth,
-                                    ctrl_depth: checker_state.ctrl_depth
-                                },
+                        transition callee_idx >= fn_count {
+                            true -> mismatch(checker_state),
                             false -> {
-                                let callee_function_type: |module_codec|::WasmFuncTypeSpan = func_types[callee_idx];
-                                let callee_param_start: u64 = callee_function_type.param_start;
-                                let callee_param_count: u64 = callee_function_type.param_count;
-                                match callee_param_start > val_type_pool.length {
-                                    true ->
-                                        |validator|::StackCheckerState {
-                                            status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                            val_depth: checker_state.val_depth,
-                                            ctrl_depth: checker_state.ctrl_depth
-                                        },
+                                let callee_ft: |module_codec|::WasmFuncTypeSpan = func_types[callee_idx];
+                                let p_start: u64 = callee_ft.param_start;
+                                let p_count: u64 = callee_ft.param_count;
+                                transition p_start > val_type_pool.length {
+                                    true -> mismatch(checker_state),
                                     false -> {
-                                        match callee_param_count > val_type_pool.length - callee_param_start {
-                                            true ->
-                                                |validator|::StackCheckerState {
-                                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                                    val_depth: checker_state.val_depth,
-                                                    ctrl_depth: checker_state.ctrl_depth
-                                                },
+                                        transition p_count > val_type_pool.length - p_start {
+                                            true -> mismatch(checker_state),
                                             false -> {
                                                 let after_params: |validator|::StackCheckerState = pop_call_params_reverse(
-                                                    callee_param_start,
-                                                    callee_param_count,
+                                                    p_start,
+                                                    p_count,
                                                     checker_state,
                                                     func_types,
                                                     val_type_pool,
@@ -3123,11 +3162,8 @@ public machine validate_function_wasm_ops(
                                                     stack_vals,
                                                     ctrl_frames
                                                 );
-                                                match callee_function_type.result_count == 1u64 && callee_function_type.result_start < val_type_pool.length {
-                                                    true -> {
-                                                        let callee_ret_ty: u8 = val_type_pool[callee_function_type.result_start];
-                                                        |validator|::stack_push_val(stack_vals, after_params, callee_ret_ty)
-                                                    },
+                                                match callee_ft.result_count == 1u64 && callee_ft.result_start < val_type_pool.length {
+                                                    true -> |validator|::stack_push_val(stack_vals, after_params, val_type_pool[callee_ft.result_start]),
                                                     false -> after_params
                                                 }
                                             }
@@ -3137,841 +3173,15 @@ public machine validate_function_wasm_ops(
                             }
                         }
                     },
-                    |atomics|::OP_LOCAL_GET ->
-                        check_access(
-                            checker_state,
-                            kind,
-                            local_val_type_at(
-                                function_type,
-                                loc_start,
-                                loc_count,
-                                instruction.imm_u32,
-                                func_types,
-                                val_type_pool,
-                                locals_pool,
-                                ops_pool,
-                                stack_vals,
-                                ctrl_frames
-                            ),
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_LOCAL_SET ->
-                        check_access(
-                            checker_state,
-                            kind,
-                            local_val_type_at(
-                                function_type,
-                                loc_start,
-                                loc_count,
-                                instruction.imm_u32,
-                                func_types,
-                                val_type_pool,
-                                locals_pool,
-                                ops_pool,
-                                stack_vals,
-                                ctrl_frames
-                            ),
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_LOCAL_TEE ->
-                        check_access(
-                            checker_state,
-                            kind,
-                            local_val_type_at(
-                                function_type,
-                                loc_start,
-                                loc_count,
-                                instruction.imm_u32,
-                                func_types,
-                                val_type_pool,
-                                locals_pool,
-                                ops_pool,
-                                stack_vals,
-                                ctrl_frames
-                            ),
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_GLOBAL_GET ->
-                        check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_GLOBAL_SET ->
-                        check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_MEMORY_SIZE ->
-                        check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_MEMORY_GROW ->
-                        check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_MEMORY_COPY ->
-                        check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    |atomics|::OP_I32_LOAD8_U ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_I32,
-                            0u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LOAD16_U ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_I32,
-                            1u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LOAD ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_I32,
-                            2u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_LOAD ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_I64,
-                            3u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_F32_LOAD ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_F32,
-                            2u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_F64_LOAD ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            true,
-                            |atomics|::VALTYPE_F64,
-                            3u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_STORE8 ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_I32,
-                            0u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_STORE16 ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_I32,
-                            1u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_STORE ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_I32,
-                            2u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_STORE ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_I64,
-                            3u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_F32_STORE ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_F32,
-                            2u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_F64_STORE ->
-                        check_load_store(
-                            checker_state,
-                            instruction,
-                            memory,
-                            false,
-                            |atomics|::VALTYPE_F64,
-                            3u32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_DROP -> |validator|::stack_pop_val(@stack_vals[..], @ctrl_frames[..], checker_state).next_state,
-                    |atomics|::OP_I32_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I32),
-                    |atomics|::OP_I64_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I64),
-                    |atomics|::OP_I32_EQZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_CLZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_CTZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_POPCNT ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_EXTEND8_S ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_EXTEND16_S ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_WRAP_I64 ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_CLZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_CTZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_POPCNT ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_EXTEND_I32_S ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_EXTEND_I32_U ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_NE ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_EQ ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LT_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LT_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LE_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_LE_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_GT_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_GT_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_GE_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_GE_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_ADD ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_SUB ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_MUL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_AND ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_OR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_XOR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_SHL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_SHR_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_SHR_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_ROTL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I32_ROTR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I32,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_NE ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_EQ ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_LT_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_GT_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_GT_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_LT_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_LE_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_LE_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_GE_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_GE_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_ADD ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_SUB ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_MUL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_EQZ ->
-                        check_unary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I32,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
                     |atomics|::OP_SELECT_I64 -> {
-                        let after_condition: |validator|::StackCheckerState = |validator|::stack_pop_expect(
+                        let after_cond: |validator|::StackCheckerState = |validator|::stack_pop_expect(
                             @stack_vals[..],
                             @ctrl_frames[..],
                             checker_state,
                             |atomics|::VALTYPE_I32
                         );
                         check_binary_op(
-                            after_condition,
+                            after_cond,
                             |atomics|::VALTYPE_I64,
                             |atomics|::VALTYPE_I64,
                             func_types,
@@ -3982,197 +3192,24 @@ public machine validate_function_wasm_ops(
                             ctrl_frames
                         )
                     },
-                    |atomics|::OP_I64_DIV_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_DIV_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_REM_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_REM_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_AND ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_OR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_XOR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_SHL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_SHR_S ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_SHR_U ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_ROTL ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
-                    |atomics|::OP_I64_ROTR ->
-                        check_binary_op(
-                            checker_state,
-                            |atomics|::VALTYPE_I64,
-                            |atomics|::VALTYPE_I64,
-                            func_types,
-                            val_type_pool,
-                            locals_pool,
-                            ops_pool,
-                            stack_vals,
-                            ctrl_frames
-                        ),
                     |atomics|::OP_PREFIXED ->
                         check_simd_prefixed_op(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
-                    _ -> {
-                        let effect: |float_and_minmax|::FloatStackEffect = |float_and_minmax|::classify_float_stack_op(instruction);
-                        match effect.matched {
-                            false ->
-                                |validator|::StackCheckerState {
-                                    status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                    val_depth: checker_state.val_depth,
-                                    ctrl_depth: checker_state.ctrl_depth
-                                },
-                            true ->
-                                match effect.arg_count {
-                                    0u8 -> |validator|::stack_push_val(stack_vals, checker_state, effect.result_type),
-                                    1u8 ->
-                                        check_unary_op(
-                                            checker_state,
-                                            effect.arg_type,
-                                            effect.result_type,
-                                            func_types,
-                                            val_type_pool,
-                                            locals_pool,
-                                            ops_pool,
-                                            stack_vals,
-                                            ctrl_frames
-                                        ),
-                                    2u8 ->
-                                        check_binary_op(
-                                            checker_state,
-                                            effect.arg_type,
-                                            effect.result_type,
-                                            func_types,
-                                            val_type_pool,
-                                            locals_pool,
-                                            ops_pool,
-                                            stack_vals,
-                                            ctrl_frames
-                                        ),
-                                    _ ->
-                                        |validator|::StackCheckerState {
-                                            status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
-                                            val_depth: checker_state.val_depth,
-                                            ctrl_depth: checker_state.ctrl_depth
-                                        }
-                                }
-                        }
-                    }
+                    _ ->
+                        step_classified_op(
+                            checker_state,
+                            instruction,
+                            kind,
+                            memory,
+                            function_type,
+                            loc_start,
+                            loc_count,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        )
                 };
                 step_ops(
                     memory,
@@ -4193,6 +3230,109 @@ public machine validate_function_wasm_ops(
                     stack_vals,
                     ctrl_frames
                 )
+            }
+        }
+    }
+
+    machine step_classified_op(
+        checker_state: |validator|::StackCheckerState,
+        instruction: |atomics|::WasmOp,
+        kind: u8,
+        memory: LinearMemory,
+        function_type: |module_codec|::WasmFuncTypeSpan,
+        loc_start: u64,
+        loc_count: u64,
+        func_types: @[|module_codec|::WasmFuncTypeSpan],
+        val_type_pool: @[u8],
+        locals_pool: @[u8],
+        ops_pool: @[|atomics|::WasmOp],
+        stack_vals: @mutable [u8],
+        ctrl_frames: @mutable [|validator|::ControlFrame]
+    ) -> |validator|::StackCheckerState
+        requires func_types.length >= 2u64
+            && func_types.length <= WASM_INDEX_LIMIT
+            && val_type_pool.length <= WASM_INDEX_LIMIT
+            && locals_pool.length <= WASM_INDEX_LIMIT
+            && ops_pool.length <= WASM_INDEX_LIMIT
+            && ctrl_frames.length >= ops_pool.length + 1
+            && loc_start <= locals_pool.length
+            && loc_count <= locals_pool.length - loc_start {
+        let ls: LoadStoreSpec = classify_load_store_op(kind);
+        let un: StackOpSpec = classify_unary_op(kind);
+        let bi: StackOpSpec = classify_binary_op(kind);
+        let is_frame: bool8 = kind == |atomics|::OP_LOOP || kind == |atomics|::OP_BLOCK || kind == |atomics|::OP_IF;
+        let is_local: bool8 = kind == |atomics|::OP_LOCAL_GET || kind == |atomics|::OP_LOCAL_SET || kind == |atomics|::OP_LOCAL_TEE;
+        let is_mem: bool8 = kind == |atomics|::OP_GLOBAL_GET || kind == |atomics|::OP_GLOBAL_SET || kind == |atomics|::OP_MEMORY_SIZE || kind == |atomics|::OP_MEMORY_GROW
+            || kind == |atomics|::OP_MEMORY_COPY;
+        transition {
+            is_frame -> open_frame(checker_state, instruction, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+            is_local -> {
+                let ty: u8 = local_val_type_at(
+                    function_type,
+                    loc_start,
+                    loc_count,
+                    instruction.imm_u32,
+                    func_types,
+                    val_type_pool,
+                    locals_pool,
+                    ops_pool,
+                    stack_vals,
+                    ctrl_frames
+                );
+                check_access(checker_state, kind, ty, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames)
+            },
+            is_mem -> check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+            ls.valid ->
+                check_load_store(
+                    checker_state,
+                    instruction,
+                    memory,
+                    ls.is_load,
+                    ls.value_type,
+                    ls.max_align,
+                    func_types,
+                    val_type_pool,
+                    locals_pool,
+                    ops_pool,
+                    stack_vals,
+                    ctrl_frames
+                ),
+            un.valid -> check_unary_op(checker_state, un.arg_type, un.result_type, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+            bi.valid -> check_binary_op(checker_state, bi.arg_type, bi.result_type, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+            _ -> {
+                let effect: |float_and_minmax|::FloatStackEffect = |float_and_minmax|::classify_float_stack_op(instruction);
+                transition !effect.matched {
+                    true -> mismatch(checker_state),
+                    false ->
+                        match effect.arg_count {
+                            0u8 -> |validator|::stack_push_val(stack_vals, checker_state, effect.result_type),
+                            1u8 ->
+                                check_unary_op(
+                                    checker_state,
+                                    effect.arg_type,
+                                    effect.result_type,
+                                    func_types,
+                                    val_type_pool,
+                                    locals_pool,
+                                    ops_pool,
+                                    stack_vals,
+                                    ctrl_frames
+                                ),
+                            2u8 ->
+                                check_binary_op(
+                                    checker_state,
+                                    effect.arg_type,
+                                    effect.result_type,
+                                    func_types,
+                                    val_type_pool,
+                                    locals_pool,
+                                    ops_pool,
+                                    stack_vals,
+                                    ctrl_frames
+                                ),
+                            _ -> mismatch(checker_state)
+                        }
+                }
             }
         }
     }
