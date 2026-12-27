@@ -42,7 +42,6 @@ fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn check_affine(
     elaboration: &Elaboration,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,

@@ -2130,11 +2130,9 @@ impl<'a> Prover<'a> {
                 value,
                 &subject,
                 integer,
-                minimum,
-                maximum,
+                (minimum, maximum),
                 &candidates,
-                weakest_lower,
-                weakest_upper,
+                [weakest_lower, weakest_upper],
             )
         };
 

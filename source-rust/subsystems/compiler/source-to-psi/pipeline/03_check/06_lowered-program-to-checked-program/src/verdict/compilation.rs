@@ -144,7 +144,6 @@ pub fn judge_compilation_with_policy(
 
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
 /// generic forms, conformance witnesses, and laws retained from Pass 1.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn rejudge_optimized_closure(
     optimized: Elaboration,
     additional: &mut [super::AcceptedClosure],

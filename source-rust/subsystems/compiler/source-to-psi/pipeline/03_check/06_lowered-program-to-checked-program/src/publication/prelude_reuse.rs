@@ -612,7 +612,6 @@ fn machines_outside_entry_are_closed(
 
 /// Chooses between reusing a frozen prelude and capturing this closure's, once
 /// `prepare_discharge_collecting` has fixed the module and its tables.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_closure_reuse(
     context: VerifiedPreludeRequest<'_>,
     elaboration: &Elaboration,

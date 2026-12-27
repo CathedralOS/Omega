@@ -1364,10 +1364,12 @@ impl<'a> Prover<'a> {
                 };
                 let ok = crate::known::Known::normalize_incremental_branch(
                     self.context,
-                    &mut self.facts,
-                    &mut self.equations,
-                    &mut self.definitions,
-                    &mut defined_undo,
+                    crate::known::IncrementalBranchState {
+                        facts: &mut self.facts,
+                        equations: &mut self.equations,
+                        definitions: &mut self.definitions,
+                        defined_undo: &mut defined_undo,
+                    },
                     self.values,
                     &mut self.transport,
                     self.fact_users.as_ref().expect("built above"),

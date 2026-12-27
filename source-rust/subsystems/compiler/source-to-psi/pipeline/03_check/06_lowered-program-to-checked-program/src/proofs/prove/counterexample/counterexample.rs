@@ -1018,26 +1018,23 @@ impl Prover<'_> {
             id,
             subject,
             integer,
-            minimum,
-            maximum,
+            (minimum, maximum),
             candidates,
-            candidates.first().copied(),
-            candidates.last().copied(),
+            [candidates.first().copied(), candidates.last().copied()],
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn validated_endpoint_values_for_targets(
         &self,
         id: ValueId,
         subject: &ScalarTerm,
         integer: IntegerType,
-        minimum: IntegerValue,
-        maximum: IntegerValue,
+        bounds: (IntegerValue, IntegerValue),
         candidates: &[IntegerValue],
-        weakest_lower: Option<IntegerValue>,
-        weakest_upper: Option<IntegerValue>,
+        weakest_bounds: [Option<IntegerValue>; 2],
     ) -> [Option<IntegerValue>; 2] {
+        let (minimum, maximum) = bounds;
+        let [weakest_lower, weakest_upper] = weakest_bounds;
         let range = self.projected_endpoints(
             subject,
             Interval::new(integer, minimum.into(), maximum.into()),
@@ -1185,8 +1182,7 @@ impl Prover<'_> {
             integer,
             &prep,
             &seeds,
-            weakest_lower,
-            weakest_upper,
+            [weakest_lower, weakest_upper],
             &mut models,
         );
         models

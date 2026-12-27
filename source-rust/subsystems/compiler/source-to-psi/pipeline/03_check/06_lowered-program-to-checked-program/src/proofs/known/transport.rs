@@ -13,6 +13,13 @@ use super::{
     ProofValues, TransportInputs, ValueRows, normalization,
 };
 
+pub(crate) struct IncrementalBranchState<'a, 'f> {
+    pub(crate) facts: &'a mut Vec<Fact<'f>>,
+    pub(crate) equations: &'a mut Vec<usize>,
+    pub(crate) definitions: &'a mut ValueRows<Option<usize>>,
+    pub(crate) defined_undo: &'a mut Vec<ValueId>,
+}
+
 impl<'source> Known<'source> {
     /// Cite the first definition of each value or application the predicate
     /// actually uses, following definitions transitively. Including every earlier derived
@@ -764,18 +771,20 @@ impl<'source> Known<'source> {
     /// worklist. Returns `false` (so the caller rewinds in O(1) and falls back
     /// to `Prover::prepare`) only if normalization triggers an application
     /// equation or implication discharge.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn normalize_incremental_branch(
         context: &PropositionContext,
-        facts: &mut Vec<Fact<'_>>,
-        equations: &mut Vec<usize>,
-        definitions: &mut ValueRows<Option<usize>>,
-        defined_undo: &mut Vec<ValueId>,
+        state: IncrementalBranchState<'_, '_>,
         values: ProofValues<'_>,
         transport: &mut TransportInputs,
         fact_users: &FactUserIndex,
         implication_indices: &[usize],
     ) -> bool {
+        let IncrementalBranchState {
+            facts,
+            equations,
+            definitions,
+            defined_undo,
+        } = state;
         let scan_tail_end = facts.len();
         let mut worklist: VecDeque<usize> = VecDeque::with_capacity(16);
         let mut in_worklist: Vec<usize> = Vec::with_capacity(16);
