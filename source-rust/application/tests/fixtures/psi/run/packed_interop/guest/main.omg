@@ -1,7 +1,14 @@
 public machine main()
     crashes? Trap
 {
-    let payload: @[u8] = "AB";
+    verify("AB")
+}
+
+machine verify(
+    payload: @[u8]
+)
+    crashes? Trap
+{
     transition {
         payload.length < 2 -> {
             crash Trap;
