@@ -4,6 +4,7 @@ use expressions/calls/inferred_call_types.omg;
 use expressions/walk/member_resolution.omg as members;
 use types/values/input_indices.omg;
 use types/checks/type_compatibility.omg as compatibility;
+use types/domains/closed_extents.omg;
 use types/type_declarations.omg;
 use types/values/value_destinations.omg as destinations;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -842,26 +843,15 @@ machine lower_static_type_refs(
             true -> {
                 let slot: u64 = base + offset;
                 match |tside|::static_types_get(typed, slot) == |tside|::TYPE_NONE {
-                    true ->
-                        match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
-                            |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
-                                let lowered: u32 = |type_declarations|::lower_type_or_application(
-                                    tables,
-                                    resolved,
-                                    type_reference,
-                                    0u32,
-                                    |rel|::PageHandleSpan { .. },
-                                    typed
-                                );
-                                match lowered != |tside|::TYPE_NONE {
-                                    true -> {
-                                        |tside|::static_types_set(typed, slot, lowered);
-                                    },
-                                    false -> {}
-                                };
+                    true -> {
+                        let lowered: u32 = lower_static_argument_entry(tables, resolved, slot, typed);
+                        match lowered != |tside|::TYPE_NONE {
+                            true -> {
+                                |tside|::static_types_set(typed, slot, lowered);
                             },
-                            _ -> {}
-                        },
+                            false -> {}
+                        };
+                    },
                     false -> {}
                 };
                 match offset < count && base <= typed.static_types.length && count <= typed.static_types.length - base {
@@ -869,6 +859,77 @@ machine lower_static_type_refs(
                     false -> {}
                 }
             }
+        }
+    }
+
+    machine lower_static_argument_entry(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        slot: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires slot < tables.expressions.static_arguments.length {
+        match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
+            |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                |type_declarations|::lower_type_or_application(tables, resolved, type_reference, 0u32, |rel|::PageHandleSpan { .. }, typed),
+            |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
+                match |closed_extents|::unsigned_extent(value) {
+                    true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
+                    false -> |tside|::TYPE_NONE
+                },
+            |exprs|::StaticMachineArgument::Name { application,.. } ->
+                match slot < resolved.static_syms.length {
+                    false -> |tside|::TYPE_NONE,
+                    true -> {
+                        let symbol: u32 = |rside|::static_syms_get(resolved, slot);
+                        match symbol == |rside|::SYMBOL_NONE {
+                            true -> |tside|::TYPE_NONE,
+                            false ->
+                                match application.arguments.count == 0u32 {
+                                    true -> lower_named_static_argument(resolved, symbol, typed),
+                                    false ->
+                                        |type_declarations|::lower_type_or_application(
+                                            tables,
+                                            resolved,
+                                            |rel|::PageHandle { .. },
+                                            symbol,
+                                            application.arguments,
+                                            typed
+                                        )
+                                }
+                        }
+                    }
+                },
+            |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> |tside|::TYPE_NONE
+        }
+    }
+
+    machine lower_named_static_argument(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, symbol);
+        let symbol_id: u64 = symbol as u64;
+        let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
+        transition {
+            symbol_id > 0u64 && symbol_id <= typed.index_values.length && kind == |rside|::KIND_CONSTANT && |tside|::index_values_get(typed, symbol_id - 1u64) in |tside|::IndexValue::Literal -> {
+                let captured: |tside|::IndexValue = |tside|::index_values_get(typed, symbol_id - 1u64);
+                |type_declarations|::index_argument(typed, captured)
+            },
+            (kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER) && |tside|::is_int_type(@typed.pool, carrier) -> {
+                let saved: |tside|::IndexValue = match symbol_id > 0u64 && symbol_id <= typed.index_values.length {
+                    true -> |tside|::index_values_get(typed, symbol_id - 1u64),
+                    false -> |tside|::IndexValue::Unknown
+                };
+                match saved {
+                    |tside|::IndexValue::Literal { .. } -> |type_declarations|::index_argument(typed, saved),
+                    |tside|::IndexValue::Input { .. } -> |type_declarations|::index_argument(typed, saved),
+                    |tside|::IndexValue::NarrowUnsigned { .. } -> |tside|::TYPE_NONE,
+                    |tside|::IndexValue::Unknown -> |tside|::TYPE_NONE
+                }
+            },
+            _ -> |type_declarations|::named_argument(typed, kind, symbol, carrier)
         }
     }
 }

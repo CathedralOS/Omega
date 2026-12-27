@@ -13658,6 +13658,353 @@ public machine test_nested_generic_state_direct_signature_twins()
     };
 }
 
+public machine test_lower_static_type_refs_twins()
+    satisfies NestedGenericStateCallTests::run
+    crashes? Trap {
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+            run_with_tables(@mutable tables);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+
+    machine run_with_tables(
+        tables: @mutable |trees|::SyntaxTreeTables
+    )
+        crashes? Trap {
+        match |rside|::resolved_syntax_side_table_create() {
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                |rside|::init_side_table(@mutable resolved);
+                |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+                run_with_resolved(tables, @mutable resolved);
+                |rside|::resolved_syntax_side_table_release(move resolved);
+            }
+        };
+    }
+
+    machine run_with_resolved(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap {
+        match |tside|::typed_syntax_side_table_create() {
+            |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+                |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
+                _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
+                check_lower_static_type_refs(tables, resolved, @mutable typed);
+                |tside|::typed_syntax_side_table_release(move typed);
+            }
+        };
+    }
+
+    machine check_lower_static_type_refs(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        crashes? Trap {
+        let callee_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_MACHINE,
+            |rside|::ROOT_SYMBOL,
+            |rside|::intern_name(@mutable resolved.names, "mixed_static_call"),
+            false,
+            0u32,
+            0u64,
+            17u64
+        );
+        let u8_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_BUILTIN_TYPE,
+            |rside|::ROOT_SYMBOL,
+            |rside|::intern_name(@mutable resolved.names, "u8"),
+            true,
+            1u32,
+            18u64,
+            20u64
+        );
+        let const_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_CONSTANT,
+            |rside|::ROOT_SYMBOL,
+            |rside|::intern_name(@mutable resolved.names, "LIMIT"),
+            true,
+            2u32,
+            21u64,
+            26u64
+        );
+        let box_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_DATA,
+            |rside|::ROOT_SYMBOL,
+            |rside|::intern_name(@mutable resolved.names, "Boxed"),
+            true,
+            3u32,
+            27u64,
+            32u64
+        );
+        let local_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_LOCAL,
+            callee_sym,
+            |rside|::intern_name(@mutable resolved.names, "runtime_len"),
+            false,
+            4u32,
+            33u64,
+            44u64
+        );
+        let exact_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_MACHINE,
+            |rside|::ROOT_SYMBOL,
+            |rside|::intern_name(@mutable resolved.names, "single_static_call"),
+            false,
+            5u32,
+            45u64,
+            63u64
+        );
+        match callee_sym > 0u32 && (callee_sym as u64) <= resolved.type_parameters.length && box_sym > 0u32 && (box_sym as u64) <= resolved.type_parameters.length
+                && exact_sym > 0u32 && (exact_sym as u64) <= resolved.type_parameters.length {
+            true -> {
+                |rside|::type_parameters_set(resolved, (callee_sym - 1u32) as u64, make_span(0u64, 12u64));
+                |rside|::generic_binders_set(resolved, (callee_sym - 1u32) as u64, |rside|::GenericBinders { plain_types: false,.. });
+                |rside|::type_parameters_set(resolved, (box_sym - 1u32) as u64, make_span(0u64, 1u64));
+                |rside|::type_parameters_set(resolved, (exact_sym - 1u32) as u64, make_span(0u64, 1u64));
+                |rside|::generic_binders_set(resolved, (exact_sym - 1u32) as u64, |rside|::GenericBinders { plain_types: false,.. });
+            },
+            false -> require_ok(false)
+        };
+        |decl|::gen_types_set(
+            @mutable tables.generics,
+            0u64,
+            |decl|::TypeParameter {
+                name: make_ident(25u64, 29u64),
+                kind: |decl|::TypeParameterKind::Type,
+                ..
+            }
+        );
+        tables.generics.type_count = 1u32;
+
+        let raw_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+        let box_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, box_sym, 0u32, 0u32);
+        let expected_16: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 16u64);
+        let expected_32: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 32u64);
+        |type_declarations|::set_sym_type(typed, callee_sym, raw_sig);
+        |type_declarations|::set_sym_type(typed, exact_sym, raw_sig);
+        |type_declarations|::set_sym_type(typed, u8_sym, |tside|::TYPE_U8);
+        |type_declarations|::set_sym_type(typed, const_sym, |tside|::TYPE_U64);
+        |type_declarations|::set_sym_type(typed, box_sym, box_ty);
+        |type_declarations|::set_sym_type(typed, local_sym, |tside|::TYPE_U64);
+        match const_sym > 0u32 && (const_sym as u64) <= typed.index_values.length && local_sym > 0u32 && (local_sym as u64) <= typed.index_values.length {
+            true -> {
+                |tside|::index_values_set(typed, (const_sym - 1u32) as u64, |tside|::IndexValue::Literal { value: 16u64 });
+                |tside|::index_values_set(typed, (local_sym - 1u32) as u64, |tside|::IndexValue::Unknown);
+            },
+            false -> require_ok(false)
+        };
+
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, make_ident(18u64, 20u64));
+        tables.expressions.path_count = 1u32;
+        |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } });
+        tables.type_references.count = 1u64;
+        |rside|::type_syms_set(resolved, 0u64, u8_sym);
+
+        // Slot 0: Name type (`u8`) -> TYPE_U8.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 0u64, u8_sym);
+
+        // Slot 1: Name KIND_CONSTANT with IndexValue::Literal(16) -> intern_u64_argument(16).
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 1u64, const_sym);
+
+        // Slot 2: Name generic application `Boxed<u8>` using nested slot 9 -> TY_KIND_GENERIC_INSTANCE.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { arguments: make_span(9u64, 1u64), .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 2u64, box_sym);
+
+        // Slot 3: ConstLiteral unsigned (32) -> intern_u64_argument(32).
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            3u64,
+            |exprs|::StaticMachineArgument::ConstLiteral {
+                value: |numbers|::IntegerLiteral {
+                    magnitude: 32u64,
+                    negative: false,
+                    is_large: false,
+                    has_landing: false,
+                    ..
+                },
+                digits: |rel|::SyntaxSpan { .. }
+            }
+        );
+
+        // Slot 4: TypeReference (`u8`) -> TYPE_U8.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            4u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) }
+        );
+
+        // Slot 5 (negative): Name with SYMBOL_NONE and nested arguments stays TYPE_NONE (never TYPE_UNIT).
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            5u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { arguments: make_span(9u64, 1u64), .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 5u64, |rside|::SYMBOL_NONE);
+
+        // Slot 6 (negative): ConstLiteral negative (-7) stays TYPE_NONE.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            6u64,
+            |exprs|::StaticMachineArgument::ConstLiteral {
+                value: |numbers|::IntegerLiteral {
+                    magnitude: 7u64,
+                    negative: true,
+                    is_large: false,
+                    has_landing: false,
+                    ..
+                },
+                digits: |rel|::SyntaxSpan { .. }
+            }
+        );
+
+        // Slot 7 (negative): EvidenceProjection stays TYPE_NONE.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            7u64,
+            |exprs|::StaticMachineArgument::EvidenceProjection { term: make_ident(1u64, 2u64), member: make_ident(3u64, 4u64) }
+        );
+
+        // Slot 8 (negative): Name KIND_LOCAL with int carrier and IndexValue::Unknown stays TYPE_NONE with no refusal.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            8u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 8u64, local_sym);
+
+        // Slot 9: nested argument `u8` for `Boxed<u8>`.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            9u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 9u64, u8_sym);
+        tables.expressions.static_count = 10u32;
+
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::ExpressionNode::Name {
+                members: make_span(0u64, 1u64),
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    |ids|::ident_missing(),
+                    |rel|::PageHandleSpan { .. },
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            }
+        );
+        tables.expressions.count = 2u64;
+        |rside|::expr_syms_set(resolved, 0u64, callee_sym);
+        |tside|::expr_types_set(typed, 0u64, raw_sig);
+
+        let partial_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(0u64, 9u64),
+            ..
+        };
+        let returned_sig: u32 = |calls|::direct_signature(tables, resolved, partial_call, callee_sym, |tside|::TYPE_UNIT, 1u64, 0u64, 10u64, typed);
+        require_ok(|tside|::is_ok(typed) && returned_sig == raw_sig);
+        require_ok(|tside|::static_types_get(typed, 0u64) == |tside|::TYPE_U8);
+        require_ok(|tside|::static_types_get(typed, 1u64) == expected_16);
+        let box_inst: u32 = |tside|::static_types_get(typed, 2u64);
+        let box_arg_start: u64 = |tside|::type_data_b(@typed.pool, box_inst) as u64;
+        require_ok(|tside|::type_kind(@typed.pool, box_inst) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, box_inst) == box_sym
+            && |tside|::type_data_c(@typed.pool, box_inst) == 1u32 && box_arg_start < typed.pool.args.length && |tside|::pool_args_get(
+            @typed.pool,
+            box_arg_start
+        ) == |tside|::TYPE_U8);
+        require_ok(|tside|::static_types_get(typed, 3u64) == expected_32);
+        require_ok(|tside|::static_types_get(typed, 4u64) == |tside|::TYPE_U8);
+        require_ok(|tside|::static_types_get(typed, 5u64) == |tside|::TYPE_NONE);
+        require_ok(|tside|::static_types_get(typed, 6u64) == |tside|::TYPE_NONE);
+        require_ok(|tside|::static_types_get(typed, 7u64) == |tside|::TYPE_NONE);
+        require_ok(|tside|::static_types_get(typed, 8u64) == |tside|::TYPE_NONE);
+        require_ok(|tside|::static_types_get(typed, 9u64) == |tside|::TYPE_U8);
+
+        // Second twin: equal arity with `!has_value_index` (single `u8` Name arg) still populates static_types[10].
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            10u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            }
+        );
+        |rside|::static_syms_set(resolved, 10u64, u8_sym);
+        tables.expressions.static_count = 11u32;
+        |rside|::expr_syms_set(resolved, 0u64, exact_sym);
+        let exact_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(10u64, 1u64),
+            ..
+        };
+        let exact_sig: u32 = |calls|::direct_signature(tables, resolved, exact_call, exact_sym, |tside|::TYPE_UNIT, 1u64, 0u64, 10u64, typed);
+        require_ok(|tside|::is_ok(typed) && exact_sig == raw_sig && |tside|::static_types_get(typed, 10u64) == |tside|::TYPE_U8);
+    }
+}
+
 public machine test_policy_integer_literal_pattern_arms_twins()
     satisfies PolicyIntegerBindingTests::run
     crashes? Trap {
