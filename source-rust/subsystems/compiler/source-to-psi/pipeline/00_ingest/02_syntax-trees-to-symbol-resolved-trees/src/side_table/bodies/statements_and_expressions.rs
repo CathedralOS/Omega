@@ -2,6 +2,7 @@
 // for Stage 02 `side_table::bodies`.
 
 use super::*;
+use syntax_trees::expression::ExpressionKind;
 
 fn is_discard_assignment_target(
     syntax: &syntax_trees::SyntaxTrees,
@@ -509,6 +510,22 @@ pub(super) fn resolve_expression(
         if current.is_valid() {
             if depth >= ResolveSink::MAX_ITERATIVE_DEPTH {
                 sink.record_depth_limit(ast.expressions.source_span(current));
+            } else if sink.recursion_depth < ResolveSink::MAX_RESOLUTION_DEPTH
+                && matches!(
+                    ast.expressions.kind(current),
+                    ExpressionKind::True
+                        | ExpressionKind::False
+                        | ExpressionKind::Float
+                        | ExpressionKind::UndeterminedNaN
+                        | ExpressionKind::Integer
+                        | ExpressionKind::String
+                        | ExpressionKind::SavedSubject
+                )
+            {
+                // Literal leaves carry no bindings. Preserve both depth checks above the fast path.
+                if depth == 0 {
+                    return None;
+                }
             } else {
                 let node = ast.expressions.expression(current);
                 if let ExpressionNode::Binary(binary) = node {

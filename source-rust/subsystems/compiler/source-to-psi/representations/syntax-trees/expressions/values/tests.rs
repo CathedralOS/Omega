@@ -492,8 +492,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     assert_eq!(current.operational_acknowledgement, acknowledgement);
     assert_eq!(retained.operational_acknowledgement, Default::default());
     let mut restored = current.clone();
-    std::sync::Arc::make_mut(&mut restored).operational_acknowledgement =
-        retained.operational_acknowledgement;
+    restored.update(|row| row.operational_acknowledgement = retained.operational_acknowledgement);
     assert_eq!(format!("{restored:?}"), format!("{retained:?}"));
     assert_eq!(table.expression_handles(current.arguments), &[argument]);
     assert_eq!(current.evidence_arguments, retained.evidence_arguments);

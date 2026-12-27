@@ -126,7 +126,7 @@ fn extent_result(
 ) -> Option<ExtentResult> {
     let mut stack = Vec::new();
     loop {
-        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+        let Some(call) = syntax.expressions.call_if_present(expression) else {
             return Some(ExtentResult::Value(expression));
         };
         if !call.arguments.is_empty()

@@ -72,6 +72,10 @@ impl<Row> DenseHandleIndex<Row> {
     where
         Row: Default,
     {
+        Self::from_columns(arena)
+    }
+
+    pub(crate) fn from_columns<Column: Default>(arena: &PagedArenaSet<Column>) -> Self {
         let total_count = arena.len();
         if total_count == 0 {
             return Self::empty();

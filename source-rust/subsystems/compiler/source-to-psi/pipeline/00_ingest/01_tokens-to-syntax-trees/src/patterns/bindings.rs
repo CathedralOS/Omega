@@ -673,10 +673,11 @@ fn rewrite_node(
             else {
                 unreachable!("call rewrite plan must match Call expression")
             };
-            let call_ref = std::sync::Arc::make_mut(&mut call);
-            call_ref.callee = new_callee;
-            call_ref.receiver = new_receiver;
-            call_ref.arguments = new_arguments;
+            call.update(|call_ref| {
+                call_ref.callee = new_callee;
+                call_ref.receiver = new_receiver;
+                call_ref.arguments = new_arguments;
+            });
             ExpressionNode::Call(call)
         }
         RewritePlan::Cast(cast) => {
@@ -818,11 +819,9 @@ fn rewrite_node(
     };
 
     let source_span = syntax_trees.expressions.source_span(expression);
-    let rewritten = syntax_trees.expressions.insert(rewritten);
     syntax_trees
         .expressions
-        .set_source_span(rewritten, source_span);
-    rewritten
+        .insert_spanned(rewritten, source_span)
 }
 
 fn rewrite_match_subjects(

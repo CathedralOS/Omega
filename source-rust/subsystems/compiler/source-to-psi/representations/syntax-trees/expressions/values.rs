@@ -8,13 +8,67 @@ use numeric_literals::IntegerLiteral;
 use source_text::SourceSpan;
 
 pub type ExpressionHandle = Handle<ExpressionNode>;
-pub type ExpressionFrontier = PagedArenaFrontier<ExpressionNode>;
+mod columns;
+pub use columns::{CallRow, ExpressionKind};
 
-/// Compact 16-byte storage for expression source spans inside `ExpressionTable`.
-/// Keeps full 64-bit `SourceId` intact while storing Stage 00's `u32` byte offsets
-/// (24B -> 16B, 4 spans per 64B cache line), preserving the exact `SourceSpan` API
-/// and failing closed on offset overflow.
+#[derive(Clone, Copy, Default)]
+pub struct ExpressionFrontier(PagedArenaFrontier<ExpressionKind>);
+impl ExpressionFrontier {
+    pub fn contains(&self, handle: ExpressionHandle) -> bool {
+        self.0.contains(coordinate(handle))
+    }
+}
+fn coordinate<Row>(handle: ExpressionHandle) -> Handle<Row> {
+    Handle::from_parts(handle.arena_index(), handle.generation())
+}
+
+/// A page normally belongs to one source. Keep the full source identity once per
+/// 64 offsets and record only exceptions for synthetic or cross-file expressions.
 #[derive(
+    Debug,
+    Default,
+    Clone,
+    syntax_trees_derive::SyntaxEquivalent,
+    syntax_trees_derive::SyntaxRelocate,
+    record_storage::Record,
+)]
+struct SpanSources {
+    primary: source_text::SourceId,
+    exceptions: Vec<(u8, source_text::SourceId)>,
+}
+
+impl SpanSources {
+    fn coordinate(handle: ExpressionHandle) -> (Handle<Self>, u8) {
+        let slot = handle.arena_index() - 1;
+        (
+            Handle::from_parts(slot / 64 + 1, handle.generation()),
+            (slot % 64) as u8,
+        )
+    }
+
+    fn source(&self, offset: u8) -> source_text::SourceId {
+        self.exceptions
+            .iter()
+            .find(|(position, _)| *position == offset)
+            .map_or(self.primary, |&(_, source)| source)
+    }
+
+    fn set(&mut self, offset: u8, source: source_text::SourceId) {
+        if let Some(position) = self.exceptions.iter().position(|&(slot, _)| slot == offset) {
+            if source == self.primary {
+                self.exceptions.swap_remove(position);
+            } else {
+                self.exceptions[position].1 = source;
+            }
+        } else if source != self.primary {
+            self.exceptions.push((offset, source));
+        }
+    }
+}
+
+/// Cold, checked byte offsets. Source identities are stored separately above.
+#[derive(
+    Debug,
     Clone,
     Copy,
     Default,
@@ -25,31 +79,23 @@ pub type ExpressionFrontier = PagedArenaFrontier<ExpressionNode>;
     record_storage::Record,
 )]
 struct CompactSourceSpan {
-    source_id: source_text::SourceId,
     start: u32,
     end: u32,
-}
-
-impl std::fmt::Debug for CompactSourceSpan {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.to_source_span(), formatter)
-    }
 }
 
 impl CompactSourceSpan {
     #[inline(always)]
     fn from_source_span(span: SourceSpan) -> Self {
         Self {
-            source_id: span.source_id,
             start: u32::try_from(span.span.start).expect("expression span start fits in u32"),
             end: u32::try_from(span.span.end).expect("expression span end fits in u32"),
         }
     }
 
     #[inline(always)]
-    const fn to_source_span(self) -> SourceSpan {
+    const fn to_source_span(self, source_id: source_text::SourceId) -> SourceSpan {
         SourceSpan::new(
-            self.source_id,
+            source_id,
             source_text::Span::new(self.start as usize, self.end as usize),
         )
     }
@@ -57,8 +103,11 @@ impl CompactSourceSpan {
 
 paged_roster! {
     pub struct ExpressionTable => pub(crate) ExpressionTableAppendCheckpoint {
+        arena kinds: ExpressionKind,
+        arena payload_indices: u32,
         arena expressions: ExpressionNode,
         arena source_spans: CompactSourceSpan,
+        arena span_sources: SpanSources,
         arena expression_handles: ExpressionHandle,
         arena identifier_path_members: Identifier,
         arena struct_fields: TableStructLiteralField,
@@ -356,6 +405,8 @@ impl ExpressionTable {
         // The 90th percentile in source/ is one expression per 14 bytes and one
         // path identifier per ~32 bytes.
         let expressions = source_bytes / 14;
+        self.kinds.reserve(expressions);
+        self.payload_indices.reserve(expressions);
         self.expressions.reserve(expressions);
         self.source_spans.reserve(expressions);
         self.expression_handles.reserve(source_bytes / 40);
@@ -474,8 +525,11 @@ impl ExpressionTable {
     }
 
     #[inline]
-    pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
-        self.insert_spanned(expression, SourceSpan::default())
+    pub fn insert(
+        &mut self,
+        expression: ExpressionNode<std::sync::Arc<TableCallExpression>>,
+    ) -> ExpressionHandle {
+        self.insert_spanned(expression.into_stored(), SourceSpan::default())
     }
 
     #[inline]
@@ -484,12 +538,26 @@ impl ExpressionTable {
         expression: ExpressionNode,
         source_span: SourceSpan,
     ) -> ExpressionHandle {
-        let handle = self.expressions.insert(expression);
-        // `source_spans` runs in lockstep with `expressions` so `source_span_handle`
+        let offsets = CompactSourceSpan::from_source_span(source_span);
+        let kind = expression.kind();
+        let payload = self.store_payload(kind, expression);
+        let slot = self.kinds.append(kind);
+        let handle = Handle::from_parts(slot.arena_index(), slot.generation());
+        let index = self.payload_indices.append(payload);
+        debug_assert_eq!(index.arena_index(), handle.arena_index());
+        // `source_spans` runs in lockstep with `kinds` so `source_span_handle`
         // can reuse the exact `(arena_index, generation)` coordinates without a map.
-        let span_handle = self
-            .source_spans
-            .append(CompactSourceSpan::from_source_span(source_span));
+        let span_handle = self.source_spans.append(offsets);
+        let (group, offset) = SpanSources::coordinate(handle);
+        if offset == 0 {
+            let inserted = self.span_sources.append(SpanSources {
+                primary: source_span.source_id,
+                exceptions: Vec::new(),
+            });
+            debug_assert_eq!(inserted, group);
+        } else {
+            self.set_span_source(handle, source_span.source_id);
+        }
         debug_assert_eq!(span_handle.arena_index(), handle.arena_index());
         debug_assert_eq!(span_handle.generation(), handle.generation());
         handle
@@ -497,9 +565,20 @@ impl ExpressionTable {
 
     #[inline]
     pub fn source_span(&self, handle: ExpressionHandle) -> SourceSpan {
+        if !handle.is_valid() {
+            return SourceSpan::default();
+        }
+        let (group, offset) = SpanSources::coordinate(handle);
         self.source_spans
             .get(source_span_handle(handle))
-            .to_source_span()
+            .to_source_span(self.span_sources.get(group).source(offset))
+    }
+
+    fn set_span_source(&mut self, handle: ExpressionHandle, source: source_text::SourceId) {
+        let (group, offset) = SpanSources::coordinate(handle);
+        if self.span_sources.get(group).source(offset) != source {
+            self.span_sources.get_mut(group).set(offset, source);
+        }
     }
 
     #[inline]
@@ -508,6 +587,7 @@ impl ExpressionTable {
             source_span_handle(handle),
             CompactSourceSpan::from_source_span(source_span),
         );
+        self.set_span_source(handle, source_span.source_id);
     }
 
     #[inline]
@@ -608,7 +688,7 @@ impl ExpressionTable {
     }
 
     pub fn contains_expression(&self, handle: ExpressionHandle) -> bool {
-        self.expressions.is_valid(handle)
+        self.kinds.is_valid(coordinate(handle))
     }
 
     #[inline]
@@ -621,7 +701,16 @@ impl ExpressionTable {
 
     #[inline]
     pub fn expression(&self, handle: ExpressionHandle) -> &ExpressionNode {
-        self.expressions.get(handle)
+        // Synthetic calls use the arena's invalid-handle sentinel for an absent callee.
+        if !handle.is_valid() {
+            return self.expressions.get(handle);
+        }
+        let index = *self.payload_indices.get(coordinate(handle));
+        if index == 0 {
+            return self.kind(handle).constant();
+        }
+        self.expressions
+            .get(Handle::from_parts(index, handle.generation()))
     }
 
     /// Recover an authored name with its argument lists and selected members.
@@ -663,7 +752,11 @@ impl ExpressionTable {
     /// A name can share its initial members with a call receiver. A nested
     /// declaration can qualify the full name without qualifying that receiver.
     pub fn qualify_path_head(&mut self, expression: ExpressionHandle, head: Identifier) {
-        match self.expressions.get_mut(expression) {
+        let index = *self.payload_indices.get(coordinate(expression));
+        match self
+            .expressions
+            .get_mut(Handle::from_parts(index, expression.generation()))
+        {
             ExpressionNode::Name { members, .. } => {
                 let mut qualified =
                     HandleSpan::from_parts(self.identifier_path_members.append(head), 1);
@@ -705,11 +798,25 @@ impl ExpressionTable {
     }
 
     pub fn iter_expressions(&self) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> {
-        self.expressions.iter()
+        self.kinds.iter().map(|(slot, _)| {
+            let handle = Handle::from_parts(slot.arena_index(), slot.generation());
+            (handle, self.expression(handle))
+        })
     }
 
     pub fn replace_expression(&mut self, handle: ExpressionHandle, node: ExpressionNode) {
-        *self.expressions.get_mut(handle) = node;
+        let kind = node.kind();
+        let index = *self.payload_indices.get(coordinate(handle));
+        if index != 0 {
+            *self
+                .expressions
+                .get_mut(Handle::from_parts(index, handle.generation())) = node;
+        } else if !kind.is_constant() {
+            assert_eq!(handle.generation(), self.kinds.current_generation());
+            let index = self.store_payload(kind, node);
+            *self.payload_indices.get_mut(coordinate(handle)) = index;
+        }
+        *self.kinds.get_mut(coordinate(handle)) = kind;
     }
 
     pub fn set_call_acknowledgement(
@@ -719,43 +826,43 @@ impl ExpressionTable {
     ) -> bool {
         // Read through the shared page first so non-call handles and unchanged
         // acknowledgements do not trigger copy-on-write page detachment.
-        let ExpressionNode::Call(call) = self.expressions.get(expression) else {
+        let ExpressionNode::Call(call) = self.expression(expression) else {
             return false;
         };
         if call.operational_acknowledgement == acknowledgement {
             return true;
         }
-        let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
+        let ExpressionNode::Call(call) = self.payload_mut(expression) else {
             unreachable!("call kind was checked before acquiring the mutable page")
         };
-        std::sync::Arc::make_mut(call).operational_acknowledgement = acknowledgement;
+        call.update(|row| row.operational_acknowledgement = acknowledgement);
         true
     }
 
     pub fn set_call_runtime_invoke(&mut self, expression: ExpressionHandle) -> SetInvokeResult {
-        let ExpressionNode::Call(call) = self.expressions.get(expression) else {
+        let ExpressionNode::Call(call) = self.expression(expression) else {
             return SetInvokeResult::NotACall;
         };
         if call.is_runtime_invoke {
             return SetInvokeResult::Duplicate;
         }
-        let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
+        let ExpressionNode::Call(call) = self.payload_mut(expression) else {
             unreachable!("call kind was checked before acquiring the mutable page")
         };
-        std::sync::Arc::make_mut(call).is_runtime_invoke = true;
+        call.update(|row| row.is_runtime_invoke = true);
         SetInvokeResult::Set
     }
 
     pub fn expression_count(&self) -> usize {
-        self.expressions.len()
+        self.kinds.len()
     }
 
     pub fn dense_expression_index(&self) -> crate::DenseHandleIndex<ExpressionNode> {
-        crate::DenseHandleIndex::from_arena(&self.expressions)
+        crate::DenseHandleIndex::from_columns(&self.kinds)
     }
 
     pub fn frontier(&self) -> ExpressionFrontier {
-        self.expressions.frontier()
+        ExpressionFrontier(self.kinds.frontier())
     }
 }
 
@@ -798,7 +905,7 @@ impl Default for ExpressionTable {
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
 )]
-pub enum ExpressionNode {
+pub enum ExpressionNode<Call: crate::SyntaxRelocate + crate::SyntaxEquivalent = CallRow> {
     Match(TableMatchExpression),
     Block(TableBlockExpression),
     SavedSubject(TableSavedSubject),
@@ -807,7 +914,7 @@ pub enum ExpressionNode {
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(Handle<TableCastExpression>),
-    Call(std::sync::Arc<TableCallExpression>),
+    Call(Call),
     Float(FloatSpelling),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),

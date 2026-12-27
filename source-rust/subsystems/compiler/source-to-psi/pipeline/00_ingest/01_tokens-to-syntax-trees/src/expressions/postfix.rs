@@ -486,9 +486,10 @@ pub(crate) fn build_call_expression_handle(
         evidence_arguments,
         operational_acknowledgement: Default::default(),
     };
-    Ok(syntax_trees
-        .expressions
-        .insert_spanned(ExpressionNode::Call(std::sync::Arc::new(call)), source))
+    Ok(syntax_trees.expressions.insert_spanned(
+        ExpressionNode::Call(syntax_trees::expression::CallRow::new(call)),
+        source,
+    ))
 }
 
 /// The `::<...>` before a call's `(`. Its own `>` closes the list, and it is

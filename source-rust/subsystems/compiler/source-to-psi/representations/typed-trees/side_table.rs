@@ -1670,7 +1670,7 @@ pub struct TypedSideTable {
     pub expr_result_routes: Vec<u8>,
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
-    binding_references: Vec<(u32, u32)>,
+    binding_references: DenseU32Table,
     pub call_targets: Vec<CallTargetEntry>,
     carrier_domains: Vec<(u32, u32)>,
     build_only_machines: Vec<u32>,
@@ -1688,8 +1688,6 @@ pub struct TypedSideTable {
     coercions_index: SparseEntryIndex,
     #[record(skip)]
     member_fields_index: ExpressionEntryIndex,
-    #[record(skip)]
-    binding_references_index: SparseEntryIndex,
     #[record(skip)]
     call_targets_index: ExpressionEntryIndex,
     #[record(skip)]
@@ -1797,7 +1795,7 @@ impl TypedSideTable {
             expr_result_routes: vec![0; counts.expression_count],
             coercions: Vec::new(),
             member_fields: Vec::new(),
-            binding_references: Vec::new(),
+            binding_references: DenseU32Table::default(),
             call_targets: Vec::new(),
             carrier_domains: Vec::new(),
             qualifications: Qualifications::default(),
@@ -1814,7 +1812,6 @@ impl TypedSideTable {
             metrics: TypedMetrics::default(),
             coercions_index: SparseEntryIndex::default(),
             member_fields_index: ExpressionEntryIndex::Empty,
-            binding_references_index: SparseEntryIndex::default(),
             call_targets_index: ExpressionEntryIndex::Empty,
             trait_method_calls_index: ExpressionEntryIndex::Empty,
             applied_call_arguments_index: SparseEntryIndex::default(),
@@ -1927,22 +1924,18 @@ impl TypedSideTable {
     /// Keep the declaration behind a qualified or generic binding use. Its pooled type
     /// can share a carrier with a differently qualified application.
     pub fn record_binding_reference(&mut self, expression_slot: u32, type_reference_slot: u32) {
-        self.binding_references_index.record(
-            &mut self.binding_references,
-            (expression_slot, type_reference_slot),
-            |entry| entry.0,
-            hash_u32_key,
-        );
+        let encoded = type_reference_slot
+            .checked_add(1)
+            .expect("type reference index fits u32");
+        self.binding_references
+            .ensure_slot_capacity(expression_slot as usize + 1);
+        assert!(self.binding_references.set_raw(expression_slot, encoded));
     }
 
     pub fn binding_reference(&self, expression_slot: u32) -> Option<u32> {
-        let position = self.binding_references_index.find(
-            &self.binding_references,
-            expression_slot,
-            |entry| entry.0,
-            hash_u32_key,
-        )?;
-        Some(self.binding_references[position].1)
+        self.binding_references
+            .get_raw(expression_slot)
+            .map(|encoded| encoded - 1)
     }
 
     /// Records or updates a sparse member-field binding keyed by `expression_slot` in O(1) amortized time.

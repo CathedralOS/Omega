@@ -2117,9 +2117,10 @@ fn preparation_requires_a_layout_route_and_one_type_operand() {
         unreachable!()
     };
     let arg = duplicate.machine_arguments[0].clone();
-    std::sync::Arc::make_mut(&mut duplicate).machine_arguments =
-        std::sync::Arc::from([arg.clone(), arg]);
-    let extra = syntax.expressions.insert(ExpressionNode::Call(duplicate));
+    duplicate.update(|call| call.machine_arguments = std::sync::Arc::from([arg.clone(), arg]));
+    let extra = syntax
+        .expressions
+        .insert_spanned(ExpressionNode::Call(duplicate), Default::default());
     let items = [direct, extra].map(|initializer| {
         syntax.push_root_item(Item::Const(
             ConstSyntax {

@@ -506,8 +506,9 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         sources: &[&'source str],
         slots: &mut [TokenScratch],
         earliest_error: &AtomicUsize,
+        capacity: usize,
     ) -> Result<Vec<TokenStream<'source>>, (usize, LexError)> {
-        let mut streams: Vec<TokenStream<'source>> = Vec::with_capacity(sources.len());
+        let mut streams: Vec<TokenStream<'source>> = Vec::with_capacity(capacity);
         for (offset, (&source, slot)) in sources.iter().zip(slots.iter_mut()).enumerate() {
             let source_index = first_source_index + offset;
             if source_index >= earliest_error.load(Ordering::Relaxed) {
@@ -534,7 +535,7 @@ pub fn lex_units_compact_parallel_reusing<'source>(
     }
 
     if worker_count <= 1 {
-        return lex_compact_stream_batch(0, sources, slots, &earliest_error);
+        return lex_compact_stream_batch(0, sources, slots, &earliest_error, count);
     }
 
     // Contiguous byte-balanced static partitioning: each file `i` always reuses its own
@@ -559,6 +560,7 @@ pub fn lex_units_compact_parallel_reusing<'source>(
                             &sources[range],
                             worker_slots,
                             earliest_error,
+                            worker_slots.len(),
                         ),
                     )
                 }));
@@ -571,6 +573,7 @@ pub fn lex_units_compact_parallel_reusing<'source>(
                     &sources[first],
                     first_slots,
                     &earliest_error,
+                    count,
                 ),
             ));
             for worker in workers {
@@ -607,8 +610,14 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         return Err(error);
     }
 
-    let mut out = Vec::with_capacity(count);
-    for (_, batch) in batch_results {
+    // The caller's partition already occupies the prefix of the final allocation.
+    let mut batches = batch_results.into_iter();
+    let mut out = batches
+        .next()
+        .expect("nonempty batch")
+        .1
+        .expect("first partition succeeded");
+    for (_, batch) in batches {
         out.extend(batch.expect("no batch failed"));
     }
     Ok(out)
