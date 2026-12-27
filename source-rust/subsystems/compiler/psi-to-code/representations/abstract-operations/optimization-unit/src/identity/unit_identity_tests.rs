@@ -282,7 +282,9 @@ fn unit_identity_binds_schedule_entry_scope_geometry_providers_and_facts() {
 fn unit_identity_commits_module_context_attachment() {
     let seed = unit();
     let mut attached = unit();
-    attached.runtime_evidence = Some(Arc::new(RuntimeEvidenceCatalog::from_verified_module(
+    attached.runtime_evidence = Some(Arc::new(RuntimeEvidenceCatalog::from_verified_module_in::<
+        crate::function_ranges::SingleRange,
+    >(
         attached.psi,
         &TerminalModule::for_entry(attached.entry),
     )));

@@ -53,6 +53,12 @@ impl AbstractOperationPlan {
         {
             return Some(function);
         }
+        if let Ok(position) = self
+            .functions
+            .binary_search_by_key(&machine, |function| function.machine)
+        {
+            return Some(&self.functions[position]);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)
@@ -101,8 +107,9 @@ pub use calls::{
 pub mod place_facts;
 pub use place_facts::{
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
-    InlinedProvenanceOrigins, PlaceFact, PlaceRegisterClass, classify_structural_type,
-    compute_function_place_facts,
+    InlinedProvenanceOrigins, PlaceFact, PlaceFactsScratch, PlaceRegisterClass,
+    PlaceTypeClassificationTable, classify_structural_type, compute_function_place_facts,
+    compute_function_place_facts_with_table,
 };
 pub mod control_flow;
 pub use control_flow::{

@@ -41,12 +41,14 @@ fn unsigned_scalar(
     Ok(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_operation(
     operation: &terminal_psi::Operation,
     block: &terminal_psi::Block,
     machine: &TerminalMachine,
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
@@ -62,6 +64,7 @@ pub(super) fn lower_operation(
         machine,
         module,
         packages,
+        type_index,
         storage_types,
         scalar_applications,
         access_view_plans,

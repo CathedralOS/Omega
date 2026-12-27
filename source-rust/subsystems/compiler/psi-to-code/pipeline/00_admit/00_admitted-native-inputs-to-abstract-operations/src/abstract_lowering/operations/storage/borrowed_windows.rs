@@ -7,7 +7,7 @@ use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralPlaceKind, Struc
 use terminal_psi::{
     Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
+    StructuralTypeShape, TerminalMachine,
 };
 
 use crate::abstract_lowering::operations::LoweringError;
@@ -17,8 +17,9 @@ use super::structural_scalar_fields::{exact_parameter_ref, owned_storage_destina
 pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     #[allow(
         clippy::wildcard_enum_match_arm,
@@ -29,7 +30,15 @@ pub(crate) fn lower(
             source,
             path,
             field,
-        } => lower_move(operation, machine, structural_types, *source, path, *field),
+        } => lower_move(
+            operation,
+            machine,
+            type_index,
+            value_types,
+            *source,
+            path,
+            *field,
+        ),
         OperationKind::StoreStructuralField {
             streaming,
             disposition,
@@ -40,7 +49,8 @@ pub(crate) fn lower(
         } => lower_store(
             operation,
             machine,
-            structural_types,
+            type_index,
+            value_types,
             packages.stored_type(machine.id, operation.id),
             *destination,
             *disposition,
@@ -56,7 +66,8 @@ pub(crate) fn lower(
 fn lower_move(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     source: PlaceId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
@@ -83,7 +94,7 @@ fn lower_move(
             "extracted result does not name its exact producer and carrier",
         ));
     }
-    let source = borrowed_window_root(machine, source, StructuralAccess::MutableBorrow)
+    let source = borrowed_window_root(machine, value_types, source, StructuralAccess::MutableBorrow)
     .ok_or_else(|| {
         invalid(&format!(
             "extraction root has no admitted mutable storage: declaration={:?}, signature={:?}, block={:?}, block_claims={:?}",
@@ -94,14 +105,14 @@ fn lower_move(
         ))
     })?;
     let projection = declared_window_projection(
-        structural_types,
+        type_index,
         &source,
         path,
         field,
         StructuralAccess::MutableBorrow,
     )
     .ok_or_else(|| invalid("extraction path has no admitted structural window"))?;
-    let signature = source_signature(machine, source.place())
+    let signature = source_signature(machine, value_types, source.place())
         .ok_or_else(|| invalid("extraction root has no declared source signature"))?;
     let (qualifications, projected) = terminal_psi::StructuralPathQualification::select_restorable(
         signature.qualifications,
@@ -142,10 +153,12 @@ fn lower_move(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_store(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     opened_value_type: Option<StructuralTypeId>,
     destination: PlaceId,
     disposition: terminal_psi::StructuralStoreDisposition,
@@ -165,7 +178,7 @@ fn lower_store(
     }
     if !terminal_semantics::structural_store_value_admitted(
         machine,
-        structural_types.iter(),
+        type_index,
         disposition,
         value.place,
     ) {
@@ -181,17 +194,22 @@ fn lower_store(
             "window store must consume a complete value occurrence",
         ));
     }
-    let destination = borrowed_window_root(machine, destination, disposition.required_access())
-        .ok_or_else(|| invalid("store root has no admitted storage access"))?;
+    let destination = borrowed_window_root(
+        machine,
+        value_types,
+        destination,
+        disposition.required_access(),
+    )
+    .ok_or_else(|| invalid("store root has no admitted storage access"))?;
     let projection = declared_window_projection(
-        structural_types,
+        type_index,
         &destination,
         path,
         field,
         disposition.required_access(),
     )
     .ok_or_else(|| invalid("store path has no admitted structural window"))?;
-    let signature = source_signature(machine, destination.place())
+    let signature = source_signature(machine, value_types, destination.place())
         .ok_or_else(|| invalid("store root has no declared source signature"))?;
     let (required, required_projected) =
         terminal_psi::StructuralPathQualification::select_restorable(
@@ -200,7 +218,7 @@ fn lower_store(
             &projection.path,
         )
         .ok_or_else(|| invalid("store memberships have no exact restorable projection"))?;
-    let Some(source) = source_signature(machine, value.place) else {
+    let Some(source) = source_signature(machine, value_types, value.place) else {
         return Err(invalid("stored value has no declared source signature"));
     };
     let opened_value_type =
@@ -248,6 +266,7 @@ fn lower_store(
 
 fn borrowed_window_root(
     machine: &TerminalMachine,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     place: PlaceId,
     required_access: StructuralAccess,
 ) -> Option<StructuralWindowRoot> {
@@ -286,7 +305,7 @@ fn borrowed_window_root(
         });
     }
     let StructuralScalarStoreDestination::OwnedResult { producer, result } =
-        owned_storage_destination(machine, place)?
+        owned_storage_destination(machine, value_types, place)?
     else {
         return None;
     };
@@ -304,7 +323,7 @@ fn root_window_loan(
 }
 
 fn declared_window_projection(
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: &StructuralWindowRoot,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
@@ -318,13 +337,13 @@ fn declared_window_projection(
         .rposition(|segment| *segment == StructuralPathSegment::Referent)
     {
         let carrier = terminal_semantics::structural_window_projection(
-            structural_types.iter(),
+            type_index,
             root.structural_type(),
             &path[..crossing],
             None,
         )?;
         let StructuralTypeShape::Reference { access, .. } =
-            terminal_psi::find_structural_type(structural_types, carrier.structural_type)?.shape
+            type_index.find(carrier.structural_type)?.shape
         else {
             return None;
         };
@@ -335,7 +354,7 @@ fn declared_window_projection(
         }
     }
     terminal_semantics::structural_window_projection(
-        structural_types.iter(),
+        type_index,
         root.structural_type(),
         path,
         field,
@@ -379,13 +398,13 @@ impl<'declaration> SourceSignature<'declaration> {
 
     pub(crate) fn descriptor_access(
         &self,
-        structural_types: &[terminal_psi::StructuralTypeDeclaration],
+        type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     ) -> StructuralAccess {
         if self.access != StructuralAccess::Owned {
             return self.access;
         }
-        terminal_semantics::descriptor_results::descriptor_value_access(
-            structural_types.iter(),
+        terminal_semantics::descriptor_results::descriptor_value_access_in(
+            type_index,
             self.structural_type,
             self.multiplicity,
         )
@@ -393,10 +412,11 @@ impl<'declaration> SourceSignature<'declaration> {
     }
 }
 
-pub(crate) fn source_signature(
-    machine: &TerminalMachine,
+pub(crate) fn source_signature<'machine>(
+    machine: &'machine TerminalMachine,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     place: PlaceId,
-) -> Option<SourceSignature<'_>> {
+) -> Option<SourceSignature<'machine>> {
     if let Some(declaration) = machine.structural_place(place) {
         match declaration.kind {
             StructuralPlaceKind::Parameter { position } => {
@@ -422,18 +442,19 @@ pub(crate) fn source_signature(
                 if let Some(parameter) = machine.structural_parameter(place) {
                     return Some(SourceSignature::from_parameter(parameter));
                 }
-                let mut establishments = machine.operations().filter_map(|operation| {
-                    let OperationKind::EstablishByteSequenceLiteral {
-                        destination,
-                        qualifications,
-                        ..
-                    } = &operation.kind
-                    else {
-                        return None;
-                    };
-                    (*destination == place && matches!(operation.result, OperationResult::Unit))
-                        .then_some(qualifications)
-                });
+                let mut establishments = value_types
+                    .byte_sequence_establishments()
+                    .iter()
+                    .filter(|&&(destination, _, _)| destination == place)
+                    .filter_map(|&(_, block_index, operation_index)| {
+                        let operation = &machine.blocks[block_index].operations[operation_index];
+                        let OperationKind::EstablishByteSequenceLiteral { qualifications, .. } =
+                            &operation.kind
+                        else {
+                            return None;
+                        };
+                        matches!(operation.result, OperationResult::Unit).then_some(qualifications)
+                    });
                 let qualifications = establishments.next()?;
                 return establishments.next().is_none().then_some(SourceSignature {
                     structural_type,

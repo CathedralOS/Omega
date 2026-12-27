@@ -150,6 +150,76 @@ fn classify_structural_type_depth(
     }
 }
 
+/// Precomputed `(byte_size, alignment, PlaceRegisterClass)` table indexed by
+/// `StructuralTypeDeclaration` position so per-machine `PlaceFact` construction
+/// resolves structural types in O(1) without recursive rescans.
+pub struct PlaceTypeClassificationTable {
+    dense: bool,
+    sorted_ids: Vec<(StructuralTypeId, usize)>,
+    entries: Vec<(u32, u16, PlaceRegisterClass)>,
+}
+
+impl PlaceTypeClassificationTable {
+    pub fn new(structural_types: &[StructuralTypeDeclaration]) -> Self {
+        let dense = structural_types
+            .iter()
+            .enumerate()
+            .all(|(position, declaration)| declaration.id.get() == (position as u64) + 1);
+        let sorted_ids = if dense {
+            Vec::new()
+        } else {
+            let mut pairs: Vec<(StructuralTypeId, usize)> = structural_types
+                .iter()
+                .enumerate()
+                .map(|(position, declaration)| (declaration.id, position))
+                .collect();
+            if !pairs.is_sorted_by_key(|&(id, _)| id) {
+                pairs.sort_unstable_by_key(|&(id, _)| id);
+            }
+            pairs
+        };
+        let entries = structural_types
+            .iter()
+            .map(|declaration| classify_structural_type(structural_types, declaration.id))
+            .collect();
+        Self {
+            dense,
+            sorted_ids,
+            entries,
+        }
+    }
+
+    #[inline]
+    fn classify(&self, structural_type: StructuralTypeId) -> (u32, u16, PlaceRegisterClass) {
+        if self.dense {
+            if let Some(slot) = (structural_type.get() as usize).checked_sub(1)
+                && let Some(&entry) = self.entries.get(slot)
+            {
+                return entry;
+            }
+            return (0, 1, PlaceRegisterClass::Aggregate);
+        }
+        self.sorted_ids
+            .binary_search_by_key(&structural_type, |&(candidate, _)| candidate)
+            .ok()
+            .map_or((0, 1, PlaceRegisterClass::Aggregate), |position| {
+                self.entries[self.sorted_ids[position].1]
+            })
+    }
+}
+
+/// Reusable scratch buffers for `compute_function_place_facts_with_table`.
+#[derive(Default)]
+pub struct PlaceFactsScratch {
+    facts: Vec<PlaceFact>,
+    place_slots: Vec<u32>,
+    escaped_places: Vec<PlaceId>,
+    owned_call_arguments: Vec<PlaceId>,
+    shared_ref_sources: Vec<(PlaceId, PlaceId)>,
+    field_shared_ref_sources: Vec<(PlaceId, PlaceId)>,
+    newly_escaped: Vec<PlaceId>,
+}
+
 /// Computes the dense sorted `PlaceFact` table for `function` from its
 /// structural declarations and operations. Exhaustive over all 104
 /// `AbstractOperation` variants (zero wildcard arms).
@@ -157,10 +227,51 @@ pub fn compute_function_place_facts(
     function: &AbstractFunction,
     structural_types: &[StructuralTypeDeclaration],
 ) -> std::sync::Arc<[PlaceFact]> {
-    let mut facts: Vec<PlaceFact> = Vec::new();
+    let mut scratch = PlaceFactsScratch::default();
+    compute_function_place_facts_inner(
+        function,
+        structural_types,
+        &mut scratch,
+        |structural_type| classify_structural_type(structural_types, structural_type),
+    )
+}
+
+/// Computes the dense sorted `PlaceFact` table for `function` using a
+/// module-wide precomputed `PlaceTypeClassificationTable` and reusable worker scratch.
+pub fn compute_function_place_facts_with_table(
+    function: &AbstractFunction,
+    structural_types: &[StructuralTypeDeclaration],
+    type_table: &PlaceTypeClassificationTable,
+    scratch: &mut PlaceFactsScratch,
+) -> std::sync::Arc<[PlaceFact]> {
+    compute_function_place_facts_inner(function, structural_types, scratch, |structural_type| {
+        type_table.classify(structural_type)
+    })
+}
+
+fn compute_function_place_facts_inner(
+    function: &AbstractFunction,
+    structural_types: &[StructuralTypeDeclaration],
+    scratch: &mut PlaceFactsScratch,
+    classify: impl Fn(StructuralTypeId) -> (u32, u16, PlaceRegisterClass),
+) -> std::sync::Arc<[PlaceFact]> {
+    let PlaceFactsScratch {
+        facts,
+        place_slots,
+        escaped_places,
+        owned_call_arguments,
+        shared_ref_sources,
+        field_shared_ref_sources,
+        newly_escaped,
+    } = scratch;
+    facts.clear();
+    place_slots.clear();
+    escaped_places.clear();
+    owned_call_arguments.clear();
+    shared_ref_sources.clear();
+    field_shared_ref_sources.clear();
     const INLINE_PLACE_LIMIT: usize = 16;
     const EMPTY_PLACE_SLOT: u32 = u32::MAX;
-    let mut place_slots: Vec<u32> = Vec::new();
 
     let hash_place = |place: PlaceId| -> u64 {
         let mut mixed = place.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -205,8 +316,7 @@ pub fn compute_function_place_facts(
             facts[row].escapes_address |= escapes_address;
             return;
         }
-        let (byte_size, alignment, reg_class) =
-            classify_structural_type(structural_types, structural_type);
+        let (byte_size, alignment, reg_class) = classify(structural_type);
         let next_row = facts.len();
         facts.push(PlaceFact {
             place,
@@ -219,11 +329,11 @@ pub fn compute_function_place_facts(
         if place_slots.is_empty() {
             if facts.len() > INLINE_PLACE_LIMIT {
                 let target_len = (facts.len() * 2).next_power_of_two().max(64);
-                rebuild_slots(&facts, &mut place_slots, target_len);
+                rebuild_slots(facts, place_slots, target_len);
             }
         } else if facts.len() * 2 >= place_slots.len() {
             let target_len = place_slots.len() * 2;
-            rebuild_slots(&facts, &mut place_slots, target_len);
+            rebuild_slots(facts, place_slots, target_len);
         } else {
             let mask = place_slots.len() - 1;
             let mut cursor = (hash_place(place) as usize) & mask;
@@ -248,10 +358,6 @@ pub fn compute_function_place_facts(
         }
     }
 
-    let mut escaped_places: Vec<PlaceId> = Vec::new();
-    let mut owned_call_arguments: Vec<PlaceId> = Vec::new();
-    let mut shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
-    let mut field_shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
     for block in &function.blocks {
         for operation in &block.operations {
             match operation {
@@ -370,9 +476,7 @@ pub fn compute_function_place_facts(
                             shared_ref_sources.push((result.place, source.place));
                         } else if source.path.iter().all(|segment| {
                             matches!(segment, terminal_psi::StructuralPathSegment::Field(_))
-                        }) && !classify_structural_type(structural_types, referent)
-                            .2
-                            .is_float()
+                        }) && !classify(referent).2.is_float()
                         {
                             field_shared_ref_sources.push((result.place, source.place));
                         } else {
@@ -557,10 +661,11 @@ pub fn compute_function_place_facts(
         }
     }
 
+    drop(register);
     if facts.len() > 1 {
         facts.sort_unstable_by_key(|entry| entry.place);
     }
-    for argument_place in owned_call_arguments {
+    for &argument_place in owned_call_arguments.iter() {
         let is_direct_vector = facts
             .binary_search_by_key(&argument_place, |entry| entry.place)
             .ok()
@@ -576,7 +681,7 @@ pub fn compute_function_place_facts(
             escaped_places.push(argument_place);
         }
     }
-    for (reference_place, source_place) in field_shared_ref_sources {
+    for &(reference_place, source_place) in field_shared_ref_sources.iter() {
         let non_float_source = facts
             .binary_search_by_key(&source_place, |entry| entry.place)
             .ok()
@@ -591,8 +696,8 @@ pub fn compute_function_place_facts(
         loop {
             escaped_places.sort_unstable();
             escaped_places.dedup();
-            let mut newly_escaped = Vec::new();
-            for &(ref_place, src_place) in &shared_ref_sources {
+            newly_escaped.clear();
+            for &(ref_place, src_place) in shared_ref_sources.iter() {
                 if escaped_places.binary_search(&ref_place).is_ok()
                     && escaped_places.binary_search(&src_place).is_err()
                 {
@@ -602,15 +707,15 @@ pub fn compute_function_place_facts(
             if newly_escaped.is_empty() {
                 break;
             }
-            escaped_places.extend(newly_escaped);
+            escaped_places.extend(newly_escaped.iter().copied());
         }
     }
-    for place in escaped_places {
+    for &place in escaped_places.iter() {
         if let Ok(index) = facts.binary_search_by_key(&place, |entry| entry.place) {
             facts[index].escapes_address = true;
         }
     }
-    facts.into()
+    std::sync::Arc::from(facts.as_slice())
 }
 
 #[cfg(test)]

@@ -28,30 +28,48 @@ use semantic_vocabulary::StructuralPlaceKind;
 use terminal_psi::{StructuralTypeDeclaration, TerminalMachine};
 use terminator::lower_terminator;
 
-pub(super) fn lower_machine(
-    module: &terminal_psi::TerminalModule,
-    machine: &TerminalMachine,
+#[derive(Default)]
+pub(super) struct MachineLoweringScratch<'module> {
+    byte_sequence_literals: Vec<StructuralLiteral<'module>>,
+    unit_affine_locals: Vec<StructuralLiteral<'module>>,
+    lowered_unit_affine_locals: Vec<LoweredAffineLocal>,
+    place_facts: abstract_operations::PlaceFactsScratch,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_machine<'module>(
+    module: &'module terminal_psi::TerminalModule,
+    machine: &'module TerminalMachine,
     structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
+    place_type_table: &abstract_operations::PlaceTypeClassificationTable,
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     value_types: &ValueTypeTable,
+    scratch: &mut MachineLoweringScratch<'module>,
 ) -> Result<AbstractFunction, LoweringError> {
     let result = machine.result.scalar();
     let mut lowered_blocks = Vec::with_capacity(machine.blocks.len());
-    let mut byte_sequence_literals = Vec::new();
-    let mut unit_affine_locals = Vec::new();
+    scratch.byte_sequence_literals.clear();
+    scratch.unit_affine_locals.clear();
+    scratch.lowered_unit_affine_locals.clear();
     for place in &machine.structural_places {
         match place.kind {
             StructuralPlaceKind::ByteSequenceLiteral {
                 declaration_ordinal,
                 structural_type,
-            } => byte_sequence_literals.push((place, declaration_ordinal, structural_type)),
+            } => scratch
+                .byte_sequence_literals
+                .push((place, declaration_ordinal, structural_type)),
             StructuralPlaceKind::TrivialAffineLocal {
                 declaration_ordinal,
                 structural_type,
                 ..
-            } => unit_affine_locals.push((place, declaration_ordinal, structural_type)),
+            } => scratch
+                .unit_affine_locals
+                .push((place, declaration_ordinal, structural_type)),
             StructuralPlaceKind::Parameter { .. }
             | StructuralPlaceKind::BlockParameter { .. }
             | StructuralPlaceKind::Result
@@ -59,9 +77,7 @@ pub(super) fn lower_machine(
             | StructuralPlaceKind::ProviderAttachment { .. } => {}
         }
     }
-    let mut lowered_unit_affine_locals = Vec::new();
     let mut return_sources = None;
-    let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(structural_types);
 
     for block in &machine.blocks {
         let mut operations = Vec::with_capacity(block.operations.len() + 1);
@@ -72,13 +88,14 @@ pub(super) fn lower_machine(
                 machine,
                 module,
                 packages,
-                &storage_types,
+                type_index,
+                storage_types,
                 scalar_applications,
                 &module.access.access_view_plans,
                 value_types,
-                &byte_sequence_literals,
-                &unit_affine_locals,
-                &mut lowered_unit_affine_locals,
+                &scratch.byte_sequence_literals,
+                &scratch.unit_affine_locals,
+                &mut scratch.lowered_unit_affine_locals,
                 &mut operations,
             )?;
         }
@@ -88,6 +105,7 @@ pub(super) fn lower_machine(
             machine,
             result,
             structural_types,
+            value_types,
             inhabitation,
             &mut return_sources,
             &mut operations,
@@ -139,7 +157,11 @@ pub(super) fn lower_machine(
         place_facts: Default::default(),
         inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),
     };
-    function.place_facts =
-        abstract_operations::compute_function_place_facts(&function, structural_types);
+    function.place_facts = abstract_operations::compute_function_place_facts_with_table(
+        &function,
+        structural_types,
+        place_type_table,
+        &mut scratch.place_facts,
+    );
     Ok(function)
 }

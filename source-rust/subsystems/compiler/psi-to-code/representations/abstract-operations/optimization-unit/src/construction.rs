@@ -280,25 +280,55 @@ fn build_psi_optimization_unit_unhashed<Workers: crate::function_ranges::Functio
             check_machine_order(&plan.functions)?;
             let mut functions = Vec::with_capacity(plan.functions.len());
             let mut row_digests = Vec::with_capacity(plan.functions.len());
-            let parts = crate::function_ranges::map_chunks_mut::<Workers, _, _>(
-                &mut plan.functions,
-                |chunk| {
-                    let mut rows = Vec::with_capacity(chunk.len());
-                    let mut digests = Vec::with_capacity(chunk.len());
-                    for function in chunk {
-                        // Hash the intact body before moving its blocks. Keep
-                        // the digest and its row in the same ordered range.
-                        digests.push(super::identity::unit_encoding::function_row_digest(
-                            function,
-                        ));
-                        rows.push(reconstruct_psi_optimization_function_seed_taking_inner(
+            let worker_count = Workers::workers();
+            let chunks: Vec<&mut [AbstractFunction]> =
+                if worker_count <= 1 || plan.functions.len() <= 1 {
+                    if plan.functions.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![plan.functions.as_mut_slice()]
+                    }
+                } else {
+                    let ranges = crate::function_ranges::instruction_ranges(
+                        plan.functions.iter().map(|function| {
+                            function
+                                .blocks
+                                .iter()
+                                .map(|block| block.operations.len())
+                                .sum::<usize>()
+                                .max(1)
+                        }),
+                        worker_count,
+                    );
+                    let mut remaining = plan.functions.as_mut_slice();
+                    let mut split_chunks = Vec::with_capacity(ranges.len());
+                    for (range, _) in ranges {
+                        let (head, tail) = remaining.split_at_mut(range.len());
+                        split_chunks.push(head);
+                        remaining = tail;
+                    }
+                    split_chunks
+                };
+            let parts = Workers::map(chunks, |chunk| {
+                let mut rows = Vec::with_capacity(chunk.len());
+                let mut digests = Vec::with_capacity(chunk.len());
+                let mut scratch_uses = Vec::new();
+                for function in chunk {
+                    // Hash the intact body before moving its blocks. Keep
+                    // the digest and its row in the same ordered range.
+                    digests.push(super::identity::unit_encoding::function_row_digest(
+                        function,
+                    ));
+                    rows.push(
+                        reconstruct_psi_optimization_function_seed_taking_with_scratch(
                             function,
                             include_structural_places,
-                        )?);
-                    }
-                    Ok::<_, OptimizationUnitBuildError>((rows, digests))
-                },
-            );
+                            &mut scratch_uses,
+                        )?,
+                    );
+                }
+                Ok::<_, OptimizationUnitBuildError>((rows, digests))
+            });
             for part in parts {
                 let (rows, digests) = part?;
                 functions.extend(rows);
@@ -410,10 +440,12 @@ fn reconstruct_psi_optimization_function_seed_inner(
     function: &AbstractFunction,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    let mut scratch_uses = Vec::new();
     reconstruct_psi_optimization_function_seed_with(
         function,
         function.blocks.as_slice(),
         include_structural_places,
+        &mut scratch_uses,
     )
 }
 
@@ -421,11 +453,25 @@ fn reconstruct_psi_optimization_function_seed_taking_inner(
     function: &mut AbstractFunction,
     include_structural_places: bool,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    let mut scratch_uses = Vec::new();
+    reconstruct_psi_optimization_function_seed_taking_with_scratch(
+        function,
+        include_structural_places,
+        &mut scratch_uses,
+    )
+}
+
+fn reconstruct_psi_optimization_function_seed_taking_with_scratch(
+    function: &mut AbstractFunction,
+    include_structural_places: bool,
+    scratch_uses: &mut Vec<ValueUse>,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
     let source_blocks = std::mem::take(&mut function.blocks);
     reconstruct_psi_optimization_function_seed_with(
         function,
         source_blocks,
         include_structural_places,
+        scratch_uses,
     )
 }
 
@@ -433,26 +479,12 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
     function: &AbstractFunction,
     source_blocks: S,
     include_structural_places: bool,
+    scratch_uses: &mut Vec<ValueUse>,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
     let block_slice = source_blocks.as_slice();
     if block_slice.is_empty() {
         return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
     }
-    let mut previous_block = None;
-    let mut block_structural_param_count = 0usize;
-    let mut operation_count = 0usize;
-    for entry in block_slice {
-        if previous_block.is_some_and(|previous| previous >= entry.block) {
-            return Err(OptimizationUnitBuildError::UnorderedBlock(
-                function.machine,
-                entry.block,
-            ));
-        }
-        previous_block = Some(entry.block);
-        block_structural_param_count += entry.structural_parameters.len();
-        operation_count += entry.operations.len();
-    }
-
     let parameters = function
         .parameters
         .iter()
@@ -471,9 +503,7 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
     let mut facts = Vec::new();
     let result_count = usize::from(function.result.structural().is_some());
     let mut structural_places = if include_structural_places {
-        let mut places = Vec::with_capacity(
-            function.structural_parameters.len() + result_count + block_structural_param_count,
-        );
+        let mut places = Vec::with_capacity(function.structural_parameters.len() + result_count);
         places.extend(function.structural_parameters.iter().map(|parameter| {
             StructuralPlaceDeclaration {
                 id: parameter.place,
@@ -496,8 +526,7 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
         function.structural_parameters.len()
             + function.entry_claims.len()
             + result_count
-            + block_structural_param_count
-            + operation_count,
+            + block_slice.len().saturating_mul(2),
     );
     declared_places.extend(
         function
@@ -509,10 +538,15 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
     if let Some(result) = function.result.structural() {
         declared_places.push(result.place);
     }
-    // Assign strictly sequential effect tokens across blocks and nodes in
-    // linear order so each node's output token feeds the next node's input.
-    let mut effect_token = 0u64;
+    let mut previous_block = None;
     for entry in block_slice {
+        if previous_block.is_some_and(|previous| previous >= entry.block) {
+            return Err(OptimizationUnitBuildError::UnorderedBlock(
+                function.machine,
+                entry.block,
+            ));
+        }
+        previous_block = Some(entry.block);
         for parameter in &entry.structural_parameters {
             if include_structural_places {
                 structural_places.push(StructuralPlaceDeclaration {
@@ -526,7 +560,9 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
             declared_places.push(parameter.place);
         }
     }
-    let mut scratch_uses = Vec::new();
+    // Assign strictly sequential effect tokens across blocks and nodes in
+    // linear order so each node's output token feeds the next node's input.
+    let mut effect_token = 0u64;
     let mut blocks = Vec::with_capacity(block_slice.len());
     for (block_id, block_parameters, structural_parameters, operations) in
         source_blocks.into_block_parts()
@@ -572,7 +608,7 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
                     node,
                 });
             });
-            let uses = InlineList::from_slice_cloned(&scratch_uses);
+            let uses = InlineList::from_slice_cloned(scratch_uses);
             collect_places(&operation, &mut declared_places);
             if include_structural_places {
                 collect_operation_structural_places(&operation, &mut structural_places);
@@ -622,12 +658,9 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
         declared_places,
         entry_claim_declarations: std::sync::Arc::clone(&function.entry_claims),
         block_entry_claims: std::sync::Arc::clone(&function.block_entry_claims),
-        content_entry_claims: Vec::new(),
-        verified_contract: None,
-        evidence_contract_lanes: Vec::new(),
+        contract_custody_digest: None,
         entry_claims,
         published_service_ceiling: std::sync::Arc::clone(&function.published_service_ceiling),
-        declared_service_reach: Vec::new(),
         facts,
         blocks,
     })
@@ -2184,10 +2217,7 @@ fn merge_refreshed_functions(
                 rebuilt.structural_places = merged.into();
             }
         }
-        rebuilt.content_entry_claims = std::mem::take(&mut previous.content_entry_claims);
-        rebuilt.verified_contract = previous.verified_contract.take();
-        rebuilt.evidence_contract_lanes = std::mem::take(&mut previous.evidence_contract_lanes);
-        rebuilt.declared_service_reach = std::mem::take(&mut previous.declared_service_reach);
+        rebuilt.contract_custody_digest = previous.contract_custody_digest.take();
         *previous = rebuilt;
         if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
             *slot = digest;

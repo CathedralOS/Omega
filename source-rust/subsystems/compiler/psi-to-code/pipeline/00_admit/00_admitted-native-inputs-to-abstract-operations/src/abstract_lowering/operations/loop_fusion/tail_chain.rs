@@ -146,12 +146,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
         return None;
     }
 
-    // Header must have exactly 2 predecessors: entry and body.
-    let preds = build_predecessor_map(function)?;
-    let header_preds = preds.get(header_id)?;
-    if header_preds.len() != 2 {
-        return None;
-    }
+    // Check header terminator shape before building predecessor tables.
     let header = function.block(*header_id)?;
     let AbstractOperation::Conditional {
         condition,
@@ -164,6 +159,12 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     if !is_only_retire_home(&when_true.cleanup_actions)
         || !is_only_retire_home(&when_false.cleanup_actions)
     {
+        return None;
+    }
+    // Header must have exactly 2 predecessors: entry and body.
+    let preds = build_predecessor_map(function)?;
+    let header_preds = preds.get(header_id)?;
+    if header_preds.len() != 2 {
         return None;
     }
 
@@ -530,18 +531,31 @@ fn find_fusable_tail_chain(
     entry: MachineId,
     exposed_machines: &[MachineId],
 ) -> Option<TailChainFusionPlan> {
-    // A pair requires distinct unit machines with a jump into each loop.
-    let mut candidates = functions.iter().filter(|function| {
-        function.result == AbstractFunctionResult::Unit
-            && function.block_entry_claims.is_empty()
+    // Recognize candidate single-loop machines first; most programs have zero
+    // tail-chained loop pairs, so checking this up front avoids scanning every
+    // operation in the module inside `Calls::collect`.
+    let mut candidate_loops: Vec<(MachineId, usize, SingleLoopMachine)> = Vec::new();
+    for (function_index, func) in functions.iter().enumerate() {
+        if let Some(slm) = recognize_single_loop_machine(func) {
+            candidate_loops.push((func.machine, function_index, slm));
+        }
+    }
+    if candidate_loops.len() < 2 {
+        return None;
+    }
+    let has_tail_call_loop_pair = candidate_loops.iter().any(|(machine_id, _, loop_info)| {
+        *machine_id != entry
             && matches!(
-                function
-                    .block(function.entry)
-                    .and_then(|block| block.operations.last()),
-                Some(AbstractOperation::Jump { .. })
+                &loop_info.exit,
+                MachineLoopExit::TailCall { callee, .. }
+                    if *callee != *machine_id
+                        && candidate_loops.iter().any(|(other_id, _, _)| other_id == callee)
             )
     });
-    candidates.nth(1)?;
+    if !has_tail_call_loop_pair {
+        return None;
+    }
+
     let calls = Calls::collect(functions, exposed_machines)?;
     let reachable = calls.reachable(entry, exposed_machines);
     let noop_machines: FlatSet<MachineId> = functions
@@ -550,12 +564,9 @@ fn find_fusable_tail_chain(
         .map(|function| function.machine)
         .collect();
     let mut loops: FlatMap<MachineId, (usize, SingleLoopMachine)> = FlatMap::new();
-    for (function_index, func) in functions.iter().enumerate() {
-        if !reachable.contains(func.machine) {
-            continue;
-        }
-        if let Some(slm) = recognize_single_loop_machine(func) {
-            loops.insert(func.machine, (function_index, slm));
+    for (machine_id, function_index, loop_info) in candidate_loops {
+        if reachable.contains(machine_id) {
+            loops.insert(machine_id, (function_index, loop_info));
         }
     }
 

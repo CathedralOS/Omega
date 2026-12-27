@@ -13,12 +13,15 @@ use crate::abstract_lowering::operations::LoweringError;
 
 use super::borrowed_windows::source_signature;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
     module: &terminal_psi::TerminalModule,
     structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     source: PlaceId,
     path: StructuralCopyPath,
 ) -> Result<AbstractOperation, LoweringError> {
@@ -31,11 +34,11 @@ pub(crate) fn lower(
         .result
         .structural()
         .ok_or_else(|| invalid("copy has no structural result"))?;
-    let signature = source_signature(machine, source)
+    let signature = source_signature(machine, value_types, source)
         .ok_or_else(|| invalid("copy source has no retained signature"))?;
     // Affine results are normally uncopyable, except copyable shared-descriptor carriers that duplicate without violating affinity.
     let shared_descriptor_copy = result.multiplicity == StructuralMultiplicity::Affine
-        && terminal_semantics::is_copyable_carrier(structural_types.iter(), result.structural_type);
+        && terminal_semantics::is_copyable_carrier(type_index, result.structural_type);
     if (result.multiplicity != StructuralMultiplicity::Unrestricted && !shared_descriptor_copy)
         || !result.qualification_establishments.is_empty()
         || !result.claims.is_empty()
@@ -55,13 +58,13 @@ pub(crate) fn lower(
     }
     let selected_type = match &path {
         StructuralCopyPath::Ordinary(path) => terminal_semantics::runtime_structural_copy_type(
-            structural_types.iter(),
+            type_index,
             signature.structural_type,
             path,
             Some(result.structural_type),
         ),
         StructuralCopyPath::Case(path) => terminal_semantics::canonical_case_leaf_type(
-            structural_types.iter(),
+            type_index,
             signature.structural_type,
             path,
         ),
@@ -85,14 +88,14 @@ pub(crate) fn lower(
         };
     let occurrence_access = match &path {
         StructuralCopyPath::Ordinary(path) if path.is_empty() => {
-            Some(signature.descriptor_access(structural_types))
+            Some(signature.descriptor_access(type_index))
         }
         StructuralCopyPath::Ordinary(_) | StructuralCopyPath::Case(_) => None,
     };
     if selected_type != expected_type
         && package_storage_type.is_none()
         && !terminal_semantics::shared_descriptor_copy_matches(
-            structural_types.iter(),
+            type_index,
             selected_type,
             occurrence_access,
             expected_type,
@@ -101,12 +104,7 @@ pub(crate) fn lower(
         && terminal_semantics::quotients::quotient_copy_adaptation(module, machine, operation)
             .is_none()
     {
-        if !byte_carrier_leaf_copy(
-            structural_types,
-            signature.structural_type,
-            &path,
-            expected_type,
-        ) {
+        if !byte_carrier_leaf_copy(type_index, signature.structural_type, &path, expected_type) {
             return Err(invalid("copy result type does not match the selected leaf"));
         }
         // This operation copies the entire byte window without decoding its fields.
@@ -135,7 +133,7 @@ pub(crate) fn lower(
 
 // Allows reading a scalar-layout record directly from a literal-length `u8` fixed array at a fixed index, provided the layout fits within the array bounds.
 fn byte_carrier_leaf_copy(
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
     path: &StructuralCopyPath,
     expected: StructuralTypeId,
@@ -146,15 +144,12 @@ fn byte_carrier_leaf_copy(
     let Some((StructuralPathSegment::FixedIndex(index), prefix)) = path.split_last() else {
         return false;
     };
-    let Some(parent) = terminal_semantics::runtime_structural_copy_type(
-        structural_types.iter(),
-        root,
-        prefix,
-        None,
-    ) else {
+    let Some(parent) =
+        terminal_semantics::runtime_structural_copy_type(type_index, root, prefix, None)
+    else {
         return false;
     };
-    let Some(declaration) = terminal_psi::find_structural_type(structural_types, parent) else {
+    let Some(declaration) = type_index.find(parent) else {
         return false;
     };
     let StructuralTypeShape::FixedArray {
@@ -166,14 +161,13 @@ fn byte_carrier_leaf_copy(
     };
     let byte_type =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
-    if !terminal_psi::find_structural_type(structural_types, *element)
+    if !type_index
+        .find(*element)
         .is_some_and(|candidate| candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type))
     {
         return false;
     }
-    let Some(layout) =
-        terminal_semantics::byte_carrier_scalar_layout(structural_types.iter(), expected)
-    else {
+    let Some(layout) = terminal_semantics::byte_carrier_scalar_layout(type_index, expected) else {
         return false;
     };
     layout.fits_at(*index, *length)

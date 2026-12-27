@@ -99,7 +99,7 @@ fn encode_unit(bytes: &mut CanonicalBytes, unit: &PsiOptimizationUnit) {
 // Zero-allocation 256-bit word-width deterministic sponge for in-process
 // optimization-unit content identity. Avoids per-field LE byte packing,
 // 8 KiB heap buffering, and cryptographic BLAKE3 compression overhead.
-pub(super) struct FastDigest256 {
+pub(crate) struct FastDigest256 {
     lane0: u64,
     lane1: u64,
     lane2: u64,
@@ -125,7 +125,7 @@ impl FastDigest256 {
     const P3: u64 = 0x85eb_ca77_c2b2_ae63;
 
     #[inline(always)]
-    fn new(domain: &[u8]) -> Self {
+    pub(crate) fn new(domain: &[u8]) -> Self {
         let mut digest = Self {
             lane0: 0x243f_6a88_85a3_08d3,
             lane1: 0x1319_8a2e_0370_7344,
@@ -165,21 +165,31 @@ impl FastDigest256 {
     }
 
     #[inline(always)]
-    pub(super) fn absorb_word(&mut self, word: u64, salt: u64) {
-        let slot = self.buffered;
-        self.buffer[slot] = word ^ salt;
-        let next = slot + 1;
-        if next == 4 {
-            let [w0, w1, w2, w3] = self.buffer;
-            self.buffered = 0;
-            self.mix_four(w0, w1, w2, w3);
-        } else {
-            self.buffered = next;
+    pub(crate) fn absorb_word(&mut self, word: u64, salt: u64) {
+        let mixed = word ^ salt;
+        match self.buffered {
+            0 => {
+                self.buffer[0] = mixed;
+                self.buffered = 1;
+            }
+            1 => {
+                self.buffer[1] = mixed;
+                self.buffered = 2;
+            }
+            2 => {
+                self.buffer[2] = mixed;
+                self.buffered = 3;
+            }
+            _ => {
+                let [w0, w1, w2, _] = self.buffer;
+                self.buffered = 0;
+                self.mix_four(w0, w1, w2, mixed);
+            }
         }
     }
 
     #[inline]
-    pub(super) fn absorb_bytes(&mut self, bytes: &[u8]) {
+    pub(crate) fn absorb_bytes(&mut self, bytes: &[u8]) {
         const CHUNK_SALT: u64 = 0x94d0_49bb_1331_11eb;
         let len = bytes.len() as u64;
         self.absorb_word(len, 0x517c_c1b7_2722_0a95);
@@ -213,7 +223,7 @@ impl FastDigest256 {
         }
     }
 
-    fn finish(mut self) -> [u8; 32] {
+    pub(crate) fn finish(mut self) -> [u8; 32] {
         let total = self.words.wrapping_add(self.buffered as u64);
         let remaining = self.buffered;
         if remaining > 0 {
@@ -343,19 +353,23 @@ impl CanonicalBytes {
         }
     }
 
+    #[inline(always)]
     pub(super) fn id(&mut self, value: impl NumericId) {
         self.u64(value.get());
     }
 
+    #[inline(always)]
     pub(super) fn len(&mut self, len: usize) {
         self.u64(u64::try_from(len).expect("canonical optimization-unit length fits u64"));
     }
 
+    #[inline(always)]
     pub(super) fn string(&mut self, value: &str) {
         self.len(value.len());
         self.bytes(value.as_bytes());
     }
 
+    #[inline(always)]
     pub(super) fn slice<T>(&mut self, values: &[T], encode: impl Fn(&mut Self, &T)) {
         self.len(values.len());
         for value in values {

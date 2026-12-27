@@ -33,12 +33,14 @@ fn value_bindings(parameters: &[ValueDeclaration], arguments: &[ValueId]) -> Vec
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_terminator<'machine>(
     module: &terminal_psi::TerminalModule,
     block: &terminal_psi::Block,
     machine: &'machine TerminalMachine,
     result: Option<ValueDeclaration>,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
     return_sources: &mut Option<terminal_semantics::normal_completion::ReturnSources<'machine>>,
     operations: &mut Vec<AbstractOperation>,
@@ -230,6 +232,23 @@ pub(super) fn lower_terminator<'machine>(
                 machine: machine.id,
                 edge: *edge,
             };
+            // Fast path: when all scalar/place/operation identities in this
+            // machine are strictly unique and `source` resolves directly to
+            // the declared structural result type, skip building whole-machine
+            // `ReturnSources` tables and module-wide `Inhabitation` state.
+            if value_types.can_fast_validate_return_structural()
+                && let Some(expected) = machine.result.structural()
+                && fast_matching_structural_return(machine, *source, expected.structural_type)
+            {
+                operations.push(AbstractOperation::ReturnStructural {
+                    psi_edge: *edge,
+                    source: *source,
+                    returned_claims: returned_claims.clone(),
+                    trivial_affine_locals: Vec::new(),
+                    cleanup_actions: runtime_cleanup_actions(module, cleanup_actions),
+                });
+                return Ok(());
+            }
             let sources = match return_sources {
                 Some(existing) => existing,
                 None => {
@@ -323,6 +342,67 @@ pub(super) fn lower_terminator<'machine>(
         }
     }
     Ok(())
+}
+
+/// Mirrors `ReturnSources::new` + `structural_place_type` for a single
+/// `source` place when `value_types.can_fast_validate_return_structural()`
+/// already proved uniqueness of all executable scalars, structural sources,
+/// places, and operations in `machine`.
+fn fast_matching_structural_return(
+    machine: &TerminalMachine,
+    place_id: semantic_vocabulary::PlaceId,
+    expected_type: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let Some(place) = machine.structural_place(place_id) else {
+        return false;
+    };
+    match place.kind {
+        semantic_vocabulary::StructuralPlaceKind::Parameter { position } => {
+            let Some(parameter) = machine
+                .structural_parameters
+                .get(position as usize)
+                .filter(|parameter| parameter.position == position)
+                .or_else(|| {
+                    machine
+                        .structural_parameters
+                        .iter()
+                        .find(|parameter| parameter.position == position)
+                })
+            else {
+                return false;
+            };
+            parameter.place == place_id && parameter.structural_type == expected_type
+        }
+        semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } => {
+            let Some(parameter) = machine
+                .block(&block)
+                .and_then(|block| block.structural_parameters.get(position as usize))
+            else {
+                return false;
+            };
+            parameter.place == place_id && parameter.structural_type == expected_type
+        }
+        semantic_vocabulary::StructuralPlaceKind::OperationResult {
+            producer,
+            structural_type,
+        } => {
+            structural_type == expected_type
+                && machine
+                    .operation(producer)
+                    .and_then(|operation| operation.result.structural())
+                    .is_some_and(|result| {
+                        result.place == place_id && result.structural_type == expected_type
+                    })
+        }
+        semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        }
+        | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal {
+            structural_type, ..
+        } => structural_type == expected_type,
+        semantic_vocabulary::StructuralPlaceKind::Result
+        | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. } => false,
+    }
 }
 
 fn structural_place_type(
@@ -478,6 +558,8 @@ mod return_structural_tests {
         types: &[StructuralTypeDeclaration],
     ) -> Result<Vec<AbstractOperation>, LoweringError> {
         let module = TerminalModule::declarations();
+        let mut value_types = crate::abstract_lowering::operations::ValueTypeTable::default();
+        value_types.reset(machine);
         let inhabitation = std::sync::OnceLock::new();
         let mut return_sources = None;
         let mut operations = Vec::new();
@@ -487,6 +569,7 @@ mod return_structural_tests {
             machine,
             machine.result.scalar(),
             types,
+            &value_types,
             &inhabitation,
             &mut return_sources,
             &mut operations,

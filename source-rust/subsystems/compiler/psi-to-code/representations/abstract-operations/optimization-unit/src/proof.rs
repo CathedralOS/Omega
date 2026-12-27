@@ -3,21 +3,439 @@
 // routines that bind verified Terminal module context into a
 // `PsiOptimizationUnit`.
 
-use terminal_psi::{
-    CheckedMachineDeclaration, EvidenceContractLane, EvidenceTermDeclaration, ProofOutputCall,
-    PropositionApplicationIdentity, TerminalModule,
-};
+use std::hash::{Hash, Hasher};
+use terminal_psi::{EvidenceContractLane, MachineContract, TerminalModule};
+
+/// Word-width 256-bit `std::hash::Hasher` adapter over `FastDigest256` used
+/// to bind whole-module proof tables and per-machine contracts in memory
+/// without cloning them or paying per-field cryptographic compression overhead.
+struct CustodyHasher(crate::identity::unit_encoding::FastDigest256);
+
+impl CustodyHasher {
+    #[inline(always)]
+    fn new(domain: &[u8]) -> Self {
+        Self(crate::identity::unit_encoding::FastDigest256::new(domain))
+    }
+
+    #[inline(always)]
+    fn finish_digest(self) -> [u8; 32] {
+        self.0.finish()
+    }
+}
+
+impl Hasher for CustodyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.absorb_bytes(bytes);
+    }
+
+    #[inline(always)]
+    fn write_u8(&mut self, value: u8) {
+        self.0.absorb_word(u64::from(value), 0x243f_6a88_85a3_08d3);
+    }
+
+    #[inline(always)]
+    fn write_u16(&mut self, value: u16) {
+        self.0.absorb_word(u64::from(value), 0x1319_8a2e_0370_7344);
+    }
+
+    #[inline(always)]
+    fn write_u32(&mut self, value: u32) {
+        self.0.absorb_word(u64::from(value), 0xa409_3822_299f_31d0);
+    }
+
+    #[inline(always)]
+    fn write_u64(&mut self, value: u64) {
+        self.0.absorb_word(value, 0x082e_fa98_ec4e_6c89);
+    }
+
+    #[inline(always)]
+    fn write_usize(&mut self, value: usize) {
+        self.0.absorb_word(value as u64, 0x4528_21e6_38d0_1377);
+    }
+
+    #[inline(always)]
+    fn write_i8(&mut self, value: i8) {
+        self.0.absorb_word(value as u64, 0xbe54_66cf_34e9_0c6c);
+    }
+
+    #[inline(always)]
+    fn write_i16(&mut self, value: i16) {
+        self.0.absorb_word(value as u64, 0xc0ac_29b7_c97c_50dd);
+    }
+
+    #[inline(always)]
+    fn write_i32(&mut self, value: i32) {
+        self.0.absorb_word(value as u64, 0x3f84_d5b5_b547_0917);
+    }
+
+    #[inline(always)]
+    fn write_i64(&mut self, value: i64) {
+        self.0.absorb_word(value as u64, 0x9216_d5d9_8979_fb1b);
+    }
+
+    #[inline(always)]
+    fn write_isize(&mut self, value: isize) {
+        self.0.absorb_word(value as u64, 0xd131_0ba6_98df_b5ac);
+    }
+
+    fn finish(&self) -> u64 {
+        unreachable!("use finish_digest for 256-bit custody digests")
+    }
+}
+
+fn hash_closed_reach_parameter(
+    hasher: &mut CustodyHasher,
+    parameter: &terminal_psi::ClosedReachParameter,
+) {
+    match parameter {
+        terminal_psi::ClosedReachParameter::Type { argument } => {
+            0u8.hash(hasher);
+            argument.hash(hasher);
+        }
+        terminal_psi::ClosedReachParameter::Const { argument } => {
+            1u8.hash(hasher);
+            argument.hash(hasher);
+        }
+        terminal_psi::ClosedReachParameter::Proposition { argument } => {
+            2u8.hash(hasher);
+            argument.hash(hasher);
+        }
+        terminal_psi::ClosedReachParameter::Machine(binding) => {
+            3u8.hash(hasher);
+            let terminal_psi::ClosedReachMachineBinding {
+                nominal_requirement,
+                requirement_parameter_kinds,
+                requirement_arguments,
+                upper_bound,
+                upper_bound_may_suspend,
+                upper_bound_may_block,
+                upper_bound_crashes,
+                upper_bound_terminates,
+                selected_may_suspend,
+                selected_may_block,
+                selected_crashes,
+                selected_terminates,
+                selected_identity,
+                selected_contract_commitment,
+                selected_reach,
+                selected_writes,
+                callee,
+                schema,
+            } = binding;
+            nominal_requirement.hash(hasher);
+            requirement_parameter_kinds.hash(hasher);
+            requirement_arguments.hash(hasher);
+            upper_bound.hash(hasher);
+            upper_bound_may_suspend.hash(hasher);
+            upper_bound_may_block.hash(hasher);
+            upper_bound_crashes.hash(hasher);
+            upper_bound_terminates.hash(hasher);
+            selected_may_suspend.hash(hasher);
+            selected_may_block.hash(hasher);
+            selected_crashes.hash(hasher);
+            selected_terminates.hash(hasher);
+            selected_identity.hash(hasher);
+            selected_contract_commitment.hash(hasher);
+            selected_reach.hash(hasher);
+            selected_writes.hash(hasher);
+            callee.hash(hasher);
+            match schema {
+                None => 0u8.hash(hasher),
+                Some(terminal_psi::ClosedReachSchema {
+                    template_identity,
+                    template_commitment,
+                }) => {
+                    1u8.hash(hasher);
+                    template_identity.hash(hasher);
+                    template_commitment.hash(hasher);
+                }
+            }
+        }
+    }
+}
+
+fn hash_closed_reach_application(
+    hasher: &mut CustodyHasher,
+    application: &terminal_psi::ClosedReachApplication,
+) {
+    let terminal_psi::ClosedReachApplication {
+        template_identity,
+        template_base_commitment,
+        template_commitment,
+        suspension_dependency,
+        blocking_dependency,
+        crash_dependencies,
+        termination_dependency,
+        write_frame_dependency,
+        specialization_commitment,
+        parameter_kinds,
+        telescope,
+        capture,
+        reach_dependency,
+        calls,
+        forwarded_calls,
+        forwarded_boundary_calls,
+    } = application;
+    template_identity.hash(hasher);
+    template_base_commitment.hash(hasher);
+    template_commitment.hash(hasher);
+    suspension_dependency.hash(hasher);
+    blocking_dependency.hash(hasher);
+    crash_dependencies.hash(hasher);
+    termination_dependency.hash(hasher);
+    write_frame_dependency.hash(hasher);
+    specialization_commitment.hash(hasher);
+    parameter_kinds.hash(hasher);
+    telescope.len().hash(hasher);
+    for parameter in telescope {
+        hash_closed_reach_parameter(hasher, parameter);
+    }
+    match capture {
+        None => 0u8.hash(hasher),
+        Some(terminal_psi::ClosedReachCapture {
+            template_identity,
+            template_base_commitment,
+            template_commitment,
+            suspension_dependency,
+            blocking_dependency,
+            crash_dependencies,
+            termination_dependency,
+            write_frame_dependency,
+            specialization_commitment,
+            parameter_kinds,
+            telescope,
+        }) => {
+            1u8.hash(hasher);
+            template_identity.hash(hasher);
+            template_base_commitment.hash(hasher);
+            template_commitment.hash(hasher);
+            suspension_dependency.hash(hasher);
+            blocking_dependency.hash(hasher);
+            crash_dependencies.hash(hasher);
+            termination_dependency.hash(hasher);
+            write_frame_dependency.hash(hasher);
+            specialization_commitment.hash(hasher);
+            parameter_kinds.hash(hasher);
+            telescope.len().hash(hasher);
+            for parameter in telescope {
+                hash_closed_reach_parameter(hasher, parameter);
+            }
+        }
+    }
+    reach_dependency.hash(hasher);
+    calls.len().hash(hasher);
+    for call in calls {
+        let terminal_psi::ClosedReachCall {
+            site,
+            binder,
+            application,
+        } = call;
+        site.hash(hasher);
+        binder.hash(hasher);
+        match application {
+            None => 0u8.hash(hasher),
+            Some(terminal_psi::ClosedReachCallApplication {
+                callee,
+                specialization_commitment,
+                arguments,
+            }) => {
+                1u8.hash(hasher);
+                callee.hash(hasher);
+                specialization_commitment.hash(hasher);
+                arguments.hash(hasher);
+            }
+        }
+    }
+    forwarded_calls.len().hash(hasher);
+    for call in forwarded_calls {
+        let terminal_psi::ClosedForwardedCall {
+            site,
+            callee,
+            bindings,
+        } = call;
+        site.hash(hasher);
+        callee.hash(hasher);
+        bindings.hash(hasher);
+    }
+    forwarded_boundary_calls.len().hash(hasher);
+    for call in forwarded_boundary_calls {
+        let terminal_psi::ClosedForwardedBoundaryCall {
+            site,
+            boundary,
+            bindings,
+        } = call;
+        site.hash(hasher);
+        boundary.hash(hasher);
+        bindings.hash(hasher);
+    }
+}
+
+fn hash_machine_contract(hasher: &mut CustodyHasher, contract: &MachineContract) {
+    let MachineContract {
+        id,
+        declaration,
+        selected_application,
+        parameters,
+        parameter_order,
+        structural_parameters,
+        result,
+        result_lifetimes,
+        entry_claims,
+        declared_service_reach,
+        declared_synchronous_entries,
+        declared_crash_routes,
+        declared_suspension,
+        declared_blocking,
+        declared_must_suspend,
+        declared_must_block,
+        declared_must_crash,
+        published_may_suspend,
+        published_may_block,
+        closed_reach_application,
+        published_service_ceiling,
+        published_synchronous_entries,
+        published_writes,
+        termination,
+        content_entry_claims,
+        crash_routes,
+        erased_scalar_formals,
+        erased_proof_formals,
+        membership_requires,
+        membership_ensures,
+        termination_premises,
+        requires,
+        source_checked_requires,
+        ensures,
+        outcome_specific_ensures,
+    } = contract;
+    id.hash(hasher);
+    declaration.hash(hasher);
+    selected_application.hash(hasher);
+    parameters.hash(hasher);
+    parameter_order.hash(hasher);
+    structural_parameters.hash(hasher);
+    result.hash(hasher);
+    result_lifetimes.hash(hasher);
+    entry_claims.hash(hasher);
+    declared_service_reach.hash(hasher);
+    declared_synchronous_entries.hash(hasher);
+    declared_crash_routes.hash(hasher);
+    declared_suspension.hash(hasher);
+    declared_blocking.hash(hasher);
+    declared_must_suspend.hash(hasher);
+    declared_must_block.hash(hasher);
+    declared_must_crash.hash(hasher);
+    published_may_suspend.hash(hasher);
+    published_may_block.hash(hasher);
+    match closed_reach_application {
+        None => 0u8.hash(hasher),
+        Some(application) => {
+            1u8.hash(hasher);
+            hash_closed_reach_application(hasher, application);
+        }
+    }
+    published_service_ceiling.hash(hasher);
+    published_synchronous_entries.hash(hasher);
+    published_writes.hash(hasher);
+    match termination {
+        semantic_vocabulary::Termination::Terminates => 0u8.hash(hasher),
+        semantic_vocabulary::Termination::NoGuarantee => 1u8.hash(hasher),
+    }
+    content_entry_claims.hash(hasher);
+    crash_routes.hash(hasher);
+    erased_scalar_formals.hash(hasher);
+    erased_proof_formals.len().hash(hasher);
+    for formal in erased_proof_formals {
+        match formal.source {
+            terminal_psi::ProofFormalSource::ValueParameter(position) => {
+                0u8.hash(hasher);
+                position.hash(hasher);
+            }
+            terminal_psi::ProofFormalSource::GenericParameter(position) => {
+                1u8.hash(hasher);
+                position.hash(hasher);
+            }
+        }
+        formal.type_identity.hash(hasher);
+    }
+    membership_requires.hash(hasher);
+    membership_ensures.hash(hasher);
+    termination_premises.hash(hasher);
+    requires.hash(hasher);
+    source_checked_requires.hash(hasher);
+    ensures.len().hash(hasher);
+    for clause in ensures {
+        let terminal_psi::ContractClause {
+            obligation,
+            proposition,
+        } = clause;
+        obligation.hash(hasher);
+        proposition.hash(hasher);
+    }
+    outcome_specific_ensures.len().hash(hasher);
+    for ensure in outcome_specific_ensures {
+        let terminal_psi::OutcomeSpecificEnsure {
+            guard,
+            position,
+            obligation,
+            proposition,
+            evidence,
+        } = ensure;
+        guard.hash(hasher);
+        position.hash(hasher);
+        obligation.hash(hasher);
+        proposition.hash(hasher);
+        match evidence {
+            None => 0u8.hash(hasher),
+            Some(terminal_psi::OutcomeSpecificEvidence {
+                term,
+                output_field,
+                argument_subjects,
+            }) => {
+                1u8.hash(hasher);
+                term.hash(hasher);
+                output_field.hash(hasher);
+                argument_subjects.hash(hasher);
+            }
+        }
+    }
+}
+
+fn function_contract_custody_digest<'lane>(
+    contract: &MachineContract,
+    lanes: impl IntoIterator<Item = &'lane EvidenceContractLane>,
+) -> [u8; 32] {
+    let mut hasher = CustodyHasher::new(b"omega.function-contract-custody.v1 ");
+    hash_machine_contract(&mut hasher, contract);
+    let mut lane_count = 0u64;
+    for lane in lanes {
+        lane.hash(&mut hasher);
+        lane_count += 1;
+    }
+    lane_count.hash(&mut hasher);
+    hasher.finish_digest()
+}
+
+fn module_evidence_digest(module: &TerminalModule) -> [u8; 32] {
+    let mut hasher = CustodyHasher::new(b"omega.runtime-evidence-catalog.v1 ");
+    module.machines.len().hash(&mut hasher);
+    for machine in &module.machines {
+        machine.id.hash(&mut hasher);
+        machine.declaration.hash(&mut hasher);
+    }
+    module.proofs.proposition_declarations.hash(&mut hasher);
+    module.proofs.proposition_applications.hash(&mut hasher);
+    module.proofs.evidence_terms.hash(&mut hasher);
+    module.proofs.evidence_contract_lanes.hash(&mut hasher);
+    module.proofs.proof_output_calls.hash(&mut hasher);
+    hasher.finish_digest()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeEvidenceCatalog {
     psi: TerminalPsiIdentity, // Verified module identity this catalog was extracted from; must match `unit.psi`.
-    declarations: Vec<(MachineId, Option<CheckedMachineDeclaration>)>,
-    callables: terminal_psi::TerminalCallableCatalog,
-    proposition_declarations: Vec<terminal_psi::PropositionDeclaration>,
-    applications: Vec<PropositionApplicationIdentity>,
-    terms: Vec<EvidenceTermDeclaration>,
-    lanes: Vec<EvidenceContractLane>,
-    calls: Vec<ProofOutputCall>,
+    evidence_digest: [u8; 32], // 256-bit custody digest over module machine declarations and proof tables.
     owned_cleanups: Vec<SourceOwnedCleanupInvocation>, // Strictly sorted by `(machine, edge, action_ordinal)` for binary search.
 }
 
@@ -31,9 +449,11 @@ pub struct SourceOwnedCleanupInvocation {
     pub invocation: terminal_psi::OwnedCleanupInvocation,
 }
 
-fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvocation> {
+fn collect_machine_owned_cleanups(
+    machines: &[terminal_psi::TerminalMachine],
+) -> Vec<SourceOwnedCleanupInvocation> {
     let mut rows = Vec::new();
-    for machine in &module.machines {
+    for machine in machines {
         for block in &machine.blocks {
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 for (ordinal, action) in actions.iter().enumerate() {
@@ -54,55 +474,61 @@ fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvoc
             }
         }
     }
+    rows
+}
+
+fn source_owned_cleanups_in<Workers: crate::function_ranges::FunctionRanges>(
+    module: &TerminalModule,
+) -> Vec<SourceOwnedCleanupInvocation> {
+    let parts = crate::function_ranges::map_ranges::<Workers, _>(module.machines.len(), |range| {
+        collect_machine_owned_cleanups(&module.machines[range])
+    });
+    let total: usize = parts.iter().map(Vec::len).sum();
+    let mut rows = Vec::with_capacity(total);
+    for part in parts {
+        rows.extend(part);
+    }
     if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.machine, row.edge, row.action_ordinal)) {
         rows.sort_unstable_by_key(|row| (row.machine, row.edge, row.action_ordinal));
     }
     rows
 }
+
+fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvocation> {
+    source_owned_cleanups_in::<crate::function_ranges::SingleRange>(module)
+}
+
+fn module_has_no_owned_cleanups(module: &TerminalModule) -> bool {
+    for machine in &module.machines {
+        for block in &machine.blocks {
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 impl RuntimeEvidenceCatalog {
-    pub(crate) fn from_verified_module(psi: TerminalPsiIdentity, module: &TerminalModule) -> Self {
+    pub(crate) fn from_verified_module_in<Workers: crate::function_ranges::FunctionRanges>(
+        psi: TerminalPsiIdentity,
+        module: &TerminalModule,
+    ) -> Self {
         Self {
             psi,
-            callables: module.execution.callables.clone(),
-            declarations: module
-                .machines
-                .iter()
-                .map(|machine| (machine.id, machine.declaration.clone()))
-                .collect(),
-            proposition_declarations: module.proofs.proposition_declarations.clone(),
-            applications: module.proofs.proposition_applications.clone(),
-            terms: module.proofs.evidence_terms.clone(),
-            lanes: module.proofs.evidence_contract_lanes.clone(),
-            calls: module.proofs.proof_output_calls.clone(),
-            owned_cleanups: source_owned_cleanups(module),
+            evidence_digest: module_evidence_digest(module),
+            owned_cleanups: source_owned_cleanups_in::<Workers>(module),
         }
     }
     pub fn psi(&self) -> TerminalPsiIdentity {
         self.psi
-    }
-    pub fn callables(&self) -> &terminal_psi::TerminalCallableCatalog {
-        &self.callables
-    }
-    pub fn declarations(&self) -> &[(MachineId, Option<CheckedMachineDeclaration>)] {
-        &self.declarations
-    }
-    pub fn proposition_declarations(&self) -> &[terminal_psi::PropositionDeclaration] {
-        &self.proposition_declarations
-    }
-    pub fn applications(&self) -> &[PropositionApplicationIdentity] {
-        &self.applications
-    }
-    pub fn terms(&self) -> &[EvidenceTermDeclaration] {
-        &self.terms
-    }
-    pub fn lanes(&self) -> &[EvidenceContractLane] {
-        &self.lanes
-    }
-    pub fn calls(&self) -> &[ProofOutputCall] {
-        &self.calls
-    }
-    pub fn owned_cleanups(&self) -> &[SourceOwnedCleanupInvocation] {
-        &self.owned_cleanups
     }
 
     pub fn owns_cleanup(
@@ -136,40 +562,39 @@ pub fn validate_runtime_evidence_context(
         .runtime_evidence
         .as_ref()
         .ok_or("verified optimizer runtime evidence catalog is absent")?;
+    let cleanups_match = if catalog.owned_cleanups.is_empty() {
+        module_has_no_owned_cleanups(module)
+    } else {
+        catalog.owned_cleanups == source_owned_cleanups(module)
+    };
     if catalog.psi != expected
-        || catalog.callables != module.execution.callables
-        || catalog.declarations.len() != module.machines.len()
-        || !catalog
-            .declarations
-            .iter()
-            .map(|(machine, declaration)| (*machine, declaration))
-            .eq(module
-                .machines
-                .iter()
-                .map(|machine| (machine.id, &machine.declaration)))
-        || catalog.proposition_declarations != module.proofs.proposition_declarations
-        || catalog.applications != module.proofs.proposition_applications
-        || catalog.terms != module.proofs.evidence_terms
-        || catalog.lanes != module.proofs.evidence_contract_lanes
-        || catalog.calls != module.proofs.proof_output_calls
-        || catalog.owned_cleanups != source_owned_cleanups(module)
+        || catalog.evidence_digest != module_evidence_digest(module)
+        || !cleanups_match
     {
         return Err("optimizer runtime evidence catalog differs from admitted Terminal source");
     }
     validate_owned_cleanup_evidence(unit)?;
+    let lanes_by_machine = index_machine_contract_lanes(module);
     for function in &unit.functions {
         let source = module
             .machine(function.machine)
             .ok_or("runtime evidence function has no verified source declaration")?;
-        if function.verified_contract.as_ref() != Some(&source.contract)
-            || !function.evidence_contract_lanes.iter().eq(module
-                .proofs
-                .evidence_contract_lanes
-                .iter()
-                .filter(|lane| {
-                    lane.owner == terminal_psi::EvidenceCallableOwner::Machine(function.machine)
-                }))
-        {
+        let expected_digest = if lanes_by_machine.is_empty() {
+            function_contract_custody_digest(&source.contract, std::iter::empty())
+        } else {
+            let start =
+                lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
+            let end = start
+                + lanes_by_machine[start..]
+                    .partition_point(|&(machine, _)| machine == function.machine);
+            function_contract_custody_digest(
+                &source.contract,
+                lanes_by_machine[start..end]
+                    .iter()
+                    .map(|&(_, index)| &module.proofs.evidence_contract_lanes[index]),
+            )
+        };
+        if function.contract_custody_digest != Some(expected_digest) {
             return Err("optimizer changed verified evidence contract custody");
         }
     }
@@ -419,23 +844,7 @@ pub(crate) fn accepted_obligation_fact_identity(
     AcceptedObligationFactIdentity::from_canonical_encoder(encoder)
 }
 
-pub fn attach_verified_module_context(
-    unit: &mut super::PsiOptimizationUnit,
-    module: &terminal_psi::TerminalModule,
-) -> Result<(), MachineId> {
-    attach_verified_module_context_in::<crate::function_ranges::SingleRange>(unit, module)
-}
-
-pub(crate) fn attach_verified_module_context_in<Workers: crate::function_ranges::FunctionRanges>(
-    unit: &mut super::PsiOptimizationUnit,
-    module: &terminal_psi::TerminalModule,
-) -> Result<(), MachineId> {
-    unit.runtime_evidence = Some(std::sync::Arc::new(
-        RuntimeEvidenceCatalog::from_verified_module(unit.psi, module),
-    ));
-    unit.structural_domains = module.types.structural_domains.clone().into();
-    unit.services = module.interfaces.services.clone().into();
-    unit.root_service_reach = module.interfaces.root_service_reach.clone();
+fn index_machine_contract_lanes(module: &TerminalModule) -> Vec<(MachineId, usize)> {
     let mut lanes_by_machine: Vec<(MachineId, usize)> = module
         .proofs
         .evidence_contract_lanes
@@ -449,18 +858,46 @@ pub(crate) fn attach_verified_module_context_in<Workers: crate::function_ranges:
     if lanes_by_machine.len() > 1 && !lanes_by_machine.is_sorted_by_key(|&(machine, _)| machine) {
         lanes_by_machine.sort_by_key(|&(machine, _)| machine);
     }
+    lanes_by_machine
+}
+
+pub fn attach_verified_module_context(
+    unit: &mut super::PsiOptimizationUnit,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), MachineId> {
+    attach_verified_module_context_in::<crate::function_ranges::SingleRange>(unit, module)
+}
+
+pub(crate) fn attach_verified_module_context_in<Workers: crate::function_ranges::FunctionRanges>(
+    unit: &mut super::PsiOptimizationUnit,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), MachineId> {
+    unit.runtime_evidence = Some(std::sync::Arc::new(
+        RuntimeEvidenceCatalog::from_verified_module_in::<Workers>(unit.psi, module),
+    ));
+    unit.structural_domains = module.types.structural_domains.clone().into();
+    unit.services = module.interfaces.services.clone().into();
+    unit.root_service_reach = module.interfaces.root_service_reach.clone();
+    let lanes_by_machine = index_machine_contract_lanes(module);
     let attach_function = |function: &mut super::PsiOptimizationFunction| -> Result<(), MachineId> {
         let source = module.machine(function.machine).ok_or(function.machine)?;
         function.structural_places = std::sync::Arc::from(source.structural_places.as_ref());
-        function.content_entry_claims = source.content_entry_claims.clone();
-        function.verified_contract = Some(source.contract.clone());
-        let start = lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
-        let end = lanes_by_machine.partition_point(|&(machine, _)| machine <= function.machine);
-        function.evidence_contract_lanes = lanes_by_machine[start..end]
-            .iter()
-            .map(|&(_, index)| module.proofs.evidence_contract_lanes[index].clone())
-            .collect();
-        function.declared_service_reach = source.declared_service_reach.clone().unwrap_or_default();
+        let custody_digest = if lanes_by_machine.is_empty() {
+            function_contract_custody_digest(&source.contract, std::iter::empty())
+        } else {
+            let start =
+                lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
+            let end = start
+                + lanes_by_machine[start..]
+                    .partition_point(|&(machine, _)| machine == function.machine);
+            function_contract_custody_digest(
+                &source.contract,
+                lanes_by_machine[start..end]
+                    .iter()
+                    .map(|&(_, index)| &module.proofs.evidence_contract_lanes[index]),
+            )
+        };
+        function.contract_custody_digest = Some(custody_digest);
         Ok(())
     };
     for result in
@@ -581,6 +1018,117 @@ mod tests {
             ));
         }
         AcceptedObligationFactIdentity::from_canonical_bytes(&canonical)
+    }
+
+    #[test]
+    fn runtime_evidence_custody_rejects_proof_and_contract_mutations() {
+        let entry = MachineId::new(1).unwrap();
+        let entry_block = semantic_vocabulary::BlockId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(entry);
+        module.machines.push(terminal_psi::TerminalMachine {
+            call_formations: Default::default(),
+            assembly_target_requirement: Default::default(),
+            id: entry,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry: entry_block,
+            blocks: vec![terminal_psi::Block {
+                id: entry_block,
+                parameters: Default::default(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
+                assembly_exit: None,
+                terminator: terminal_psi::Terminator::ReturnUnit {
+                    edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            }]
+            .into(),
+            contract: terminal_psi::MachineContract::empty(
+                semantic_vocabulary::ContractId::new(1).unwrap(),
+            ),
+        });
+        let plan = abstract_operations::AbstractOperationPlan {
+            psi: TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([11; 32]),
+            },
+            entry,
+            structural_types: abstract_operations::StructuralTypeCatalog::default(),
+            boundary_machines: Vec::new(),
+            provider_candidates: Vec::new(),
+            callables: terminal_psi::TerminalCallableCatalog::default(),
+            identities: terminal_psi::TerminalIdentityTable::default(),
+            functions: vec![abstract_operations::AbstractFunction {
+                machine: entry,
+                attachment: None,
+                entry: semantic_vocabulary::BlockId::new(1).unwrap(),
+                parameters: std::sync::Arc::new([]),
+                structural_parameters: std::sync::Arc::new([]),
+                result: abstract_operations::AbstractFunctionResult::Unit,
+                entry_claims: std::sync::Arc::new([]),
+                block_entry_claims: std::sync::Arc::new([]),
+                published_service_ceiling: std::sync::Arc::new([]),
+                blocks: vec![abstract_operations::AbstractBlock {
+                    block: semantic_vocabulary::BlockId::new(1).unwrap(),
+                    parameters: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    operations: vec![abstract_operations::AbstractOperation::ReturnUnit {
+                        psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    }],
+                }],
+                place_facts: Default::default(),
+                inlined_origins: Default::default(),
+            }],
+            proved_value_ranges: Default::default(),
+        };
+        let mut unit = super::super::reconstruct_psi_optimization_unit(
+            super::super::OptimizationPlanSource::Borrowed(&plan),
+            super::super::OptimizationUnitRequest {
+                work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+                lowering_target: None,
+                scalar_values: None,
+                scope_provider_closure: None,
+                module_context: Some(&module),
+            },
+        )
+        .expect("unit builds with attached verified context");
+        assert_eq!(
+            validate_runtime_evidence_context(&unit, plan.psi, &module),
+            Ok(())
+        );
+
+        // Mutating module proof tables must fail closed.
+        let mut mutated_proofs = module.clone();
+        mutated_proofs
+            .proofs
+            .proposition_declarations
+            .push(terminal_psi::PropositionDeclaration {
+                id: semantic_vocabulary::PropositionId::new(1).unwrap(),
+                name: std::sync::Arc::from("tampered"),
+                binders: Vec::new(),
+                parameter_types: Vec::new(),
+                evidence: terminal_psi::PropositionEvidence::FactOnly,
+            });
+        assert!(validate_runtime_evidence_context(&unit, plan.psi, &mutated_proofs).is_err());
+
+        // Mutating a machine's verified contract must fail closed.
+        let mut mutated_contract = module.clone();
+        mutated_contract.machines[0].contract.published_may_block =
+            !mutated_contract.machines[0].contract.published_may_block;
+        assert!(validate_runtime_evidence_context(&unit, plan.psi, &mutated_contract).is_err());
+
+        // Clearing contract custody on the unit must fail closed.
+        unit.functions.rows[0].contract_custody_digest = None;
+        assert!(validate_runtime_evidence_context(&unit, plan.psi, &module).is_err());
     }
 
     #[test]

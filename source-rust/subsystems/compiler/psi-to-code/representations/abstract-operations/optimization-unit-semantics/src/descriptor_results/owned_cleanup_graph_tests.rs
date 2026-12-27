@@ -559,7 +559,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
     let resident_slice_boundary = make_boundary(CheckedBoundaryExecution::CoreResident(
         language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice,
     ));
-    let graphs = optimized_catalog_graph(
+    let graphs = optimized_catalog_graph::<optimization_unit::function_ranges::SingleRange>(
         opt_functions.iter(),
         std::iter::once(&resident_slice_boundary),
         &catalog,
@@ -581,21 +581,22 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
 
     // Negative twin: an ordinary provider boundary returning a view still fails closed.
     let provider_boundary = make_boundary(CheckedBoundaryExecution::Provider);
-    let provider_resolved = optimized_catalog_graph(
-        opt_functions.iter(),
-        std::iter::once(&provider_boundary),
-        &catalog,
-        &Default::default(),
-        |_, node| Some(Cow::Borrowed(&node.operation)),
-        None,
-    )
-    .and_then(|provider_graphs| {
-        let mut provider_analysis =
-            DescriptorAnalysis::for_native_returned_views(&catalog, &provider_graphs);
-        provider_analysis
-            .try_call_origins(machine(1), place(2))
-            .ok()
-    });
+    let provider_resolved =
+        optimized_catalog_graph::<optimization_unit::function_ranges::SingleRange>(
+            opt_functions.iter(),
+            std::iter::once(&provider_boundary),
+            &catalog,
+            &Default::default(),
+            |_, node| Some(Cow::Borrowed(&node.operation)),
+            None,
+        )
+        .and_then(|provider_graphs| {
+            let mut provider_analysis =
+                DescriptorAnalysis::for_native_returned_views(&catalog, &provider_graphs);
+            provider_analysis
+                .try_call_origins(machine(1), place(2))
+                .ok()
+        });
     assert!(
         provider_resolved.is_none(),
         "ordinary provider boundary must remain fail-closed"

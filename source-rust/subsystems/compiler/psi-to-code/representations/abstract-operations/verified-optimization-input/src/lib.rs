@@ -179,74 +179,86 @@ impl FlatUniqueMachines {
 // Authorization belongs to the original `TerminalModule`, not to a plan that merely repeats
 // its fingerprint. We verify every `InvokeOwned` cleanup action and exact subject here at the
 // first native boundary, before optimization passes are allowed to prune unreachable edges.
-fn validate_cleanup_source(
+fn validate_cleanup_source<Workers: optimization_unit::function_ranges::FunctionRanges>(
     plan: &AbstractOperationPlan,
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), &'static str> {
     use terminal_psi::TerminalAffineCleanupAction::InvokeOwned;
-    let mut seen_machines =
-        (plan.functions.len() > 1).then(|| FlatUniqueMachines::with_capacity(plan.functions.len()));
-    let mut actual = Vec::new();
-    let mut expected = Vec::new();
-    for function in &plan.functions {
-        if let Some(seen) = &mut seen_machines
-            && !seen.insert(function.machine)
-        {
-            return Err("lowered cleanup custody repeats a machine");
-        }
-        let source = module
-            .machine(function.machine)
-            .ok_or("lowered cleanup custody names an absent source machine")?;
-        expected.clear();
-        actual.clear();
-        for block in &source.blocks {
-            for (edge, actions) in block.terminator.cleanup_rosters() {
-                for (ordinal, action) in actions.iter().enumerate() {
-                    if let InvokeOwned(cleanup) = action {
-                        let ordinal = u32::try_from(ordinal)
-                            .map_err(|_| "source cleanup ordinal exceeds canonical bound")?;
-                        expected.push(((edge, ordinal), cleanup));
-                    }
-                }
+    if plan.functions.len() > 1 {
+        let mut seen = FlatUniqueMachines::with_capacity(plan.functions.len());
+        for function in &plan.functions {
+            if !seen.insert(function.machine) {
+                return Err("lowered cleanup custody repeats a machine");
             }
         }
-        if expected.len() > 1 && !expected.is_sorted_by_key(|(key, _)| *key) {
-            expected.sort_unstable_by_key(|(key, _)| *key);
-        }
-        if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("source cleanup custody repeats an action owner");
-        }
-        for block in &function.blocks {
-            for operation in &block.operations {
-                for (edge, actions) in operation.cleanup_rosters() {
-                    for (ordinal, action) in actions.iter().enumerate() {
-                        if let InvokeOwned(cleanup) = action {
-                            let ordinal = u32::try_from(ordinal)
-                                .map_err(|_| "lowered cleanup ordinal exceeds canonical bound")?;
-                            actual.push(((edge, ordinal), cleanup));
+    }
+    let parts = optimization_unit::function_ranges::map_ranges::<Workers, _>(
+        plan.functions.len(),
+        |range| {
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            for function in &plan.functions[range] {
+                let source = module
+                    .machine(function.machine)
+                    .ok_or("lowered cleanup custody names an absent source machine")?;
+                expected.clear();
+                actual.clear();
+                for block in &source.blocks {
+                    for (edge, actions) in block.terminator.cleanup_rosters() {
+                        for (ordinal, action) in actions.iter().enumerate() {
+                            if let InvokeOwned(cleanup) = action {
+                                let ordinal = u32::try_from(ordinal).map_err(
+                                    |_| "source cleanup ordinal exceeds canonical bound",
+                                )?;
+                                expected.push(((edge, ordinal), cleanup));
+                            }
                         }
                     }
                 }
+                if expected.len() > 1 && !expected.is_sorted_by_key(|(key, _)| *key) {
+                    expected.sort_unstable_by_key(|(key, _)| *key);
+                }
+                if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err("source cleanup custody repeats an action owner");
+                }
+                for block in &function.blocks {
+                    for operation in &block.operations {
+                        for (edge, actions) in operation.cleanup_rosters() {
+                            for (ordinal, action) in actions.iter().enumerate() {
+                                if let InvokeOwned(cleanup) = action {
+                                    let ordinal = u32::try_from(ordinal).map_err(
+                                        |_| "lowered cleanup ordinal exceeds canonical bound",
+                                    )?;
+                                    actual.push(((edge, ordinal), cleanup));
+                                }
+                            }
+                        }
+                    }
+                }
+                if actual.len() > 1 && !actual.is_sorted_by_key(|(key, _)| *key) {
+                    actual.sort_unstable_by_key(|(key, _)| *key);
+                }
+                if actual.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err("lowered cleanup custody repeats an action owner");
+                }
+                if actual != expected {
+                    return Err(
+                        "lowered cleanup differs from the authorized source action, subject or requirement evidence",
+                    );
+                }
             }
-        }
-        if actual.len() > 1 && !actual.is_sorted_by_key(|(key, _)| *key) {
-            actual.sort_unstable_by_key(|(key, _)| *key);
-        }
-        if actual.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("lowered cleanup custody repeats an action owner");
-        }
-        if actual != expected {
-            return Err(
-                "lowered cleanup differs from the authorized source action, subject or requirement evidence",
-            );
-        }
+            Ok::<_, &'static str>(())
+        },
+    );
+    for part in parts {
+        part?;
     }
     Ok(())
 }
 
 impl VerifiedPsiOptimizationInput {
     /// Retains a lowered plan beside the exact host-authorized artifact.
-    pub fn lowered(
+    pub fn lowered<Workers: optimization_unit::function_ranges::FunctionRanges>(
         plan: AbstractOperationPlan,
         artifact: psi_authorization::AdmittedTerminalArtifact,
         selection: Option<NativeLoweringSelection>,
@@ -254,8 +266,9 @@ impl VerifiedPsiOptimizationInput {
         if plan.psi != artifact.artifact().view().identity() {
             return Err("lowered plan belongs to another host-authorized artifact");
         }
-        validate_cleanup_source(&plan, artifact.artifact().semantic_module())?;
-        let borrowed_storage = borrowed_storage::AdmittedBorrowedStorage::from_plan(&plan)?;
+        validate_cleanup_source::<Workers>(&plan, artifact.artifact().semantic_module())?;
+        let borrowed_storage =
+            borrowed_storage::AdmittedBorrowedStorage::from_plan_in::<Workers>(&plan)?;
         let mut input = Self {
             borrowed_storage,
             native_seed: None,

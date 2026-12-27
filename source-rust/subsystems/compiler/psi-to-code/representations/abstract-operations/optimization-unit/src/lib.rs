@@ -44,10 +44,9 @@ use semantic_vocabulary::{
     ScalarType, ServiceId, StructuralPlaceKind, StructuralTypeId, ValueId, WorkScheduleIdentity,
 };
 use terminal_psi::{
-    BoundaryMachineDeclaration, ContentEntryClaim, EntryClaim, EvidenceContractLane,
-    MachineContract, ProviderCandidateConformance, ServiceDeclaration, StructuralDomainDeclaration,
-    StructuralParameterDeclaration, StructuralPlaceDeclaration, TerminalAffineCleanupAction,
-    TerminalPsiIdentity, TerminalRootServiceReach,
+    BoundaryMachineDeclaration, EntryClaim, ProviderCandidateConformance, ServiceDeclaration,
+    StructuralDomainDeclaration, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+    TerminalAffineCleanupAction, TerminalPsiIdentity, TerminalRootServiceReach,
 };
 
 mod construction;

@@ -3,14 +3,14 @@
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::{AbstractOperation, AbstractResult};
-use terminal_psi::{Operation, OperationKind, StructuralTypeDeclaration, TerminalMachine};
+use terminal_psi::{Operation, OperationKind, TerminalMachine};
 
 use crate::abstract_lowering::operations::LoweringError;
 
 pub(super) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     #[allow(
@@ -124,9 +124,12 @@ pub(super) fn lower(
             range_obligation,
         } => {
             let invalid = || LoweringError::InvalidWriteOnlyPrimitiveStore(operation.id);
-            let destination =
-                super::structural_scalar_fields::store_destination(machine, *destination)
-                    .ok_or_else(invalid)?;
+            let destination = super::structural_scalar_fields::store_destination(
+                machine,
+                value_types,
+                *destination,
+            )
+            .ok_or_else(invalid)?;
             let Some(scalar_type) = value_types.get(value).copied() else {
                 return Err(invalid());
             };
@@ -139,7 +142,7 @@ pub(super) fn lower(
             // write-only projection accessibility, custody preservation against
             // any active entry/content claims, and exact leaf scalar type match.
             if !terminal_semantics::reference_source_projection_accessible(
-                structural_types.iter(),
+                type_index,
                 destination.structural_type(),
                 destination.multiplicity(),
                 access,
@@ -164,7 +167,7 @@ pub(super) fn lower(
                 return Err(invalid());
             }
             if super::primitive_projection::leaf_type(
-                structural_types,
+                type_index,
                 destination.structural_type(),
                 path,
                 |index| value_types.get(&index).copied(),

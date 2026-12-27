@@ -30,7 +30,9 @@ type LoweredAffineLocal = (
     terminal_psi::StructuralTypeDeclaration,
 );
 
-/// Flat sorted lookup table for a machine's scalar value types.
+/// Flat sorted lookup table for a machine's scalar value types together with
+/// once-per-machine canonical ordering/uniqueness facts gathered in the same
+/// single pass over `machine` so storage and terminator lowering stay O(1)/O(log N).
 #[derive(Default)]
 pub(crate) struct ValueTypeTable {
     // Sorted by `ValueId` with last-write-wins deduplication; `get` probes
@@ -39,26 +41,86 @@ pub(crate) struct ValueTypeTable {
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
     )>,
+    executable_scalar_ids: Vec<semantic_vocabulary::ValueId>,
+    structural_source_places: Vec<semantic_vocabulary::PlaceId>,
+    block_param_places: Vec<semantic_vocabulary::PlaceId>,
+    byte_sequence_establishments: Vec<(semantic_vocabulary::PlaceId, usize, usize)>,
+    operations_strictly_increasing: bool,
+    places_strictly_increasing: bool,
+    executable_scalars_unique: bool,
+    structural_sources_unique: bool,
+    block_param_places_unique: bool,
 }
 
 impl ValueTypeTable {
-    fn reset(&mut self, machine: &terminal_psi::TerminalMachine) {
+    pub(crate) fn reset(&mut self, machine: &terminal_psi::TerminalMachine) {
+        self.rows.clear();
+        self.executable_scalar_ids.clear();
+        self.structural_source_places.clear();
+        self.block_param_places.clear();
+        self.byte_sequence_establishments.clear();
+
+        if let Some(result) = machine.result.scalar() {
+            self.rows.push((result.id, result.scalar_type));
+        }
+
+        let mut prev_executable_scalar: Option<semantic_vocabulary::ValueId> = None;
+        let mut executable_scalars_ordered = true;
+        let mut record_executable_scalar = |value: &terminal_psi::ValueDeclaration| {
+            self.rows.push((value.id, value.scalar_type));
+            if executable_scalars_ordered
+                && prev_executable_scalar.is_some_and(|previous| previous >= value.id)
+            {
+                executable_scalars_ordered = false;
+            }
+            prev_executable_scalar = Some(value.id);
+            self.executable_scalar_ids.push(value.id);
+        };
+
+        for parameter in &machine.parameters {
+            record_executable_scalar(parameter);
+        }
+
+        for parameter in &machine.structural_parameters {
+            self.structural_source_places.push(parameter.place);
+        }
+
+        let mut prev_op_id: Option<semantic_vocabulary::OperationId> = None;
+        let mut operations_strictly_increasing = true;
+        for (block_index, block) in machine.blocks.iter().enumerate() {
+            for parameter in &block.parameters {
+                record_executable_scalar(parameter);
+            }
+            for parameter in &block.structural_parameters {
+                self.block_param_places.push(parameter.place);
+                self.structural_source_places.push(parameter.place);
+            }
+            for (operation_index, operation) in block.operations.iter().enumerate() {
+                if operations_strictly_increasing
+                    && prev_op_id.is_some_and(|previous| previous >= operation.id)
+                {
+                    operations_strictly_increasing = false;
+                }
+                prev_op_id = Some(operation.id);
+                if let Some(scalar) = operation.result.scalar_ref() {
+                    record_executable_scalar(scalar);
+                } else if let Some(structural) = operation.result.structural() {
+                    self.structural_source_places.push(structural.place);
+                } else if let terminal_psi::OperationKind::EstablishByteSequenceLiteral {
+                    destination,
+                    ..
+                } = &operation.kind
+                {
+                    self.byte_sequence_establishments.push((
+                        *destination,
+                        block_index,
+                        operation_index,
+                    ));
+                }
+            }
+        }
+
         let rows = &mut self.rows;
-        rows.clear();
-        let result = machine.result.scalar();
-        rows.extend(
-            machine
-                .parameters
-                .iter()
-                .chain(result.iter())
-                .chain(machine.block_parameters())
-                .chain(
-                    machine
-                        .operations()
-                        .filter_map(|operation| operation.result.scalar_ref()),
-                )
-                .map(|value| (value.id, value.scalar_type)),
-        );
         if rows.len() > 1 && !rows.windows(2).all(|window| window[0].0 < window[1].0) {
             rows.sort_by_key(|(id, _)| *id);
             let mut write = 0;
@@ -72,6 +134,80 @@ impl ValueTypeTable {
             }
             rows.truncate(write);
         }
+
+        self.executable_scalars_unique = if executable_scalars_ordered {
+            true
+        } else {
+            self.executable_scalar_ids.sort_unstable();
+            self.executable_scalar_ids
+                .windows(2)
+                .all(|pair| pair[0] != pair[1])
+        };
+
+        self.places_strictly_increasing = machine
+            .structural_places
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id);
+
+        self.block_param_places_unique = if self.block_param_places.len() <= 1
+            || self
+                .block_param_places
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            true
+        } else {
+            self.block_param_places.sort_unstable();
+            self.block_param_places
+                .windows(2)
+                .all(|pair| pair[0] != pair[1])
+        };
+
+        self.structural_sources_unique = if self.structural_source_places.len() <= 1
+            || self
+                .structural_source_places
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            true
+        } else {
+            self.structural_source_places.sort_unstable();
+            self.structural_source_places
+                .windows(2)
+                .all(|pair| pair[0] != pair[1])
+        };
+
+        self.operations_strictly_increasing = operations_strictly_increasing;
+    }
+
+    #[inline]
+    pub(crate) fn operations_strictly_increasing(&self) -> bool {
+        self.operations_strictly_increasing
+    }
+
+    #[inline]
+    pub(crate) fn places_strictly_increasing(&self) -> bool {
+        self.places_strictly_increasing
+    }
+
+    #[inline]
+    pub(crate) fn block_param_places_unique(&self) -> bool {
+        self.block_param_places_unique
+    }
+
+    #[inline]
+    pub(crate) fn can_fast_validate_return_structural(&self) -> bool {
+        self.operations_strictly_increasing
+            && self.places_strictly_increasing
+            && self.executable_scalars_unique
+            && self.structural_sources_unique
+    }
+
+    #[inline]
+    pub(crate) fn byte_sequence_establishments(
+        &self,
+    ) -> &[(semantic_vocabulary::PlaceId, usize, usize)] {
+        &self.byte_sequence_establishments
     }
 
     #[inline]
@@ -189,9 +325,15 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
     let proved_value_ranges =
         abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
     let inhabitation = std::sync::OnceLock::new();
+    let place_type_table =
+        abstract_operations::PlaceTypeClassificationTable::new(&structural_types);
+    let type_index =
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&structural_types);
     let lower = |chunk: &[&terminal_psi::TerminalMachine]| {
-        // Reuse one value slab from offset zero across this worker's machines.
+        // Reuse worker-local slabs and tables from offset zero across machines.
         let mut values = ValueTypeTable::default();
+        let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(&structural_types);
+        let mut machine_scratch = machine::MachineLoweringScratch::default();
         let mut functions = Vec::with_capacity(chunk.len());
         for &machine in chunk {
             values.reset(machine);
@@ -199,10 +341,14 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
                 module,
                 machine,
                 &structural_types,
+                &type_index,
+                &storage_types,
+                &place_type_table,
                 &inhabitation,
                 scalar_applications,
                 &packages,
                 &values,
+                &mut machine_scratch,
             )?;
             if fuse_loops {
                 loop_fusion::fuse_adjacent_counted_loops(&mut function);
@@ -211,16 +357,34 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
         }
         Ok::<_, LoweringError>(functions)
     };
-    let parts =
-        optimization_core::function_ranges::map_ranges::<Workers, _>(machines.len(), |range| {
-            lower(&machines[range])
-        });
-    let mut parts = parts.into_iter();
-    let mut functions = parts.next().expect("machine ranges include the caller")?;
-    functions.reserve_exact(machines.len() - functions.len());
-    for part in parts {
-        functions.extend(part?);
-    }
+    let worker_count = Workers::workers();
+    let mut functions = if worker_count <= 1 || machines.len() <= 1 {
+        lower(&machines)?
+    } else {
+        let ranges: Vec<std::ops::Range<usize>> =
+            optimization_core::function_ranges::instruction_ranges(
+                machines.iter().map(|machine| {
+                    machine
+                        .blocks
+                        .iter()
+                        .map(|block| block.operations.len())
+                        .sum::<usize>()
+                        .max(1)
+                }),
+                worker_count,
+            )
+            .into_iter()
+            .map(|(range, _)| range)
+            .collect();
+        let parts = Workers::map(ranges, |range| lower(&machines[range]));
+        let mut parts = parts.into_iter();
+        let mut combined = parts.next().expect("machine ranges include the caller")?;
+        combined.reserve_exact(machines.len() - combined.len());
+        for part in parts {
+            combined.extend(part?);
+        }
+        combined
+    };
     if fuse_loops {
         let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
             .interfaces
@@ -243,7 +407,12 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
         loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
     }
     if hoist_loop_lengths {
-        functions.iter_mut().for_each(loop_lengths::hoist);
+        let _ = optimization_core::function_ranges::map_chunks_mut::<Workers, _, _>(
+            &mut functions,
+            |chunk| {
+                chunk.iter_mut().for_each(loop_lengths::hoist);
+            },
+        );
     }
     Ok(AbstractOperationPlan {
         psi: closed.identity(),

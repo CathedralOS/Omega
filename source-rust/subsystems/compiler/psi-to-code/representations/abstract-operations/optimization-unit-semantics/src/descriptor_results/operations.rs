@@ -30,20 +30,6 @@ where
         }
         let operation = selected.as_ref();
 
-        if let Some(guarantees) = scalar_call_guarantees(
-            operation,
-            &|identity| self.find_function(identity),
-            &|value| {
-                self.scalar_expressions
-                    .expression(value)
-                    .map(|term| term.scalar_type())
-            },
-        ) {
-            self.graph
-                .payload_scalar_postconditions
-                .insert(position, guarantees);
-        }
-
         let result = operation.structural_result().map(|(_, result)| result);
         let mut step = DescriptorFlowStep::default();
         if !matches!(
@@ -363,14 +349,22 @@ where
                 )?;
             }
             O::EstablishPrimitiveLocal { result, value, .. } => {
-                let destination = self.location(result.place, &[], None)?;
-                self.record_scalar(position, &mut step, destination, value.value);
+                if self.retain_scalar_reachability {
+                    let destination = self.location(result.place, &[], None)?;
+                    self.record_scalar(position, &mut step, destination, value.value);
+                } else if !self.graph.place_types.contains_key(&result.place) {
+                    return None;
+                }
             }
             O::PrimitiveLocalStore {
                 destination, value, ..
             } => {
-                let target = self.location(*destination, &[], None)?;
-                self.record_scalar(position, &mut step, target, value.value);
+                if self.retain_scalar_reachability {
+                    let target = self.location(*destination, &[], None)?;
+                    self.record_scalar(position, &mut step, target, value.value);
+                } else if !self.graph.place_types.contains_key(destination) {
+                    return None;
+                }
             }
             O::EstablishScalarArray {
                 result, elements, ..
@@ -655,22 +649,23 @@ where
             self.record_normal_exit_handbacks(&mut step)?;
         }
         self.adapt_successors(block, index, position, node, operation, &mut step)?;
-        if let O::Conditional { condition, .. } = operation
-            && let Some(term) = self.scalar_expressions.expression(*condition)
-        {
-            self.graph.payload_edge_predicates.insert(
-                position,
-                [true, false].into_iter().map(|polarity| {
-                    Some(semantic_vocabulary::Proposition::Equal(
-                        semantic_vocabulary::ScalarTerm::Boolean(polarity),
-                        term.clone(),
-                    ))
-                }),
-            );
+        if let O::StructuralCaseMembership { .. } = operation {
+            self.has_case_membership = true;
+        } else if let O::Conditional { condition, .. } = operation {
+            self.has_conditional = true;
+            if let Some(term) = self.scalar_expressions.expression(*condition) {
+                self.graph.payload_edge_predicates.insert(
+                    position,
+                    [true, false].into_iter().map(|polarity| {
+                        Some(semantic_vocabulary::Proposition::Equal(
+                            semantic_vocabulary::ScalarTerm::Boolean(polarity),
+                            term.clone(),
+                        ))
+                    }),
+                );
+            }
         }
-        if self.graph.flow.insert(position, step).is_some() {
-            return None;
-        }
+        self.flow_rows.push((position, step));
         Some(())
     }
 
@@ -678,16 +673,13 @@ where
     // expression. Record every stored value at its exact location.
     fn record_scalar(
         &mut self,
-        position: (BlockId, u32),
+        _position: (BlockId, u32),
         step: &mut DescriptorFlowStep,
         destination: DescriptorLocation,
         source: ValueId,
     ) {
-        step.scalar_value_stores.push((destination.clone(), source));
-        if let Some(value) = self.scalar_expressions.expression(source) {
-            self.graph
-                .scalar_payload_writes
-                .push(position, (destination, value));
+        if self.retain_scalar_reachability {
+            step.scalar_value_stores.push((destination, source));
         }
     }
 
@@ -707,74 +699,41 @@ where
         {
             self.graph.unsigned_index_literals.push((*result, index));
         }
-        if !node.definitions.is_empty() {
+        if self.retain_scalar_reachability && !node.definitions.is_empty() {
             self.graph.payload_scalar_definitions.insert(
                 position,
                 node.definitions.iter().map(|value| value.value).collect(),
             );
         }
-        if let O::PrimitiveScalarRead {
-            source,
-            path,
-            result,
-            ..
-        } = operation
-            && let Some(location) = self.location(*source, path, None)
-        {
-            self.graph.scalar_payload_reads.push(
-                position,
-                (
-                    location,
-                    semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
-                ),
-            );
+        if let O::StructuralScalarFieldRead { source, .. } = operation {
+            let _ = self.graph.place_types.get(source)?;
         }
-        if let O::StructuralScalarFieldRead {
-            source,
-            path,
-            field,
-            result,
-            ..
-        } = operation
-            && let Some(location) = self.type_index.canonical_descriptor_location_with_field(
-                *source,
-                *self.graph.place_types.get(source)?,
+        if self.retain_scalar_reachability {
+            let field_store = if let O::StructuralScalarFieldStore {
+                destination,
                 path,
-                Some(*field),
-            )
-        {
-            self.graph.scalar_payload_reads.push(
-                position,
-                (
-                    location,
-                    semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
-                ),
-            );
-        }
-        let field_store = if let O::StructuralScalarFieldStore {
-            destination,
-            path,
-            field,
-            value,
-            ..
-        } = operation
-        {
-            Some((destination.place(), path, Some(*field), value.value))
-        } else if let O::WriteOnlyPrimitiveStore {
-            destination,
-            path,
-            value,
-            ..
-        } = operation
-        {
-            Some((destination.place(), path, None, value.value))
-        } else {
-            None
-        };
-        if let Some((root, path, field, value)) = field_store
-            && let Some(destination) = self.location(root, path, field)
-        {
-            self.record_scalar(position, step, destination, value);
+                field,
+                value,
+                ..
+            } = operation
+            {
+                Some((destination.place(), path, Some(*field), value.value))
+            } else if let O::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                ..
+            } = operation
+            {
+                Some((destination.place(), path, None, value.value))
+            } else {
+                None
+            };
+            if let Some((root, path, field, value)) = field_store
+                && let Some(destination) = self.location(root, path, field)
+            {
+                self.record_scalar(position, step, destination, value);
+            }
         }
         Some(())
     }

@@ -13,12 +13,14 @@ use super::{
 };
 use crate::abstract_lowering::operations::LoweringError;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower(
     operation: &terminal_psi::Operation,
     block: &terminal_psi::Block,
     machine: &TerminalMachine,
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
@@ -40,9 +42,8 @@ pub(super) fn lower(
                 operation: operation.id,
                 reason,
             };
-            let extent =
-                terminal_semantics::fixed_array_length(structural_types.iter(), machine, operation)
-                    .map_err(invalid)?;
+            let extent = terminal_semantics::fixed_array_length(type_index, machine, operation)
+                .map_err(invalid)?;
             let length = extent
                 .literal()
                 .ok_or_else(|| invalid("the selected target has not closed the array extent"))?;
@@ -153,12 +154,9 @@ pub(super) fn lower(
                             .produced_structural_type()
                     })
                     .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
-                let owner = terminal_semantics::runtime_structural_path_tip(
-                    structural_types.iter(),
-                    root,
-                    &source.path,
-                )
-                .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
+                let owner =
+                    terminal_semantics::runtime_structural_path_tip(type_index, root, &source.path)
+                        .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
                 abstract_operations::AccessReferenceBacking::Resident(
                     abstract_operations::ResidentReferenceBacking {
                         owner: owner.id,
@@ -232,18 +230,10 @@ pub(super) fn lower(
                         .produced_structural_type()
                 })
                 .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
-            if terminal_semantics::primitive_read_projection_type(
-                structural_types.iter(),
-                root,
-                &source.path,
-            )
-            .is_none()
-                && terminal_semantics::runtime_structural_path_tip(
-                    structural_types.iter(),
-                    root,
-                    &source.path,
-                )
+            if terminal_semantics::primitive_read_projection_type(type_index, root, &source.path)
                 .is_none()
+                && terminal_semantics::runtime_structural_path_tip(type_index, root, &source.path)
+                    .is_none()
             {
                 return Err(LoweringError::UnsupportedReferenceCustody(operation.id));
             }
@@ -316,13 +306,9 @@ pub(super) fn lower(
             })
         }
         OperationKind::EstablishPrimitiveLocal { .. }
-        | OperationKind::PrimitiveScalarRead { .. } => super::primitive_storage::lower(
-            operation,
-            machine,
-            packages,
-            structural_types,
-            value_types,
-        ),
+        | OperationKind::PrimitiveScalarRead { .. } => {
+            super::primitive_storage::lower(operation, machine, packages, type_index, value_types)
+        }
         OperationKind::StructuralByteSequenceFieldLength {
             source,
             path,
@@ -681,19 +667,19 @@ pub(super) fn lower(
         | OperationKind::GlobalDescriptorTable { .. }
         | OperationKind::FxState { .. }
         | OperationKind::WriteOnlyPrimitiveStore { .. } => {
-            effects::lower(operation, machine, structural_types, value_types)
+            effects::lower(operation, machine, type_index, value_types)
         }
         OperationKind::StructuralScalarFieldStore { .. }
         | OperationKind::ScalarStructuralField { .. } => structural_scalar_fields::lower(
             operation,
             machine,
-            structural_types,
+            type_index,
             module,
             packages,
             value_types,
         ),
         terminal_psi::move_or_store_structural_field_pattern!() => {
-            borrowed_windows::lower(operation, machine, structural_types, packages)
+            borrowed_windows::lower(operation, machine, type_index, packages, value_types)
         }
         OperationKind::TransformContent {
             source,
@@ -746,6 +732,7 @@ pub(super) fn lower(
                 }
                 let signature = crate::abstract_lowering::operations::storage::borrowed_windows::source_signature(
                         machine,
+                        value_types,
                         source.place,
                     )
                     .ok_or(LoweringError::InvalidOwnedValueTransfer {
@@ -754,7 +741,7 @@ pub(super) fn lower(
                         reason: "move source has no retained signature",
                     })?;
                 let selected_type = terminal_semantics::runtime_structural_copy_type(
-                    structural_types.iter(),
+                    type_index,
                     signature.structural_type,
                     &source.path,
                     Some(result.structural_type),
@@ -931,7 +918,9 @@ pub(super) fn lower(
             machine,
             module,
             structural_types,
+            type_index,
             packages,
+            value_types,
             *source,
             abstract_operations::StructuralCopyPath::Ordinary(path.clone()),
         ),
@@ -940,7 +929,9 @@ pub(super) fn lower(
             machine,
             module,
             structural_types,
+            type_index,
             packages,
+            value_types,
             *source,
             abstract_operations::StructuralCopyPath::Case(path.clone()),
         ),

@@ -134,129 +134,219 @@ fn storage_home(
         .unwrap_or(StorageHome::Other)
 }
 
-pub(crate) struct ScalarExpressions<'function> {
-    entry: BlockId,
-    formals: Vec<ValueId>,             // Sorted function scalar parameter IDs.
-    types: Vec<(ValueId, ScalarType)>, // Sorted by `ValueId` (last-wins on duplicate IDs).
-    constants: std::cell::RefCell<terminal_semantics::ScalarConstants>, // Lazy constant-propagation memo table.
+struct ScalarExpressionTables<'function> {
+    formals: Vec<ValueId>, // Sorted function scalar parameter IDs.
     definitions: Vec<(ValueId, ScalarDefinition<'function>)>, // Sorted by `ValueId` (first-wins).
-    booleans: Vec<(ValueId, bool)>,                           // Sorted by `ValueId` (first-wins).
-    integers: Vec<(ValueId, (ScalarType, IntegerValue))>,     // Sorted by `ValueId` (first-wins).
+    booleans: Vec<(ValueId, bool)>, // Sorted by `ValueId` (first-wins).
+    integers: Vec<(ValueId, (ScalarType, IntegerValue))>, // Sorted by `ValueId` (first-wins).
     owners: Vec<(ValueId, BlockId)>, // Maps each block parameter `ValueId` to its owning block (sorted, first-wins).
-    incoming: Vec<(BlockId, IncomingEdge<'function>)>, // Sorted by target `BlockId` for range lookup via `partition_point`.
-    blocks: Vec<(BlockId, &'function optimization_unit::OptimizationBlock)>, // Sorted by `BlockId` (last-wins).
+}
+
+pub(crate) struct ScalarExpressions<'function> {
+    function: &'function PsiOptimizationFunction,
+    entry: BlockId,
+    blocks: &'function [optimization_unit::OptimizationBlock], // Borrowed directly when strictly sorted by `BlockId`.
+    blocks_strictly_sorted: bool,
+    types: std::cell::OnceCell<Vec<(ValueId, ScalarType)>>, // Sorted by `ValueId` (last-wins on duplicate IDs).
+    exprs: std::cell::OnceCell<ScalarExpressionTables<'function>>,
+    constants: std::cell::OnceCell<std::cell::RefCell<terminal_semantics::ScalarConstants>>, // Allocated only when integer constants exist and `literal` is queried.
+    incoming: std::cell::OnceCell<Vec<(BlockId, IncomingEdge<'function>)>>, // Sorted by target `BlockId`; built only if block-parameter tracing runs.
+    fallback_blocks:
+        std::cell::OnceCell<Vec<(BlockId, &'function optimization_unit::OptimizationBlock)>>, // Populated only when `blocks` is not strictly sorted.
 }
 
 impl<'function> ScalarExpressions<'function> {
     pub(crate) fn new(function: &'function PsiOptimizationFunction) -> Self {
-        let mut formals: Vec<_> = function
-            .parameters
-            .iter()
-            .map(|formal| formal.value)
-            .collect();
-        if formals.len() > 1 && !formals.is_sorted() {
-            formals.sort_unstable();
-        }
-        let mut types: Vec<(ValueId, ScalarType)> = Vec::with_capacity(function.parameters.len());
-        for parameter in &function.parameters {
-            types.push((parameter.value, parameter.scalar_type));
-        }
-        let mut blocks = Vec::with_capacity(function.blocks.len());
-        let mut owners = Vec::new();
-        let mut definitions = Vec::new();
-        let mut booleans = Vec::new();
-        let mut integers = Vec::new();
-        let mut incoming = Vec::new();
-        for block in &function.blocks {
-            blocks.push((block.id, block));
-            for parameter in &block.parameters {
-                types.push((parameter.value, parameter.scalar_type));
-                owners.push((parameter.value, block.id));
-            }
-            for (index, node) in block.nodes.iter().enumerate() {
-                for definition in &node.definitions {
-                    types.push((definition.value, definition.scalar_type));
-                    definitions.push((
-                        definition.value,
-                        ScalarDefinition {
-                            node,
-                            position: (block.id, index),
-                        },
-                    ));
-                }
-                if let O::BooleanConstant { result, value, .. } = node.operation {
-                    booleans.push((result, value));
-                } else if let O::IntegerConstant {
-                    result,
-                    scalar_type,
-                    value,
-                    ..
-                } = node.operation
-                {
-                    integers.push((result, (scalar_type, value)));
-                }
-                for edge in &node.successors {
-                    incoming.push((
-                        edge.target,
-                        IncomingEdge {
-                            source: (block.id, index),
-                            edge,
-                        },
-                    ));
-                }
-            }
-        }
-        let blocks = build_last_wins(blocks);
-        let types = build_last_wins(types);
-        let constants =
-            terminal_semantics::ScalarConstants::for_values(types.iter().map(|(value, _)| *value));
-        if incoming.len() > 1 && !incoming.is_sorted_by_key(|row| row.0) {
-            incoming.sort_by_key(|row| row.0);
-        }
+        let blocks_strictly_sorted = function
+            .blocks
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id);
         Self {
+            function,
             entry: function.entry,
-            formals,
-            types,
-            constants: std::cell::RefCell::new(constants),
-            definitions: build_first_wins(definitions),
-            booleans: build_first_wins(booleans),
-            integers: build_first_wins(integers),
-            owners: build_first_wins(owners),
-            incoming,
-            blocks,
+            blocks: function.blocks.as_slice(),
+            blocks_strictly_sorted,
+            types: std::cell::OnceCell::new(),
+            exprs: std::cell::OnceCell::new(),
+            constants: std::cell::OnceCell::new(),
+            incoming: std::cell::OnceCell::new(),
+            fallback_blocks: std::cell::OnceCell::new(),
         }
     }
 
-    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
-        lookup(&self.types, value).copied()
+    fn types(&self) -> &[(ValueId, ScalarType)] {
+        self.types
+            .get_or_init(|| {
+                let mut total_nodes = 0usize;
+                let mut total_block_params = 0usize;
+                for block in self.blocks {
+                    total_nodes += block.nodes.len();
+                    total_block_params += block.parameters.len();
+                }
+                let mut types: Vec<(ValueId, ScalarType)> = Vec::with_capacity(
+                    self.function.parameters.len() + total_block_params + total_nodes,
+                );
+                for parameter in &self.function.parameters {
+                    types.push((parameter.value, parameter.scalar_type));
+                }
+                for block in self.blocks {
+                    for parameter in &block.parameters {
+                        types.push((parameter.value, parameter.scalar_type));
+                    }
+                    for node in &block.nodes {
+                        for definition in &node.definitions {
+                            types.push((definition.value, definition.scalar_type));
+                        }
+                    }
+                }
+                build_last_wins(types)
+            })
+            .as_slice()
+    }
+
+    fn exprs(&self) -> &ScalarExpressionTables<'function> {
+        self.exprs.get_or_init(|| {
+            let mut formals: Vec<_> = self
+                .function
+                .parameters
+                .iter()
+                .map(|formal| formal.value)
+                .collect();
+            if formals.len() > 1 && !formals.is_sorted() {
+                formals.sort_unstable();
+            }
+            let mut total_nodes = 0usize;
+            let mut total_block_params = 0usize;
+            for block in self.blocks {
+                total_nodes += block.nodes.len();
+                total_block_params += block.parameters.len();
+            }
+            let build_types = self.types.get().is_none();
+            let mut types: Vec<(ValueId, ScalarType)> = if build_types {
+                let mut rows = Vec::with_capacity(
+                    self.function.parameters.len() + total_block_params + total_nodes,
+                );
+                for parameter in &self.function.parameters {
+                    rows.push((parameter.value, parameter.scalar_type));
+                }
+                rows
+            } else {
+                Vec::new()
+            };
+            let mut owners = Vec::with_capacity(total_block_params);
+            let mut definitions = Vec::with_capacity(total_nodes);
+            let mut booleans = Vec::new();
+            let mut integers = Vec::new();
+            for block in self.blocks {
+                for parameter in &block.parameters {
+                    if build_types {
+                        types.push((parameter.value, parameter.scalar_type));
+                    }
+                    owners.push((parameter.value, block.id));
+                }
+                for (index, node) in block.nodes.iter().enumerate() {
+                    for definition in &node.definitions {
+                        if build_types {
+                            types.push((definition.value, definition.scalar_type));
+                        }
+                        definitions.push((
+                            definition.value,
+                            ScalarDefinition {
+                                node,
+                                position: (block.id, index),
+                            },
+                        ));
+                    }
+                    if let O::BooleanConstant { result, value, .. } = node.operation {
+                        booleans.push((result, value));
+                    } else if let O::IntegerConstant {
+                        result,
+                        scalar_type,
+                        value,
+                        ..
+                    } = node.operation
+                    {
+                        integers.push((result, (scalar_type, value)));
+                    }
+                }
+            }
+            if build_types {
+                let _ = self.types.set(build_last_wins(types));
+            }
+            ScalarExpressionTables {
+                formals,
+                definitions: build_first_wins(definitions),
+                booleans: build_first_wins(booleans),
+                integers: build_first_wins(integers),
+                owners: build_first_wins(owners),
+            }
+        })
+    }
+
+    pub(super) fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        lookup(self.types(), value).copied()
     }
 
     fn definition(&self, value: ValueId) -> Option<&ScalarDefinition<'function>> {
-        lookup(&self.definitions, value)
+        lookup(&self.exprs().definitions, value)
     }
 
     fn owner(&self, value: ValueId) -> Option<BlockId> {
-        lookup(&self.owners, value).copied()
+        lookup(&self.exprs().owners, value).copied()
     }
 
     fn incoming_edges(&self, block: BlockId) -> &[(BlockId, IncomingEdge<'function>)] {
-        let start = self
-            .incoming
-            .partition_point(|(candidate, _)| *candidate < block);
-        let end =
-            start + self.incoming[start..].partition_point(|(candidate, _)| *candidate <= block);
-        &self.incoming[start..end]
+        let incoming = self.incoming.get_or_init(|| {
+            let mut rows = Vec::with_capacity(self.blocks.len().saturating_mul(2));
+            for block in self.blocks {
+                for (index, node) in block.nodes.iter().enumerate() {
+                    for edge in &node.successors {
+                        rows.push((
+                            edge.target,
+                            IncomingEdge {
+                                source: (block.id, index),
+                                edge,
+                            },
+                        ));
+                    }
+                }
+            }
+            if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.0) {
+                rows.sort_by_key(|row| row.0);
+            }
+            rows
+        });
+        let start = incoming.partition_point(|(candidate, _)| *candidate < block);
+        let end = start + incoming[start..].partition_point(|(candidate, _)| *candidate <= block);
+        &incoming[start..end]
     }
 
     fn block(&self, block: BlockId) -> Option<&'function optimization_unit::OptimizationBlock> {
-        lookup(&self.blocks, block).copied()
+        if self.blocks_strictly_sorted {
+            if let Some(direct_index) = (block.get() as usize).checked_sub(1)
+                && let Some(candidate) = self.blocks.get(direct_index)
+                && candidate.id == block
+            {
+                return Some(candidate);
+            }
+            return self
+                .blocks
+                .binary_search_by_key(&block, |candidate| candidate.id)
+                .ok()
+                .map(|position| &self.blocks[position]);
+        }
+        let fallback = self.fallback_blocks.get_or_init(|| {
+            build_last_wins(self.blocks.iter().map(|block| (block.id, block)).collect())
+        });
+        lookup(fallback, block).copied()
     }
 
     pub(super) fn is_formal(&self, value: ValueId) -> bool {
+        let formals = &self.exprs().formals;
         let direct_hit = (value.get() as usize)
             .checked_sub(1)
-            .is_some_and(|index| self.formals.get(index) == Some(&value));
-        direct_hit || self.formals.binary_search(&value).is_ok()
+            .is_some_and(|index| formals.get(index) == Some(&value));
+        direct_hit || formals.binary_search(&value).is_ok()
     }
 
     pub(super) fn entry_selector(&self, value: ValueId) -> Option<T> {
@@ -487,11 +577,22 @@ impl<'function> ScalarExpressions<'function> {
     }
 
     pub(crate) fn literal(&self, value: ValueId) -> Option<T> {
-        if let Some(&literal) = lookup(&self.booleans, value) {
+        let exprs = self.exprs();
+        if !exprs.booleans.is_empty()
+            && let Some(&literal) = lookup(&exprs.booleans, value)
+        {
             return Some(T::Boolean(literal));
         }
-        let (scalar_type, literal) = self.constants.borrow_mut().value(value, |value| {
-            if let Some(&(scalar_type, literal)) = lookup(&self.integers, value) {
+        if exprs.integers.is_empty() {
+            return None;
+        }
+        let constants = self.constants.get_or_init(|| {
+            std::cell::RefCell::new(terminal_semantics::ScalarConstants::for_values(
+                self.types().iter().map(|(value, _)| *value),
+            ))
+        });
+        let (scalar_type, literal) = constants.borrow_mut().value(value, |value| {
+            if let Some(&(scalar_type, literal)) = lookup(&exprs.integers, value) {
                 return Some(terminal_semantics::ScalarConstantOrigin::Literal(
                     scalar_type,
                     literal,
