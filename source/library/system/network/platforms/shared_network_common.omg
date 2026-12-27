@@ -166,8 +166,8 @@ machine parse_ipv4_literal(
         requires position <= text.length && remaining == text.length - position && octet_index < 4 && accumulator <= 255
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0 || position >= text.length {
-            true ->
+        let outcome: bool8 = match remaining > 0 && position < text.length {
+            false ->
                 match octet_index == 3 && digit_count > 0 {
                     true -> {
                         parsed.octets[3] = accumulator as u8;
@@ -175,7 +175,7 @@ machine parse_ipv4_literal(
                     },
                     false -> false
                 },
-            false -> {
+            true -> {
                 let current_byte: u8 = text[position];
                 match {
                     current_byte == 46 && digit_count > 0 && octet_index < 3 -> {

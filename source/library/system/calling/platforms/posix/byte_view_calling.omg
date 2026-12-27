@@ -97,8 +97,15 @@ machine byte_view_parameters(
                         false -> false,
                         true -> {
                             let shape: @|calling|::ValueShape = @signature.shapes[signature.result];
-                            let valid_integer: bool8 = (shape.class in |calling|::ValueClass::Integer) && ((shape.byte_size == 4 && shape.alignment == 4)
-                                || (shape.byte_size == 8 && shape.alignment == 8));
+                            let is_integer_class: bool8 = match shape.class {
+                                |calling|::ValueClass::Integer -> true,
+                                |calling|::ValueClass::Reference -> false,
+                                |calling|::ValueClass::Float -> false,
+                                |calling|::ValueClass::Record { .. } -> false,
+                                |calling|::ValueClass::FixedArray { .. } -> false
+                            };
+                            let valid_integer: bool8 = is_integer_class && ((shape.byte_size == 4 && shape.alignment == 4) || (shape.byte_size == 8
+                                && shape.alignment == 8));
                             match valid_integer {
                                 false -> false,
                                 true -> {
