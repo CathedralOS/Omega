@@ -5,6 +5,7 @@ use window.omg as api;
 use platforms/linux/wayland/wayland.omg;
 use platforms/linux/imports.omg;
 use platforms/linux/x11.omg;
+use platforms/linux/x11_controls.omg;
 use platforms/linux/surface.omg;
 
 public LinuxPointerCursor satisfies |api|::PointerCursor {
@@ -75,6 +76,22 @@ machine define_cursor(
         }
     };
     outcome
+}
+
+public LinuxWindowControls satisfies |api|::WindowControls {
+    machine request(
+        window: @mutable |api|::Window,
+        action: |api|::WindowAction
+    ) -> bool8
+        terminates?
+    {
+        transition {
+            window.hidden -> false,
+            window.backend == 1 -> |wayland|::request(window, action),
+            window.backend == 2 -> |x11_controls|::request(window, action),
+            _ -> false
+        }
+    }
 }
 
 public LinuxWindowHost satisfies |api|::WindowHost {
@@ -452,7 +469,11 @@ machine setup(
                     @window.delete_window,
                     1,
                     symbols
-                ) != 0 && (!hidden || set_title(display, window.handle, title, symbols)) {
+                ) != 0 && (!hidden || set_title(display, window.handle, title, symbols)) && (!window.client_frame || |x11_controls|::hide_decorations(
+                    display,
+                    window.handle,
+                    symbols
+                )) {
                 true -> {
                     match window.minimum_width != 0 || window.minimum_height != 0 {
                         true -> set_minimum(window, symbols),
@@ -563,6 +584,7 @@ machine x_close(
                 false -> {}
             };
             window.x11_screen = 0;
+            window.x11_pointer_root = 0;
             |imports|::unload(window.library);
             |events|::finish(window);
             window.display_size.width = 0;
@@ -622,6 +644,14 @@ machine native_poll(
                 true -> {
                     mutable native: |x11|::Event;
                     _ = |imports|::Calls::next_event(window.display, @mutable native, @symbols);
+                    // Preserve the press location for _NET_WM_MOVERESIZE,
+                    // even if a client waits for motion to start its drag.
+                    match |x11|::event_type(@native) == 4 && native.words[10] >> 32 == 1 {
+                        true -> {
+                            window.x11_pointer_root = native.words[9];
+                        },
+                        false -> {}
+                    };
                     let atoms: |x11|::Protocols = |x11|::Protocols {
                         protocols: window.protocols,
                         delete_window: window.delete_window

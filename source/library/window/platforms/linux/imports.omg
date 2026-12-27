@@ -53,6 +53,9 @@ public data Symbols {
     intern_atom: Symbol in Entry::Loaded;
     set_protocol: Symbol in Entry::Loaded;
     change_property: Symbol in Entry::Loaded;
+    send_event: Symbol in Entry::Loaded;
+    ungrab_pointer: Symbol in Entry::Loaded;
+    iconify_window: Symbol in Entry::Loaded;
     normal_hints: Symbol in Entry::Loaded;
     map_window: Symbol in Entry::Loaded;
     flush: Symbol in Entry::Loaded;
@@ -101,6 +104,9 @@ public machine resolve(
         intern_atom: resolve_symbol::<12>(handle, "XInternAtom\0"),
         set_protocol: resolve_symbol::<16>(handle, "XSetWMProtocols\0"),
         change_property: resolve_symbol::<16>(handle, "XChangeProperty\0"),
+        send_event: resolve_symbol::<11>(handle, "XSendEvent\0"),
+        ungrab_pointer: resolve_symbol::<15>(handle, "XUngrabPointer\0"),
+        iconify_window: resolve_symbol::<15>(handle, "XIconifyWindow\0"),
         normal_hints: resolve_symbol::<18>(handle, "XSetWMNormalHints\0"),
         map_window: resolve_symbol::<11>(handle, "XMapWindow\0"),
         flush: resolve_symbol::<7>(handle, "XFlush\0"),
@@ -539,6 +545,37 @@ public boundary trait Calls {
         requires format == 8 && count >= 0 && count <= 4096
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine motif_hints(
+        display: u64,
+        window: u64,
+        property: u64,
+        hints: @[u64; 5],
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine send_event(
+        display: u64,
+        root: u64,
+        event: @|x11|::Event,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine ungrab_pointer(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine iconify_window(
+        display: u64,
+        window: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine set_normal_hints(
         display: u64,
         window: u64,
@@ -913,6 +950,45 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         requires format == 8 && count >= 0 && count <= 4096
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine motif_hints(
+        display: u64,
+        window: u64,
+        property: u64,
+        encoding: u64,
+        format: i32,
+        mode: i32,
+        hints: @[u64; 5],
+        count: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        requires format == 32 && count == 5
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine send_event(
+        display: u64,
+        root: u64,
+        propagate: i32,
+        mask: i64,
+        event: @|x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine ungrab_pointer(
+        display: u64,
+        time: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine iconify_window(
+        display: u64,
+        window: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine set_normal_hints(
         display: u64,
         window: u64,
@@ -1274,6 +1350,41 @@ X64Calls satisfies Calls {
         X64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
     }
 
+    machine motif_hints(
+        display: u64,
+        window: u64,
+        property: u64,
+        hints: @[u64; 5],
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::motif_hints(display, window, property, property, 32, 0, hints, 5, @symbols.change_property)
+    }
+
+    machine send_event(
+        display: u64,
+        root: u64,
+        event: @|x11|::Event,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::send_event(display, root, 0, 0x180000, event, @symbols.send_event)
+    }
+
+    machine ungrab_pointer(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::ungrab_pointer(display, 0, @symbols.ungrab_pointer)
+    }
+
+    machine iconify_window(
+        display: u64,
+        window: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::iconify_window(display, window, screen, @symbols.iconify_window)
+    }
+
     machine set_normal_hints(
         display: u64,
         window: u64,
@@ -1615,6 +1726,45 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> i32
         requires format == 8 && count >= 0 && count <= 4096
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine motif_hints(
+        display: u64,
+        window: u64,
+        property: u64,
+        encoding: u64,
+        format: i32,
+        mode: i32,
+        hints: @[u64; 5],
+        count: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        requires format == 32 && count == 5
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine send_event(
+        display: u64,
+        root: u64,
+        propagate: i32,
+        mask: i64,
+        event: @|x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine ungrab_pointer(
+        display: u64,
+        time: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine iconify_window(
+        display: u64,
+        window: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine set_normal_hints(
@@ -1976,6 +2126,41 @@ Arm64Calls satisfies Calls {
         requires format == 8 && count >= 0 && count <= 4096
     {
         Arm64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
+    }
+
+    machine motif_hints(
+        display: u64,
+        window: u64,
+        property: u64,
+        hints: @[u64; 5],
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::motif_hints(display, window, property, property, 32, 0, hints, 5, @symbols.change_property)
+    }
+
+    machine send_event(
+        display: u64,
+        root: u64,
+        event: @|x11|::Event,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::send_event(display, root, 0, 0x180000, event, @symbols.send_event)
+    }
+
+    machine ungrab_pointer(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::ungrab_pointer(display, 0, @symbols.ungrab_pointer)
+    }
+
+    machine iconify_window(
+        display: u64,
+        window: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::iconify_window(display, window, screen, @symbols.iconify_window)
     }
 
     machine set_normal_hints(

@@ -45,8 +45,9 @@ public machine open<const Count: u64>(
 ) -> Window
     requires Count > 0
     requires title[Count - 1] == 0
-    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-    open_with_minimum::<Count>(title, first_value, second_value, width, height, ClientSize { .. }, visible)
+    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
+    open_with_minimum::<Count>(title, first_value, second_value, width, height, ClientSize { .. }, visible, false)
 }
 
 public machine open_with_minimum<const Count: u64>(
@@ -56,11 +57,13 @@ public machine open_with_minimum<const Count: u64>(
     width: i32,
     height: i32,
     minimum: ClientSize,
-    visible: bool8
+    visible: bool8,
+    client_frame: bool8
 ) -> Window
     requires Count > 0
     requires title[Count - 1] == 0
-    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     _ = |cocoa|::AppKit::load();
     let origin_x: f64 = |float_operations|::F64::from_i32(first_value);
     let origin_y: f64 = |float_operations|::F64::from_i32(second_value);
@@ -76,7 +79,17 @@ public machine open_with_minimum<const Count: u64>(
     selector = |cocoa|::macos_objc_selector("alloc");
     mutable allocated: u64 = |cocoa|::ObjectiveC::send(class_handle, selector);
     selector = |cocoa|::macos_objc_selector("initWithContentRect:styleMask:backing:defer:");
-    let window: u64 = |cocoa|::ObjectiveC::send_rect(allocated, selector, origin_x, origin_y, client_width, client_height, 15, 2, 0);
+    // FullSizeContentView extends the client under the title without
+    // giving up key-window eligibility or the native resize edges.
+    let style: u64 = match client_frame {
+        true -> 0x800F,
+        false -> 15
+    };
+    let window: u64 = |cocoa|::ObjectiveC::send_rect(allocated, selector, origin_x, origin_y, client_width, client_height, style, 2, 0);
+    match client_frame {
+        true -> configure_client_frame(window),
+        false -> {}
+    };
     // Closing hides the window; the explicit owner releases it exactly once.
     selector = |cocoa|::macos_objc_selector("setReleasedWhenClosed:");
     _ = |cocoa|::ObjectiveC::send_scalar(window, selector, 0);
@@ -171,10 +184,28 @@ public machine open_with_minimum<const Count: u64>(
     }
 }
 
+machine configure_client_frame(
+    window: u64
+) {
+    let visibility: u64 = |cocoa|::macos_objc_selector("setTitleVisibility:");
+    let transparent: u64 = |cocoa|::macos_objc_selector("setTitlebarAppearsTransparent:");
+    let button: u64 = |cocoa|::macos_objc_selector("standardWindowButton:");
+    let hidden: u64 = |cocoa|::macos_objc_selector("setHidden:");
+    _ = |cocoa|::ObjectiveC::send_scalar(window, visibility, 1);
+    _ = |cocoa|::ObjectiveC::send_scalar(window, transparent, 1);
+    let close_button: u64 = |cocoa|::ObjectiveC::send_scalar(window, button, 0);
+    let minimize_button: u64 = |cocoa|::ObjectiveC::send_scalar(window, button, 1);
+    let zoom_button: u64 = |cocoa|::ObjectiveC::send_scalar(window, button, 2);
+    _ = |cocoa|::ObjectiveC::send_scalar(close_button, hidden, 1);
+    _ = |cocoa|::ObjectiveC::send_scalar(minimize_button, hidden, 1);
+    _ = |cocoa|::ObjectiveC::send_scalar(zoom_button, hidden, 1);
+}
+
 public machine close(
     window: Window
 )
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     let close_selector: u64 = |cocoa|::macos_objc_selector("close");
     _ = |cocoa|::ObjectiveC::send(window.window, close_selector);
     _ = |cocoa|::ObjectiveC::send(window.window, window.release_selector);
@@ -195,7 +226,8 @@ public machine show(
 public machine poll(
     window_state: @mutable Window
 ) -> u32
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     // Dispatch the previous NSEvent before draining its autorelease pool.
     _ = |cocoa|::ObjectiveC::pool_pop(window_state.pool);
     window_state.pool = |cocoa|::ObjectiveC::pool_push();
@@ -222,7 +254,8 @@ public machine wait(
 public machine dispatch(
     window_state: @Window
 ) -> u64
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     |cocoa|::ObjectiveC::send_scalar(window_state.app, window_state.dispatch_selector, window_state.current_event)
 }
 
@@ -253,7 +286,8 @@ public machine client_size(
 public machine is_visible(
     window_state: @Window
 ) -> u32
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     |numeric|::narrow_u64_to_u32_wrapping(|cocoa|::ObjectiveC::send(window_state.window, window_state.visible_selector))
 }
 
@@ -263,7 +297,8 @@ public machine present(
     source_height: u32,
     pixels: @[i32]
 ) -> u32
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     let count: u64 = (source_width as u64) * (source_height as u64);
     transition source_width > 0 && source_width <= 8192 && source_height > 0 && source_height <= 8192 && pixels.length == count && pixels.length > 0 {
         true -> snapshot(window_state, source_width, source_height, pixels),
@@ -278,7 +313,8 @@ public machine present(
     ) -> u32
         requires source_width > 0 && source_width <= 8192
         requires source_height > 0 && source_height <= 8192
-        requires pixels.length == (source_width as u64) * (source_height as u64) {
+        requires pixels.length == (source_width as u64) * (source_height as u64)
+    {
         let snapshot_handle: u64 = |image|::macos_image_snapshot(source_width, source_height, pixels, window_state.space);
         transition snapshot_handle != 0 {
             true -> image(window_state, source_width, source_height, snapshot_handle),
@@ -292,7 +328,8 @@ public machine present(
         source_height: u32,
         snapshot_handle: u64
     ) -> u32
-        requires snapshot_handle != 0 {
+        requires snapshot_handle != 0
+    {
         let width: f64 = |float_operations|::F64::from_u32(source_width);
         let height: f64 = |float_operations|::F64::from_u32(source_height);
         let class_handle: u64 = |cocoa|::macos_objc_class("NSImage");
@@ -309,7 +346,8 @@ public machine present(
     machine failed_image(
         snapshot_handle: u64
     ) -> u32
-        requires snapshot_handle != 0 {
+        requires snapshot_handle != 0
+    {
         |image|::MacosImageObjects::release_image(snapshot_handle);
         0
     }
@@ -320,7 +358,8 @@ public machine present(
         snapshot_handle: u64,
         image_handle: u64
     ) -> u32
-        requires snapshot_handle != 0 && image_handle != 0 {
+        requires snapshot_handle != 0 && image_handle != 0
+    {
         let selector: u64 = |cocoa|::macos_objc_selector("setImage:");
         _ = |cocoa|::ObjectiveC::send_scalar(window_state.view, selector, image_handle);
         // NSImage owns its image backing and setImage: retains the NSImage.
@@ -336,6 +375,7 @@ public machine present(
 public machine key_window(
     window_state: @Window
 ) -> u64
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     |cocoa|::ObjectiveC::send(window_state.app, window_state.key_window_selector)
 }

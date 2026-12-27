@@ -39,6 +39,30 @@ Use the reported client size for layout even when it is smaller. The
 hints persist on reuse and do not constrain the submitted pixel buffer.
 Win32 does not send these hints.
 
+### Client-drawn title bars
+
+Set `window.client_frame = true` before `WindowHost::open_hidden` to draw
+the title and controls in the client. Keep passing the title for the
+task switcher. The default keeps the native frame where available.
+X11 window managers can ignore the decoration hint.
+
+After showing the window, use `WindowControls::request(@mutable window, action)`.
+The return value reports whether the platform accepted the request. Use
+resize events for actual client dimensions. Requests on hidden or closed
+windows return false.
+
+- Send `WindowAction::Minimize` or `WindowAction::ToggleMaximize` when a
+  button activates. Close through the application's normal shutdown path.
+- Send `WindowAction::Move` during a left-button gesture in the title bar.
+  Win32 and Linux allow waiting for the first drag motion. AppKit requires
+  the original button-down event and uses the standard zoom action for
+  maximize.
+- For a sizing border, send the matching action, such as
+  `WindowAction::ResizeBottomRight`, on the initial press. AppKit keeps its
+  native edge handling and declines explicit resize requests.
+- End the application gesture at handoff. Native window management may
+  consume the release. Win32 can dispatch messages before the call returns.
+
 To change the pointer over the client, call
 `PointerCursor::set(@mutable window, Cursor::Text)` when handling pointer
 motion, including motion during a drag. Request `Cursor::Default` for

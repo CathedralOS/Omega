@@ -1,0 +1,76 @@
+use window.omg as api;
+
+// xdg_toplevel uses object 9 for the lifetime of the connection.
+// The header packs the byte length in the high half and opcode below.
+// Return zero when the request needs a pointer grab that is unavailable.
+public machine encode(
+    window: @|api|::Window,
+    action: |api|::WindowAction,
+    packet: @mutable [u32; 64]
+) -> u64
+    ensures result <= 20
+{
+    packet[0] = 9;
+    packet[1] = match {
+        action in |api|::WindowAction::Minimize -> 0x8000D,
+        action in |api|::WindowAction::ToggleMaximize -> {
+            match window.wayland_maximized {
+                true -> 0x8000A,
+                false -> 0x80009
+            }
+        },
+        !window.pointer_inside || !window.input.buttons.left || window.seat_id == 0 -> 0,
+        _ -> {
+            // The compositor validates the serial of the initial press.
+            // Pointer enter and keyboard serials are unrelated.
+            packet[2] = window.seat_id;
+            packet[3] = window.wayland_button_serial;
+            packet[4] = match action {
+                |api|::WindowAction::ResizeTop -> 1,
+                |api|::WindowAction::ResizeBottom -> 2,
+                |api|::WindowAction::ResizeLeft -> 4,
+                |api|::WindowAction::ResizeTopLeft -> 5,
+                |api|::WindowAction::ResizeBottomLeft -> 6,
+                |api|::WindowAction::ResizeRight -> 8,
+                |api|::WindowAction::ResizeTopRight -> 9,
+                |api|::WindowAction::ResizeBottomRight -> 10,
+                _ -> 0
+            };
+            match {
+                action in |api|::WindowAction::Move -> 0x100005,
+                packet[4] != 0 -> 0x140006,
+                _ -> 0
+            }
+        }
+    };
+    (packet[1] >> 16) as u64
+}
+
+// The states array in xdg_toplevel.configure is length-prefixed in bytes.
+// State 1 is maximized, in any position in the array.
+public machine maximized(
+    words: @[u32; 1024]
+) -> bool8 {
+    let length: u32 = words[1] >> 16;
+    let end: u64 = (length / 4) as u64;
+    transition {
+        length < 20 || length > 4096 || length % 4 != 0 -> false,
+        words[4] != length - 20 -> false,
+        _ -> find_maximized(words, 5, end)
+    }
+
+    machine find_maximized(
+        words: @[u32; 1024],
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= 1024
+        terminates by 1024u64 - index
+    {
+        transition {
+            index >= end || index >= 1024 -> false,
+            words[index] == 1 -> true,
+            _ -> find_maximized(words, index + 1, end)
+        }
+    }
+}

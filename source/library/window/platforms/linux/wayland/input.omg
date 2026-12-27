@@ -19,6 +19,7 @@ public machine pointer(
     match {
         words[1] == 0x180000 && words[3] == 7 -> {
             window.input.buttons = |input|::PointerButtons { .. };
+            window.wayland_button_serial = 0;
             window.pointer_inside = true;
             window.wayland_cursor.enter_serial = words[2];
             window.wayland_cursor.applied = 0;
@@ -28,6 +29,7 @@ public machine pointer(
         },
         words[1] == 0x100001 -> {
             window.pointer_inside = false;
+            window.wayland_button_serial = 0;
             window.wayland_cursor.applied = 0;
             match window.input.drag_capture {
                 true -> {
@@ -62,6 +64,15 @@ public machine pointer(
                 _ -> 0
             };
             |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
+            match event.input.button == |input|::LEFT {
+                true -> {
+                    window.wayland_button_serial = match event.input.pressed {
+                        true -> words[2],
+                        false -> 0
+                    };
+                },
+                false -> {}
+            };
         },
         words[1] == 0x140004 && words[3] <= 1 -> {
             event.input.timestamp_ms = words[2] as u64;

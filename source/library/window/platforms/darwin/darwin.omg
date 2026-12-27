@@ -27,6 +27,72 @@ public AppKitPointerCursor satisfies |api|::PointerCursor {
     }
 }
 
+public AppKitWindowControls satisfies |api|::WindowControls {
+    machine request(
+        window: @mutable |api|::Window,
+        action: |api|::WindowAction
+    ) -> bool8
+        terminates?
+    {
+        let visible: bool8 = window.backend == 4 && !window.hidden && window.handle != 0 && (|appkit|::is_visible(@window.mac) & 255) != 0;
+        transition visible {
+            true -> perform(window, action),
+            false -> false
+        }
+
+        machine perform(
+            window: @mutable |api|::Window,
+            action: |api|::WindowAction
+        ) -> bool8 {
+            transition action {
+                |api|::WindowAction::Minimize -> send(window.handle, "miniaturize:", 0),
+                |api|::WindowAction::ToggleMaximize -> send(window.handle, "zoom:", 0),
+                |api|::WindowAction::Move -> start_drag(window),
+                // AppKit handles the resizable frame during sendEvent:.
+                |api|::WindowAction::ResizeLeft -> false,
+                |api|::WindowAction::ResizeRight -> false,
+                |api|::WindowAction::ResizeTop -> false,
+                |api|::WindowAction::ResizeBottom -> false,
+                |api|::WindowAction::ResizeTopLeft -> false,
+                |api|::WindowAction::ResizeTopRight -> false,
+                |api|::WindowAction::ResizeBottomLeft -> false,
+                |api|::WindowAction::ResizeBottomRight -> false
+            }
+        }
+
+        machine start_drag(
+            window: @mutable |api|::Window
+        ) -> bool8 {
+            let event: u64 = window.mac.current_event;
+            let pressed: bool8 = window.input.buttons.left && event != 0 && |cocoa|::ObjectiveC::send(event, window.selectors.kind) == 1 && |cocoa|::ObjectiveC::send(
+                event,
+                window.selectors.owner
+            ) == window.handle;
+            match pressed {
+                true -> {
+                    // The window server can finish the drag without a mouse-up.
+                    window.input.buttons.left = false;
+                },
+                false -> {}
+            };
+            transition pressed {
+                true -> send(window.handle, "performWindowDragWithEvent:", event),
+                false -> false
+            }
+        }
+
+        machine send(
+            window: u64,
+            name: @[u8],
+            argument: u64
+        ) -> bool8 {
+            let selector: u64 = |cocoa|::macos_objc_selector(name);
+            _ = |cocoa|::ObjectiveC::send_scalar(window, selector, argument);
+            true
+        }
+    }
+}
+
 public AppKitWindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,
@@ -80,8 +146,9 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             |appkit|::poll(@mutable window.mac) == 0 -> false,
             _ -> {
                 let delivered: bool8 = |events|::decode(window, event);
-                _ = |appkit|::dispatch(@window.mac);
-                match |appkit|::is_visible(@window.mac) == 0 {
+                let client_press: bool8 = delivered && window.client_frame && event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed;
+                let disconnected: bool8 = dispatch_and_check_close(@window.mac, client_press);
+                match disconnected {
                     true -> {
                         event.kind = |api|::DISCONNECTED;
                         true
@@ -101,7 +168,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         let outcome: bool8 = match {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> true,
-            |appkit|::is_visible(@window.mac) == 0 -> true,
+            closed(@window.mac) -> true,
             (|appkit|::key_window(@window.mac) == window.handle) != window.input.focused -> true,
             size_changed(window) -> true,
             // nextEventMatchingMask:untilDate:inMode:dequeue: with dequeue:NO
@@ -151,6 +218,44 @@ public AppKitWindowHost satisfies |api|::WindowHost {
     }
 }
 
+// Avoid starting a native title drag underneath a client-drawn control.
+// Keep native focus and resize handling during the same dispatch.
+machine dispatch_and_check_close(
+    window: @|appkit|::Window,
+    client_press: bool8
+) -> bool8 {
+    match client_press {
+        true -> {
+            let movable: u64 = |cocoa|::macos_objc_selector("setMovable:");
+            _ = |cocoa|::ObjectiveC::send_scalar(window.window, movable, 0);
+            _ = |appkit|::dispatch(window);
+            _ = |cocoa|::ObjectiveC::send_scalar(window.window, movable, 1);
+        },
+        false -> {
+            _ = |appkit|::dispatch(window);
+        }
+    };
+    closed(window)
+}
+
+// A miniaturized window can be restored from the Dock.
+machine closed(
+    window: @|appkit|::Window
+) -> bool8 {
+    let visible: bool8 = (|appkit|::is_visible(window) & 255) != 0;
+    transition visible {
+        true -> false,
+        false -> removed(window.window)
+    }
+
+    machine removed(
+        window: u64
+    ) -> bool8 {
+        let selector: u64 = |cocoa|::macos_objc_selector("isMiniaturized");
+        (|cocoa|::ObjectiveC::send(window, selector) & 255) == 0
+    }
+}
+
 // A modal resize can finish inside sendEvent:. Check the content view
 // before dequeuing another event and before sleeping on an empty queue.
 machine resized(
@@ -182,7 +287,7 @@ machine create(
         true -> {
             name[4095] = 0;
             let minimum: |appkit|::ClientSize = |appkit|::ClientSize { width: window.minimum_width, height: window.minimum_height };
-            window.mac = |appkit|::open_with_minimum::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, minimum, visible);
+            window.mac = |appkit|::open_with_minimum::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, minimum, visible, window.client_frame);
             window.handle = window.mac.window;
             match window.handle != 0 {
                 false -> false,

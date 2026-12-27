@@ -155,6 +155,105 @@ public Win32PointerCursor satisfies |api|::PointerCursor {
     }
 }
 
+public Win32WindowControls satisfies |api|::WindowControls {
+    machine request(
+        window: @mutable |api|::Window,
+        action: |api|::WindowAction
+    ) -> bool8
+        terminates?
+    {
+        let active: bool8 = window.backend == 3 && !window.hidden && |win|::WindowsGuiHost::is_window(window.handle);
+        transition active {
+            true -> perform(window, action),
+            false -> false
+        }
+
+        machine perform(
+            window: @mutable |api|::Window,
+            action: |api|::WindowAction
+        ) -> bool8 {
+            // WM_NCLBUTTONDOWN takes HTCAPTION or one of the eight sizing hits.
+            transition action {
+                |api|::WindowAction::Minimize -> minimize(window.handle),
+                |api|::WindowAction::ToggleMaximize -> toggle_maximize(window.handle),
+                |api|::WindowAction::Move -> drag(window, 2),
+                |api|::WindowAction::ResizeLeft -> drag(window, 10),
+                |api|::WindowAction::ResizeRight -> drag(window, 11),
+                |api|::WindowAction::ResizeTop -> drag(window, 12),
+                |api|::WindowAction::ResizeTopLeft -> drag(window, 13),
+                |api|::WindowAction::ResizeTopRight -> drag(window, 14),
+                |api|::WindowAction::ResizeBottom -> drag(window, 15),
+                |api|::WindowAction::ResizeBottomLeft -> drag(window, 16),
+                |api|::WindowAction::ResizeBottomRight -> drag(window, 17)
+            }
+        }
+
+        machine minimize(
+            handle: u64
+        ) -> bool8 {
+            // ShowWindow returns the previous visibility. Check the new state.
+            _ = |gui|::WindowsGuiIo::show_window(handle, 6);
+            |gui|::WindowsGuiIo::is_iconic(handle) != 0
+        }
+
+        machine toggle_maximize(
+            handle: u64
+        ) -> bool8 {
+            let maximized: bool8 = |gui|::WindowsGuiIo::is_zoomed(handle) != 0;
+            let command: i32 = match maximized {
+                true -> 9, // SW_RESTORE
+                false -> 3 // SW_MAXIMIZE
+            };
+            _ = |gui|::WindowsGuiIo::show_window(handle, command);
+            |win|::WindowsGuiHost::is_window(handle) && (|gui|::WindowsGuiIo::is_zoomed(handle) != 0) != maximized
+        }
+
+        machine drag(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            let kind: u64 = |win|::windows_message_kind(@window.win32_message);
+            let primary: bool8 = window.win32_dispatched && window.input.buttons.left && (kind == 0x200 || kind == 0x201 || kind == 0x203) && |win|::windows_message_window(@window.win32_message) == window.handle;
+            let allowed: bool8 = primary && (hit == 2 || |gui|::WindowsGuiIo::is_zoomed(window.handle) == 0);
+            transition allowed {
+                true -> handoff(window, hit),
+                false -> false
+            }
+        }
+
+        machine handoff(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            let owner: u64 = |native|::UserInput::captured_window();
+            let released: bool8 = owner == 0 || (owner == window.handle && |native|::UserInput::release_capture() != 0);
+            transition released {
+                true -> dispatch_drag(window, hit),
+                false -> false
+            }
+        }
+
+        machine dispatch_drag(
+            window: @mutable |api|::Window,
+            hit: u64
+        ) -> bool8 {
+            // MSG.pt is in screen coordinates. Pack its signed low words,
+            // including for monitors left of or above the primary display.
+            let time_and_left: u64 = window.win32_message.words[4];
+            let top: u64 = window.win32_message.words[5] & 0xFFFF_FFFF;
+            let position: u64 = ((time_and_left >> 32) & 0xFFFF) | ((top & 0xFFFF) << 16);
+            let request: |win|::WindowsMessage = |win|::WindowsMessage {
+                words: [window.handle, 0x00A1, hit, position, time_and_left, top]
+            };
+            // User32 runs its own move/size loop and may consume button-up.
+            window.input.drag_capture = false;
+            window.input.buttons.left = false;
+            _ = |native|::UserInput::dispatch_message(@request);
+            |win|::WindowsGuiHost::is_window(window.handle)
+        }
+    }
+}
+
 public Win32WindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,
@@ -178,17 +277,14 @@ public Win32WindowHost satisfies |api|::WindowHost {
         let outcome: bool8 = match |api|::valid_start(window, title, bounds) {
             false -> false,
             true -> {
-                // WS_OVERLAPPEDWINDOW and SS_NOTIFY deliver pointer
-                // notifications without revealing the client during setup.
-                window.handle = |gui|::window_create_client_utf8(
-                    "STATIC",
-                    title,
-                    0x00CF0100,
-                    bounds.left,
-                    bounds.top,
-                    bounds.width as i32,
-                    bounds.height as i32
-                );
+                // WS_POPUP replaces the system caption. Keep WS_THICKFRAME,
+                // the system menu and minimize/maximize support on both paths.
+                // SS_NOTIFY delivers pointer events to the STATIC client.
+                let style: u32 = match window.client_frame {
+                    true -> 0x800F0100,
+                    false -> 0x00CF0100
+                };
+                window.handle = |gui|::window_create_client_utf8("STATIC", title, style, bounds.left, bounds.top, bounds.width as i32, bounds.height as i32);
                 adopt(window, bounds.width, bounds.height, true)
             }
         };
