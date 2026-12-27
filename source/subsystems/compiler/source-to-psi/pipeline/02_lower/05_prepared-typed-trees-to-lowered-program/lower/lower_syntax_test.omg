@@ -33,7 +33,8 @@ machine shrink_test_buf<T [copy]>(
 )
     requires slot.length <= 4294967294u64 && len <= 4294967294u64
     ensures slot.length <= 4294967294u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
@@ -47,7 +48,8 @@ machine shrink_test_buf<T [copy]>(
         replacement: |dyn|::DynamicBuffer<E>
     ) -> |dyn|::DynamicBuffer<E>
         ensures dst.length == replacement.length
-        reaches none {
+        reaches none
+    {
         let prior: |dyn|::DynamicBuffer<E> = move $dst;
         $dst = move replacement;
         move prior
@@ -59,7 +61,8 @@ machine shrink_test_tables_cap(
     expr_cap: u64
 )
     requires expr_cap <= 4294967294u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|exprs|::ExpressionNode>(@mutable tables.expressions.nodes, expr_cap);
     shrink_test_buf::<|exprs|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
     shrink_test_buf::<|exprs|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
@@ -81,14 +84,16 @@ machine shrink_test_tables_cap(
 machine shrink_test_parameters(
     page: @mutable |machines|::ParameterPage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::StateParameterNode>(@mutable page.items, 128u64);
 }
 
 machine shrink_test_clauses(
     page: @mutable |machines|::ClausePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::OperationalClause>(@mutable page.items, 128u64);
     shrink_test_buf::<|machines|::ProofFact>(@mutable page.facts, 128u64);
 }
@@ -96,7 +101,8 @@ machine shrink_test_clauses(
 machine init_test_resolved(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |rside|::init_side_table(resolved);
     |rside|::begin_page(resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
     _ = |rside|::ensure_symbol_len(resolved, 256u64);
@@ -107,7 +113,8 @@ machine init_test_resolved(
 machine init_test_typed(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |tside|::init_typed_side_table(typed);
     |tside|::begin_page(typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
     _ = |tside|::ensure_symbol_len(typed, 256u64);
@@ -118,7 +125,8 @@ machine init_test_typed(
 machine init_test_prepared(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |pside|::init_prepared_side_table(prepared);
     _ = |pside|::ensure_expr_len(prepared, 256u64);
     _ = |pside|::ensure_sym_len(prepared, 256u64);
@@ -131,7 +139,8 @@ machine init_test_prepared(
 machine shrink_test_tables(
     tables: @mutable |trees|::SyntaxTreeTables
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_tables_cap(tables, 128u64);
 }
 
@@ -141,6 +150,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/type_rows.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_types.omg as frozen;
 use {lowered_program_names}/publication_facts.omg as publication;
 use lower/freeze_types.omg as freezer;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -153,7 +163,8 @@ public trait PolicyLoweringTests {
 machine test_make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -167,7 +178,8 @@ machine test_set_machine(
     slot: u64,
     value: |lpir|::LoweredMachine
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition slot == 18446744073709551615u64 {
         true -> false,
         false ->
@@ -181,7 +193,8 @@ machine test_set_machine(
 machine test_make_substitution(
 ) -> |instance_types|::Substitution
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |instance_types|::substitution_create() {
         |instance_types|::SubstitutionCreateOutcome::Failed -> {
             crash Trap;
@@ -202,7 +215,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -214,7 +228,8 @@ machine require_ok(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < |exprs|::EXPRESSION_CAPACITY {
+    requires slot < |exprs|::EXPRESSION_CAPACITY
+{
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
 
@@ -222,13 +237,15 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < |exprs|::EXPRESSION_CAPACITY && count <= 4294967295u64 {
+    requires slot < |exprs|::EXPRESSION_CAPACITY && count <= 4294967295u64
+{
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
 public machine test_machine_supply_precedes_instance_emission()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -339,7 +356,8 @@ public machine test_machine_supply_precedes_instance_emission()
 
 public machine test_proof_integer_is_not_a_runtime_scalar()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -469,7 +487,8 @@ public machine test_proof_integer_is_not_a_runtime_scalar()
 
 public machine test_lower_add_machine_to_ssa()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "add a b a + b";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -820,7 +839,8 @@ public machine test_lower_add_machine_to_ssa()
 
 public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "sel f a b";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -1229,7 +1249,8 @@ machine set_sym_type(
     sym_id: u32,
     type_id: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(sym_id > 0u32);
     let slot: u64 = (sym_id - 1u32) as u64;
     match slot < |tside|::MAX_TYPED_SYMBOLS {
@@ -1247,7 +1268,8 @@ machine set_field_offset(
     field_sym: u32,
     byte_offset: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match field_sym > 0u32 {
         true -> {
             let slot: u64 = (field_sym - 1u32) as u64;
@@ -1268,7 +1290,8 @@ machine set_field_offset(
 
 public machine test_lower_diamond_match_policy_and_field_writes()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "demo flag pt y";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -1617,7 +1640,8 @@ public machine test_lower_diamond_match_policy_and_field_writes()
 
 public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "bad p y";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -2036,7 +2060,8 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
 public machine test_lower_terminal_boolean_dispatch()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -2530,7 +2555,8 @@ public machine test_lower_terminal_boolean_dispatch()
 
 public machine test_sized_comparison_operands()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -2717,7 +2743,8 @@ public machine test_sized_comparison_operands()
 
 public machine test_prepared_integer_lands_only_at_its_destination()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -3166,7 +3193,8 @@ public machine test_prepared_integer_lands_only_at_its_destination()
 
 public machine test_wide_array_lowers_siblings_in_argument_order()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -3295,7 +3323,8 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
         typed: @mutable |tside|::TypedSyntaxSideTable,
         index: u64
     )
-        requires index <= 4096 {
+        requires index <= 4096
+    {
         let nodes: @mutable [|exprs|::ExpressionNode] = |exprs|::expr_nodes_mut_slice(@mutable tables.expressions);
         fill_nodes(nodes, index);
         let handles: @mutable [|rel|::PageHandle] = |exprs|::expr_expression_handles_mut_slice(@mutable tables.expressions);
@@ -3308,7 +3337,8 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             element_index: u64
         )
             requires element_index <= 4096
-            terminates by 4096 - element_index {
+            terminates by 4096 - element_index
+        {
             transition element_index < 4096 {
                 false -> {},
                 true -> {
@@ -3328,7 +3358,8 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             element_index: u64
         )
             requires element_index <= 4096
-            terminates by 4096 - element_index {
+            terminates by 4096 - element_index
+        {
             transition element_index < 4096 {
                 false -> {},
                 true -> {
@@ -3348,7 +3379,8 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             element_index: u64
         )
             requires element_index <= 4096
-            terminates by 4096 - element_index {
+            terminates by 4096 - element_index
+        {
             transition element_index < 4096 {
                 false -> {},
                 true -> {
@@ -3367,7 +3399,8 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
 
 public machine test_nested_array_default_preserves_the_element_declaration()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -3677,7 +3710,8 @@ public machine test_nested_array_default_preserves_the_element_declaration()
 
 public machine test_omitted_case_field_uses_its_declaring_page()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -3839,7 +3873,8 @@ public machine test_omitted_case_field_uses_its_declaring_page()
 
 public machine test_declared_scalar_zero_is_a_local_store()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_zero("u64", |tside|::TYPE_U64, |lpir|::OP_CONST_UINT, true);
     check_zero("i8", |tside|::TYPE_I8, |lpir|::OP_CONST_INT, false);
     check_zero("bool", |tside|::TYPE_BOOL, |lpir|::OP_CONST_BOOL, false);
@@ -3851,7 +3886,8 @@ public machine test_declared_scalar_zero_is_a_local_store()
         constant: u8,
         writable: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                 crash Trap;
@@ -4045,7 +4081,8 @@ machine check_i8_policy_default_local(
     program: @mutable |lpir|::LoweredProgram
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition carrier == |tside|::TYPE_I8 {
         false -> {},
         true -> {
@@ -4078,7 +4115,8 @@ machine check_i8_policy_default_local(
 
 public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4319,7 +4357,8 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
 
 public machine test_deref_assignment_and_proof_output_binding()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "write slot";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -4595,7 +4634,8 @@ public machine test_deref_assignment_and_proof_output_binding()
 
 public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4855,7 +4895,8 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
 
 public machine test_const_generic_callback_instance_and_plain_type_refusal()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -5116,7 +5157,8 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
 
 public machine test_policy_integer_signature_uses_runtime_carrier()
     satisfies PolicyLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -5256,7 +5298,8 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
 
 public machine test_numeric_policy_propagation_and_removal_cast()
     satisfies PolicyLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -5580,7 +5623,8 @@ public machine test_numeric_policy_propagation_and_removal_cast()
         saw_add: @mutable bool8
     )
         requires slot <= limit
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot < limit && slot < program.insts.length {
             false -> {},
             true -> {
@@ -5605,7 +5649,8 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 
 public machine test_domain_bounds_follow_symbol_ownership()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|lpir|::MAX_DOMAIN_BOUNDS >= 4096 && |lpir|::MAX_RECORD_SYMBOLS >= 1310720);
     mutable program: |lpir|::LoweredProgram = test_make_program();
     |lpir|::init_lowered_program(@mutable program);
@@ -5642,7 +5687,8 @@ public machine test_domain_bounds_follow_symbol_ownership()
 
 public machine test_boolean_and_domain_membership_parameter_bounds()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -5905,7 +5951,8 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
 
 public machine test_float_literals_zero_value_and_mutable_window_lowering()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "1.25f32";
     let decoded: @[u8] = "";
 
@@ -6349,7 +6396,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         widened: bool8
     ) -> bool8
         requires slot <= program.insts.length
-        terminates by program.insts.length - slot {
+        terminates by program.insts.length - slot
+    {
         transition {
             slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
             |lpir|::insts_at(program, slot).op != |lpir|::OP_INDEX_READ -> indexed_count(program, slot + 1, widened),
@@ -6375,7 +6423,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -6403,7 +6452,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
 
 public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "size_ofstoreGlobalOrder";
     let decoded: @[u8] = "";
 
@@ -7181,7 +7231,8 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -7212,7 +7263,8 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
 
 public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -7842,7 +7894,8 @@ public trait NotEqualLowerTests {
 
 public machine test_dispatch_compares_boolean_literals_on_one_subject()
     satisfies NotEqualLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -8002,7 +8055,8 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
         count: u64
     )
         requires count <= arms.length
-        terminates by count {
+        terminates by count
+    {
         transition count > 0 {
             true -> {
                 arms[count - 1] = arm;
@@ -8015,13 +8069,15 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
 
 public machine test_interior_not_equal_emits_scalar_guard()
     satisfies NotEqualLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers();
 }
 
 public machine test_const_value_and_conformance_spec_instances_and_plain_type_refusals()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -8267,7 +8323,8 @@ public machine test_const_value_and_conformance_spec_instances_and_plain_type_re
 
 public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "main size_of add_one PureStep Plain";
     // main: 0..4, size_of: 5..12, add_one: 13..20, PureStep: 21..29, Plain: 30..35
     match |rside|::resolved_syntax_side_table_create() {
@@ -8556,7 +8613,8 @@ machine boolean_application(
     pool: @mutable |tside|::TypePool,
     binder: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let name: u32 = |rside|::lookup_name_id(@resolved.names, "bool");
     let family: u32 = |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_BUILTIN_TYPE);
     let parameter: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
@@ -8569,7 +8627,8 @@ machine boolean_application(
 
 public machine test_const_generic_param_value_lowering_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -9248,7 +9307,8 @@ public machine test_const_generic_param_value_lowering_twins()
 
 public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     satisfies LowerSyntaxTests::build_prelude
-    crashes? Trap {
+    crashes? Trap
+{
     // Source text supplying field names for BuildProduct::Application and Source::Git:
     //   0..4: "name"
     //   5..15: "repository"
@@ -10019,7 +10079,8 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         saw_call: @mutable bool8
     )
         requires index <= program.insts.length
-        terminates by program.insts.length - index {
+        terminates by program.insts.length - index
+    {
         transition index >= (program.inst_count as u64) || index >= program.insts.length {
             true -> {},
             false -> {
@@ -10070,7 +10131,8 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
 
 public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "GlobalOrder UnknownOrder";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -10335,7 +10397,8 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
 
 public machine test_float_bounds_and_direct_result_param_equality_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -10768,7 +10831,8 @@ public machine test_float_bounds_and_direct_result_param_equality_twins()
 
 public machine test_compound_and_alternative_requirements_keep_all_operands()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -10900,7 +10964,8 @@ machine binary(
     left: u64,
     right: u64
 ) -> |exprs|::ExpressionNode
-    requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY {
+    requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
+{
     |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             operator: operator,
@@ -10914,7 +10979,8 @@ machine binary(
 
 public machine test_case_type_equations_belong_to_their_own_alternative()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -11059,7 +11125,8 @@ public trait ImplementationArgumentTests {
 
 public machine test_forwarded_regions_keep_each_binder()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |strings|::string_pool_create() {
         |strings|::StringPoolCreateOutcome::Failed -> {
             crash Trap;
@@ -11118,7 +11185,8 @@ public machine test_forwarded_regions_keep_each_binder()
 
 public machine test_applied_results_match_a_complete_binding()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11200,7 +11268,8 @@ public machine test_applied_results_match_a_complete_binding()
         parameter: u32,
         depth: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let open_item: u32 = wrap(@mutable typed.pool, parameter, depth);
         let open: u32 = boxed(@mutable typed.pool, box, open_item);
         // Lowering cannot invent an application that typing never interned.
@@ -11223,7 +11292,8 @@ public machine test_applied_results_match_a_complete_binding()
         box: u32,
         item: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u32 = pool.args_count;
         require_ok(|tside|::append_type_arg(pool, item));
         |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, box, start, 1)
@@ -11234,7 +11304,8 @@ public machine test_applied_results_match_a_complete_binding()
         inner: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             false -> inner,
             true -> {
@@ -11247,7 +11318,8 @@ public machine test_applied_results_match_a_complete_binding()
 
 public machine test_boolean_application_uses_its_specialized_width()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11376,7 +11448,8 @@ public machine test_boolean_application_uses_its_specialized_width()
 
 public machine test_provider_index_needs_the_owning_constant()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11510,7 +11583,8 @@ public machine test_provider_index_needs_the_owning_constant()
 
 public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11656,7 +11730,8 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
         subject: u32,
         count: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u32 = pool.args_count;
         let at: u64 = start as u64;
         transition start <= 4294967293u32 && at < pool.args.length && at + 1 < pool.args.length {
@@ -11673,6 +11748,277 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     }
 }
 
+public machine test_qualified_service_callback_application()
+    satisfies ImplementationArgumentTests::run
+    crashes? Trap
+{
+    lower_registrar(false);
+}
+
+public machine test_unresolved_service_callback_is_refused()
+    satisfies ImplementationArgumentTests::run
+    crashes? Trap
+{
+    lower_registrar(true);
+}
+
+// The service member and the callback requirement live under different
+// traits. The closed tuple has a nonzero offset and a trailing integer.
+// Neither argument may be interpreted as an SSA operand.
+machine lower_registrar(
+    missing_callback: bool8
+)
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            match |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                    mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                    init_test_resolved(@mutable resolved);
+                    match |tside|::typed_syntax_side_table_create() {
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                            init_test_typed(@mutable typed);
+                            match |pside|::prepared_syntax_side_table_create() {
+                                |pside|::PreparedCreateOutcome::Failed -> {
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                                    init_test_prepared(@mutable prepared);
+                                    match |machines|::parameter_page_create() {
+                                        |machines|::ParameterPageCreateOutcome::Failed -> {
+                                            |pside|::prepared_syntax_side_table_release(move prepared);
+                                            |tside|::typed_syntax_side_table_release(move typed);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            crash Trap;
+                                        },
+                                        |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                            let params: |machines|::ParameterPage = move params_init;
+                                            match |machines|::clause_page_create() {
+                                                |machines|::ClausePageCreateOutcome::Failed -> {
+                                                    |machines|::parameter_page_release(move params);
+                                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                                    |tside|::typed_syntax_side_table_release(move typed);
+                                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                                    |trees|::syntax_tree_tables_release(move tables);
+                                                    crash Trap;
+                                                },
+                                                |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                                    let clauses: |machines|::ClausePage = move clauses_init;
+                                                    mutable program: |lpir|::LoweredProgram = test_make_program();
+                                                    exercise(
+                                                        missing_callback,
+                                                        @mutable tables,
+                                                        @mutable resolved,
+                                                        @mutable typed,
+                                                        @mutable prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        @mutable program
+                                                    );
+                                                    |lpir|::lowered_program_release(move program);
+                                                    |machines|::clause_page_release(move clauses);
+                                                    |machines|::parameter_page_release(move params);
+                                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                                    |tside|::typed_syntax_side_table_release(move typed);
+                                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                                    |trees|::syntax_tree_tables_release(move tables);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine exercise(
+        missing_callback: bool8,
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        params: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        crashes? Trap
+    {
+        let source: @[u8] = "|jobs|::Queue::submit::<Worker::run, 9>(true)";
+        |fixtures|::prepare(@mutable tables.spellings, source);
+        shrink_test_tables(tables);
+        tables.text.sources[0].generation = 1;
+        resolved.active_module = |rside|::ROOT_SYMBOL;
+        let caller: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MACHINE, "launch", 0);
+        let service: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_TRAIT, "Queue", 1);
+        let member: u32 = declare_symbol(resolved, service, |rside|::KIND_STATE, "submit", 0);
+        let binder: u32 = declare_symbol(resolved, member, |rside|::KIND_GENERIC_PARAM, "Entry", 0);
+        let limit: u32 = declare_symbol(resolved, member, |rside|::KIND_GENERIC_PARAM, "Limit", 1);
+        let requirement: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_TRAIT, "Task", 2);
+        let entry: u32 = declare_symbol(resolved, requirement, |rside|::KIND_STATE, "run", 1);
+        let provider: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_CONFORMANCE, "Worker", 3);
+        let callback: u32 = declare_symbol(resolved, provider, |rside|::KIND_MACHINE, "run", 4);
+        let other_provider: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_CONFORMANCE, "AnotherWorker", 5);
+        let other_callback: u32 = declare_symbol(resolved, other_provider, |rside|::KIND_MACHINE, "run", 6);
+        require_ok(other_provider != 0 && other_callback != 0);
+        |rside|::implementation_heads_set(resolved, (other_provider -| 1) as u64, |rside|::ImplementationHead { selected_trait: requirement,.. });
+        require_ok(service > 0 && member > 0 && binder > 0 && requirement > 0 && provider > 0 && callback > 0);
+        |rside|::symbol_is_boundary_trait_set(resolved, (service -| 1) as u64, true);
+        |rside|::symbol_is_boundary_trait_set(resolved, (requirement -| 1) as u64, true);
+        |rside|::implementation_heads_set(resolved, (provider -| 1) as u64, |rside|::ImplementationHead { selected_trait: requirement,.. });
+        |rside|::type_parameters_set(resolved, (member -| 1) as u64, make_span(0, 2));
+        let unit: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+        let first: u32 = typed.pool.args_count;
+        require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL));
+        let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, first, 1, |tside|::TYPE_UNIT);
+        set_sym_type(typed, caller, unit);
+        set_sym_type(typed, member, signature);
+        set_sym_type(typed, binder, unit);
+        set_sym_type(typed, limit, |tside|::TYPE_U64);
+        set_sym_type(typed, entry, unit);
+        set_sym_type(typed, callback, unit);
+        set_sym_type(typed, other_callback, unit);
+        let caller_spec: u32 = |pside|::register_monomorphic_spec(prepared, caller, 0, false);
+        require_ok(caller_spec != 0);
+        |pside|::set_sym_flag_bits(prepared, member, |pside|::SYM_FLAG_BOUNDARY_CONTRACT);
+        |pside|::set_sym_param_count(prepared, member, 1);
+        |pside|::set_sym_generic_param_count(prepared, member, 2);
+        |pside|::forwarded_callback_set(prepared, (binder -| 1) as u64, entry);
+        let destination: u32 = match missing_callback {
+            true -> 0,
+            false -> callback
+        };
+        |pside|::open_arguments_set(prepared, 1, |pside|::OpenArgument::Symbol { symbol: destination });
+        |pside|::open_arguments_set(prepared, 2, |pside|::OpenArgument::Constant { value: 9 });
+        |pside|::open_arguments_set(prepared, 3, |pside|::OpenArgument::Symbol { symbol: other_callback });
+        |pside|::open_arguments_set(prepared, 4, |pside|::OpenArgument::Constant { value: 9 });
+        prepared.open_argument_count = 5;
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Boolean { value: true });
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, make_handle(0));
+        tables.expressions.handle_count = 1;
+        |tside|::expr_types_set(typed, 0, |tside|::TYPE_BOOL);
+        let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+            target_is_static: true,
+            arguments: make_span(0, 1),
+            machine_arguments: make_span(0, 2),
+            ..
+        };
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 1, |exprs|::ExpressionNode::Call { slot: |exprs|::store_call(@mutable tables.expressions, call) });
+        |exprs|::expr_spans_set(@mutable tables.expressions, 1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: source.length as u32 },.. });
+        tables.expressions.count = 2;
+        |tside|::expr_types_set(typed, 1, |tside|::TYPE_UNIT);
+        |rside|::expr_syms_set(resolved, 1, member);
+        |pside|::calls_set(
+            prepared,
+            1,
+            |pside|::PreparedCall {
+                target: |pside|::CallTarget::BoundaryContract { symbol: member, signature: signature, first: 1, count: 2 },
+                ..
+            }
+        );
+        |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Expression { expression: make_handle(1) });
+        |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+        // The second call is closed for this caller. A third use of the
+        // first tuple must reuse its application, not the second one.
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 2, |exprs|::ExpressionNode::Call { slot: |exprs|::store_call(@mutable tables.expressions, call) });
+        tables.expressions.count = 3;
+        |tside|::expr_types_set(typed, 2, |tside|::TYPE_UNIT);
+        |rside|::expr_syms_set(resolved, 2, member);
+        require_ok(|pside|::append_closed_call(
+            prepared,
+            caller_spec,
+            2,
+            |pside|::CallTarget::BoundaryContract { symbol: member, signature: signature, first: 3, count: 2 }
+        ));
+        |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::Expression { expression: make_handle(2) });
+        |flow|::stmt_handles_set(@mutable tables.statements, 1, make_handle(1));
+        |flow|::stmt_handles_set(@mutable tables.statements, 2, make_handle(0));
+        tables.statements.count = 2;
+        tables.statements.handle_count = 3;
+        let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 3), .. };
+        |lowerer|::init_lowered_program(program);
+        |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, caller, program);
+        transition missing_callback {
+            true -> {
+                require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == member);
+                require_ok(program.refusal.span_end == source.length && program.arg_count == 0);
+                // A matching function type alone cannot satisfy another trait.
+                |pside|::open_arguments_set(prepared, 1, |pside|::OpenArgument::Symbol { symbol: callback });
+                |rside|::implementation_heads_set(resolved, (provider -| 1) as u64, |rside|::ImplementationHead { selected_trait: service,.. });
+                |lowerer|::init_lowered_program(program);
+                |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, caller, program);
+                require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == member);
+                require_ok(program.refusal.span_end == source.length && program.arg_count == 0);
+            },
+            false -> {
+                require_ok(|lowerer|::is_ok(program) && typed.boundary_count == 0);
+                // Only the selected registrar contributes this service to the caller.
+                require_ok(|lpir|::append_requirement_member(program, member));
+                require_ok(|lpir|::set_service_row_symbol(@mutable program.requirement_reach, 0, 0, requirement as u64));
+                require_ok(|lpir|::set_service_row_count(@mutable program.requirement_reach, 0, 1));
+                // Later pages may add ordinary applications and reuse this page's operands.
+                |tside|::boundary_owner_set(typed, (entry -| 1) as u64, requirement);
+                require_ok(|tside|::retain_boundary_application(typed, entry, 0, 0, unit, 0, 0) == 1);
+                prepared.open_argument_count = 0;
+                |pside|::open_arguments_set(prepared, 1, |pside|::OpenArgument::Symbol { symbol: 0 });
+                |lowerer|::finish_callable_projection(resolved, typed, program);
+                require_ok(|lowerer|::is_ok(program) && program.types.boundary_count == 3);
+                let reaches_row: @[u64] = |lpir|::service_row_symbols_slice(@program.reach);
+                let reach_base: u64 = |lpir|::service_row_base(@program.reach, 0);
+                require_ok(|lpir|::service_row_count(@program.reach, 0) == 1 && reach_base < reaches_row.length && reaches_row[reach_base] == (requirement as u64));
+                require_ok(|frozen|::boundary_application_at(@program.types, 0).symbol == entry);
+                require_ok(program.inst_count == 6 && program.arg_count == 3);
+                let emitted: |lpir|::LoweredInst = |lpir|::insts_at(program, 1);
+                require_ok(emitted.op == |lpir|::OP_BOUNDARY_CALL && emitted.arg_a == 2 && emitted.imm_u64 == 1 && emitted.selection == 0);
+                require_ok(|lpir|::args_at(program, emitted.arg_b as u64) == 1);
+                let target: |frozen|::BoundaryApplication = |frozen|::boundary_application_at(@program.types, 1);
+                require_ok(target.symbol == member && |frozen|::boundary_owner_at(@program.types, (member -| 1) as u64) == service);
+                require_ok(|frozen|::applied_boundary_signature(@program.types, emitted.arg_a) == signature);
+                let tuple: u32 = target.member_arguments;
+                require_ok(|frozen|::type_data_c(@program.types.pool, tuple) == 2);
+                let offset: u64 = |frozen|::type_data_b(@program.types.pool, tuple) as u64;
+                let selected: u32 = |frozen|::pool_arg_at(@program.types.pool, offset);
+                require_ok(|frozen|::type_kind(@program.types.pool, selected) == |frozen|::TY_KIND_CONST_IMPLEMENTATION);
+                require_ok(|frozen|::type_data_a(@program.types.pool, selected) == callback && |frozen|::type_data_b(@program.types.pool, selected) == requirement);
+                let second: |frozen|::BoundaryApplication = |frozen|::boundary_application_at(@program.types, 2);
+                let other_offset: u64 = |frozen|::type_data_b(@program.types.pool, second.member_arguments) as u64;
+                let other: u32 = |frozen|::pool_arg_at(@program.types.pool, other_offset);
+                require_ok(|frozen|::type_data_a(@program.types.pool, other) == other_callback);
+                require_ok(|lpir|::insts_at(program, 3).arg_a == 3 && |lpir|::insts_at(program, 5).arg_a == emitted.arg_a);
+                let bound: u32 = |frozen|::pool_arg_at(@program.types.pool, offset + 1);
+                require_ok(|frozen|::type_kind(@program.types.pool, bound) == |frozen|::TY_KIND_CONST_INTEGER && |frozen|::type_data_b(
+                    @program.types.pool,
+                    bound
+                ) == 9);
+            }
+        }
+    }
+}
+
 public trait OperationRecordTests {
     machine run()
         crashes? Trap;
@@ -11680,7 +12026,8 @@ public trait OperationRecordTests {
 
 public machine test_boundary_data_retains_an_opaque_shape()
     satisfies OperationRecordTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -11754,7 +12101,8 @@ public machine test_boundary_data_retains_an_opaque_shape()
 
 public machine test_requirement_field_keeps_selected_machine()
     satisfies OperationRecordTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11913,7 +12261,8 @@ public machine test_requirement_field_keeps_selected_machine()
 
 public machine test_invocation_parameter_is_local_to_its_machine()
     satisfies OperationRecordTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -11972,7 +12321,8 @@ public machine test_invocation_parameter_is_local_to_its_machine()
 
 public machine test_closed_array_equation_requires_both_operands()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12085,7 +12435,8 @@ public machine test_closed_array_equation_requires_both_operands()
 
 public machine test_callable_bound_needs_the_declared_subject()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |strings|::string_pool_create() {
         |strings|::StringPoolCreateOutcome::Failed -> {
             crash Trap;
@@ -12166,7 +12517,8 @@ public machine test_callable_bound_needs_the_declared_subject()
 
 public machine test_standalone_ranking_requires_current_unshadowed_catalog_path()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12347,7 +12699,8 @@ public machine test_standalone_ranking_requires_current_unshadowed_catalog_path(
 
 public machine test_file_selected_bounded_distance_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unqualified `Nat::BoundedDistance` is admitted even under `has_file_selection = true`
     //    when unshadowed, while qualified `|nat|::Nat::BoundedDistance` still fails closed.
     match |rside|::resolved_syntax_side_table_create() {
@@ -12520,7 +12873,8 @@ public trait InductiveFieldTests {
 
 public machine test_value_map_hides_rows_from_earlier_machines()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable values: |lowerer|::ExprValueMap = match |lowerer|::expr_value_map_create() {
         |lowerer|::ExprValueMapCreateOutcome::Ok { values } -> move values,
         |lowerer|::ExprValueMapCreateOutcome::Failed -> {
@@ -12557,7 +12911,8 @@ public machine test_value_map_hides_rows_from_earlier_machines()
 
 public machine test_refused_root_leaves_no_nested_machines()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12689,7 +13044,8 @@ public machine test_refused_root_leaves_no_nested_machines()
 
 public machine test_predicate_bindings_restore_shadowed_values()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable values: |lowerer|::ExprValueMap = match |lowerer|::expr_value_map_create() {
         |lowerer|::ExprValueMapCreateOutcome::Ok { values } -> move values,
         |lowerer|::ExprValueMapCreateOutcome::Failed -> {
@@ -12725,7 +13081,8 @@ public machine test_predicate_bindings_restore_shadowed_values()
     )
         requires index <= limit && limit <= 10000u64
         terminates by limit - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index == limit {
             true -> {},
             false -> {
@@ -12741,7 +13098,8 @@ public machine test_predicate_bindings_restore_shadowed_values()
     )
         requires remaining <= 10000u64
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -12765,7 +13123,8 @@ machine declare_symbol(
 
 public machine test_inductive_searches_do_not_share_answers()
     satisfies InductiveFieldTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12819,7 +13178,8 @@ public machine test_inductive_searches_do_not_share_answers()
 
 public machine test_inductive_search_outgrows_its_small_table()
     satisfies InductiveFieldTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12885,7 +13245,8 @@ public machine test_inductive_search_outgrows_its_small_table()
         index: u32,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             false -> {},
             true -> {
@@ -12898,7 +13259,8 @@ public machine test_inductive_search_outgrows_its_small_table()
 
 public machine test_field_occurrences_outgrow_their_small_table()
     satisfies InductiveFieldTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -12942,7 +13304,8 @@ public machine test_field_occurrences_outgrow_their_small_table()
         input: u32,
         output: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let first: u32 = pool.args_count;
         require_ok(|tside|::append_type_arg(pool, input));
         |tside|::intern_type(pool, |tside|::TY_KIND_MACHINE, first, 1, output)
@@ -12953,7 +13316,8 @@ public machine test_field_occurrences_outgrow_their_small_table()
         inner: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             false -> inner,
             true -> {
@@ -12970,7 +13334,8 @@ public machine test_field_occurrences_outgrow_their_small_table()
         refusal: u8,
         recursive_result: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let result: |positivity|::Occurrences = |positivity|::occurrences(pool, owner, field_type);
         require_ok(field_type != 0);
         require_ok(result.refusal == refusal);
@@ -12980,7 +13345,8 @@ public machine test_field_occurrences_outgrow_their_small_table()
 
 public machine test_inductive_fields_and_proof_only_boundaries()
     satisfies InductiveFieldTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -13386,7 +13752,8 @@ public machine test_inductive_fields_and_proof_only_boundaries()
 
 public machine test_boolean_predicate_requires_a_live_parameter_name()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -13573,7 +13940,8 @@ public machine test_boolean_predicate_requires_a_live_parameter_name()
 
 public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "transitivity a b c ZeroTail self premise kept";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -14067,7 +14435,8 @@ public trait GenericAssignTypeTests {
 
 public machine test_generic_field_write_substitutes_rhs_type()
     satisfies GenericAssignTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Models:
     //   data Box<T [copy]> [copy] { value: T; }
     //   machine set_box<T [copy]>(b: @mutable Box<T>, v: T) { b.value = v; }
@@ -14303,7 +14672,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
         owner: u32,
         argument: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u32 = pool.args_count;
         append_arguments(pool, argument, 33u64);
         |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, owner, start, 33u32)
@@ -14315,7 +14685,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -14349,7 +14720,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
         saw_write: bool8
     ) -> bool8
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining == 0u64 || index >= program.insts.length {
             true -> saw_write,
             false -> {
@@ -14372,7 +14744,8 @@ public trait ResultLowerBoundLowerTests {
 
 public machine test_service_ceilings_reports_missing_callee_caller_symbol()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -14421,7 +14794,8 @@ public machine test_service_ceilings_reports_missing_callee_caller_symbol()
 
 public machine test_service_parents_catalog_capacity_twins()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -14466,7 +14840,8 @@ public machine test_service_parents_catalog_capacity_twins()
         index: u64
     )
         requires index <= target && target <= 256u64
-        terminates by target -index {
+        terminates by target -index
+    {
         transition index == target {
             true -> {},
             false -> {
@@ -14489,7 +14864,8 @@ public machine test_service_parents_catalog_capacity_twins()
 
 public machine test_service_parents_sealed_resident_twins()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -14568,7 +14944,8 @@ public machine test_service_parents_sealed_resident_twins()
 
 public machine test_result_lower_bound_lowering_twins()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -14880,7 +15257,8 @@ public machine test_result_lower_bound_lowering_twins()
 
 public machine test_generic_slice_length_param_comparison_twins()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -15229,7 +15607,8 @@ public machine test_generic_slice_length_param_comparison_twins()
 
 public machine test_slice_length_result_upper_bound_lowering_twins()
     satisfies ResultLowerBoundLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -15523,7 +15902,8 @@ public trait ConstStringLowerTests {
 
 public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
     satisfies ConstStringLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -15822,7 +16202,8 @@ public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
 
 public machine test_const_integer128_lowers_with_exact_words()
     satisfies ConstStringLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -15949,7 +16330,8 @@ public machine test_const_integer128_lowers_with_exact_words()
 
 public machine test_core_primitives_erased_linear_omission_and_aliased_constructor()
     satisfies ConstStringLowerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16259,7 +16641,8 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
 
 public machine test_mutual_and_generic_positivity_twins()
     satisfies InductiveFieldTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16397,7 +16780,8 @@ public machine test_mutual_and_generic_positivity_twins()
         range_value: @mutable |rside|::ResolvedSyntaxSideTable,
         name: @[u8]
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
         let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, nm, true, 0u32, 0u64, 1u64);
         require_ok(sym != 0u32);
@@ -16410,7 +16794,8 @@ public machine test_mutual_and_generic_positivity_twins()
         name: @[u8],
         index: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
         let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_GENERIC_PARAM, owner, nm, false, index, 0u64, 1u64);
         require_ok(sym != 0u32);
@@ -16424,7 +16809,8 @@ public machine test_mutual_and_generic_positivity_twins()
         name: @[u8],
         ty: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
         let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_FIELD, owner, nm, false, 0u32, 0u64, 1u64);
         require_ok(sym != 0u32);
@@ -16438,7 +16824,8 @@ public machine test_mutual_and_generic_positivity_twins()
         input: u32,
         output: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let first: u32 = pool.args_count;
         require_ok(|tside|::append_type_arg(pool, input));
         |tside|::intern_type(pool, |tside|::TY_KIND_MACHINE, first, 1u32, output)
@@ -16449,7 +16836,8 @@ public machine test_mutual_and_generic_positivity_twins()
         owner: u32,
         arg: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let first: u32 = pool.args_count;
         require_ok(|tside|::append_type_arg(pool, arg));
         |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, owner, first, 1u32)
@@ -16461,7 +16849,8 @@ public machine test_mutual_and_generic_positivity_twins()
         program: @mutable |lpir|::LoweredProgram,
         expect_ok: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |lpir|::init_lowered_program_for_symbols(program, range_value.symbol_count as u64);
         |positivity|::check(range_value, type_entry, program);
         match expect_ok {
@@ -16478,7 +16867,8 @@ public trait CallbackAndMathBindingTests {
 
 public machine test_mathematical_binding_executable_use_refused()
     satisfies CallbackAndMathBindingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16604,7 +16994,8 @@ public machine test_mathematical_binding_executable_use_refused()
 
 public machine test_callback_delegation_lowering_and_refusal_twins()
     satisfies CallbackAndMathBindingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16759,7 +17150,8 @@ public machine test_callback_delegation_lowering_and_refusal_twins()
 
 public machine test_boundary_let_assumption_elaboration_and_closure_twins()
     satisfies CallbackAndMathBindingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -16835,7 +17227,8 @@ public machine test_boundary_let_assumption_elaboration_and_closure_twins()
 
 public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
     satisfies CallbackAndMathBindingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "fn";
     let decoded: @[u8] = "fn";
     match |trees|::syntax_tree_tables_create() {
@@ -17048,7 +17441,8 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
         saw_f64_nan: @mutable bool8
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> {},
             true -> {
@@ -17076,7 +17470,8 @@ public trait AtomicLoweringTests {
 machine run_atomic_case(
     case_id: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 0..21 compare_exchange_once (0..16 compare_exchange), 22..36 MemoryOrdering,
     // 37..51 ReceivePublish (37..44 Receive), 52..63 GlobalOrder, 64..76 UnknownOrder, 77..82 Extra
     let source: @[u8] = "compare_exchange_once MemoryOrdering ReceivePublish GlobalOrder UnknownOrder Extra";
@@ -17137,7 +17532,8 @@ machine run_atomic_case(
         start: u32,
         end: u32
     )
-        requires receiver_idx < |exprs|::EXPRESSION_CAPACITY {
+        requires receiver_idx < |exprs|::EXPRESSION_CAPACITY
+    {
         |exprs|::expr_nodes_set(
             @mutable tables.expressions,
             expr_slot,
@@ -17163,7 +17559,8 @@ machine run_atomic_case(
         arg_start: u64,
         arg_count: u64
     )
-        requires callee_idx < |exprs|::EXPRESSION_CAPACITY && arg_start < |exprs|::EXPRESSION_CAPACITY && arg_count <= 4294967295u64 {
+        requires callee_idx < |exprs|::EXPRESSION_CAPACITY && arg_start < |exprs|::EXPRESSION_CAPACITY && arg_count <= 4294967295u64
+    {
         |exprs|::expr_nodes_set(
             @mutable tables.expressions,
             expr_slot,
@@ -17194,7 +17591,8 @@ machine run_atomic_case(
         program: @mutable |lpir|::LoweredProgram
     )
         requires expr_idx < |exprs|::EXPRESSION_CAPACITY
-        crashes? Trap {
+        crashes? Trap
+    {
         |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Expression { expression: make_handle(expr_idx) });
         |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0u64));
         tables.statements.count = 1u32;
@@ -17222,7 +17620,8 @@ machine run_atomic_case(
         program: @mutable |lpir|::LoweredProgram
     )
         requires expr_idx < |exprs|::EXPRESSION_CAPACITY
-        crashes? Trap {
+        crashes? Trap
+    {
         |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { initial_value: make_handle(expr_idx),.. });
         tables.statements.local_data_count = 1u32;
         |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::LocalData { slot: 0u32 });
@@ -17246,7 +17645,8 @@ machine run_atomic_case(
         index: u64
     ) -> bool8
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
@@ -17264,7 +17664,8 @@ machine run_atomic_case(
         index: u64
     ) -> bool8
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
@@ -17283,7 +17684,8 @@ machine run_atomic_case(
         index: u64
     ) -> bool8
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
@@ -17307,7 +17709,8 @@ machine run_atomic_case(
         clauses: @mutable |machines|::ClausePage,
         program: @mutable |lpir|::LoweredProgram
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         init_test_resolved(resolved);
         init_test_typed(typed);
         init_test_prepared(prepared);
@@ -17488,7 +17891,8 @@ machine run_atomic_case(
         source: @[u8],
         tables: @mutable |trees|::SyntaxTreeTables
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                 crash Trap;
@@ -17507,7 +17911,8 @@ machine run_atomic_case(
         tables: @mutable |trees|::SyntaxTreeTables,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |tside|::typed_syntax_side_table_create() {
             |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                 crash Trap;
@@ -17527,7 +17932,8 @@ machine run_atomic_case(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |pside|::prepared_syntax_side_table_create() {
             |pside|::PreparedCreateOutcome::Failed -> {
                 crash Trap;
@@ -17548,7 +17954,8 @@ machine run_atomic_case(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |machines|::parameter_page_create() {
             |machines|::ParameterPageCreateOutcome::Failed -> {
                 crash Trap;
@@ -17577,48 +17984,56 @@ machine run_atomic_case(
 
 public machine test_atomic_cas_4arg_with_qualified_ordering()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(0u8);
 }
 
 public machine test_atomic_cas_once_4arg()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(1u8);
 }
 
 public machine test_atomic_cas_3arg_fails_closed()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(2u8);
 }
 
 public machine test_atomic_cas_once_3arg_fails_closed()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(3u8);
 }
 
 public machine test_qualified_ordering_three_segments()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(4u8);
 }
 
 public machine test_qualified_ordering_invalid_leaf_fails_closed()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(5u8);
 }
 
 public machine test_qualified_ordering_reversed_path_fails_closed()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(6u8);
 }
 
 public machine test_qualified_ordering_oob_span_fails_closed()
     satisfies AtomicLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     run_atomic_case(7u8);
 }

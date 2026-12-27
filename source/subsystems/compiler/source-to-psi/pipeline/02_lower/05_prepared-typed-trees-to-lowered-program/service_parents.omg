@@ -4,6 +4,7 @@
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as frozen;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -22,7 +23,8 @@ data GraphCreateOutcome {
 
 machine graph_create(
 ) -> GraphCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate::<|reach|::ServiceNodeDef>(0u64) {
         |dyn|::CreateOutcome::Failed -> GraphCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as defs } -> {
@@ -48,7 +50,8 @@ machine graph_create(
 machine graph_release(
     graph: Graph
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { defs, count as _, parents, used as _ } = move graph;
     |dyn|::release::<u64>(move parents);
     |dyn|::release::<|reach|::ServiceNodeDef>(move defs);
@@ -58,7 +61,8 @@ machine add(
     graph: @mutable Graph,
     owner: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let at: u64 = graph.count;
     transition {
         owner == 0 -> false,
@@ -78,7 +82,8 @@ machine add(
         count: u64,
         owner: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 || count > defs.length -> false,
             defs[count - 1].id == owner -> true,
@@ -96,7 +101,8 @@ machine add_subjects(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
         n > resolved.symbol_kind.length -> false,
@@ -122,7 +128,8 @@ machine add_rows(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 -> true,
         _ -> {
@@ -153,7 +160,8 @@ machine add_rows(
         n: u64
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by n {
+        terminates by n
+    {
         transition {
             n == 0 -> true,
             n > |ir|::MAX_SERVICE_REACH || at >= row.length -> false,
@@ -166,18 +174,20 @@ machine add_rows(
 machine add_calls(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
+    facts: @|frozen|::LoweredTypes,
     insts: @[|ir|::LoweredInst],
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 -> true,
         n > insts.length -> false,
-        insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, n - 1),
+        insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, facts, insts, n - 1),
         !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
-        !add_call_owner(graph, typed, insts[n - 1].arg_a as u64) -> false,
-        _ -> add_calls(graph, typed, insts, n - 1)
+        !add_call_owner(graph, typed, facts, insts[n - 1].arg_a as u64) -> false,
+        _ -> add_calls(graph, typed, facts, insts, n - 1)
     }
 }
 
@@ -188,7 +198,8 @@ machine add_requirement(
     typed: @|types|::TypedSyntaxSideTable,
     selection: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         selection == 0 -> true,
         selection > typed.selection_count || selection > typed.selections.length -> false,
@@ -205,19 +216,21 @@ machine add_requirement(
 machine add_call_owner(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
+    facts: @|frozen|::LoweredTypes,
     application_id: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = application_id -| 1;
     transition {
-        application_id == 0 || application_id > typed.boundary_count as u64 || index >= typed.boundary_applications.length -> false,
+        application_id == 0 || application_id > facts.boundary_count || index >= facts.boundary_applications.length -> false,
         _ -> {
-            let member: u32 = |types|::boundary_applications_get(typed, index).symbol;
+            let member: u32 = |frozen|::boundary_application_at(facts, index).symbol;
             let slot: u64 = (member as u64) -| 1;
             transition {
-                member == 0u32 || slot >= typed.boundary_owner.length -> false,
-                |types|::boundary_owner_get(typed, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
-                _ -> add(graph, |types|::boundary_owner_get(typed, slot) as u64)
+                member == 0u32 || slot >= facts.symbol_count -> false,
+                |frozen|::boundary_owner_at(facts, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
+                _ -> add(graph, |frozen|::boundary_owner_at(facts, slot) as u64)
             }
         }
     }
@@ -231,7 +244,8 @@ machine expand(
     budget: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by budget {
+    terminates by budget
+{
     transition {
         at == graph.count -> true,
         budget == 0u64 || at >= graph.defs.length -> false,
@@ -262,7 +276,8 @@ machine append_parents(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     let at: u64 = graph.used;
     let parents: @[|symbols|::BoundaryParent] = |dyn|::as_slice::<|symbols|::BoundaryParent>(@resolved.boundary_parents);
     transition {
@@ -293,7 +308,8 @@ machine closure(
     roots: @[u64],
     output: @mutable [u64]
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needed: u64 = graph.count;
     transition needed > graph.defs.length || needed > 4294967294u64 {
         true -> 0u64,
@@ -328,7 +344,8 @@ machine retain(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 -> true,
         n > rows.length || n > graph.defs.length -> false,
@@ -354,7 +371,8 @@ machine close_row_symbols(
     base: u64,
     end: u64
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable roots: [u64; |ir|::MAX_SERVICE_REACH];
     let syms: @mutable [u64] = |ir|::service_row_symbols_mut_slice(rows);
     transition {
@@ -371,7 +389,8 @@ machine close_row_symbols(
         n: u64
     )
         requires n <= src.length && n <= dest.length
-        terminates by n {
+        terminates by n
+    {
         transition {
             n == 0 -> {},
             _ -> {
@@ -388,7 +407,8 @@ machine close_rows(
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by n {
+    terminates by n
+{
     transition {
         n == 0 -> true,
         _ -> {
@@ -429,12 +449,13 @@ machine close_with_graph(
     n: u64,
     budget: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         (roots in ServiceRoots::Module) && !add_subjects(graph, resolved, resolved.symbol_count as u64) -> false,
         !add_rows(graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
-        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, |ir|::insts_slice(program), program.inst_count as u64) ->
+        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |ir|::insts_slice(program), program.inst_count as u64) ->
             false,
         !expand(graph, resolved, 0u64, budget) -> false,
         !|ir|::ensure_service_closures_len(program, graph.count) -> false,
@@ -452,7 +473,8 @@ public machine close(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let n: u64 = program.machine_count as u64;
     transition graph_create() {
         GraphCreateOutcome::Failed -> false,
