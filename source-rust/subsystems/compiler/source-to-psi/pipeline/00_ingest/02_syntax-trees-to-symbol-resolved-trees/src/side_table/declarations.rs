@@ -142,34 +142,90 @@ pub(super) fn index_scoped_aliases(
                 && source_map.source_is_selected(file.source_id)
                 && source_map.bundled_core_file(file.source_id) == Some(bundled)
             {
-                if matches!(bundled, BundledFile::CoreX86_64 | BundledFile::CoreAarch64) {
-                    let module = symbols.ensure_source_module(file.source_id);
-                    symbols.local.cpu_feature_modules.push((module, bundled));
-                } else if bundled == BundledFile::CoreReflect
-                    && file.dependency_scope == source_provenance::DependencyScope::Build
-                {
-                    let module = symbols.ensure_source_module(file.source_id);
-                    symbols.local.build_reflection_modules.push(module);
-                } else if bundled == BundledFile::CoreLayout {
-                    let module = symbols.ensure_source_module(file.source_id);
-                    symbols.local.layout_modules.push(module);
-                } else if bundled == BundledFile::CoreCodeLayout {
-                    let module = symbols.ensure_source_module(file.source_id);
-                    symbols.code_layout_modules.push(module);
-                } else if bundled == BundledFile::CoreExternalBinding {
-                    sink.side_table
-                        .external_binding_sources
-                        .push(file.source_id);
-                } else if bundled == BundledFile::CoreProcessExit {
-                    sink.side_table.core_exit_sources.push(file.source_id);
-                } else if bundled == BundledFile::CoreFloatOperations {
-                    sink.side_table
-                        .core_float_operation_sources
-                        .push(file.source_id);
-                } else if bundled == BundledFile::CoreProcessExitNative {
-                    sink.side_table
-                        .core_exit_primitive_sources
-                        .push(file.source_id);
+                match bundled {
+                    hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64) => {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.local.cpu_feature_modules.push((module, hardware));
+                    }
+                    BundledFile::CoreReflect => {
+                        if file.dependency_scope == source_provenance::DependencyScope::Build {
+                            let module = symbols.ensure_source_module(file.source_id);
+                            symbols.local.build_reflection_modules.push(module);
+                        }
+                    }
+                    BundledFile::CoreLayout => {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.local.layout_modules.push(module);
+                    }
+                    BundledFile::CoreCodeLayout => {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.code_layout_modules.push(module);
+                    }
+                    BundledFile::CoreExternalBinding => {
+                        sink.side_table
+                            .external_binding_sources
+                            .push(file.source_id);
+                    }
+                    BundledFile::CoreProcessExit => {
+                        sink.side_table.core_exit_sources.push(file.source_id);
+                    }
+                    BundledFile::CoreFloatOperations => {
+                        sink.side_table
+                            .core_float_operation_sources
+                            .push(file.source_id);
+                    }
+                    BundledFile::CoreProcessExitNative => {
+                        sink.side_table
+                            .core_exit_primitive_sources
+                            .push(file.source_id);
+                    }
+                    BundledFile::CoreAccess
+                    | BundledFile::CoreActivation
+                    | BundledFile::CoreAlphaPrimitives
+                    | BundledFile::CoreAssembly
+                    | BundledFile::CoreAssemblyModel
+                    | BundledFile::CoreAssemblyPackedInteger
+                    | BundledFile::CoreAtomic
+                    | BundledFile::CoreBacking
+                    | BundledFile::CoreByteObservation
+                    | BundledFile::CoreCacheMemory
+                    | BundledFile::CoreCodeSegment
+                    | BundledFile::CoreMeasure
+                    | BundledFile::CoreDataSegment
+                    | BundledFile::CoreEach
+                    | BundledFile::CoreEquality
+                    | BundledFile::CoreFilesystemAuthority
+                    | BundledFile::CoreFloatFormat
+                    | BundledFile::CoreFloatMeaning
+                    | BundledFile::CoreFoundation
+                    | BundledFile::CoreIndexing
+                    | BundledFile::CoreInteger
+                    | BundledFile::CoreInterrupt
+                    | BundledFile::CoreNat
+                    | BundledFile::CoreNaturalProjection
+                    | BundledFile::CoreNativeExecutionAuthority
+                    | BundledFile::CoreNetworkAuthority
+                    | BundledFile::CoreNever
+                    | BundledFile::CoreNumericPolicy
+                    | BundledFile::CorePresentationAuthority
+                    | BundledFile::CoreProcessAuthority
+                    | BundledFile::CoreProgramImage
+                    | BundledFile::CoreProgramLaunch
+                    | BundledFile::CoreProvider
+                    | BundledFile::CoreRegion
+                    | BundledFile::CoreRelation
+                    | BundledFile::CoreReply
+                    | BundledFile::CoreRepresentation
+                    | BundledFile::CoreResident
+                    | BundledFile::CoreStaticInterrupt
+                    | BundledFile::CoreSynchronization
+                    | BundledFile::CoreTask
+                    | BundledFile::CoreTaskRegister
+                    | BundledFile::CoreTimeAuthority
+                    | BundledFile::CoreUefiHandoffTermination
+                    | BundledFile::CoreUnsafe
+                    | BundledFile::CoreWaitWake
+                    | BundledFile::CoreWasmPrimitives => {}
                 }
             }
             // Most files sit under an absolute package root and cannot be Build
@@ -1074,7 +1130,6 @@ fn core_observation(
         return None;
     };
     // Catalog filter: non-observation compiler primitives fail closed to `None`.
-    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match primitive {
         CompilerPrimitive::Collection(operation) => CoreObservation::Collection(operation),
         CompilerPrimitive::ByteObservation(predicate) => CoreObservation::Bytes(predicate),
@@ -1107,7 +1162,16 @@ fn core_observation(
             ScalarBitPrimitive::CountOnesU32 => CoreObservation::CountOnes(32),
             ScalarBitPrimitive::CountOnesU64 => CoreObservation::CountOnes(64),
         },
-        _ => return None,
+        CompilerPrimitive::PackedInteger(_)
+        | CompilerPrimitive::AtomicFence
+        | CompilerPrimitive::FloatProjection
+        | CompilerPrimitive::FloatSemantics
+        | CompilerPrimitive::NaturalRanking
+        | CompilerPrimitive::CoreResident(_)
+        | CompilerPrimitive::CoreResidentPinnedFieldMut
+        | CompilerPrimitive::CoreEach(_)
+        | CompilerPrimitive::NativeBorrow(_)
+        | CompilerPrimitive::CpuSupports(_) => return None,
     })
 }
 
@@ -1124,7 +1188,6 @@ fn sealed_boundary_intrinsic(
 
     let classified = SealedIntrinsicCatalog::classify_bundled(file, name)?;
     // Catalog filter: non-boundary intrinsics fail closed to `None`.
-    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match classified {
         SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte) => {
             SealedBoundaryIntrinsic::AlphaConsoleReadByte
@@ -1216,7 +1279,37 @@ fn sealed_boundary_intrinsic(
                 NativeBorrow::Upgrade => SealedBoundaryIntrinsic::NativeBorrowUpgrade,
             }
         }
-        _ => return None,
+        SealedIntrinsic::EqualityProtocol
+        | SealedIntrinsic::EqualityEvidence
+        | SealedIntrinsic::LayoutTargetData
+        | SealedIntrinsic::LayoutStorageData
+        | SealedIntrinsic::ActivationClaimData
+        | SealedIntrinsic::PrivateLayoutPlacement
+        | SealedIntrinsic::PlacedPrimitive(_)
+        | SealedIntrinsic::OwnedProviderData
+        | SealedIntrinsic::TaskRuntimeStart
+        | SealedIntrinsic::TaskRuntimeTryStart
+        | SealedIntrinsic::PlacedAccessorTemplate
+        | SealedIntrinsic::HostedRequirement(_)
+        | SealedIntrinsic::HostedPrimitive(_)
+        | SealedIntrinsic::FixedImageRequirement(_)
+        | SealedIntrinsic::FixedImageRealization(_)
+        | SealedIntrinsic::WasmRequirement(_)
+        | SealedIntrinsic::WasmRealization(_)
+        | SealedIntrinsic::UefiHandoffTermination(_)
+        | SealedIntrinsic::CompilerPrimitive(
+            CompilerPrimitive::PackedInteger(_)
+            | CompilerPrimitive::AtomicFence
+            | CompilerPrimitive::ByteObservation(_)
+            | CompilerPrimitive::FloatProjection
+            | CompilerPrimitive::FloatSemantics
+            | CompilerPrimitive::NaturalRanking
+            | CompilerPrimitive::Collection(_)
+            | CompilerPrimitive::ScalarBit(_)
+            | CompilerPrimitive::ByteWordAccess(_)
+            | CompilerPrimitive::CpuHint(_)
+            | CompilerPrimitive::CpuSupports(_),
+        ) => return None,
     })
 }
 
