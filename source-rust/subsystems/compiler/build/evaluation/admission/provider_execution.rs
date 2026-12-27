@@ -18,6 +18,13 @@ pub(crate) struct AdmittedDatagram {
     pub(crate) call_path: std::sync::Arc<str>,
 }
 
+struct HostAdmissionEnv<'a> {
+    diagnostic_output_bytes: Option<u64>,
+    filesystem_scope: &'a package_compilation::BuildMachineFilesystemScope,
+    network: &'a BuildNetworkInvocation,
+    root_path: &'a std::path::Path,
+}
+
 fn datagram_access(action: Action) -> Option<DatagramAccess> {
     match action {
         Action::SendDatagram => Some(DatagramAccess::Send),
@@ -185,24 +192,28 @@ impl BuildProviderScope {
             program,
             dependency_calls,
             None,
-            diagnostic_output_bytes,
-            filesystem_scope,
-            network,
-            root_path,
+            HostAdmissionEnv {
+                diagnostic_output_bytes,
+                filesystem_scope,
+                network,
+                root_path,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn admit_with_unsafe_services(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,
         side_table_dependency_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
         unsafe_services: Option<&semantic_vocabulary::dependency_reach::UnsafeServices>,
-        diagnostic_output_bytes: Option<u64>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        network: &BuildNetworkInvocation,
-        root_path: &std::path::Path,
+        env: HostAdmissionEnv<'_>,
     ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
+        let HostAdmissionEnv {
+            diagnostic_output_bytes,
+            filesystem_scope,
+            network,
+            root_path,
+        } = env;
         let artifact = program.view();
         let module = artifact.module();
         let entry = module

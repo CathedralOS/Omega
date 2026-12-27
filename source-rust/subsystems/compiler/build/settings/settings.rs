@@ -1014,9 +1014,11 @@ fn decode_cpu_features(
                                     instance,
                                     cursor,
                                     Some(walker),
-                                    field.id,
-                                    target_field.id,
-                                    element_index,
+                                    CpuFeatureElementSlot {
+                                        cpu_features_field_id: field.id,
+                                        target_field_id: target_field.id,
+                                        element_index,
+                                    },
                                     cases,
                                     selected,
                                     baseline,
@@ -1049,9 +1051,11 @@ fn decode_cpu_features(
                         instance,
                         cursor,
                         None,
-                        field.id,
-                        target_field.id,
-                        element_index,
+                        CpuFeatureElementSlot {
+                            cpu_features_field_id: field.id,
+                            target_field_id: target_field.id,
+                            element_index,
+                        },
                         cases,
                         selected,
                         baseline,
@@ -1077,14 +1081,18 @@ fn decode_cpu_features(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct CpuFeatureElementSlot {
+    cpu_features_field_id: semantic_vocabulary::StructuralFieldId,
+    target_field_id: semantic_vocabulary::StructuralFieldId,
+    element_index: u64,
+}
+
 fn decode_cpu_feature_setting(
     instance: &TerminalInstance<'_, '_>,
     cursor: &TerminalStorageCursor<'_, '_>,
     mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
-    cpu_features_field_id: semantic_vocabulary::StructuralFieldId,
-    target_field_id: semantic_vocabulary::StructuralFieldId,
-    element_index: u64,
+    slot: CpuFeatureElementSlot,
     cases: &[StructuralCaseDeclaration],
     selected: StructuralCaseId,
     baseline: TargetBaselineFeatures,
@@ -1110,9 +1118,7 @@ fn decode_cpu_feature_setting(
         instance,
         cursor,
         walker.as_deref_mut(),
-        cpu_features_field_id,
-        target_field_id,
-        element_index,
+        slot,
         case.id,
         feature_field,
     )?;
@@ -1124,16 +1130,8 @@ fn decode_cpu_feature_setting(
         format!("CPU feature `{feature_name}` is invalid for this target architecture")
     })?;
 
-    let policy_name = decode_cpu_feature_unit_case(
-        instance,
-        cursor,
-        walker,
-        cpu_features_field_id,
-        target_field_id,
-        element_index,
-        case.id,
-        policy_field,
-    )?;
+    let policy_name =
+        decode_cpu_feature_unit_case(instance, cursor, walker, slot, case.id, policy_field)?;
     let policy = match policy_name {
         "Runtime" => CpuFeaturePolicy::Runtime,
         "Guaranteed" => CpuFeaturePolicy::Guaranteed,
@@ -1143,14 +1141,11 @@ fn decode_cpu_feature_setting(
     Ok(Some((feature, policy)))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn decode_cpu_feature_unit_case<'instance>(
     instance: &'instance TerminalInstance<'_, '_>,
     cursor: &TerminalStorageCursor<'_, '_>,
     walker: Option<&mut TerminalStorageWalker<'_, '_>>,
-    cpu_features_field_id: semantic_vocabulary::StructuralFieldId,
-    target_field_id: semantic_vocabulary::StructuralFieldId,
-    element_index: u64,
+    slot: CpuFeatureElementSlot,
     parent_case: StructuralCaseId,
     payload_field: &StructuralFieldDeclaration,
 ) -> Result<&'instance str, String> {
@@ -1175,9 +1170,9 @@ fn decode_cpu_feature_unit_case<'instance>(
         observe_sum_case_by_path(
             cursor,
             &[
-                Path::Field(cpu_features_field_id),
-                Path::Field(target_field_id),
-                Path::FixedIndex(element_index),
+                Path::Field(slot.cpu_features_field_id),
+                Path::Field(slot.target_field_id),
+                Path::FixedIndex(slot.element_index),
                 Path::Case(parent_case),
                 Path::Field(payload_field.id),
             ],

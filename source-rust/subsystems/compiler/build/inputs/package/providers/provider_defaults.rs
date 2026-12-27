@@ -14,6 +14,13 @@ pub(in crate::package) struct CompletedProviderDefaults<'a> {
     supplier: &'a PackageBuildHandoff, // Guaranteed to have non-empty `provider_selections` and a present `selection_observation`.
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SeedSelectionPolicy<'a> {
+    pub(crate) package_sliced: bool,
+    pub(crate) selected_paths: Option<&'a SelectedPaths<'a>>,
+    pub(crate) custody_verified: bool,
+}
+
 impl<'a> CompletedProviderDefaults<'a> {
     pub(in crate::package) fn from_package(
         bundle: &'a PackageBuildHandoff,
@@ -40,18 +47,20 @@ impl<'a> CompletedProviderDefaults<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn reached_source_seeds_into(
         &self,
         inputs: &PackageCompilationInputs,
         toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
-        package_sliced: bool,
-        selected_paths: Option<&SelectedPaths<'_>>,
+        policy: SeedSelectionPolicy<'_>,
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
         seed_indices: &mut Vec<usize>,
-        custody_verified: bool,
     ) -> Result<(), Vec<Diagnostic>> {
+        let SeedSelectionPolicy {
+            package_sliced,
+            selected_paths,
+            custody_verified,
+        } = policy;
         for selection in self.selections() {
             let applies = self.applies_to_deployment(selection);
             if custody_verified && !applies {

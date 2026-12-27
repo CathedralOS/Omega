@@ -433,12 +433,14 @@ impl PackageCompilationInputs {
                 defaults.reached_source_seeds_into(
                     self,
                     toolchain_filesystem,
-                    package_sliced,
-                    selected_paths,
+                    super::provider_defaults::SeedSelectionPolicy {
+                        package_sliced,
+                        selected_paths,
+                        custody_verified,
+                    },
                     verified_sources,
                     &mut needed_sources,
                     &mut seed_indices,
-                    custody_verified,
                 )?;
             }
             verified_sources.record_verified_handoff_custody(bundle.package());
