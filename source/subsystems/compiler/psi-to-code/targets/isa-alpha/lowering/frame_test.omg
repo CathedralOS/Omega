@@ -12623,3 +12623,361 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         }
     }
 }
+
+public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    let high_pat: u64 = 0xDEAD_BEEF_1234_5678u64;
+    let edge_pat: u64 = 0xDEAD_BEEF_8000_0001u64;
+    let stdin: [u8; 1] = [0u8];
+
+    // 1. Direct emit check: OP_CPU_PAUSE emits 0 bytes and preserves const_tracking.
+    mutable direct_func: |bound|::BoundFunctionEntry;
+    mutable direct_tape: |tape|::Tape;
+    direct_tape.writing = true;
+    direct_tape.const_tracking = true;
+    let valid_pause: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CPU_PAUSE,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        destination_spill_slot: |bound|::SPILL_SLOT_NONE,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_left_spill_slot: |bound|::SPILL_SLOT_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        source_right_spill_slot: |bound|::SPILL_SLOT_NONE,
+        ..
+    };
+    require_true(emit_no_trap(@mutable direct_tape, @mutable code_buf[..], @direct_func, @valid_pause));
+    require_true(direct_tape.length == 0u64 && direct_tape.const_tracking);
+
+    // 2. End-to-end encode + Alpha VM run for OP_CPU_PAUSE and OP_ROR_RI (32-bit & 64-bit).
+    mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+
+    program.admitted = true;
+    program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    program.entry_machine_id = 1u64;
+    program.function_count = 1u64;
+    program.block_count = 1u64;
+    program.instruction_count = 20u64;
+    bf_fns[0] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        entry_block_id: 1u64,
+        ..
+    };
+    bf_blks[0] = block_span(1u64, 0u64, 20u64);
+    // R16 = edge_pat, R17 = high_pat, then OP_CPU_PAUSE (no-op).
+    bf_insts[0] = inst_imm(|machine_forms|::OP_MOV_IMM64, 16u8, edge_pat);
+    bf_insts[1] = inst_imm(|machine_forms|::OP_MOV_IMM64, 17u8, high_pat);
+    bf_insts[2] = valid_pause;
+    // ROR32 shift 0 zero-extends low 32 bits of edge_pat -> 0x0000_0000_8000_0001.
+    bf_insts[3] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 0u8,
+        ..
+    };
+    // ROR32 shift 1 of edge_pat -> 0x0000_0000_C000_0000.
+    bf_insts[4] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        destination_preg: 19u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 1u8,
+        ..
+    };
+    // ROR32 shift 31 of edge_pat -> 0x0000_0000_0000_0003.
+    bf_insts[5] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        destination_preg: 20u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 31u8,
+        ..
+    };
+    // ROR32 shift 4 of high_pat -> 0x0000_0000_8123_4567.
+    bf_insts[6] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        destination_preg: 21u8,
+        source_left_preg: 17u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 4u8,
+        ..
+    };
+    // ROR64 shift 4 of high_pat preserves upper bits -> (high_pat >> 4) | (8 << 60).
+    bf_insts[7] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: 0u8,
+        destination_preg: 22u8,
+        source_left_preg: 17u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 4u8,
+        ..
+    };
+    // Compare all five results against expected values; accumulate match count in R24.
+    bf_insts[8] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 23u8, 18u8, 0x8000_0001u64);
+    bf_insts[9] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 24u8, 19u8, 0xC000_0000u64);
+    bf_insts[10] = inst_rr_aux(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 23u8);
+    bf_insts[11] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 23u8, 20u8, 3u64);
+    bf_insts[12] = inst_rr_aux(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 23u8);
+    bf_insts[13] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 23u8, 21u8, 0x8123_4567u64);
+    bf_insts[14] = inst_rr_aux(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 23u8);
+    bf_insts[15] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 23u8, 22u8, (high_pat >> 4u64) | ((high_pat & 15u64) << 60u64));
+    bf_insts[16] = inst_rr_aux(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 23u8);
+    // R25 = (R24 == 5 ? 0 : 1) as exit code.
+    bf_insts[17] = inst_aux_r_imm(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 23u8, 24u8, 5u64);
+    bf_insts[18] = inst_r(|machine_forms|::OP_ALPHA_BOOL_NOT, 25u8, 23u8);
+    bf_insts[19] = valid_pause;
+    bf_terms[0] = term_cond(|machine_forms|::TERM_RETURN_VALUE, 25u8);
+
+    match test_alpha_encode(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code_buf[..]) {
+        |encoding|::Outcome::Ready { length } -> {
+            match length <= code_buf.length {
+                false -> require_true(false),
+                true -> {
+                    let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code_buf[..], length, @stdin[..0]);
+                    require_true(ran.halted && !ran.trapped && ran.exit_code == 0u64);
+                }
+            }
+        },
+        _ -> require_true(false)
+    };
+
+    // 3. Negative twins for OP_CPU_PAUSE (any populated operand preg or spill slot fails closed).
+    check_inst_rejected(
+        pause_with(16u8, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        pause_with(|bound|::PHYS_REG_NONE, 1u16, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, 16u8, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u16, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, 16u8, |bound|::SPILL_SLOT_NONE),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u16),
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+
+    // 4. Negative twins for OP_ROR_RI (shift >= 32 in 32-bit mode, invalid width aux).
+    let ror32_bad_shift: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        ..
+    };
+    let ror_bad_aux: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        auxiliary_kind: 16u8,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        shift_amount: 4u8,
+        ..
+    };
+    check_inst_rejected(
+        ror32_bad_shift,
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+    check_inst_rejected(
+        ror_bad_aux,
+        @program,
+        @bf_fns[..],
+        @bf_pms[..],
+        @bf_blks[..],
+        @mutable bf_insts[..],
+        @bf_terms[..],
+        @bf_traps[..],
+        @bf_args[..],
+        @mutable code_buf[..]
+    );
+
+    // 5. Flag-based non-Alpha opcodes fail closed cleanly without emitting a spurious HALT byte.
+    check_no_halt_on_unsupported(|machine_forms|::OP_CMP_RR, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_CMP_RI, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_CMP_ZERO, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_MAT_BOOL, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_TEST_RR, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_TEST_RI, @direct_func, @mutable code_buf[..]);
+    check_no_halt_on_unsupported(|machine_forms|::OP_CSEL, @direct_func, @mutable code_buf[..]);
+
+    machine pause_with(
+        dst_preg: u8,
+        dst_spill: u16,
+        left_preg: u8,
+        left_spill: u16,
+        right_preg: u8,
+        right_spill: u16
+    ) -> |bound|::BoundInstructionEntry {
+        |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_CPU_PAUSE,
+            destination_preg: dst_preg,
+            destination_spill_slot: dst_spill,
+            source_left_preg: left_preg,
+            source_left_spill_slot: left_spill,
+            source_right_preg: right_preg,
+            source_right_spill_slot: right_spill,
+            ..
+        }
+    }
+
+    machine inst_aux_r_imm(
+        opcode: u8,
+        aux: u8,
+        dst: u8,
+        left: u8,
+        imm: u64
+    ) -> |bound|::BoundInstructionEntry {
+        |bound|::BoundInstructionEntry {
+            opcode: opcode,
+            auxiliary_kind: aux,
+            destination_preg: dst,
+            source_left_preg: left,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            immediate_value: imm,
+            ..
+        }
+    }
+
+    machine inst_rr_aux(
+        opcode: u8,
+        aux: u8,
+        dst: u8,
+        left: u8,
+        right: u8
+    ) -> |bound|::BoundInstructionEntry {
+        |bound|::BoundInstructionEntry {
+            opcode: opcode,
+            auxiliary_kind: aux,
+            destination_preg: dst,
+            source_left_preg: left,
+            source_right_preg: right,
+            ..
+        }
+    }
+
+    machine check_inst_rejected(
+        bad_inst: |bound|::BoundInstructionEntry,
+        program: @|bound|::BoundFramedMachineProgram,
+        bf_fns: @[|bound|::BoundFunctionEntry],
+        bf_pms: @[|bound|::ParameterMove],
+        bf_blks: @[|bound|::BoundBlockEntry],
+        bf_insts: @mutable [|bound|::BoundInstructionEntry],
+        bf_terms: @[|bound|::BoundTerminatorEntry],
+        bf_traps: @[|bound|::TrappingInteger],
+        bf_args: @[|bound|::CallArgument],
+        code_buf: @mutable [u8]
+    )
+        requires bf_fns.length == |bound|::MAX_BOUND_FUNCTIONS
+        requires bf_pms.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+        requires bf_blks.length == |bound|::MAX_BOUND_BLOCKS
+        requires bf_insts.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terms.length == |bound|::MAX_BOUND_BLOCKS
+        requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
+        requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        crashes? Trap
+    {
+        bf_insts[2] = bad_inst;
+        require_true((test_alpha_encode(program, bf_fns, bf_pms, bf_blks, @bf_insts[..], bf_terms, bf_traps, bf_args, code_buf) in |encoding|::Outcome::Unsupported) == true);
+    }
+
+    machine check_no_halt_on_unsupported(
+        opcode: u8,
+        func: @|bound|::BoundFunctionEntry,
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        let inst: |bound|::BoundInstructionEntry = inst_rr_aux(opcode, |machine_forms|::ARITH_WRAPPING, 18u8, 16u8, 17u8);
+        require_true(!emit_no_trap(@mutable tape_state, code_buf, func, @inst));
+        let emitted_len: u64 = tape_state.length;
+        // `MOV R5, R16` (3B) + `MOV R7, R5` (3B) + `MOV R6, R17` (3B) = 9 bytes; no trailing HALT pair.
+        require_true(emitted_len <= 9u64);
+    }
+}

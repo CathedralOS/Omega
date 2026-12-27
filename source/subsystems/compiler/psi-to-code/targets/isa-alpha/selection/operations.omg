@@ -1344,6 +1344,33 @@ machine ror_64_imm(
     };
 }
 
+// 32-bit rotate-right by constant `amount < 32` on R7, zero-extending into R7.
+machine ror_32_imm(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    amount: u8
+) -> bool8
+    requires amount < 32u8
+{
+    let outcome: bool8 = match reduce(table, out, 7u8, 32u16, false) {
+        false -> false,
+        true ->
+            match amount == 0u8 {
+                true -> true,
+                false -> {
+                    |tape|::pair(table, out, |tape|::MOV, 5u8, 7u8);
+                    shr_64_imm(table, out, 7u8, amount, false);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 5u8);
+                    shl_64_imm(table, out, 7u8, 32u8 - amount);
+                    |tape|::pair(table, out, |tape|::ADD, 7u8, 10u8);
+                    reduce(table, out, 7u8, 32u16, false)
+                }
+            }
+    };
+    outcome
+}
+
 // Bitfield extract (`UBFX` / `SBFX`): extract `width` bits starting at `lsb`
 // from R7 (1 <= lsb <= 63, 1 <= width <= 64 - lsb), zero- or sign-extending.
 machine bitfield_extract(
@@ -1818,10 +1845,12 @@ machine calculate(
                     let immediate: bool8 = code == |machine_forms|::OP_ALPHA_COMPARE_RI || code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI
                         || code == |machine_forms|::OP_MUL_RI || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK || code == |machine_forms|::OP_OR_RI
                         || code == |machine_forms|::OP_XOR_RI;
+                    let invalid_ror: bool8 = code == |machine_forms|::OP_ROR_RI && ((op_entry.auxiliary_kind != 0u8 && op_entry.auxiliary_kind != |machine_forms|::ROR_WIDTH_32)
+                        || (op_entry.auxiliary_kind == |machine_forms|::ROR_WIDTH_32 && op_entry.shift_amount >= 32u8));
                     let ready: bool8 = match {
                         trap_unary -> op_entry.source_right_preg == |bound|::PHYS_REG_NONE && op_entry.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
                         shift_imm ->
-                            match op_entry.shift_amount < 64 {
+                            match op_entry.shift_amount < 64u8 && !invalid_ror {
                                 false -> false,
                                 true -> {
                                     |tape|::immediate(table, out, 6, op_entry.shift_amount as u64);
@@ -1922,10 +1951,18 @@ machine calculate(
                             shr_64_imm(table, out, 7u8, op_entry.shift_amount, true);
                             true
                         },
-                        code == |machine_forms|::OP_ROR_RI -> {
-                            ror_64_imm(table, out, op_entry.shift_amount);
-                            true
-                        },
+                        code == |machine_forms|::OP_ROR_RI ->
+                            match op_entry.auxiliary_kind == |machine_forms|::ROR_WIDTH_32 {
+                                true -> op_entry.shift_amount < 32u8 && ror_32_imm(table, out, op_entry.shift_amount),
+                                false ->
+                                    match op_entry.auxiliary_kind == 0u8 {
+                                        true -> {
+                                            ror_64_imm(table, out, op_entry.shift_amount);
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                            },
                         code == |machine_forms|::OP_MNEG -> {
                             |tape|::pair(table, out, |tape|::MUL, 7, 6);
                             |tape|::immediate(table, out, 3, 0u64);
@@ -1935,16 +1972,19 @@ machine calculate(
                         },
                         code == |machine_forms|::OP_SHIFTED_ALU_RR -> shifted_alu_rr(table, out, op_entry.auxiliary_kind, op_entry.shift_amount),
                         op_entry.auxiliary_kind != |machine_forms|::ARITH_WRAPPING -> false,
-                        _ -> {
-                            let opcode: u8 = match {
-                                code == |machine_forms|::OP_ADD_RR || code == |machine_forms|::OP_ADD_RI -> |tape|::ADD,
-                                code == |machine_forms|::OP_SUB_RR || code == |machine_forms|::OP_SUB_RI -> |tape|::SUB,
-                                code == |machine_forms|::OP_MUL_RR || code == |machine_forms|::OP_MUL_RI -> |tape|::MUL,
-                                _ -> 0
-                            };
-                            |tape|::pair(table, out, opcode, 7, 6);
-                            opcode != 0
-                        }
+                        code == |machine_forms|::OP_ADD_RR || code == |machine_forms|::OP_ADD_RI -> {
+                            |tape|::pair(table, out, |tape|::ADD, 7, 6);
+                            true
+                        },
+                        code == |machine_forms|::OP_SUB_RR || code == |machine_forms|::OP_SUB_RI -> {
+                            |tape|::pair(table, out, |tape|::SUB, 7, 6);
+                            true
+                        },
+                        code == |machine_forms|::OP_MUL_RR || code == |machine_forms|::OP_MUL_RI -> {
+                            |tape|::pair(table, out, |tape|::MUL, 7, 6);
+                            true
+                        },
+                        _ -> false
                     }
                 }
             }
@@ -2782,6 +2822,9 @@ public machine emit(
 ) -> bool8 {
     let outcome: bool8 = match {
         operation.opcode == |machine_forms|::OP_NOP -> true,
+        operation.opcode == |machine_forms|::OP_CPU_PAUSE ->
+            operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == |bound|::SPILL_SLOT_NONE && operation.source_left_preg == |bound|::PHYS_REG_NONE
+                && operation.source_left_spill_slot == |bound|::SPILL_SLOT_NONE && operation.source_right_preg == |bound|::PHYS_REG_NONE && operation.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
         operation.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(table, out, func, operation),
         operation.opcode == |machine_forms|::OP_COPY_BYTES -> {
             let saved_tracking: bool8 = table.const_tracking;
