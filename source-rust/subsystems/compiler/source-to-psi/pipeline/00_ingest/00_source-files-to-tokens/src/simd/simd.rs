@@ -247,7 +247,13 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
 ) -> usize {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if !input.bytes.starts_with(b"\xEF\xBB\xBF") {
-        let _ = tables;
+        let _ = (
+            tables.fast_kind_128,
+            tables.wide_fast_kind_128,
+            tables.first_prefix_mask_128,
+            tables.second_prefix_mask_128,
+            tables.fast_simd_kinds,
+        );
         // SAFETY: NEON is mandatory on AArch64.
         return unsafe {
             crate::simd_neon_pass2::compact_and_fill_non_trivia_with_ends_neon(
@@ -376,7 +382,13 @@ pub(crate) fn compact_and_fill_kinds(
     starts.push(bytes.len() as u32);
     assert!(starts.len() > token_count);
 
-    let _ = tables;
+    let _ = (
+        tables.fast_kind_128,
+        tables.wide_fast_kind_128,
+        tables.first_prefix_mask_128,
+        tables.second_prefix_mask_128,
+        tables.fast_simd_kinds,
+    );
 
     #[cfg(target_arch = "x86_64")]
     {
