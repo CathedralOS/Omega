@@ -215,14 +215,17 @@ fn build_two_machine_artifact(attach_section6_cert: bool) -> CanonicalTerminalAr
         ProofIndex {
             compiler_binary_identity: [0x11; 32],
             declarations_digest: [0x22; 32],
+            source_digest: [0u8; 32],
             machines: vec![
                 MachineKey {
                     abi_hash: [0x33; 32],
                     content_sha256: [0x44; 32],
+                    identity_hash: [0u8; 32],
                 },
                 MachineKey {
                     abi_hash: [0x55; 32],
                     content_sha256: [0x66; 32],
+                    identity_hash: [0u8; 32],
                 },
             ],
             abi_rev: vec![Vec::new(), Vec::new()],
@@ -910,14 +913,17 @@ fn red_team_outer_rehash_still_rejects_stray_padding_unknown_opcode_mid_branch_a
             ProofIndex {
                 compiler_binary_identity: [0x11; 32],
                 declarations_digest: [0x22; 32],
+                source_digest: [0u8; 32],
                 machines: vec![
                     MachineKey {
                         abi_hash: [0x33; 32],
                         content_sha256: [0x44; 32],
+                        identity_hash: [0u8; 32],
                     },
                     MachineKey {
                         abi_hash: [0x55; 32],
                         content_sha256: [0x66; 32],
+                        identity_hash: [0u8; 32],
                     },
                 ],
                 abi_rev: vec![Vec::new(), Vec::new()],
