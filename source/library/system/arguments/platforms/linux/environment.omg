@@ -13,181 +13,153 @@ data Search {
     found: bool8;
 }
 
-machine valid_name(
-    name: @[u8]
-) -> bool8 {
-    |slice_ops|::find_byte(name, 0u8, 0u64) == name.length && |slice_ops|::find_byte(name, 61u8, 0u64) == name.length
-}
-
 machine read_variable<const File: |reader|::ArgumentFile>(
-    name: @[u8],
-    output: @mutable [u8]
+    variable_name: @[u8],
+    output_buffer: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments
 {
-    let invalid: bool8 = name.length == 0 || !valid_name(name);
-    transition invalid {
+    let is_invalid: bool8 = variable_name.length == 0 || |slice_ops|::find_byte(variable_name, 0u8, 0u64) != variable_name.length || |slice_ops|::find_byte(
+        variable_name,
+        61u8,
+        0u64
+    ) != variable_name.length;
+    let outcome: |arguments|::EnvironmentRead = match is_invalid {
         true -> |arguments|::EnvironmentRead::InvalidEncoding,
-        false -> open_environment::<File>(name, output)
-    }
-}
-
-machine open_environment<const File: |reader|::ArgumentFile>(
-    name: @[u8],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments
-{
-    // /proc/self/environ
-    let path: [u8; 20] = [
-        47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 101, 110, 118, 105, 114, 111, 110, 0, 0
-    ];
-    let descriptor: i32 = File::open(@path);
-    transition descriptor >= 0 {
-        true -> read_open_environment::<File>(descriptor, name, output),
-        false -> |arguments|::EnvironmentRead::Unsupported
-    }
-}
-
-machine read_open_environment<const File: |reader|::ArgumentFile>(
-    descriptor: i32,
-    name: @[u8],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments
-{
-    mutable search: Search;
-    let result: |arguments|::EnvironmentRead = read_chunks::<File>(descriptor, name, output, @mutable search, 9223372036854775807);
-    _ = File::close(descriptor);
-    result
+        false -> {
+            // /proc/self/environ
+            let environment_path: [u8; 20] = [
+                47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 101, 110, 118, 105, 114, 111, 110, 0, 0
+            ];
+            let descriptor: i32 = File::open(@environment_path);
+            match descriptor >= 0 {
+                true -> {
+                    mutable search: Search;
+                    let found: |arguments|::EnvironmentRead = read_chunks::<File>(
+                        descriptor,
+                        variable_name,
+                        output_buffer,
+                        @mutable search,
+                        9223372036854775807
+                    );
+                    _ = File::close(descriptor);
+                    found
+                },
+                false -> |arguments|::EnvironmentRead::Unsupported
+            }
+        }
+    };
+    outcome
 }
 
 machine read_chunks<const File: |reader|::ArgumentFile>(
     descriptor: i32,
-    name: @[u8],
-    output: @mutable [u8],
+    variable_name: @[u8],
+    output_buffer: @mutable [u8],
     search: @mutable Search,
-    remaining: u64
+    remaining_reads: u64
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments
-    terminates by remaining
+    terminates by remaining_reads
 {
     mutable chunk: [u8; 1024];
-    let received: i64 = File::read(descriptor, @mutable chunk[..]);
-    match received > 0 && received <= 1024 && remaining > 0 {
+    let bytes_read: i64 = File::read(descriptor, @mutable chunk[..]);
+    match bytes_read > 0 && bytes_read <= 1024 && remaining_reads > 0 {
         true -> {
-            let count: u64 = received as u64;
-            consume(@chunk[0..count], name, output, search, 0, count);
+            let chunk_length: u64 = bytes_read as u64;
+            consume(@chunk[0..chunk_length], variable_name, output_buffer, search, 0, chunk_length);
         },
         false -> {}
     };
-    let length: u64 = search.length;
+    let value_length: u64 = search.length;
     transition {
-        received == 0 -> |arguments|::EnvironmentRead::Missing,
-        received < 0 || received > 1024 || remaining == 0 -> |arguments|::EnvironmentRead::Unsupported,
-        length == 18446744073709551615 -> |arguments|::EnvironmentRead::Unsupported,
-        search.found && length <= output.length -> |arguments|::EnvironmentRead::Ok { length: length },
-        search.found -> |arguments|::EnvironmentRead::InsufficientStorage { required: length },
-        _ -> read_chunks::<File>(descriptor, name, output, search, remaining - 1)
+        bytes_read == 0 -> |arguments|::EnvironmentRead::Missing,
+        bytes_read < 0 || bytes_read > 1024 || remaining_reads == 0 -> |arguments|::EnvironmentRead::Unsupported,
+        value_length == 18446744073709551615 -> |arguments|::EnvironmentRead::Unsupported,
+        search.found && value_length <= output_buffer.length -> |arguments|::EnvironmentRead::Ok { length: value_length },
+        search.found -> |arguments|::EnvironmentRead::InsufficientStorage { required: value_length },
+        _ -> read_chunks::<File>(descriptor, variable_name, output_buffer, search, remaining_reads - 1)
     }
 }
 
 machine consume(
-    input: @[u8],
-    name: @[u8],
-    output: @mutable [u8],
+    input_chunk: @[u8],
+    variable_name: @[u8],
+    output_buffer: @mutable [u8],
     search: @mutable Search,
-    index: u64,
-    remaining: u64
+    byte_index: u64,
+    remaining_bytes: u64
 )
-    terminates by remaining
+    terminates by remaining_bytes
 {
-    match index < input.length && remaining > 0 {
+    match byte_index < input_chunk.length && remaining_bytes > 0 {
         true -> {
-            let byte: u8 = input[index];
-            advance(byte, name, output, search);
+            let current_byte: u8 = input_chunk[byte_index];
+            let matched: u64 = search.matched;
+            let value_length: u64 = search.length;
+            match {
+                current_byte == 0 && search.in_value -> {
+                    search.found = true;
+                },
+                current_byte == 0 -> {
+                    search.skipping = false;
+                    search.matched = 0;
+                },
+                search.skipping -> {},
+                search.in_value && value_length < 18446744073709551615 -> {
+                    search.length = value_length + 1;
+                    match value_length < output_buffer.length {
+                        true -> {
+                            output_buffer[value_length] = current_byte;
+                        },
+                        false -> {}
+                    }
+                },
+                search.in_value -> {},
+                matched < variable_name.length && variable_name[matched] == current_byte -> {
+                    search.matched = matched + 1;
+                },
+                matched == variable_name.length && current_byte == 61 -> {
+                    search.in_value = true;
+                },
+                _ -> {
+                    search.skipping = true;
+                }
+            };
         },
         false -> {}
     };
-    transition index < input.length && remaining > 0 && !search.found {
-        true -> consume(input, name, output, search, index + 1, remaining - 1),
+    transition byte_index < input_chunk.length && remaining_bytes > 0 && !search.found {
+        true -> consume(input_chunk, variable_name, output_buffer, search, byte_index + 1, remaining_bytes - 1),
         false -> {}
     }
 }
 
 machine read_executable_path<const File: |reader|::ArgumentFile>(
-    output: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments
 {
     // readlinkat does not append a terminator. A full staging buffer
     // does not establish a complete path or its required length.
-    mutable path: [u8; 4096];
+    mutable executable_path: [u8; 4096];
     // /proc/self/exe
-    let link: [u8; 20] = [
+    let link_path: [u8; 20] = [
         47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 101, 120, 101, 0, 0, 0, 0, 0, 0
     ];
-    let received: i64 = File::readlink(@link, @mutable path[..]);
-    transition received > 0 && received < 4096 {
+    let bytes_read: i64 = File::readlink(@link_path, @mutable executable_path[..]);
+    let outcome: |arguments|::EnvironmentRead = match bytes_read > 0 && bytes_read < 4096 {
         false -> |arguments|::EnvironmentRead::Unsupported,
-        true -> copy_executable_path(@path[..], output, received as u64)
-    }
-}
-
-machine copy_executable_path(
-    path: @[u8],
-    output: @mutable [u8],
-    length: u64
-) -> |arguments|::EnvironmentRead
-    requires length <= path.length
-{
-    match length <= output.length {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(@path[..length], output, 0u64, 0u64, length);
-        },
-        false -> {}
-    };
-    transition length <= output.length {
-        true -> |arguments|::EnvironmentRead::Ok { length: length },
-        false -> |arguments|::EnvironmentRead::InsufficientStorage { required: length }
-    }
-}
-
-machine advance(
-    byte: u8,
-    name: @[u8],
-    output: @mutable [u8],
-    search: @mutable Search
-) {
-    let matched: u64 = search.matched;
-    let length: u64 = search.length;
-    match {
-        byte == 0 && search.in_value -> {
-            search.found = true;
-        },
-        byte == 0 -> {
-            search.skipping = false;
-            search.matched = 0;
-        },
-        search.skipping -> {},
-        search.in_value && length < 18446744073709551615 -> {
-            search.length = length + 1;
-            match length < output.length {
+            let path_length: u64 = bytes_read as u64;
+            match path_length <= output_buffer.length {
                 true -> {
-                    output[length] = byte;
+                    _ = |slice_ops|::copy_bytes_range(@executable_path[..path_length], output_buffer, 0u64, 0u64, path_length);
+                    |arguments|::EnvironmentRead::Ok { length: path_length }
                 },
-                false -> {}
+                false -> |arguments|::EnvironmentRead::InsufficientStorage { required: path_length }
             }
-        },
-        search.in_value -> {},
-        matched < name.length && name[matched] == byte -> {
-            search.matched = matched + 1;
-        },
-        matched == name.length && byte == 61 -> {
-            search.in_value = true;
-        },
-        _ -> {
-            search.skipping = true;
         }
     };
+    outcome
 }

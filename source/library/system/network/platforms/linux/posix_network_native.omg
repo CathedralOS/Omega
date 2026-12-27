@@ -5,8 +5,8 @@
 
 use network/network.omg as net;
 use network/platforms/posix/network_host.omg as raw_net;
+use network/platforms/shared_network_common.omg as common;
 use {omega}/language/core/authority/network_authority.omg as authority;
-use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public trait LinuxPosixNetworkIo {
     machine socket(
@@ -162,29 +162,6 @@ public LinuxPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
     }
 }
 
-machine copy_sockaddr_out(
-    source: @[u8; 28],
-    destination: @mutable [u8]
-)
-    reaches none
-{
-    let limit: u64 = clamp_u64(28, destination.length);
-    _ = |slice_ops|::copy_bytes_range(@source[..], destination, 0u64, 0u64, limit);
-}
-
-machine clamp_u64(
-    value: u64,
-    hi: u64
-) -> u64
-    reaches none
-    ensures result <= value && result <= hi
-{
-    transition value <= hi {
-        true -> value,
-        false -> hi
-    }
-}
-
 public machine posix_socket_open<const Io: LinuxPosixNetworkIo>(
     domain: i32,
     sock_type: i32,
@@ -233,7 +210,7 @@ public machine posix_accept_raw<const Io: LinuxPosixNetworkIo>(
     let rc: i32 = Io::accept(fd, @mutable addr, @mutable addrlen);
     let outcome: i32 = match rc >= 0 {
         true -> {
-            copy_sockaddr_out(@addr, peer_out);
+            |common|::copy_sockaddr_out(@addr, peer_out);
             rc
         },
         false -> rc
@@ -259,7 +236,7 @@ public machine posix_recv_raw<const Io: LinuxPosixNetworkIo>(
 ) -> i64
     reaches |authority|::NetworkReceive
 {
-    let want: u64 = clamp_u64(count, buffer.length);
+    let want: u64 = |common|::clamp_u64(count, buffer.length);
     Io::recvfrom_connected(fd, @mutable buffer[0..want], flags, 0, 0)
 }
 
@@ -283,13 +260,13 @@ public machine posix_recvfrom_raw<const Io: LinuxPosixNetworkIo>(
 ) -> i64
     reaches |authority|::NetworkReceive
 {
-    let want: u64 = clamp_u64(count, buffer.length);
+    let want: u64 = |common|::clamp_u64(count, buffer.length);
     mutable addr: [u8; 28];
     mutable addrlen: u32 = 28;
     let total_count: i64 = Io::recvfrom_addr(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen);
     let outcome: i64 = match total_count >= 0 {
         true -> {
-            copy_sockaddr_out(@addr, src_addr_out);
+            |common|::copy_sockaddr_out(@addr, src_addr_out);
             total_count
         },
         false -> total_count
@@ -319,7 +296,7 @@ public machine posix_getsockname_raw<const Io: LinuxPosixNetworkIo>(
     let rc: i32 = Io::getsockname(fd, @mutable addr, @mutable addrlen);
     let outcome: i32 = match rc == 0 {
         true -> {
-            copy_sockaddr_out(@addr, local_out);
+            |common|::copy_sockaddr_out(@addr, local_out);
             0
         },
         false -> rc

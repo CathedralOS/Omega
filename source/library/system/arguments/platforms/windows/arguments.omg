@@ -9,125 +9,77 @@ data Word [copy] {
     end: u64;
 }
 
-machine separator(
-    unit: u16
-) -> bool8 {
-    unit == 32 || unit == 9
-}
-
 machine skip_space(
-    line: @[u16],
+    command_line: @[u16],
     position: u64,
     fuel: u64
 ) -> u64
     terminates by fuel
 {
-    let space: bool8 = position < line.length && fuel > 0 && separator(line[position]);
-    transition position < line.length && fuel > 0 && space {
-        true -> skip_space(line, position + 1, fuel - 1),
+    let is_space: bool8 = position < command_line.length && fuel > 0 && (command_line[position] == 32 || command_line[position] == 9);
+    transition position < command_line.length && fuel > 0 && is_space {
+        true -> skip_space(command_line, position + 1, fuel - 1),
         false -> position
     }
 }
 
 machine word(
-    line: @mutable [u16],
+    command_line: @mutable [u16],
     position: u64,
-    end: u64,
+    write_end: u64,
     quoted: bool8,
-    slashes: u64,
-    program: bool8,
+    backslash_count: u64,
+    is_program_name: bool8,
     fuel: u64
 ) -> Word
     terminates by fuel
 {
-    transition position < line.length && position < 32768 && slashes <= 32768 && end <= position && fuel > 0 {
-        true -> read_unit(line, position, end, quoted, slashes, program, fuel),
-        false -> Word { next: position, end: end }
-    }
-}
-
-machine read_unit(
-    line: @mutable [u16],
-    position: u64,
-    end: u64,
-    quoted: bool8,
-    slashes: u64,
-    program: bool8,
-    fuel: u64
-) -> Word
-    requires position < line.length && position < 32768 && slashes <= 32768 && end <= position && fuel > 0
-    terminates by fuel
-{
-    let unit: u16 = line[position];
-    let boundary: bool8 = unit != 34 && !quoted && separator(unit);
-    transition {
-        unit == 34 -> read_quote(line, position, end, quoted, slashes, program, fuel),
-        boundary -> Word { next: position, end: end },
-        _ -> append_unit(line, position, end, quoted, slashes, program, fuel, unit)
-    }
-}
-
-machine append_unit(
-    line: @mutable [u16],
-    position: u64,
-    end: u64,
-    quoted: bool8,
-    slashes: u64,
-    program: bool8,
-    fuel: u64,
-    unit: u16
-) -> Word
-    requires position < line.length && position < 32768 && slashes <= 32768 && end <= position && fuel > 0
-    terminates by fuel
-{
-    line[end] = unit;
-    let count: u64 = match !program && unit == 92 {
-        true -> slashes + 1,
-        false -> 0u64
-    };
-    word(line, position + 1, end + 1, quoted, count, program, fuel - 1)
-}
-
-machine read_quote(
-    line: @mutable [u16],
-    position: u64,
-    end: u64,
-    quoted: bool8,
-    slashes: u64,
-    program: bool8,
-    fuel: u64
-) -> Word
-    requires position < line.length && position < 32768 && slashes <= 32768 && end <= position && fuel > 0
-    terminates by fuel
-{
-    // Backslashes were copied as they arrived. Before a quote
-    // pairs yield one backslash each and an odd one escapes it.
-    let remove: u64 = match program {
-        true -> 0u64,
-        false -> slashes / 2 + slashes % 2
-    };
-    let write: u64 = match remove <= end {
-        true -> end - remove,
-        false -> end
-    };
-    let escaped: bool8 = !program && slashes % 2 == 1;
-    let next: u64 = position + 1;
-    let doubled: bool8 = !program && quoted && !escaped && next < line.length && line[next] == 34;
-    let emit: bool8 = escaped || doubled;
-    let after: u64 = match emit && write < line.length && write < 32768 {
+    let outcome: Word = match position < command_line.length && position < 32768 && backslash_count <= 32768 && write_end <= position && fuel > 0 {
+        false -> Word { next: position, end: write_end },
         true -> {
-            line[write] = 34;
-            match doubled {
-                true -> next + 1,
-                false -> next
+            let code_unit: u16 = command_line[position];
+            let is_boundary: bool8 = code_unit != 34 && !quoted && (code_unit == 32 || code_unit == 9);
+            match {
+                code_unit == 34 -> {
+                    // Backslashes were copied as they arrived. Before a quote
+                    // pairs yield one backslash each and an odd one escapes it.
+                    let remove_count: u64 = match is_program_name {
+                        true -> 0u64,
+                        false -> backslash_count / 2 + backslash_count % 2
+                    };
+                    let write_index: u64 = match remove_count <= write_end {
+                        true -> write_end - remove_count,
+                        false -> write_end
+                    };
+                    let is_escaped: bool8 = !is_program_name && backslash_count % 2 == 1;
+                    let next_position: u64 = position + 1;
+                    let is_doubled: bool8 = !is_program_name && quoted && !is_escaped && next_position < command_line.length && command_line[next_position] == 34;
+                    let should_emit_quote: bool8 = is_escaped || is_doubled;
+                    match should_emit_quote && write_index < command_line.length && write_index < 32768 {
+                        true -> {
+                            command_line[write_index] = 34;
+                            let after_quote: u64 = match is_doubled {
+                                true -> next_position + 1,
+                                false -> next_position
+                            };
+                            word(command_line, after_quote, write_index + 1, quoted, 0, is_program_name, fuel - 1)
+                        },
+                        false -> word(command_line, next_position, write_index, !quoted, 0, is_program_name, fuel - 1)
+                    }
+                },
+                is_boundary -> Word { next: position, end: write_end },
+                _ -> {
+                    command_line[write_end] = code_unit;
+                    let next_slashes: u64 = match !is_program_name && code_unit == 92 {
+                        true -> backslash_count + 1,
+                        false -> 0u64
+                    };
+                    word(command_line, position + 1, write_end + 1, quoted, next_slashes, is_program_name, fuel - 1)
+                }
             }
-        },
-        false -> next
+        }
     };
-    transition emit && write < line.length && write < 32768 {
-        true -> word(line, after, write + 1, quoted, 0, program, fuel - 1),
-        false -> word(line, next, write, !quoted, 0, program, fuel - 1)
-    }
+    outcome
 }
 
 // GetCommandLineW returns at most 32767 units plus the NUL. The caller
@@ -148,58 +100,46 @@ public machine encode_utf16(
     units: @[u16],
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead {
-    transition units.length <= 32767 {
+    let outcome: |arguments|::EnvironmentRead = match units.length <= 32767 {
         false -> |arguments|::EnvironmentRead::InvalidEncoding,
-        true -> encode_environment(units, output)
-    }
-}
-
-machine encode_environment(
-    units: @[u16],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead {
-    let conversion: |utf16|::Conversion = |utf16|::to_utf8(units, output);
-    transition conversion {
-        |utf16|::Conversion::Ok { length } -> |arguments|::EnvironmentRead::Ok { length: length },
-        |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::EnvironmentRead::InsufficientStorage { required: required },
-        _ -> |arguments|::EnvironmentRead::InvalidEncoding
-    }
+        true ->
+            match |utf16|::to_utf8(units, output) {
+                |utf16|::Conversion::Ok { length } -> |arguments|::EnvironmentRead::Ok { length: length },
+                |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::EnvironmentRead::InsufficientStorage { required: required },
+                |utf16|::Conversion::InvalidEncoding -> |arguments|::EnvironmentRead::InvalidEncoding,
+                |utf16|::Conversion::Overflow -> |arguments|::EnvironmentRead::InvalidEncoding
+            }
+    };
+    outcome
 }
 
 machine select_word(
-    line: @mutable [u16],
+    command_line: @mutable [u16],
     start: u64,
-    remaining: u64,
-    index: u64,
-    program: bool8,
-    output: @mutable [u8]
+    remaining_arguments: u64,
+    argument_index: u64,
+    is_program_name: bool8,
+    output_buffer: @mutable [u8]
 ) -> |arguments|::ArgumentRead
-    terminates by remaining
+    terminates by remaining_arguments
 {
-    let limit: u64 = line.length;
-    let part: Word = word(line, start, start, false, 0, program, limit);
-    let next: u64 = match remaining > 0 {
-        true -> skip_space(@line[..], part.next, limit),
-        false -> limit
+    let line_length: u64 = command_line.length;
+    let parsed_word: Word = word(command_line, start, start, false, 0, is_program_name, line_length);
+    let next_start: u64 = match remaining_arguments > 0 {
+        true -> skip_space(@command_line[..], parsed_word.next, line_length),
+        false -> line_length
     };
-    transition {
-        remaining == 0 && start <= part.end && part.end <= line.length -> encode_word(@line[start..part.end], index, output),
-        remaining == 0 -> |arguments|::ArgumentRead::Error,
-        next < line.length -> select_word(line, next, remaining - 1, index, false, output),
+    let outcome: |arguments|::ArgumentRead = match {
+        remaining_arguments == 0 && start <= parsed_word.end && parsed_word.end <= command_line.length ->
+            match |utf16|::to_utf8(@command_line[start..parsed_word.end], output_buffer) {
+                |utf16|::Conversion::Ok { length } -> |arguments|::ArgumentRead::Ok { length: length },
+                |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::ArgumentRead::InsufficientStorage { required: required },
+                |utf16|::Conversion::InvalidEncoding -> |arguments|::ArgumentRead::InvalidEncoding { index: argument_index },
+                |utf16|::Conversion::Overflow -> |arguments|::ArgumentRead::Error
+            },
+        remaining_arguments == 0 -> |arguments|::ArgumentRead::Error,
+        next_start < command_line.length -> select_word(command_line, next_start, remaining_arguments - 1, argument_index, false, output_buffer),
         _ -> |arguments|::ArgumentRead::End
-    }
-}
-
-machine encode_word(
-    units: @[u16],
-    index: u64,
-    output: @mutable [u8]
-) -> |arguments|::ArgumentRead {
-    let conversion: |utf16|::Conversion = |utf16|::to_utf8(units, output);
-    transition conversion {
-        |utf16|::Conversion::Ok { length } -> |arguments|::ArgumentRead::Ok { length: length },
-        |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::ArgumentRead::InsufficientStorage { required: required },
-        |utf16|::Conversion::InvalidEncoding -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
-        |utf16|::Conversion::Overflow -> |arguments|::ArgumentRead::Error
-    }
+    };
+    outcome
 }

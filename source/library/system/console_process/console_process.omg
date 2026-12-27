@@ -302,3 +302,53 @@ public boundary trait PipeProbe {
         blocks?
         reaches none;
 }
+
+machine clamp_u64(
+    value: u64,
+    limit: u64
+) -> u64
+    reaches none
+    ensures result <= value && result <= limit
+{
+    transition value <= limit {
+        true -> value,
+        false -> limit
+    }
+}
+
+machine stream_mode_code(
+    mode: StreamMode
+) -> i32
+    reaches none
+{
+    transition mode {
+        StreamMode::Inherit -> 0,
+        StreamMode::Null -> 1,
+        StreamMode::Pipe -> 2
+    }
+}
+
+machine all_slices_no_nul(
+    items: @[@[u8]]
+) -> bool8
+    reaches none
+{
+    walk(items, items.length)
+
+    machine walk(
+        items: @[@[u8]],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= items.length
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining > 0 {
+            true -> has_no_nul(items[remaining - 1]),
+            false -> true
+        };
+        transition remaining > 0 && valid {
+            true -> walk(items, remaining - 1),
+            false -> valid
+        }
+    }
+}

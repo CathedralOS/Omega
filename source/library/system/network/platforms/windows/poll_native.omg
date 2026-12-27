@@ -1,9 +1,58 @@
-use network/platforms/windows/poll_io.omg as windows_poll_io;
-use network/platforms/windows/network_host.omg as raw_net;
 use network/network.omg as net;
 use network/platforms/windows/network_adapter.omg as adapter;
+use network/platforms/windows/network_host.omg as raw_net;
+use network/platforms/windows/poll_io.omg as windows_poll_io;
 use network/readiness.omg as poll;
 use {omega}/language/core/authority/network_authority.omg as authority;
+
+// Shared Windows `PollHost` logic backing both x86-64 and ARM64. `TcpIo` is
+// identical across architectures; only `ioctl` and `poll` vary by calling ABI.
+
+machine windows_connection_status(
+    socket: u64
+) -> |net|::NetworkUnitOutcome
+    reaches |authority|::Network
+{
+    mutable error_code: i32 = -1;
+    mutable option_length: u32 = 4;
+    let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
+            socket,
+            65535,
+            4103,
+            @mutable error_code,
+            @mutable option_length
+        ) == 0 && option_length == 4 {
+        true ->
+            match {
+                error_code == 0 -> |net|::NetworkUnitOutcome::Ok,
+                error_code > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error_code) },
+                _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+            },
+        false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+    };
+    outcome
+}
+
+machine windows_no_delay(
+    socket: u64,
+    enabled: bool8
+) -> bool8
+    reaches |authority|::Network
+{
+    let flag: i32 = match enabled {
+        true -> 1,
+        false -> 0
+    };
+    socket > 0 && |windows_poll_io|::TcpIo::no_delay(socket, 6, 1, @flag, 4) == 0
+}
+
+machine windows_end_send(
+    socket: u64
+) -> bool8
+    reaches |authority|::NetworkSend
+{
+    socket > 0 && |windows_poll_io|::TcpIo::shutdown(socket, 1) == 0
+}
 
 public X64Poll satisfies |poll|::PollHost {
     machine in_progress(
@@ -19,24 +68,7 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> |net|::NetworkUnitOutcome
         reaches |authority|::Network
     {
-        mutable error: i32 = -1;
-        mutable length: u32 = 4;
-        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
-                socket,
-                65535,
-                4103,
-                @mutable error,
-                @mutable length
-            ) == 0 && length == 4 {
-            true ->
-                match {
-                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
-                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error) },
-                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-                },
-            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        };
-        outcome
+        windows_connection_status(socket)
     }
 
     machine no_delay(
@@ -45,11 +77,7 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let flag: i32 = match enabled {
-            true -> 1,
-            false -> 0
-        };
-        socket > 0 && |windows_poll_io|::TcpIo::no_delay(socket, 6, 1, @flag, 4) == 0
+        windows_no_delay(socket, enabled)
     }
 
     machine end_send(
@@ -57,7 +85,7 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::NetworkSend
     {
-        socket > 0 && |windows_poll_io|::TcpIo::shutdown(socket, 1) == 0
+        windows_end_send(socket)
     }
 
     machine set_mode(
@@ -100,24 +128,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> |net|::NetworkUnitOutcome
         reaches |authority|::Network
     {
-        mutable error: i32 = -1;
-        mutable length: u32 = 4;
-        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
-                socket,
-                65535,
-                4103,
-                @mutable error,
-                @mutable length
-            ) == 0 && length == 4 {
-            true ->
-                match {
-                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
-                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error) },
-                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-                },
-            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        };
-        outcome
+        windows_connection_status(socket)
     }
 
     machine no_delay(
@@ -126,11 +137,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let flag: i32 = match enabled {
-            true -> 1,
-            false -> 0
-        };
-        socket > 0 && |windows_poll_io|::TcpIo::no_delay(socket, 6, 1, @flag, 4) == 0
+        windows_no_delay(socket, enabled)
     }
 
     machine end_send(
@@ -138,7 +145,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::NetworkSend
     {
-        socket > 0 && |windows_poll_io|::TcpIo::shutdown(socket, 1) == 0
+        windows_end_send(socket)
     }
 
     machine set_mode(

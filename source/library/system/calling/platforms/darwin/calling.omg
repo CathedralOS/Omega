@@ -1,4 +1,5 @@
 use calling/calling.omg as abi;
+use calling/platforms/shared_c_abi.omg;
 use entry/entry_shapes.omg as shapes;
 
 // Fixed, nonvariadic Darwin ARM64 C calls with scalar arguments only.
@@ -16,7 +17,7 @@ public DarwinArm64ScalarCalling satisfies |abi|::CallingPolicy {
         let accepted: bool8 = darwin_arm64_scalar_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
-            _ ->
+            false ->
                 |abi|::BoundaryPlanResult::Rejected {
                     reason: |abi|::CallingPolicyRejection {
                         reason: "expected at most 32 fixed integer or sized-reference parameters, Unit or 32/64-bit integer result, at least 32-bit register scalars, and no callbacks" as + |abi|::Utf8
@@ -30,93 +31,63 @@ machine darwin_arm64_scalar_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
 ) -> bool8 {
-    transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
-            && signature.callback_demand_count == 0 {
-        true -> result(signature, plan),
-        _ -> false
-    }
-
-    machine result(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool8 {
-        plan.call.parameter_count = signature.parameter_count;
-        transition signature.has_result {
-            true -> result_index(signature, plan),
-            _ -> darwin_arm64_scalar_parameters(signature, plan, 0, 0, 32)
+    let accepted: bool8 = match |shared_c_abi|::is_fixed_signature_header(signature, 32) {
+        false -> false,
+        true -> {
+            plan.call.parameter_count = signature.parameter_count;
+            let result_ok: bool8 = match signature.has_result {
+                false -> true,
+                true ->
+                    match signature.result < signature.shape_count && signature.result < 256 {
+                        false -> false,
+                        true -> {
+                            let shape: @|abi|::ValueShape = @signature.shapes[signature.result];
+                            let valid_result: bool8 = match shape.class {
+                                |abi|::ValueClass::Integer -> (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size,
+                                |abi|::ValueClass::Reference -> false,
+                                |abi|::ValueClass::Float -> false,
+                                |abi|::ValueClass::FixedArray { .. } -> false,
+                                |abi|::ValueClass::Record { .. } -> false
+                            };
+                            match valid_result {
+                                true -> {
+                                    plan.call.has_result = true;
+                                    plan.call.result = |shared_c_abi|::make_register_placement(
+                                        |abi|::AbiValueShape {
+                                            class: |abi|::AbiValueClass::Integer,
+                                            byte_size: shape.byte_size,
+                                            alignment: shape.alignment
+                                        },
+                                        |abi|::MachineRegister::Aarch64X { index: 0 },
+                                        shape.byte_size
+                                    );
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+            };
+            match result_ok {
+                true -> darwin_arm64_scalar_parameters(signature, plan, 0, 0, 32),
+                false -> false
+            }
         }
-    }
-
-    machine result_index(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool8 {
-        transition signature.result < signature.shape_count && signature.result < 256 {
-            true -> result_shape(signature, plan, @signature.shapes[signature.result]),
-            _ -> false
-        }
-    }
-
-    machine result_shape(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        shape: @|abi|::ValueShape
-    ) -> bool8 {
-        transition shape.class {
-            |abi|::ValueClass::Integer -> result_integer(signature, plan, shape),
-            _ -> false
-        }
-    }
-
-    machine result_integer(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        shape: @|abi|::ValueShape
-    ) -> bool8 {
-        transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
-            true -> result_place(signature, plan, shape),
-            _ -> false
-        }
-    }
-
-    machine result_place(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        shape: @|abi|::ValueShape
-    ) -> bool8 {
-        plan.call.has_result = true;
-        plan.call.result.shape = |abi|::AbiValueShape {
-            class: |abi|::AbiValueClass::Integer,
-            byte_size: shape.byte_size,
-            alignment: shape.alignment
-        };
-        plan.call.result.location_count = 1;
-        plan.call.result.locations[0] = |abi|::ValueLocation::Register {
-            register: |abi|::MachineRegister::Aarch64X { index: 0 },
-            value_byte_offset: 0,
-            byte_size: shape.byte_size
-        };
-        darwin_arm64_scalar_parameters(signature, plan, 0, 0, 32)
-    }
-}
-
-machine darwin_arm64_integer_shape(
-    shape: @|abi|::ValueShape
-) -> bool8 {
-    (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size
+    };
+    accepted
 }
 
 machine darwin_arm64_scalar_parameters(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
-    stack: u64,
+    stack_offset: u64,
     remaining: u64
 ) -> bool8
-    requires stack <= 256
+    requires stack_offset <= 256
     terminates by remaining
 {
-    let next_stack: u64 = darwin_arm64_scalar_parameter(signature, plan, ordinal, stack);
+    let next_stack: u64 = darwin_arm64_scalar_parameter(signature, plan, ordinal, stack_offset);
     transition {
         ordinal == signature.parameter_count -> (next_stack <= 256),
         ordinal < 32 && remaining > 0 && next_stack <= 256 -> darwin_arm64_scalar_parameters(signature, plan, ordinal + 1, next_stack, remaining - 1),
@@ -130,157 +101,55 @@ machine darwin_arm64_scalar_parameter(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
-    stack: u64
+    stack_offset: u64
 ) -> u64
-    requires stack <= 256
+    requires stack_offset <= 256
 {
-    transition {
-        ordinal == signature.parameter_count -> stack,
-        ordinal < signature.parameter_count && ordinal < 32 -> root(signature, plan, ordinal, stack, signature.parameters[ordinal]),
+    let next_stack: u64 = match {
+        ordinal == signature.parameter_count -> stack_offset,
+        ordinal < signature.parameter_count && ordinal < 32 -> {
+            let root: u64 = signature.parameters[ordinal];
+            match root < signature.shape_count && root < 256 {
+                false -> 257,
+                true -> {
+                    let shape: @|abi|::ValueShape = @signature.shapes[root];
+                    let valid_shape: bool8 = match shape.class {
+                        |abi|::ValueClass::Integer ->
+                            (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size,
+                        |abi|::ValueClass::Reference -> shape.byte_size == 8 && shape.alignment == 8,
+                        |abi|::ValueClass::Float -> false,
+                        |abi|::ValueClass::FixedArray { .. } -> false,
+                        |abi|::ValueClass::Record { .. } -> false
+                    };
+                    let abi_shape: |abi|::AbiValueShape = |abi|::AbiValueShape {
+                        class: |abi|::AbiValueClass::Integer,
+                        byte_size: shape.byte_size,
+                        alignment: shape.alignment
+                    };
+                    match {
+                        !valid_shape -> 257,
+                        ordinal < 8 && (shape.byte_size == 4 || shape.byte_size == 8) -> {
+                            plan.call.parameters[ordinal] = |shared_c_abi|::make_register_placement(
+                                abi_shape,
+                                |abi|::MachineRegister::Aarch64X { index: ordinal },
+                                shape.byte_size
+                            );
+                            stack_offset
+                        },
+                        ordinal < 8 -> 257,
+                        shape.alignment > 0 && shape.alignment <= 8 && shape.byte_size <= 8 -> {
+                            let aligned_offset: u64 = ((stack_offset + shape.alignment - 1) / shape.alignment) * shape.alignment;
+                            plan.call.parameters[ordinal] = |shared_c_abi|::make_stack_placement(abi_shape, aligned_offset, shape.byte_size, shape.alignment);
+                            aligned_offset + shape.byte_size
+                        },
+                        _ -> 257
+                    }
+                }
+            }
+        },
         _ -> 257
-    }
-
-    machine root(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        root: u64
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        transition root < signature.shape_count && root < 256 {
-            true -> shape(plan, ordinal, stack, @signature.shapes[root]),
-            _ -> 257
-        }
-    }
-
-    machine shape(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        transition shape.class {
-            |abi|::ValueClass::Integer -> integer(plan, ordinal, stack, shape),
-            |abi|::ValueClass::Reference -> reference(plan, ordinal, stack, shape),
-            _ -> 257
-        }
-    }
-
-    machine integer(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        let valid: bool8 = darwin_arm64_integer_shape(shape);
-        transition valid {
-            true -> place(plan, ordinal, stack, shape),
-            _ -> 257
-        }
-    }
-
-    machine reference(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        transition shape.byte_size == 8 && shape.alignment == 8 {
-            true -> place(plan, ordinal, stack, shape),
-            _ -> 257
-        }
-    }
-
-    machine place(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        plan.call.parameters[ordinal].shape = |abi|::AbiValueShape {
-            class: |abi|::AbiValueClass::Integer,
-            byte_size: shape.byte_size,
-            alignment: shape.alignment
-        };
-        plan.call.parameters[ordinal].location_count = 1;
-        transition ordinal < 8 {
-            true -> register_shape(plan, ordinal, stack, shape),
-            _ -> stack_shape(plan, ordinal, stack, shape)
-        }
-    }
-
-    machine register_shape(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 8
-    {
-        transition shape.byte_size == 4 || shape.byte_size == 8 {
-            true -> register(plan, ordinal, stack, shape.byte_size),
-            _ -> 257
-        }
-    }
-
-    machine register(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        size: u64
-    ) -> u64
-        requires ordinal < 8
-    {
-        plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
-            register: |abi|::MachineRegister::Aarch64X { index: ordinal },
-            value_byte_offset: 0,
-            byte_size: size
-        };
-        stack
-    }
-
-    machine stack_shape(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        shape: @|abi|::ValueShape
-    ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
-        transition shape.alignment > 0 && shape.alignment <= 8 && shape.byte_size <= 8 {
-            true -> stack_place(plan, ordinal, stack, shape.byte_size, shape.alignment),
-            _ -> 257
-        }
-    }
-
-    machine stack_place(
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        ordinal: u64,
-        stack: u64,
-        size: u64,
-        alignment: u64
-    ) -> u64
-        requires ordinal < 32, stack <= 256, alignment > 0 && alignment <= 8, size <= 8
-    {
-        let offset: u64 = ((stack + alignment - 1) / alignment) * alignment;
-        plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Stack {
-            stack_byte_offset: offset,
-            value_byte_offset: 0,
-            byte_size: size,
-            alignment: alignment
-        };
-        offset + size
-    }
+    };
+    next_stack
 }
 
 // Shared ordinary Darwin entry and clobber promise, unchanged from the byte-view

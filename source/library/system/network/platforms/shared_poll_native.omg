@@ -1,0 +1,34 @@
+use network/network.omg as net;
+use network/platforms/posix/network_host.omg as raw_net;
+
+// Shared socket polling option/status helpers used by Darwin and Linux
+// `PollHost` implementations.
+
+machine option_flag_i32(
+    enabled: bool8
+) -> i32
+    reaches none
+{
+    transition enabled {
+        true -> 1,
+        false -> 0
+    }
+}
+
+machine decode_posix_connection_status(
+    succeeded: bool8,
+    error_code: i32,
+    option_length: u32
+) -> |net|::NetworkUnitOutcome
+    reaches none
+{
+    let outcome: |net|::NetworkUnitOutcome = match {
+        !succeeded || option_length != 4 -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other },
+        error_code == 0 -> |net|::NetworkUnitOutcome::Ok,
+        error_code > 0 -> |net|::NetworkUnitOutcome::Error {
+                kind: |raw_net|::PosixNetworkTarget::error_kind(0 - error_code)
+            },
+        _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+    };
+    outcome
+}

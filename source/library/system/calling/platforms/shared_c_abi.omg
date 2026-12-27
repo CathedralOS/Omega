@@ -1,0 +1,459 @@
+use calling/calling.omg;
+
+// Shared fixed-ABI alignment, bounds math, leaf-task scanning, and indirect
+// caller-copy reservation helpers used across native C calling policies.
+
+data LeafScanTask [copy] {
+    shape: u64;
+    base_offset: u64;
+    depth: u64;
+}
+
+data LeafTaskStack [copy] {
+    top: u64;
+    tasks: [LeafScanTask; 64];
+}
+
+data IndirectCopyInfo [copy] {
+    has_copy: bool8;
+    byte_size: u64;
+    alignment: u64;
+}
+
+data IndirectCopyCursor [copy] {
+    ok: bool8;
+    stack_offset: u64;
+}
+
+machine is_power_of_two_alignment(
+    alignment: u64
+) -> bool8 {
+    alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8 || alignment == 16 || alignment == 32 || alignment == 64 || alignment == 128
+        || alignment == 256 || alignment == 512 || alignment == 1024 || alignment == 2048 || alignment == 4096 || alignment == 8192 || alignment == 16384
+        || alignment == 32768
+}
+
+machine align_up_u64(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires value <= 16777216, alignment > 0 && alignment <= 32768
+    ensures result <= 16809984
+{
+    let remainder: u64 = value % alignment;
+    transition remainder == 0 {
+        true -> value,
+        false -> (value + (alignment - remainder))
+    }
+}
+
+machine clamp_u64(
+    value: u64,
+    minimum: u64,
+    maximum: u64
+) -> u64
+    requires minimum <= maximum
+    ensures result >= minimum && result <= maximum
+{
+    transition {
+        value < minimum -> minimum,
+        value > maximum -> maximum,
+        _ -> value
+    }
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left < right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    requires left <= 32768, right <= 32768
+    ensures result >= left && result >= right && result <= 32768
+{
+    transition left > right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine saturating_sub_u64(
+    left: u64,
+    right: u64
+) -> u64
+    ensures result <= left
+{
+    transition left > right {
+        true -> (left - right),
+        false -> 0
+    }
+}
+
+machine push_array_leaf_tasks(
+    work: @mutable LeafTaskStack,
+    element_shape: u64,
+    element_stride: u64,
+    base_offset: u64,
+    next_depth: u64,
+    remaining: u64
+) -> bool8
+    requires element_stride <= 65535, base_offset <= 65535, remaining <= 16
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        work.top < 64 -> {
+            let element_index: u64 = remaining - 1;
+            work.tasks[work.top] = LeafScanTask {
+                shape: element_shape,
+                base_offset: base_offset + element_index * element_stride,
+                depth: next_depth
+            };
+            work.top = work.top + 1;
+            push_array_leaf_tasks(work, element_shape, element_stride, base_offset, next_depth, remaining - 1)
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine push_record_leaf_tasks(
+    signature: @|calling|::BoundarySignature,
+    work: @mutable LeafTaskStack,
+    first_field: u64,
+    base_offset: u64,
+    next_depth: u64,
+    remaining: u64
+) -> bool8
+    requires first_field <= 256, base_offset <= 65535, remaining <= 16
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        work.top < 64 && first_field + (remaining - 1) < 256 -> {
+            let field: |calling|::ValueField = signature.fields[first_field + (remaining - 1)];
+            match field.byte_offset <= 65535 {
+                true -> {
+                    work.tasks[work.top] = LeafScanTask {
+                        shape: field.shape,
+                        base_offset: base_offset + field.byte_offset,
+                        depth: next_depth
+                    };
+                    work.top = work.top + 1;
+                    push_record_leaf_tasks(signature, work, first_field, base_offset, next_depth, remaining - 1)
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
+// Push child tasks for an aggregate shape (`FixedArray` or `Record`).
+// Returns 0 on success, 1 when member count exceeds 16, and 2 on invalid graph or stack overflow.
+machine push_aggregate_leaf_tasks(
+    signature: @|calling|::BoundarySignature,
+    work: @mutable LeafTaskStack,
+    value_class: @|calling|::ValueClass,
+    base_offset: u64,
+    next_depth: u64
+) -> u64 {
+    let status: u64 = match value_class {
+        |calling|::ValueClass::FixedArray { element, length } ->
+            match {
+                length == 0 -> 0u64,
+                length > 16 -> 1u64,
+                element < signature.shape_count && element < 256 && base_offset <= 65535 -> {
+                    let stride: u64 = signature.shapes[element].byte_size;
+                    match stride <= 65535 && push_array_leaf_tasks(work, element, stride, base_offset, next_depth, length) {
+                        true -> 0u64,
+                        false -> 2u64
+                    }
+                },
+                _ -> 2u64
+            },
+        |calling|::ValueClass::Record { first_field, field_count } ->
+            match {
+                field_count == 0 -> 0u64,
+                field_count > 16 -> 1u64,
+                first_field <= 256 && first_field + field_count <= signature.field_count && first_field + field_count <= 256 && base_offset <= 65535 ->
+                    match push_record_leaf_tasks(signature, work, first_field, base_offset, next_depth, field_count) {
+                        true -> 0u64,
+                        false -> 2u64
+                    },
+                _ -> 2u64
+            },
+        |calling|::ValueClass::Integer -> 2u64,
+        |calling|::ValueClass::Reference -> 2u64,
+        |calling|::ValueClass::Float -> 2u64
+    };
+    status
+}
+
+machine read_indirect_copy_info(
+    location: @|calling|::ValueLocation
+) -> IndirectCopyInfo {
+    transition location {
+        |calling|::ValueLocation::Indirect { pointer, has_copy, copy_stack_byte_offset, byte_size, alignment } ->
+            IndirectCopyInfo {
+                has_copy: has_copy,
+                byte_size: byte_size,
+                alignment: alignment
+            },
+        |calling|::ValueLocation::Register { .. } -> IndirectCopyInfo { has_copy: false, byte_size: 0, alignment: 1 },
+        |calling|::ValueLocation::Stack { .. } -> IndirectCopyInfo { has_copy: false, byte_size: 0, alignment: 1 }
+    }
+}
+
+machine rewrite_indirect_copy_location(
+    location: @|calling|::ValueLocation,
+    copy_stack_offset: u64
+) -> |calling|::ValueLocation {
+    let rewritten: |calling|::ValueLocation = match location {
+        |calling|::ValueLocation::Indirect { pointer, has_copy, copy_stack_byte_offset, byte_size, alignment } ->
+            |calling|::ValueLocation::Indirect {
+                pointer: copy_pointer(pointer),
+                has_copy: has_copy,
+                copy_stack_byte_offset: copy_stack_offset,
+                byte_size: byte_size,
+                alignment: alignment
+            },
+        |calling|::ValueLocation::Register { .. } -> |calling|::ValueLocation::Stack {
+                stack_byte_offset: 0,
+                value_byte_offset: 0,
+                byte_size: 0,
+                alignment: 1
+            },
+        |calling|::ValueLocation::Stack { .. } -> |calling|::ValueLocation::Stack {
+                stack_byte_offset: 0,
+                value_byte_offset: 0,
+                byte_size: 0,
+                alignment: 1
+            }
+    };
+    rewritten
+
+    machine copy_pointer(
+        pointer: @|calling|::IndirectPointerLocation
+    ) -> |calling|::IndirectPointerLocation {
+        transition pointer {
+            |calling|::IndirectPointerLocation::Register { register } -> |calling|::IndirectPointerLocation::Register { register: register },
+            |calling|::IndirectPointerLocation::Stack { stack_byte_offset, alignment } ->
+                |calling|::IndirectPointerLocation::Stack { stack_byte_offset: stack_byte_offset, alignment: alignment }
+        }
+    }
+}
+
+machine reserve_indirect_copies(
+    plan: @mutable |calling|::BoundaryEntryPlan,
+    cursor: @mutable IndirectCopyCursor,
+    ordinal: u64,
+    parameter_count: u64,
+    minimum_copy_alignment: u64,
+    remaining: u64
+)
+    requires parameter_count <= 32, minimum_copy_alignment >= 1, minimum_copy_alignment <= 16
+    terminates by remaining
+{
+    let step_active: bool8 = cursor.ok && ordinal < parameter_count && ordinal < 32 && remaining > 0;
+    match {
+        !cursor.ok || ordinal == parameter_count -> {},
+        step_active -> {
+            match plan.call.parameters[ordinal].location_count == 1 {
+                true -> {
+                    let info: IndirectCopyInfo = read_indirect_copy_info(@plan.call.parameters[ordinal].locations[0]);
+                    match info.has_copy && cursor.stack_offset <= 16777216 && info.byte_size <= 65535 && info.alignment > 0 && info.alignment <= 32768 {
+                        true -> {
+                            let copy_alignment: u64 = clamp_u64(info.alignment, minimum_copy_alignment, 16);
+                            let offset: u64 = align_up_u64(cursor.stack_offset, copy_alignment);
+                            let updated_location: |calling|::ValueLocation = rewrite_indirect_copy_location(@plan.call.parameters[ordinal].locations[0], offset);
+                            plan.call.parameters[ordinal].locations[0] = updated_location;
+                            cursor.stack_offset = offset + align_up_u64(info.byte_size, 8) + saturating_sub_u64(info.alignment, 16);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        _ -> {
+            cursor.ok = false;
+        }
+    };
+    transition step_active {
+        true -> reserve_indirect_copies(plan, cursor, ordinal + 1, parameter_count, minimum_copy_alignment, remaining - 1),
+        false -> {}
+    }
+}
+
+machine is_fixed_signature_header(
+    signature: @|calling|::BoundarySignature,
+    maximum_parameters: u64
+) -> bool8 {
+    signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= maximum_parameters && signature.callback_binder_count == 0
+        && signature.callback_demand_count == 0
+}
+
+machine is_valid_float_shape(
+    shape: @|calling|::ValueShape
+) -> bool8 {
+    (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size
+}
+
+machine is_valid_zero_shape(
+    shape: @|calling|::ValueShape
+) -> bool8 {
+    let is_integer: bool8 = match shape.class {
+        |calling|::ValueClass::Integer -> true,
+        |calling|::ValueClass::Reference -> false,
+        |calling|::ValueClass::Float -> false,
+        |calling|::ValueClass::FixedArray { .. } -> false,
+        |calling|::ValueClass::Record { .. } -> false
+    };
+    is_integer && shape.alignment == 1
+}
+
+machine make_zero_placement(
+    shape: |calling|::AbiValueShape
+) -> |calling|::ValuePlacement {
+    mutable placement: |calling|::ValuePlacement;
+    placement.shape = shape;
+    placement.location_count = 0;
+    placement
+}
+
+machine make_register_placement(
+    shape: |calling|::AbiValueShape,
+    register: |calling|::MachineRegister,
+    byte_size: u64
+) -> |calling|::ValuePlacement {
+    mutable placement: |calling|::ValuePlacement;
+    placement.shape = shape;
+    placement.location_count = 1;
+    placement.locations[0] = |calling|::ValueLocation::Register {
+        register: register,
+        value_byte_offset: 0,
+        byte_size: byte_size
+    };
+    placement
+}
+
+machine make_register_pair_placement(
+    shape: |calling|::AbiValueShape,
+    first_register: |calling|::MachineRegister,
+    second_register: |calling|::MachineRegister,
+    byte_size: u64
+) -> |calling|::ValuePlacement
+    requires byte_size > 8 && byte_size <= 16
+{
+    mutable placement: |calling|::ValuePlacement;
+    placement.shape = shape;
+    placement.location_count = 2;
+    placement.locations[0] = |calling|::ValueLocation::Register { register: first_register, value_byte_offset: 0, byte_size: 8 };
+    placement.locations[1] = |calling|::ValueLocation::Register {
+        register: second_register,
+        value_byte_offset: 8,
+        byte_size: byte_size - 8
+    };
+    placement
+}
+
+machine make_stack_placement(
+    shape: |calling|::AbiValueShape,
+    stack_byte_offset: u64,
+    byte_size: u64,
+    alignment: u64
+) -> |calling|::ValuePlacement {
+    mutable placement: |calling|::ValuePlacement;
+    placement.shape = shape;
+    placement.location_count = 1;
+    placement.locations[0] = |calling|::ValueLocation::Stack {
+        stack_byte_offset: stack_byte_offset,
+        value_byte_offset: 0,
+        byte_size: byte_size,
+        alignment: alignment
+    };
+    placement
+}
+
+machine make_indirect_placement(
+    shape: |calling|::AbiValueShape,
+    pointer: |calling|::IndirectPointerLocation,
+    has_copy: bool8,
+    byte_size: u64,
+    alignment: u64
+) -> |calling|::ValuePlacement {
+    mutable placement: |calling|::ValuePlacement;
+    placement.shape = shape;
+    placement.location_count = 1;
+    placement.locations[0] = |calling|::ValueLocation::Indirect {
+        pointer: pointer,
+        has_copy: has_copy,
+        copy_stack_byte_offset: 0,
+        byte_size: byte_size,
+        alignment: alignment
+    };
+    placement
+}
+
+machine fill_xmm_clobbers(
+    registers: @mutable |calling|::RegisterSet,
+    start_slot: u64,
+    remaining: u64
+)
+    requires start_slot <= 48 && remaining <= 16
+    terminates by remaining
+{
+    match remaining > 0 {
+        true -> {
+            let xmm_index: u64 = remaining - 1;
+            registers.registers[start_slot + xmm_index] = |calling|::MachineRegister::X86Xmm { index: xmm_index };
+        },
+        false -> {}
+    };
+    transition remaining > 0 {
+        true -> fill_xmm_clobbers(registers, start_slot, remaining - 1),
+        false -> {}
+    }
+}
+
+machine system_v_x86_64_clobbers(
+) -> |calling|::RegisterSet {
+    mutable registers: |calling|::RegisterSet;
+    registers.register_count = 25;
+    registers.registers[0] = |calling|::MachineRegister::X86Rax;
+    registers.registers[1] = |calling|::MachineRegister::X86Rcx;
+    registers.registers[2] = |calling|::MachineRegister::X86Rdx;
+    registers.registers[3] = |calling|::MachineRegister::X86Rsi;
+    registers.registers[4] = |calling|::MachineRegister::X86Rdi;
+    registers.registers[5] = |calling|::MachineRegister::X86R8;
+    registers.registers[6] = |calling|::MachineRegister::X86R9;
+    registers.registers[7] = |calling|::MachineRegister::X86R10;
+    registers.registers[8] = |calling|::MachineRegister::X86R11;
+    fill_xmm_clobbers(@mutable registers, 9, 16);
+    registers
+}
+
+machine microsoft_x64_clobbers(
+) -> |calling|::RegisterSet {
+    mutable registers: |calling|::RegisterSet;
+    registers.register_count = 13;
+    registers.registers[0] = |calling|::MachineRegister::X86Rax;
+    registers.registers[1] = |calling|::MachineRegister::X86Rcx;
+    registers.registers[2] = |calling|::MachineRegister::X86Rdx;
+    registers.registers[3] = |calling|::MachineRegister::X86R8;
+    registers.registers[4] = |calling|::MachineRegister::X86R9;
+    registers.registers[5] = |calling|::MachineRegister::X86R10;
+    registers.registers[6] = |calling|::MachineRegister::X86R11;
+    fill_xmm_clobbers(@mutable registers, 7, 6);
+    registers
+}

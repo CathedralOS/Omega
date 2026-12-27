@@ -8,6 +8,7 @@ use arguments/arguments.omg;
 use text/platforms/windows/utf8.omg;
 use arguments/platforms/windows/arguments.omg as parser;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
@@ -373,7 +374,8 @@ machine read_streamed(
         };
         transition {
             !scan.started || scan.phase == 1 || scan.phase == 3 -> |arguments|::ArgumentRead::End,
-            scan.phase == 2 -> complete_ok(scan.written, output.length),
+            scan.phase == 2 && scan.written <= output.length -> |arguments|::ArgumentRead::Ok { length: scan.written },
+            scan.phase == 2 -> |arguments|::ArgumentRead::InsufficientStorage { required: scan.written },
             scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
             _ -> |arguments|::ArgumentRead::Error
         }
@@ -397,11 +399,11 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments
     {
-        let invalid: bool8 = name.length == 0 || contains_separator(name, 0);
+        let invalid: bool8 = name.length == 0 || |slice_ops|::find_byte(name, 61u8, 0u64) < name.length;
         transition {
             invalid -> |arguments|::EnvironmentRead::InvalidEncoding,
-            name.length < 512 -> read_variable_small(name, output),
-            _ -> read_variable_large(name, output)
+            name.length < 512 -> read_variable_sized::<512>(name, output),
+            _ -> read_variable_sized::<32768>(name, output)
         }
     }
 
@@ -411,109 +413,62 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         reaches |process|::ProcessArguments
     {
         mutable wide_path: [u16; 2048];
-        let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048);
-        let count: u64 = written as u64;
-        transition {
+        let count: u64 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048) as u64;
+        let outcome: |arguments|::EnvironmentRead = match {
             count == 0 -> |arguments|::EnvironmentRead::Missing,
-            count >= 2048 -> read_executable_path_large(output),
-            _ -> |parser|::encode_utf16(@wide_path[0..count], output)
+            count < 2048 -> |parser|::encode_utf16(@wide_path[0..count], output),
+            _ -> {
+                mutable large_path: [u16; 32768];
+                let large_count: u64 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable large_path, 32768) as u64;
+                match {
+                    large_count == 0 -> |arguments|::EnvironmentRead::Missing,
+                    large_count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
+                    _ -> |parser|::encode_utf16(@large_path[0..large_count], output)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine read_variable_sized<const NameCap: u64>(
+    name: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    requires NameCap > 0 && NameCap <= 32768
+    reaches |process|::ProcessArguments
+{
+    mutable wide_name: [u16; NameCap];
+    let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
+    let outcome: |arguments|::EnvironmentRead = match units <= 1 {
+        true -> |arguments|::EnvironmentRead::InvalidEncoding,
+        false -> {
+            mutable small_value: [u16; 2048];
+            // An empty value and a failed lookup both return zero. Clear stale
+            // errors first, then check the thread's error before any other API call.
+            |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
+            let small_count: u64 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 2048>(@wide_name, @mutable small_value, 2048) as u64;
+            match {
+                small_count == 0 -> empty_variable(),
+                small_count < 2048 -> |parser|::encode_utf16(@small_value[0..small_count], output),
+                _ -> {
+                    mutable large_value: [u16; 32768];
+                    |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
+                    let large_count: u64 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 32768>(
+                        @wide_name,
+                        @mutable large_value,
+                        32768
+                    ) as u64;
+                    match {
+                        large_count == 0 -> empty_variable(),
+                        large_count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
+                        _ -> |parser|::encode_utf16(@large_value[0..large_count], output)
+                    }
+                }
+            }
         }
-    }
-}
-
-machine read_executable_path_large(
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments
-{
-    mutable wide_path: [u16; 32768];
-    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable wide_path, 32768);
-    let count: u64 = written as u64;
-    transition {
-        count == 0 -> |arguments|::EnvironmentRead::Missing,
-        count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
-        _ -> |parser|::encode_utf16(@wide_path[0..count], output)
-    }
-}
-
-machine read_variable_small(
-    name: @[u8],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments
-{
-    mutable wide_name: [u16; 512];
-    let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
-    transition units <= 1 {
-        true -> |arguments|::EnvironmentRead::InvalidEncoding,
-        false -> read_named_tiered::<512>(@wide_name, output)
-    }
-}
-
-machine read_variable_large(
-    name: @[u8],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments
-{
-    mutable wide_name: [u16; 32768];
-    let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
-    transition units <= 1 {
-        true -> |arguments|::EnvironmentRead::InvalidEncoding,
-        false -> read_named_tiered::<32768>(@wide_name, output)
-    }
-}
-
-machine contains_separator(
-    name: @[u8],
-    index: u64
-) -> bool8
-    requires index <= name.length
-    terminates by name.length - index
-{
-    transition {
-        index == name.length -> false,
-        name[index] == 61 -> true,
-        _ -> contains_separator(name, index + 1)
-    }
-}
-
-machine read_named_tiered<const NameCap: u64>(
-    name: @[u16; NameCap],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    requires NameCap > 0
-    reaches |process|::ProcessArguments
-{
-    mutable value: [u16; 2048];
-    // An empty value and a failed lookup both return zero. Clear stale
-    // errors first, then check the thread's error before any other API call.
-    |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
-    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 2048>(name, @mutable value, 2048);
-    let count: u64 = written as u64;
-    transition {
-        count == 0 -> empty_variable(),
-        count >= 2048 -> read_named_large::<NameCap>(name, output),
-        _ -> |parser|::encode_utf16(@value[0..count], output)
-    }
-}
-
-machine read_named_large<const NameCap: u64>(
-    name: @[u16; NameCap],
-    output: @mutable [u8]
-) -> |arguments|::EnvironmentRead
-    requires NameCap > 0
-    reaches |process|::ProcessArguments
-{
-    mutable value: [u16; 32768];
-    |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
-    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 32768>(name, @mutable value, 32768);
-    let count: u64 = written as u64;
-    transition {
-        count == 0 -> empty_variable(),
-        count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
-        _ -> |parser|::encode_utf16(@value[0..count], output)
-    }
+    };
+    outcome
 }
 
 machine empty_variable(

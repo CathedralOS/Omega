@@ -1,8 +1,10 @@
-use console/platforms/wasm/wasm32_wasi_p2/console_io.omg as wasm32_wasi_p2_console_io;
 use console/console.omg;
-use filesystem/filesystem.omg;
+use console/platforms/wasm/wasi_preview1_console.omg as wasi_preview1;
+use console/platforms/wasm/wasm32_wasi_p2/console_io.omg as wasm32_wasi_p2_console_io;
 use console/stderr.omg;
+use filesystem/filesystem.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 // WASI Preview 2 (`wasm32_wasi_p2`) console and stderr via
 // `wasi:cli/{stdout,stderr,stdin}@0.2.0` + `wasi:io/{streams,error}@0.2.0`.
@@ -22,77 +24,44 @@ public machine wasi_p2_console_check_ptr_u32(
     }
 }
 
-machine p2_copy_slice_to_4k(
-    buffer: @mutable [u8; 4096],
-    remaining: @[u8],
-    dst_idx: u64
-)
-    terminates by remaining -> Slice::Length
-{
-    transition remaining.length > 0u64 && dst_idx < 4096u64 {
-        true -> step(buffer, remaining, dst_idx),
-        false -> done()
-    }
-
-    machine step(
-        buffer: @mutable [u8; 4096],
-        remaining: @[u8],
-        dst_idx: u64
-    )
-        requires remaining.length > 0u64, dst_idx < 4096u64
-    {
-        buffer[dst_idx] = remaining[0u64];
-        p2_copy_slice_to_4k(buffer, remaining[1..remaining.length], dst_idx + 1u64);
-    }
-
-    machine done() {
-    }
-}
-
 machine p2_write_stdout_chunk(
     pointer: u32,
     length: u32
 ) -> bool8
     reaches |process|::StandardOutput
 {
-    mutable ret: [u32; 3];
-    let ret_raw: u64 = address_of(@mutable ret) as u64;
-    let valid: bool8 = ret_raw != 0u64 && ret_raw <= 4294967295u64;
+    mutable return_area: [u32; 3];
+    let return_address: u64 = address_of(@mutable return_area) as u64;
+    let valid: bool8 = return_address != 0u64 && return_address <= 4294967295u64;
     match valid {
         true -> {
             let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdout();
-            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout(stream, pointer, length, ret_raw as u32);
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout(stream, pointer, length, return_address as u32);
             |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stdout(stream);
         },
         false -> {}
     };
     transition valid {
         false -> false,
-        true -> finish_write(@ret)
+        true -> finish_write(@return_area)
     }
 
     machine finish_write(
-        ret: @[u32; 3]
+        return_area: @[u32; 3]
     ) -> bool8
         reaches |process|::StandardOutput
     {
-        transition {
-            (ret[0u64] & 255u32) == 0u32 -> true,
-            _ -> cleanup_err(ret[1u64] & 255u32, ret[2u64])
-        }
-    }
-
-    machine cleanup_err(
-        err_disc: u32,
-        err_handle: u32
-    ) -> bool8
-        reaches |process|::StandardOutput
-    {
-        match err_disc == 0u32 {
-            true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdout(err_handle),
-            false -> {}
+        let outcome: bool8 = match (return_area[0u64] & 255u32) == 0u32 {
+            true -> true,
+            false -> {
+                match (return_area[1u64] & 255u32) == 0u32 {
+                    true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdout(return_area[2u64]),
+                    false -> {}
+                };
+                false
+            }
         };
-        false
+        outcome
     }
 }
 
@@ -102,99 +71,38 @@ machine p2_write_stderr_chunk(
 ) -> bool8
     reaches |process|::StandardError
 {
-    mutable ret: [u32; 3];
-    let ret_raw: u64 = address_of(@mutable ret) as u64;
-    let valid: bool8 = ret_raw != 0u64 && ret_raw <= 4294967295u64;
+    mutable return_area: [u32; 3];
+    let return_address: u64 = address_of(@mutable return_area) as u64;
+    let valid: bool8 = return_address != 0u64 && return_address <= 4294967295u64;
     match valid {
         true -> {
             let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stderr();
-            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr(stream, pointer, length, ret_raw as u32);
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr(stream, pointer, length, return_address as u32);
             |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stderr(stream);
         },
         false -> {}
     };
     transition valid {
         false -> false,
-        true -> finish_write(@ret)
+        true -> finish_write(@return_area)
     }
 
     machine finish_write(
-        ret: @[u32; 3]
+        return_area: @[u32; 3]
     ) -> bool8
         reaches |process|::StandardError
     {
-        transition {
-            (ret[0u64] & 255u32) == 0u32 -> true,
-            _ -> cleanup_err(ret[1u64] & 255u32, ret[2u64])
-        }
-    }
-
-    machine cleanup_err(
-        err_disc: u32,
-        err_handle: u32
-    ) -> bool8
-        reaches |process|::StandardError
-    {
-        match err_disc == 0u32 {
-            true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stderr(err_handle),
-            false -> {}
+        let outcome: bool8 = match (return_area[0u64] & 255u32) == 0u32 {
+            true -> true,
+            false -> {
+                match (return_area[1u64] & 255u32) == 0u32 {
+                    true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stderr(return_area[2u64]),
+                    false -> {}
+                };
+                false
+            }
         };
-        false
-    }
-}
-
-machine p2_write_stdout_all(
-    remaining: @[u8],
-    newline: bool8
-)
-    terminates by remaining -> Slice::Length
-    reaches |process|::StandardOutput
-{
-    transition remaining.length > 0u64 {
-        true -> emit_chunk(remaining, newline),
-        false -> maybe_nl(newline)
-    }
-
-    machine emit_chunk(
-        remaining: @[u8],
-        newline: bool8
-    )
-        terminates by remaining -> Slice::Length
-        requires remaining.length > 0u64
-        reaches |process|::StandardOutput
-    {
-        let take: u64 = match remaining.length > 4096u64 {
-            true -> 4096u64,
-            false -> remaining.length
-        };
-        mutable buffer: [u8; 4096];
-        p2_copy_slice_to_4k(@mutable buffer, remaining[0..take], 0u64);
-        let buf_raw: u64 = address_of(@buffer) as u64;
-        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
-            true -> p2_write_stdout_chunk(buf_raw as u32, take as u32),
-            false -> false
-        };
-        transition ok {
-            true -> p2_write_stdout_all(remaining[take..remaining.length], newline),
-            false -> done_out()
-        }
-
-        machine done_out() {
-        }
-    }
-
-    machine maybe_nl(
-        newline: bool8
-    )
-        reaches |process|::StandardOutput
-    {
-        transition newline {
-            true -> p2_write_byte_stdout(10i32),
-            false -> done()
-        }
-
-        machine done() {
-        }
+        outcome
     }
 }
 
@@ -203,70 +111,8 @@ machine p2_write_byte_stdout(
 )
     reaches |process|::StandardOutput
 {
-    mutable bytes: [u8; 1];
-    bytes[0u64] = (byte & 255i32) as u8;
-    let b_raw: u64 = address_of(@bytes) as u64;
-    match b_raw != 0u64 && b_raw <= 4294967295u64 {
-        true -> {
-            let _ok: bool8 = p2_write_stdout_chunk(b_raw as u32, 1u32);
-        },
-        false -> {}
-    };
-}
-
-machine p2_write_stderr_all(
-    remaining: @[u8],
-    newline: bool8
-)
-    terminates by remaining -> Slice::Length
-    reaches |process|::StandardError
-{
-    transition remaining.length > 0u64 {
-        true -> emit_chunk(remaining, newline),
-        false -> maybe_nl(newline)
-    }
-
-    machine emit_chunk(
-        remaining: @[u8],
-        newline: bool8
-    )
-        terminates by remaining -> Slice::Length
-        requires remaining.length > 0u64
-        reaches |process|::StandardError
-    {
-        let take: u64 = match remaining.length > 4096u64 {
-            true -> 4096u64,
-            false -> remaining.length
-        };
-        mutable buffer: [u8; 4096];
-        p2_copy_slice_to_4k(@mutable buffer, remaining[0..take], 0u64);
-        let buf_raw: u64 = address_of(@buffer) as u64;
-        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
-            true -> p2_write_stderr_chunk(buf_raw as u32, take as u32),
-            false -> false
-        };
-        transition ok {
-            true -> p2_write_stderr_all(remaining[take..remaining.length], newline),
-            false -> done_err()
-        }
-
-        machine done_err() {
-        }
-    }
-
-    machine maybe_nl(
-        newline: bool8
-    )
-        reaches |process|::StandardError
-    {
-        transition newline {
-            true -> p2_write_byte_stderr(10i32),
-            false -> done()
-        }
-
-        machine done() {
-        }
-    }
+    let single: [u8; 1] = [(byte & 255i32) as u8];
+    _ = p2_write_stdout_loop(@single[..], 0u64);
 }
 
 machine p2_write_byte_stderr(
@@ -274,15 +120,8 @@ machine p2_write_byte_stderr(
 )
     reaches |process|::StandardError
 {
-    mutable bytes: [u8; 1];
-    bytes[0u64] = (byte & 255i32) as u8;
-    let b_raw: u64 = address_of(@bytes) as u64;
-    match b_raw != 0u64 && b_raw <= 4294967295u64 {
-        true -> {
-            let _ok: bool8 = p2_write_stderr_chunk(b_raw as u32, 1u32);
-        },
-        false -> {}
-    };
+    let single: [u8; 1] = [(byte & 255i32) as u8];
+    _ = p2_write_stderr_loop(@single[..], 0u64);
 }
 
 machine p2_write_stdout_loop(
@@ -292,51 +131,33 @@ machine p2_write_stdout_loop(
     terminates by remaining -> Slice::Length
     reaches |process|::StandardOutput
 {
-    transition remaining.length > 0u64 {
-        true -> write_step(remaining, written),
-        false -> |filesystem|::IoResult::Ok { count: written }
-    }
-
-    machine write_step(
-        remaining: @[u8],
-        written: u64
-    ) -> |filesystem|::IoResult
-        terminates by remaining -> Slice::Length
-        requires remaining.length > 0u64
-        reaches |process|::StandardOutput
-    {
-        let take: u64 = match remaining.length > 4096u64 {
-            true -> 4096u64,
-            false -> remaining.length
-        };
-        mutable buffer: [u8; 4096];
-        p2_copy_slice_to_4k(@mutable buffer, remaining[0..take], 0u64);
-        let buf_raw: u64 = address_of(@buffer) as u64;
-        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
-            true -> p2_write_stdout_chunk(buf_raw as u32, take as u32),
-            false -> false
-        };
-        transition ok {
-            true -> advance(remaining, written, take),
-            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+    let outcome: |filesystem|::IoResult = match remaining.length == 0u64 {
+        true -> |filesystem|::IoResult::Ok { count: written },
+        false -> {
+            let chunk_length: u64 = match remaining.length > 4096u64 {
+                true -> 4096u64,
+                false -> remaining.length
+            };
+            mutable chunk_buffer: [u8; 4096];
+            |wasi_preview1|::copy_slice_to_4k_buffer(@mutable chunk_buffer, remaining[0..chunk_length], 0u64);
+            let buffer_address: u64 = address_of(@chunk_buffer) as u64;
+            let sent: bool8 = match buffer_address != 0u64 && buffer_address <= 4294967295u64 {
+                true -> p2_write_stdout_chunk(buffer_address as u32, chunk_length as u32),
+                false -> false
+            };
+            match sent {
+                true -> {
+                    let next_total: u64 = match written <= 18446744073709551615u64 - chunk_length {
+                        true -> written + chunk_length,
+                        false -> 18446744073709551615u64
+                    };
+                    p2_write_stdout_loop(remaining[chunk_length..remaining.length], next_total)
+                },
+                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+            }
         }
-    }
-
-    machine advance(
-        remaining: @[u8],
-        written: u64,
-        count: u64
-    ) -> |filesystem|::IoResult
-        terminates by remaining -> Slice::Length
-        requires count > 0u64, count <= remaining.length
-        reaches |process|::StandardOutput
-    {
-        let total: u64 = match written <= 18446744073709551615u64 - count {
-            true -> written + count,
-            false -> 18446744073709551615u64
-        };
-        p2_write_stdout_loop(remaining[count..remaining.length], total)
-    }
+    };
+    outcome
 }
 
 machine p2_write_stderr_loop(
@@ -346,51 +167,33 @@ machine p2_write_stderr_loop(
     terminates by remaining -> Slice::Length
     reaches |process|::StandardError
 {
-    transition remaining.length > 0u64 {
-        true -> write_step(remaining, written),
-        false -> |filesystem|::IoResult::Ok { count: written }
-    }
-
-    machine write_step(
-        remaining: @[u8],
-        written: u64
-    ) -> |filesystem|::IoResult
-        terminates by remaining -> Slice::Length
-        requires remaining.length > 0u64
-        reaches |process|::StandardError
-    {
-        let take: u64 = match remaining.length > 4096u64 {
-            true -> 4096u64,
-            false -> remaining.length
-        };
-        mutable buffer: [u8; 4096];
-        p2_copy_slice_to_4k(@mutable buffer, remaining[0..take], 0u64);
-        let buf_raw: u64 = address_of(@buffer) as u64;
-        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
-            true -> p2_write_stderr_chunk(buf_raw as u32, take as u32),
-            false -> false
-        };
-        transition ok {
-            true -> advance(remaining, written, take),
-            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+    let outcome: |filesystem|::IoResult = match remaining.length == 0u64 {
+        true -> |filesystem|::IoResult::Ok { count: written },
+        false -> {
+            let chunk_length: u64 = match remaining.length > 4096u64 {
+                true -> 4096u64,
+                false -> remaining.length
+            };
+            mutable chunk_buffer: [u8; 4096];
+            |wasi_preview1|::copy_slice_to_4k_buffer(@mutable chunk_buffer, remaining[0..chunk_length], 0u64);
+            let buffer_address: u64 = address_of(@chunk_buffer) as u64;
+            let sent: bool8 = match buffer_address != 0u64 && buffer_address <= 4294967295u64 {
+                true -> p2_write_stderr_chunk(buffer_address as u32, chunk_length as u32),
+                false -> false
+            };
+            match sent {
+                true -> {
+                    let next_total: u64 = match written <= 18446744073709551615u64 - chunk_length {
+                        true -> written + chunk_length,
+                        false -> 18446744073709551615u64
+                    };
+                    p2_write_stderr_loop(remaining[chunk_length..remaining.length], next_total)
+                },
+                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+            }
         }
-    }
-
-    machine advance(
-        remaining: @[u8],
-        written: u64,
-        count: u64
-    ) -> |filesystem|::IoResult
-        terminates by remaining -> Slice::Length
-        requires count > 0u64, count <= remaining.length
-        reaches |process|::StandardError
-    {
-        let total: u64 = match written <= 18446744073709551615u64 - count {
-            true -> written + count,
-            false -> 18446744073709551615u64
-        };
-        p2_write_stderr_loop(remaining[count..remaining.length], total)
-    }
+    };
+    outcome
 }
 
 machine p2_read_stdin_chunk(
@@ -400,122 +203,75 @@ machine p2_read_stdin_chunk(
     reaches |process|::StandardInput
     blocks?
 {
-    let want: u64 = match buffer.length > 4096u64 {
+    let requested_bytes: u64 = match buffer.length > 4096u64 {
         true -> 4096u64,
         false -> buffer.length
     };
-    mutable ret: [u32; 3];
-    let ret_raw: u64 = address_of(@mutable ret) as u64;
-    let valid: bool8 = ret_raw != 0u64 && ret_raw <= 4294967295u64;
+    mutable return_area: [u32; 3];
+    let return_address: u64 = address_of(@mutable return_area) as u64;
+    let valid: bool8 = return_address != 0u64 && return_address <= 4294967295u64;
     match valid {
         true -> {
             let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdin();
-            blocks? |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_read_stdin(stream, want, ret_raw as u32);
+            blocks? |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_read_stdin(stream, requested_bytes, return_address as u32);
             |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_input_stream_stdin(stream);
         },
         false -> {}
     };
     transition valid {
         false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
-        true -> finish_read(buffer, @ret, want)
+        true -> finish_read(buffer, @return_area, requested_bytes)
     }
 
     machine finish_read(
         buffer: @mutable [u8],
-        ret: @[u32; 3],
-        want: u64
+        return_area: @[u32; 3],
+        requested_bytes: u64
     ) -> |filesystem|::IoResult
-        requires want <= buffer.length
+        requires requested_bytes <= buffer.length
         reaches |process|::StandardInput
     {
-        transition {
-            (ret[0u64] & 255u32) == 0u32 -> copy_ok(buffer, ret[1u64], ret[2u64] as u64, want),
-            _ -> handle_err(ret[1u64] & 255u32, ret[2u64])
-        }
-    }
-
-    machine copy_ok(
-        buffer: @mutable [u8],
-        src_ptr: u32,
-        got: u64,
-        want: u64
-    ) -> |filesystem|::IoResult
-        requires want <= buffer.length
-        reaches |process|::StandardInput
-    {
-        let count: u64 = match got > want {
-            true -> want,
-            false -> got
-        };
-        mutable temporary: [u8; 4096];
-        let copy_len: u64 = match count > 4096u64 {
-            true -> 4096u64,
-            false -> count
-        };
-        let tmp_raw: u64 = address_of(@mutable temporary) as u64;
-        match tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
+        let outcome: |filesystem|::IoResult = match (return_area[0u64] & 255u32) == 0u32 {
             true -> {
-                match copy_len > 0u64 {
-                    true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin(tmp_raw as u32, src_ptr, copy_len as u32),
-                    false -> {}
+                let observed_bytes: u64 = return_area[2u64] as u64;
+                let bounded_bytes: u64 = match observed_bytes > requested_bytes {
+                    true -> requested_bytes,
+                    false -> observed_bytes
                 };
-                copy_out(buffer, @temporary, 0u64, copy_len);
+                let copy_length: u64 = match bounded_bytes > 4096u64 {
+                    true -> 4096u64,
+                    false -> bounded_bytes
+                };
+                mutable bounce_buffer: [u8; 4096];
+                let bounce_address: u64 = address_of(@mutable bounce_buffer) as u64;
+                match bounce_address != 0u64 && bounce_address <= 4294967295u64 {
+                    true -> {
+                        match copy_length > 0u64 {
+                            true -> {
+                                |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin(
+                                    bounce_address as u32,
+                                    return_area[1u64],
+                                    copy_length as u32
+                                );
+                                _ = |slice_ops|::copy_bytes_range(@bounce_buffer[..], buffer, 0u64, 0u64, copy_length);
+                            },
+                            false -> {}
+                        };
+                        |filesystem|::IoResult::Ok { count: copy_length }
+                    },
+                    false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+                }
             },
-            false -> {}
+            false ->
+                match (return_area[1u64] & 255u32) == 0u32 {
+                    true -> {
+                        |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdin(return_area[2u64]);
+                        |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+                    },
+                    false -> |filesystem|::IoResult::Ok { count: 0u64 } // `stream-error::closed` => EOF
+                }
         };
-        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
-            true -> |filesystem|::IoResult::Ok { count: copy_len },
-            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
-        }
-    }
-
-    machine copy_out(
-        buffer: @mutable [u8],
-        temporary: @[u8; 4096],
-        index: u64,
-        count: u64
-    )
-        requires index <= count, count <= 4096u64, count <= buffer.length
-        terminates by count - index
-    {
-        transition index < count {
-            true -> step(buffer, temporary, index, count),
-            false -> {}
-        }
-
-        machine step(
-            buffer: @mutable [u8],
-            temporary: @[u8; 4096],
-            index: u64,
-            count: u64
-        )
-            requires index < count, count <= 4096u64, count <= buffer.length
-            terminates by count - index
-        {
-            buffer[index] = temporary[index];
-            copy_out(buffer, temporary, index + 1u64, count);
-        }
-    }
-
-    machine handle_err(
-        err_disc: u32,
-        err_handle: u32
-    ) -> |filesystem|::IoResult
-        reaches |process|::StandardInput
-    {
-        transition err_disc == 0u32 {
-            true -> fail_with_err(err_handle),
-            false -> |filesystem|::IoResult::Ok { count: 0u64 } // `stream-error::closed` => EOF
-        }
-    }
-
-    machine fail_with_err(
-        err_handle: u32
-    ) -> |filesystem|::IoResult
-        reaches |process|::StandardInput
-    {
-        |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdin(err_handle);
-        |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+        outcome
     }
 }
 
@@ -524,21 +280,34 @@ machine p2_read_byte(
     reaches |process|::StandardInput
     blocks?
 {
-    mutable bytes: [u8; 1];
-    let outcome: |filesystem|::IoResult = blocks? p2_read_stdin_chunk(@mutable bytes[0..1]);
-    transition outcome {
-        |filesystem|::IoResult::Ok { count } -> check_count(count, bytes[0u64]),
+    mutable single: [u8; 1];
+    let outcome: |filesystem|::IoResult = blocks? p2_read_stdin_chunk(@mutable single[0..1]);
+    let byte_read: |console|::ByteRead = match outcome {
+        |filesystem|::IoResult::Ok { count } ->
+            match count == 0u64 {
+                true -> |console|::ByteRead::Eof,
+                false -> |console|::ByteRead::Byte { value: (single[0u64] as i32) & 255i32 }
+            },
         |filesystem|::IoResult::Error { .. } -> |console|::ByteRead::Error
+    };
+    byte_read
+}
+
+Wasm32WasiP2ConsoleBytes satisfies |console|::ConsoleByteOperations {
+    machine read_byte(
+    ) -> |console|::ByteRead
+        reaches |process|::StandardInput
+        blocks?
+    {
+        blocks? p2_read_byte()
     }
 
-    machine check_count(
-        count: u64,
-        byte_val: u8
-    ) -> |console|::ByteRead {
-        transition count == 0u64 {
-            true -> |console|::ByteRead::Eof,
-            false -> |console|::ByteRead::Byte { value: (byte_val as i32) & 255i32 }
-        }
+    machine write_byte(
+        byte: i32
+    )
+        reaches |process|::StandardOutput
+    {
+        p2_write_byte_stdout(byte);
     }
 }
 
@@ -548,7 +317,8 @@ public Wasm32WasiP2Console satisfies |console|::Console {
     )
         reaches |process|::StandardOutput
     {
-        p2_write_stdout_all(text, true);
+        _ = p2_write_stdout_loop(text, 0u64);
+        p2_write_byte_stdout(10i32);
     }
 
     machine write(
@@ -556,7 +326,7 @@ public Wasm32WasiP2Console satisfies |console|::Console {
     )
         reaches |process|::StandardOutput
     {
-        p2_write_stdout_all(text, false);
+        _ = p2_write_stdout_loop(text, 0u64);
     }
 
     machine read_byte(
@@ -585,37 +355,7 @@ public Wasm32WasiP2Console satisfies |console|::Console {
         ensures !(result in |console|::LineReadResult::Invalid)
             && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length))
     {
-        blocks? loop_read(out_line, 0u64)
-
-        machine loop_read(
-            out_line: @mutable [u8],
-            position: u64
-        ) -> |console|::LineReadResult
-            requires position <= out_line.length
-            ensures !(result in |console|::LineReadResult::Invalid)
-                && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length))
-            terminates by out_line.length - position
-            reaches |process|::StandardInput
-            blocks?
-        {
-            let observed: |console|::ByteRead = match position < out_line.length {
-                true -> blocks? p2_read_byte(),
-                false -> |console|::ByteRead::Eof
-            };
-            match observed {
-                |console|::ByteRead::Byte { value } if position < out_line.length && value >= 0 && value <= 255 -> {
-                    out_line[position] = value as u8;
-                },
-                _ -> {}
-            };
-            transition {
-                position >= out_line.length -> |console|::LineReadResult::Full { count: position },
-                observed in |console|::ByteRead::Eof -> |console|::LineReadResult::EndOfInput { count: position },
-                observed in |console|::ByteRead::Error -> |console|::LineReadResult::Error { count: position },
-                observed in |console|::ByteRead::Byte && observed.value == 10 -> |console|::LineReadResult::LineComplete { count: position + 1 },
-                _ -> blocks? loop_read(out_line, position + 1)
-            }
-        }
+        blocks? |console|::console_read_line::<Wasm32WasiP2ConsoleBytes>(out_line)
     }
 
     machine read_stdin_bytes(
@@ -645,7 +385,8 @@ public Wasm32WasiP2ErrorConsole satisfies |stderr|::ErrorConsole {
     )
         reaches |process|::StandardError
     {
-        p2_write_stderr_all(text, true);
+        _ = p2_write_stderr_loop(text, 0u64);
+        p2_write_byte_stderr(10i32);
     }
 
     machine write(
@@ -653,7 +394,7 @@ public Wasm32WasiP2ErrorConsole satisfies |stderr|::ErrorConsole {
     )
         reaches |process|::StandardError
     {
-        p2_write_stderr_all(text, false);
+        _ = p2_write_stderr_loop(text, 0u64);
     }
 
     machine write_byte(
