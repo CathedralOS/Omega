@@ -411,7 +411,7 @@ machine project(
     limit: u64,
     bindings: @mutable Substitution
 )
-    requires slot <= limit && limit <= |tside|::MAX_TYPES && limit <= bindings.ids.length && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     reaches |vm|::OsPageMemory
     terminates by limit - slot {
     transition slot < limit {
@@ -423,6 +423,8 @@ machine project(
                 applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
                 _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
             };
+            // Growth can relocate the backing pages. Check the fresh view
+            // before publishing this image or advancing the visible prefix.
             let ids_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.ids);
             transition limit <= ids_mut.length {
                 false -> {

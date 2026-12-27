@@ -572,7 +572,7 @@ public machine consume(
             let entries: @mutable [PendingEntry] = |dyn|::as_mut_slice::<PendingEntry>(@mutable pending.entries);
             let positions: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pending.positions);
             transition {
-                found >= entries.length || last >= entries.length -> false,
+                found > 4294967295u64 || found >= entries.length || last >= entries.length -> false,
                 _ -> {
                     let moved: PendingEntry = entries[last];
                     let slot: u64 = moved.slot as u64;
