@@ -18,7 +18,6 @@ use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
-use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
@@ -9114,7 +9113,7 @@ public machine insert_symbol_raw(
             match kind == KIND_LOCAL {
                 true -> {
                     let statement: u64 = decl_index as u64;
-                    match statement < MAX_LOCAL_SYMS && ensure_local_sym_len(resolved, statement + 1u64) {
+                    match statement < EXPRESSION_SLOT_LIMIT && ensure_local_sym_len(resolved, statement + 1u64) {
                         true -> {
                             local_syms_set(resolved, statement, new_id);
                         },
@@ -10494,7 +10493,7 @@ public machine syntax_extent(
     statements: u64,
     facts: u64
 ) -> SyntaxExtent {
-    transition static_arguments <= EXPRESSION_SLOT_LIMIT && type_references <= MAX_TYPE_SYMS && statements <= MAX_LOCAL_SYMS && facts <= |machines|::CONTRACT_ROW_CAPACITY {
+    transition static_arguments <= EXPRESSION_SLOT_LIMIT && type_references <= EXPRESSION_SLOT_LIMIT && statements <= EXPRESSION_SLOT_LIMIT && facts <= EXPRESSION_SLOT_LIMIT {
         false -> SyntaxExtent::Unknown,
         true ->
             SyntaxExtent::Rows {

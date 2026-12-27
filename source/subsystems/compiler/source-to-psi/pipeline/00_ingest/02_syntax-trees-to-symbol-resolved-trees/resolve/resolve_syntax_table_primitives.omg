@@ -21,7 +21,7 @@ public const MAX_NAMES: u64 = |rside|::MAX_NAMES;
 
 public const MAX_SYMBOLS: u64 = |rside|::MAX_SYMBOLS;
 
-public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
+public const MAX_TYPE_SYMS: u64 = |rside|::EXPRESSION_SLOT_LIMIT;
 
 public const MAX_EXPR_SYMS: u64 = |rside|::EXPRESSION_SLOT_LIMIT;
 

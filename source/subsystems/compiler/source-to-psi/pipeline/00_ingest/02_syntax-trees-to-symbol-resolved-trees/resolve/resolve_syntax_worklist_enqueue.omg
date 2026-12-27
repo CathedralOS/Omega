@@ -1346,7 +1346,7 @@ public machine push_type_fast(
         true -> {},
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            match slot < tables.type_references.count && slot < |rside|::MAX_TYPE_SYMS {
+            match slot < tables.type_references.count && slot < |rside|::EXPRESSION_SLOT_LIMIT {
                 false -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved),
                 true ->
                     match |types|::tref_nodes_get(@tables.type_references, slot) {

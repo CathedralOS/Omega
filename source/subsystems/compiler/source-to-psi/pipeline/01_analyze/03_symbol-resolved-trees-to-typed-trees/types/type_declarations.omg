@@ -2405,12 +2405,12 @@ public machine type_type_alias(
         },
         _ -> {
             let slot: u64 = definition.expansion.arena_index as u64;
-            let target_slot_valid: bool8 = slot != 0 && slot <= tables.type_references.count && slot <= tables.type_references.nodes.length && slot <= |rside|::MAX_TYPE_SYMS;
+            let target_slot_valid: bool8 = slot != 0 && slot <= tables.type_references.count && slot <= tables.type_references.nodes.length && slot <= |rside|::EXPRESSION_SLOT_LIMIT;
             match target_slot_valid {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let target_slot: u64 = slot - 1;
-                    let is_self_cycle: bool8 = target_slot < |rside|::MAX_TYPE_SYMS && |rside|::type_syms_get(resolved, target_slot) == alias_sym;
+                    let is_self_cycle: bool8 = target_slot < |rside|::EXPRESSION_SLOT_LIMIT && |rside|::type_syms_get(resolved, target_slot) == alias_sym;
                     match is_self_cycle {
                         true ->
                             |tside|::record_refusal(
