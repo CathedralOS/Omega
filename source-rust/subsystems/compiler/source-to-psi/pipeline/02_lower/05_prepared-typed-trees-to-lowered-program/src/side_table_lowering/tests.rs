@@ -84,18 +84,27 @@ fn make_named_type(
     syntax.type_references.insert_named(make_ident(name, 1))
 }
 
-fn make_ident_path(syntax: &mut SyntaxTrees, names: &[&str]) -> HandleSpan<Identifier> {
-    let mut span = HandleSpan::empty();
-    for (index, name) in names.iter().enumerate() {
-        let ident = make_ident(name, 10 + index * 4);
-        let handle = syntax.expressions.append_identifier_path_member(ident);
-        if span.is_empty() {
-            span = HandleSpan::from_parts(handle, 1);
-        } else {
-            span = HandleSpan::from_parts(span.start(), (span.len() as u32) + 1);
+macro_rules! push_span {
+    ($items:expr, $append:expr) => {{
+        let mut span = HandleSpan::empty();
+        for item in $items {
+            let handle = $append(item);
+            span = if span.is_empty() {
+                HandleSpan::from_parts(handle, 1)
+            } else {
+                HandleSpan::from_parts(span.start(), (span.len() as u32) + 1)
+            };
         }
-    }
-    span
+        span
+    }};
+}
+
+fn make_ident_path(syntax: &mut SyntaxTrees, names: &[&str]) -> HandleSpan<Identifier> {
+    push_span!(names.iter().copied().enumerate(), |(index, name)| {
+        syntax
+            .expressions
+            .append_identifier_path_member(make_ident(name, 10 + index * 4))
+    })
 }
 
 fn make_name_expr(syntax: &mut SyntaxTrees, names: &[&str]) -> ExpressionHandle {
@@ -110,58 +119,24 @@ fn push_params(
     syntax: &mut SyntaxTrees,
     params: &[StateParameterHandle],
 ) -> HandleSpan<StateParameterHandle> {
-    let mut span = HandleSpan::empty();
-    for &param in params {
-        let handle = syntax.items.append_state_parameter_handle(param);
-        if span.is_empty() {
-            span = HandleSpan::from_parts(handle, 1);
-        } else {
-            span = HandleSpan::from_parts(span.start(), (span.len() as u32) + 1);
-        }
-    }
-    span
+    push_span!(params, |&param| syntax
+        .items
+        .append_state_parameter_handle(param))
 }
 
 fn push_states(syntax: &mut SyntaxTrees, states: &[StateHandle]) -> HandleSpan<StateHandle> {
-    let mut span = HandleSpan::empty();
-    for &state in states {
-        let handle = syntax.items.append_state_handle(state);
-        if span.is_empty() {
-            span = HandleSpan::from_parts(handle, 1);
-        } else {
-            span = HandleSpan::from_parts(span.start(), (span.len() as u32) + 1);
-        }
-    }
-    span
+    push_span!(states, |&state| syntax.items.append_state_handle(state))
 }
 
 fn push_statements(
     syntax: &mut SyntaxTrees,
     stmts: &[StatementHandle],
 ) -> HandleSpan<StatementHandle> {
-    let mut span = HandleSpan::empty();
-    for &stmt in stmts {
-        let handle = syntax.items.append_statement_handle(stmt);
-        if span.is_empty() {
-            span = HandleSpan::from_parts(handle, 1);
-        } else {
-            span = HandleSpan::from_parts(span.start(), (span.len() as u32) + 1);
-        }
-    }
-    span
+    push_span!(stmts, |&stmt| syntax.items.append_statement_handle(stmt))
 }
 
 fn push_data_members(syntax: &mut SyntaxTrees, members: Vec<DataMember>) -> HandleSpan<DataMember> {
-    let mut span = HandleSpan::empty();
-    for member in members {
-        let handle = syntax.items.append_data_member(member);
-        if span.is_empty() {
-            span = HandleSpan::from_parts(handle, 1);
-        } else {
-            span = HandleSpan::from_parts(span.start(), (span.len() as u32) + 1);
-        }
-    }
-    span
+    push_span!(members, |member| syntax.items.append_data_member(member))
 }
 
 fn build_side_tables(
@@ -185,6 +160,84 @@ fn build_side_tables(
     });
     let prepared = PreparedSideTable::new();
     (dense_index, resolved, typed, prepared)
+}
+
+fn bind_type(
+    typed: &mut TypedSideTable,
+    dense_index: &DenseSyntaxIndex,
+    handle: syntax_trees::types::TypeReferenceHandle,
+    ty: TypeId,
+) {
+    typed.bind_type_reference_type(dense_index.type_reference_slot(handle).unwrap(), ty);
+}
+
+fn bind_expr(
+    typed: &mut TypedSideTable,
+    dense_index: &DenseSyntaxIndex,
+    handle: ExpressionHandle,
+    ty: TypeId,
+) {
+    typed.bind_expression_type(dense_index.expression_slot(handle).unwrap(), ty);
+}
+
+fn reg_mono(prepared: &mut PreparedSideTable, dense_index: &DenseSyntaxIndex, sym: SymbolId) {
+    prepared.register_monomorphic_specialization(
+        sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+}
+
+fn make_param(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    pos: usize,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> StateParameterHandle {
+    syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident(name, pos),
+            type_reference,
+            ..Default::default()
+        })
+}
+
+fn make_binary(
+    syntax: &mut SyntaxTrees,
+    operator: BinaryOperator,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> ExpressionHandle {
+    syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator,
+            left,
+            right,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }))
+}
+
+fn lower_with_spec(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &PreparedSideTable,
+    entry_specialization: Option<SpecId>,
+) -> super::Checked<super::Elaboration> {
+    lower_from_side_tables(SideTableLoweringInput {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+        entry_specialization,
+    })
 }
 
 #[test]
@@ -316,20 +369,8 @@ fn push_addition(
     let u64_b = make_named_type(syntax, "u64");
     let u64_ret = make_named_type(syntax, "u64");
 
-    let param_a = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("left", 1),
-            type_reference: u64_a,
-            ..Default::default()
-        });
-    let param_b = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("right", 6),
-            type_reference: u64_b,
-            ..Default::default()
-        });
+    let param_a = make_param(syntax, "left", 1, u64_a);
+    let param_b = make_param(syntax, "right", 6, u64_b);
     let params = push_params(syntax, &[param_a, param_b]);
 
     let left_expr = make_name_expr(syntax, &["left"]);
@@ -383,15 +424,9 @@ fn lowered_addition() -> super::Elaboration {
 
     typed.bind_type_reference_type(dense_index.type_reference_slot(u64_a).unwrap(), TypeId::U64);
     typed.bind_type_reference_type(dense_index.type_reference_slot(u64_b).unwrap(), TypeId::U64);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ret).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(left_expr).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(right_expr).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, right_expr, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(add_expr).unwrap(), TypeId::U64);
 
     let spec_id = prepared
@@ -404,14 +439,14 @@ fn lowered_addition() -> super::Elaboration {
         )
         .unwrap();
 
-    lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: Some(spec_id),
-    })
+    lower_with_spec(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &typed,
+        &prepared,
+        Some(spec_id),
+    )
     .expect("scalar arithmetic lowering should succeed")
 }
 
@@ -439,16 +474,10 @@ fn stage05_scale() {
         let symbol = SymbolId::new(ordinal as u32 + 1).unwrap();
         resolved.bind_item_symbol(&dense_index, item, symbol);
         for reference in types {
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(reference).unwrap(),
-                TypeId::U64,
-            );
+            bind_type(&mut typed, &dense_index, reference, TypeId::U64);
         }
         for expression in expressions {
-            typed.bind_expression_type(
-                dense_index.expression_slot(expression).unwrap(),
-                TypeId::U64,
-            );
+            bind_expr(&mut typed, &dense_index, expression, TypeId::U64);
         }
         prepared
             .register_monomorphic_specialization(
@@ -534,21 +563,9 @@ fn stage05_scale_stored_references() {
             let (sum_item, payload_ty) = push_amount_sum(&mut syntax, &sum_name);
             let param_ty = make_named_type(&mut syntax, &sum_name);
             let ret_ty = make_named_type(&mut syntax, "u64");
-            let param = syntax
-                .items
-                .insert_state_parameter_node(StateParameterNode {
-                    name: make_ident("input", 30),
-                    type_reference: param_ty,
-                    ..Default::default()
-                });
+            let param = make_param(&mut syntax, "input", 30, param_ty);
             let record_ref = make_named_type(&mut syntax, &record_name);
-            let second = syntax
-                .items
-                .insert_state_parameter_node(StateParameterNode {
-                    name: make_ident("inputs", 35),
-                    type_reference: record_ref,
-                    ..Default::default()
-                });
+            let second = make_param(&mut syntax, "inputs", 35, record_ref);
             let params = push_params(&mut syntax, &[param, second]);
 
             let [
@@ -656,35 +673,20 @@ fn stage05_scale_stored_references() {
             .type_pool
             .intern_reference(amount, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
         for (_, referee, reference) in fields {
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(referee).unwrap(),
-                amount,
-            );
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(reference).unwrap(),
-                borrowed,
-            );
+            bind_type(&mut typed, &dense_index, referee, amount);
+            bind_type(&mut typed, &dense_index, reference, borrowed);
         }
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(record_ref).unwrap(),
-            record_type,
-        );
+        bind_type(&mut typed, &dense_index, record_ref, record_type);
         typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), amount);
         for reference in helper_types.into_iter().chain([payload_ty, ret_ty]) {
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(reference).unwrap(),
-                TypeId::U64,
-            );
+            bind_type(&mut typed, &dense_index, reference, TypeId::U64);
         }
         typed.bind_expression_type(dense_index.expression_slot(subject).unwrap(), amount);
         for expression in helper_expressions
             .into_iter()
             .chain([bound, fallback, matched, bias, call])
         {
-            typed.bind_expression_type(
-                dense_index.expression_slot(expression).unwrap(),
-                TypeId::U64,
-            );
+            bind_expr(&mut typed, &dense_index, expression, TypeId::U64);
         }
         let helper_base = dense_index.expression_slot(helper_expressions[0]).unwrap();
         let caller_base = dense_index.expression_slot(subject).unwrap();
@@ -1455,13 +1457,7 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
     let bool_ty = make_named_type(&mut syntax, "bool");
     let u64_ret = make_named_type(&mut syntax, "u64");
 
-    let param_cond = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("ok", 1),
-            type_reference: bool_ty,
-            ..Default::default()
-        });
+    let param_cond = make_param(&mut syntax, "ok", 1, bool_ty);
     let params = push_params(&mut syntax, &[param_cond]);
 
     let cond_expr = make_name_expr(&mut syntax, &["ok"]);
@@ -1518,37 +1514,15 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
 
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(bool_ty).unwrap(),
-        TypeId::BOOL,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ret).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(cond_expr).unwrap(),
-        TypeId::BOOL,
-    );
+    bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
+    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, cond_expr, TypeId::BOOL);
     typed.bind_expression_type(dense_index.expression_slot(one_expr).unwrap(), TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("conditional trap lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("conditional trap lowering should succeed");
 
     let machine_tables = elaboration
         .tables
@@ -1626,13 +1600,7 @@ fn lowers_locals_records_and_field_projection() {
     // Use the imported Point in the signature and the primary Point in
     // the body so both layouts are required even with lazy imports.
     let imported_ref = make_named_type(&mut syntax, "Point");
-    let other = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("other", 8),
-            type_reference: imported_ref,
-            ..Default::default()
-        });
+    let other = make_param(&mut syntax, "other", 8, imported_ref);
     let parameters = push_params(&mut syntax, &[other]);
 
     let point_ty_ref = make_named_type(&mut syntax, "Point");
@@ -1751,57 +1719,26 @@ fn lowers_locals_records_and_field_projection() {
     resolved.bind_expression_symbol(&dense_index, acc_tail, acc_local_sym);
 
     let imported_type_id = typed.type_pool.intern_data(imported_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(imported_ref).unwrap(),
-        imported_type_id,
-    );
+    bind_type(&mut typed, &dense_index, imported_ref, imported_type_id);
     let point_type_id = typed.type_pool.intern_data(data_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(field_x_ty).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(field_y_ty).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(point_ty_ref).unwrap(),
-        point_type_id,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_u64).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, field_x_ty, TypeId::U64);
+    bind_type(&mut typed, &dense_index, field_y_ty, TypeId::U64);
+    bind_type(&mut typed, &dense_index, point_ty_ref, point_type_id);
+    bind_type(&mut typed, &dense_index, ret_u64, TypeId::U64);
 
     typed.bind_local_type(dense_index.statement_slot(local_p).unwrap(), point_type_id);
     typed.bind_local_type(dense_index.statement_slot(local_copy).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(lit_10).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(lit_20).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(point_lit).unwrap(),
-        point_type_id,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(point_ref_expr).unwrap(),
-        point_type_id,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(field_read).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, point_lit, point_type_id);
+    bind_expr(&mut typed, &dense_index, point_ref_expr, point_type_id);
+    bind_expr(&mut typed, &dense_index, field_read, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(acc_lhs).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(lit_99).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(acc_tail).unwrap(), TypeId::U64);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("record + field projection lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("record + field projection lowering should succeed");
 
     let machine = elaboration
         .tables
@@ -1869,13 +1806,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     // Generic template machine: identity<T>(value: T) -> T { value }
     let generic_t_param_ref = make_named_type(&mut syntax, "T");
     let generic_t_ret_ref = make_named_type(&mut syntax, "T");
-    let param_x = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 1),
-            type_reference: generic_t_param_ref,
-            ..Default::default()
-        });
+    let param_x = make_param(&mut syntax, "value", 1, generic_t_param_ref);
     let id_params = push_params(&mut syntax, &[param_x]);
     let id_body_expr = make_name_expr(&mut syntax, &["value"]);
     let id_tail = syntax
@@ -2000,22 +1931,10 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
             .unwrap(),
         generic_t_id,
     );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(generic_t_ret_ref).unwrap(),
-        generic_t_id,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(bool_ret).unwrap(),
-        predicate_type,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(flag_ref).unwrap(),
-        flag_type_id,
-    );
+    bind_type(&mut typed, &dense_index, generic_t_ret_ref, generic_t_id);
+    bind_type(&mut typed, &dense_index, bool_ret, predicate_type);
+    bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
+    bind_type(&mut typed, &dense_index, flag_ref, flag_type_id);
 
     typed.bind_local_type(dense_index.statement_slot(local_c).unwrap(), TypeId::U64);
     typed.bind_local_type(dense_index.statement_slot(local_f).unwrap(), flag_type_id);
@@ -2025,18 +1944,9 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     typed.bind_expression_type(id_expr_slot, generic_t_id);
     typed.bind_expression_type(dense_index.expression_slot(const_arg).unwrap(), TypeId::U64);
     typed.bind_expression_type(call_expr_slot, TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(flag_on_expr).unwrap(),
-        flag_type_id,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(flag_read).unwrap(),
-        flag_type_id,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(is_on_expr).unwrap(),
-        predicate_type,
-    );
+    bind_expr(&mut typed, &dense_index, flag_on_expr, flag_type_id);
+    bind_expr(&mut typed, &dense_index, flag_read, flag_type_id);
+    bind_expr(&mut typed, &dense_index, is_on_expr, predicate_type);
 
     // Stage 04 folded constant LIMIT = 42, plus specializations for main() and identity<u64>().
     let const_42 = prepared.push_const_value(PreparedConstValue::Uint(42));
@@ -2059,14 +1969,14 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         }
     ));
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: Some(main_spec),
-    })
+    let elaboration = lower_with_spec(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &typed,
+        &prepared,
+        Some(main_spec),
+    )
     .expect("specialized generic call + sum membership + folded const should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 2);
@@ -2095,15 +2005,8 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         .register_specialization(id_sym.raw(), 1, false, &[TypeId::U32.raw()], 0, total_exprs)
         .unwrap();
     assert!(prepared.set_specialized_type(id_u32_spec, id_expr_slot, TypeId::U32.raw()));
-    let all = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("both concrete instances should lower");
+    let all = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("both concrete instances should lower");
     let callables: Vec<_> = all
         .module
         .machines
@@ -2122,17 +2025,7 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 8);
 
     // Empty program with no machines fails closed.
-    assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
-        .is_err()
-    );
+    assert!(lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None).is_err());
 
     // Upstream Stage 04 refusal fails closed.
     prepared.record_refusal(PrepareRefusal {
@@ -2142,17 +2035,7 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         related_symbol_id: 1,
         specialization: None,
     });
-    assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
-        .is_err()
-    );
+    assert!(lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None).is_err());
 
     // Upstream Stage 03 refusal fails closed.
     let clean_prepared = PreparedSideTable::new();
@@ -2208,13 +2091,7 @@ fn lowers_multi_state_loop_with_ranking() {
     let u64_loop_ret = make_named_type(&mut syntax, "u64");
 
     // Entry state: `start(count: u64) -> u64 { transition step(count) }`
-    let entry_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("count", 1),
-            type_reference: u64_entry_param,
-            ..Default::default()
-        });
+    let entry_param = make_param(&mut syntax, "count", 1, u64_entry_param);
     let entry_params = push_params(&mut syntax, &[entry_param]);
     let entry_arg = make_name_expr(&mut syntax, &["count"]);
     let entry_args = syntax.expressions.insert_expression_handles([entry_arg]);
@@ -2258,13 +2135,7 @@ fn lowers_multi_state_loop_with_ranking() {
     });
 
     // Loop state: `step(remaining: u64) -> u64 { remaining == 0 -> 0, _ -> step(remaining - 1) }`
-    let loop_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("remaining", 40),
-            type_reference: u64_loop_param,
-            ..Default::default()
-        });
+    let loop_param = make_param(&mut syntax, "remaining", 40, u64_loop_param);
     let loop_params = push_params(&mut syntax, &[loop_param]);
     let rem_cmp = make_name_expr(&mut syntax, &["remaining"]);
     let zero_cmp = syntax
@@ -2369,28 +2240,16 @@ fn lowers_multi_state_loop_with_ranking() {
     }
 
     for ty_ref in [u64_entry_param, u64_entry_ret, u64_loop_param, u64_loop_ret] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [
         entry_arg, step_call, rem_cmp, zero_cmp, done_val, rem_sub, one_lit, next_rem, loop_call,
     ] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
-    typed.bind_expression_type(
-        dense_index.expression_slot(done_cond).unwrap(),
-        TypeId::BOOL,
-    );
+    bind_expr(&mut typed, &dense_index, done_cond, TypeId::BOOL);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
     let lowered = lower_side_table_compilation(
         SideTableLoweringInput {
@@ -2533,13 +2392,7 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
     let (sum_item, payload_ty) = push_amount_sum(&mut syntax, "MaybeAmount");
     let param_ty = make_named_type(&mut syntax, "MaybeAmount");
     let ret_ty = make_named_type(&mut syntax, "u64");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("input", 30),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "input", 30, param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     let [
@@ -2581,43 +2434,18 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
     resolved.record_variant_owner(some_symbol, sum_sym, 1);
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(payload_ty).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, payload_ty, TypeId::U64);
     typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
     typed.bind_expression_type(dense_index.expression_slot(bound_ref).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(fallback_zero).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(match_expr).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, fallback_zero, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, match_expr, TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("sum destructuring match expression lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("sum destructuring match expression lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2632,20 +2460,8 @@ fn lowers_fixed_array_indexing_and_length_measure() {
     let idx_ty_ref = make_named_type(&mut syntax, "u64");
     let ret_ty_ref = make_named_type(&mut syntax, "u64");
 
-    let arr_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("items", 1),
-            type_reference: arr_ty_ref,
-            ..Default::default()
-        });
-    let idx_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("index", 10),
-            type_reference: idx_ty_ref,
-            ..Default::default()
-        });
+    let arr_param = make_param(&mut syntax, "items", 1, arr_ty_ref);
+    let idx_param = make_param(&mut syntax, "index", 10, idx_ty_ref);
     let params = push_params(&mut syntax, &[arr_param, idx_param]);
 
     let items_for_len = make_name_expr(&mut syntax, &["items"]);
@@ -2707,51 +2523,20 @@ fn lowers_fixed_array_indexing_and_length_measure() {
         .type_pool
         .intern_array(TypeId::U64, FixedArrayExtent::Literal(4))
         .expect("array type");
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(arr_ty_ref).unwrap(),
-        arr_type,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(idx_ty_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(items_for_len).unwrap(),
-        arr_type,
-    );
+    bind_type(&mut typed, &dense_index, arr_ty_ref, arr_type);
+    bind_type(&mut typed, &dense_index, idx_ty_ref, TypeId::U64);
+    bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, items_for_len, arr_type);
     typed.bind_expression_type(dense_index.expression_slot(len_expr).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(items_for_idx).unwrap(),
-        arr_type,
-    );
+    bind_expr(&mut typed, &dense_index, items_for_idx, arr_type);
     typed.bind_expression_type(dense_index.expression_slot(idx_expr).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(indexed_expr).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, indexed_expr, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("fixed array indexing and length measure lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("fixed array indexing and length measure lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2765,13 +2550,7 @@ fn lowers_byte_slice_indexing_and_subslice() {
     let slice_ty_ref = make_named_type(&mut syntax, "bytes");
     let ret_ty_ref = make_named_type(&mut syntax, "u8");
 
-    let slice_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("buffer", 1),
-            type_reference: slice_ty_ref,
-            ..Default::default()
-        });
+    let slice_param = make_param(&mut syntax, "buffer", 1, slice_ty_ref);
     let params = push_params(&mut syntax, &[slice_param]);
 
     let buf_for_sub = make_name_expr(&mut syntax, &["buffer"]);
@@ -2834,41 +2613,19 @@ fn lowers_byte_slice_indexing_and_subslice() {
     let slice_ref = typed
         .type_pool
         .intern_reference(slice_inner, REFERENCE_ACCESS_SHARED);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(slice_ty_ref).unwrap(),
-        slice_ref,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty_ref).unwrap(),
-        TypeId::U8,
-    );
+    bind_type(&mut typed, &dense_index, slice_ty_ref, slice_ref);
+    bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U8);
     typed.bind_expression_type(dense_index.expression_slot(buf_for_sub).unwrap(), slice_ref);
     typed.bind_expression_type(dense_index.expression_slot(start_lit).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(end_lit).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(subslice_expr).unwrap(),
-        slice_ref,
-    );
+    bind_expr(&mut typed, &dense_index, subslice_expr, slice_ref);
     typed.bind_expression_type(dense_index.expression_slot(zero_idx).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(byte_read).unwrap(), TypeId::U8);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("byte slice indexing and subslice lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("byte slice indexing and subslice lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2881,13 +2638,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     let u64_method_param = make_named_type(&mut syntax, "u64");
     let u64_method_ret = make_named_type(&mut syntax, "u64");
 
-    let self_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 1),
-            type_reference: u64_method_param,
-            ..Default::default()
-        });
+    let self_param = make_param(&mut syntax, "value", 1, u64_method_param);
     let method_params = push_params(&mut syntax, &[self_param]);
     let self_ref = make_name_expr(&mut syntax, &["value"]);
     let method_tail = syntax
@@ -2946,13 +2697,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     // Caller machine invoking `input.measure()`
     let caller_param_ty = make_named_type(&mut syntax, "u64");
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
-    let caller_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("input", 30),
-            type_reference: caller_param_ty,
-            ..Default::default()
-        });
+    let caller_param = make_param(&mut syntax, "input", 30, caller_param_ty);
     let caller_params = push_params(&mut syntax, &[caller_param]);
     let recv_expr = make_name_expr(&mut syntax, &["input"]);
     let method_call = syntax
@@ -3010,10 +2755,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         caller_param_ty,
         caller_ret_ty,
     ] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [self_ref, recv_expr, method_call] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
@@ -3077,13 +2819,7 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
 
     let param_ty = make_named_type(&mut syntax, "u64");
     let ret_ty = make_named_type(&mut syntax, "bool");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("counter", 15),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "counter", 15, param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     let counter_expr = make_name_expr(&mut syntax, &["counter"]);
@@ -3124,10 +2860,7 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
     resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
 
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(carrier).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, carrier, TypeId::U64);
     if let Some(expr) = predicate {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
     }
@@ -3137,39 +2870,14 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
         domain_sym.raw(),
         0,
     );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(param_ty).unwrap(),
-        policy_u64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty).unwrap(),
-        TypeId::BOOL,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(counter_expr).unwrap(),
-        policy_u64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(membership_expr).unwrap(),
-        TypeId::BOOL,
-    );
+    bind_type(&mut typed, &dense_index, param_ty, policy_u64);
+    bind_type(&mut typed, &dense_index, ret_ty, TypeId::BOOL);
+    bind_expr(&mut typed, &dense_index, counter_expr, policy_u64);
+    bind_expr(&mut typed, &dense_index, membership_expr, TypeId::BOOL);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
+    lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
 }
 
 #[test]
@@ -3210,13 +2918,7 @@ fn lowers_generic_data_instance_and_tuple() {
 
     let param_ty = make_named_type(&mut syntax, "Boxed");
     let ret_ty = make_named_type(&mut syntax, "u64");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("boxed", 20),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "boxed", 20, param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     let boxed_ref = make_name_expr(&mut syntax, &["boxed"]);
@@ -3285,31 +2987,13 @@ fn lowers_generic_data_instance_and_tuple() {
     let boxed_u64 = typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[TypeId::U64.raw()]);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(generic_param_ty).unwrap(),
-        t_type,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(param_ty).unwrap(),
-        boxed_u64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, generic_param_ty, t_type);
+    bind_type(&mut typed, &dense_index, param_ty, boxed_u64);
+    bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(boxed_ref).unwrap(), boxed_u64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(field_read).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, field_read, TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
     // Substituting Boxed<T> has no concrete cache TypeId. It must still
     // denote the same instance as an explicit Boxed<u64> use.
@@ -3321,10 +3005,7 @@ fn lowers_generic_data_instance_and_tuple() {
     let holder_sym = SymbolId::new(5).unwrap();
     resolved.bind_item_symbol(&dense_index, holder, holder_sym);
     let holder_ty = typed.type_pool.intern_data(holder_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(member_ty).unwrap(),
-        boxed_u64,
-    );
+    bind_type(&mut typed, &dense_index, member_ty, boxed_u64);
     let indirect = typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[holder_ty.raw()]);
@@ -3365,15 +3046,8 @@ fn lowers_generic_data_instance_and_tuple() {
         concrete
     );
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("generic data instance lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("generic data instance lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 
@@ -3383,10 +3057,7 @@ fn lowers_generic_data_instance_and_tuple() {
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[boxed_t.raw()]);
     for field in [boxed_t, growing] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(generic_param_ty).unwrap(),
-            field,
-        );
+        bind_type(&mut typed, &dense_index, generic_param_ty, field);
         let mut cyclic =
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
         cyclic.bind_symbol_item(box_sym.raw(), box_item);
@@ -3404,20 +3075,8 @@ fn lowers_multi_subject_match_and_dispatch() {
     let u64_b = make_named_type(&mut syntax, "u64");
     let u64_ret = make_named_type(&mut syntax, "u64");
 
-    let param_a = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("first", 1),
-            type_reference: u64_a,
-            ..Default::default()
-        });
-    let param_b = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("second", 10),
-            type_reference: u64_b,
-            ..Default::default()
-        });
+    let param_a = make_param(&mut syntax, "first", 1, u64_a);
+    let param_b = make_param(&mut syntax, "second", 10, u64_b);
     let params = push_params(&mut syntax, &[param_a, param_b]);
 
     // Multi-subject match expression over `(first, second)`
@@ -3555,10 +3214,7 @@ fn lowers_multi_subject_match_and_dispatch() {
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
 
     for ty_ref in [u64_a, u64_b, u64_ret] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [
         sub_a, sub_b, lit_1, lit_2, lit_10, lit_0, match_expr, disp_a, disp_b, lit_99, lit_3, lit_4,
@@ -3566,23 +3222,10 @@ fn lowers_multi_subject_match_and_dispatch() {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("multi-subject match and dispatch lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("multi-subject match and dispatch lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -3594,13 +3237,7 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     // Target machine `double(x: u64) -> u64 { x }`
     let target_param_ty = make_named_type(&mut syntax, "u64");
     let target_ret_ty = make_named_type(&mut syntax, "u64");
-    let target_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 1),
-            type_reference: target_param_ty,
-            ..Default::default()
-        });
+    let target_param = make_param(&mut syntax, "value", 1, target_param_ty);
     let target_params = push_params(&mut syntax, &[target_param]);
     let target_body_expr = make_name_expr(&mut syntax, &["value"]);
     let target_tail = syntax
@@ -3628,13 +3265,7 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let caller_param_ty = make_named_type(&mut syntax, "u64");
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
     let local_fn_ty = make_named_type(&mut syntax, "FnU64");
-    let caller_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("arg", 20),
-            type_reference: caller_param_ty,
-            ..Default::default()
-        });
+    let caller_param = make_param(&mut syntax, "arg", 20, caller_param_ty);
     let caller_params = push_params(&mut syntax, &[caller_param]);
 
     let fn_value_expr = make_name_expr(&mut syntax, &["identity"]);
@@ -3700,36 +3331,17 @@ fn lowers_dynamic_callable_value_and_selected_call() {
         caller_param_ty,
         caller_ret_ty,
     ] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(local_fn_ty).unwrap(),
-        fn_type,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(target_body_expr).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, local_fn_ty, fn_type);
+    bind_expr(&mut typed, &dense_index, target_body_expr, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(fn_value_expr).unwrap(), fn_type);
     typed.bind_expression_type(dense_index.expression_slot(callee_expr).unwrap(), fn_type);
     typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(dynamic_call).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, dynamic_call, TypeId::U64);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("dynamic callable value and CallTarget::Selected lowering should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("dynamic callable value and CallTarget::Selected lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert!(
@@ -3754,13 +3366,7 @@ fn lowers_boundary_declaration_and_boundary_call() {
     // Boundary declaration: `boundary machine host_read(input: u64) -> u64;`
     let bnd_param_ty = make_named_type(&mut syntax, "u64");
     let bnd_ret_ty = make_named_type(&mut syntax, "u64");
-    let bnd_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("input", 1),
-            type_reference: bnd_param_ty,
-            ..Default::default()
-        });
+    let bnd_param = make_param(&mut syntax, "input", 1, bnd_param_ty);
     let bnd_params = push_params(&mut syntax, &[bnd_param]);
     let bnd_state = syntax.items.insert_state(&State {
         name: make_ident("host_read", 1),
@@ -3784,13 +3390,7 @@ fn lowers_boundary_declaration_and_boundary_call() {
     // Caller invoking boundary `host_read(arg)`
     let caller_param_ty = make_named_type(&mut syntax, "u64");
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
-    let caller_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("arg", 20),
-            type_reference: caller_param_ty,
-            ..Default::default()
-        });
+    let caller_param = make_param(&mut syntax, "arg", 20, caller_param_ty);
     let caller_params = push_params(&mut syntax, &[caller_param]);
     let bnd_callee = make_name_expr(&mut syntax, &["host_read"]);
     let arg_expr = make_name_expr(&mut syntax, &["arg"]);
@@ -3840,24 +3440,15 @@ fn lowers_boundary_declaration_and_boundary_call() {
     resolved.bind_expression_symbol(&dense_index, bnd_call, bnd_sym);
 
     for ty_ref in [bnd_param_ty, bnd_ret_ty, caller_param_ty, caller_ret_ty] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [arg_expr, bnd_call] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
 
-    let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("boundary declaration and boundary call lowering should succeed");
+    let mut elaboration =
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+            .expect("boundary declaration and boundary call lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
@@ -3933,13 +3524,7 @@ fn lowers_requirement_binding_and_root_binding() {
     // Helper machine bound via RequirementBinding
     let helper_param_ty = make_named_type(&mut syntax, "u64");
     let helper_ret_ty = make_named_type(&mut syntax, "u64");
-    let helper_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("item", 1),
-            type_reference: helper_param_ty,
-            ..Default::default()
-        });
+    let helper_param = make_param(&mut syntax, "item", 1, helper_param_ty);
     let helper_params = push_params(&mut syntax, &[helper_param]);
     let helper_ref = make_name_expr(&mut syntax, &["item"]);
     let helper_tail = syntax
@@ -4028,31 +3613,15 @@ fn lowers_requirement_binding_and_root_binding() {
 
     let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
     for ty_ref in [helper_param_ty, helper_ret_ty, caller_ret_ty] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(local_req_ty).unwrap(),
-        fn_type,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(helper_ref).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, local_req_ty, fn_type);
+    bind_expr(&mut typed, &dense_index, helper_ref, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(req_binding).unwrap(), fn_type);
     typed.bind_expression_type(dense_index.expression_slot(zero_ret).unwrap(), TypeId::U64);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("RequirementBinding and RootBinding should lower");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("RequirementBinding and RootBinding should lower");
 
     assert_eq!(elaboration.module.machines.len(), 2);
 }
@@ -4066,13 +3635,7 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
     let u64_param = make_named_type(&mut syntax, "u64");
     let u64_ret = make_named_type(&mut syntax, "u64");
 
-    let param_n = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("remaining", 1),
-            type_reference: u64_param,
-            ..Default::default()
-        });
+    let param_n = make_param(&mut syntax, "remaining", 1, u64_param);
     let params = push_params(&mut syntax, &[param_n]);
 
     // `transition remaining == 0 { true -> 0, false -> countdown(remaining - 1) }`
@@ -4203,10 +3766,7 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
     resolved.bind_expression_symbol(&dense_index, self_callee, machine_sym);
 
     for ty_ref in [u64_param, u64_ret] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [
         rem_cmp,
@@ -4224,23 +3784,10 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
     }
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("self-transition entry loop with ranking view should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("self-transition entry loop with ranking view should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let tables = elaboration
@@ -4306,13 +3853,7 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
 
     let param_ty = make_named_type(&mut syntax, "Choice");
     let ret_ty = make_named_type(&mut syntax, "u64");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("choice", 30),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "choice", 30, param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     // Parser-desugared `transition choice { Choice::Value { value } -> value, Choice::Empty {} -> 0 }`
@@ -4457,44 +3998,19 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
     resolved.record_variant_owner(value_symbol, sum_sym, 1);
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(payload_ty).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, payload_ty, TypeId::U64);
     typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
-    typed.bind_expression_type(
-        dense_index.expression_slot(saved_subject).unwrap(),
-        sum_type,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(payload_member).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, saved_subject, sum_type);
+    bind_expr(&mut typed, &dense_index, payload_member, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(block).unwrap(), TypeId::UNIT);
     typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("transition sum destructuring with SavedSubject + case_variant should lower");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("transition sum destructuring with SavedSubject + case_variant should lower");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     for block in &elaboration.module.machines[0].blocks {
@@ -4583,19 +4099,10 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
     for (index, item) in machine_items.iter().copied().enumerate() {
         let symbol = SymbolId::new(2 + index as u32).unwrap();
         resolved.bind_item_symbol(&dense_index, item, symbol);
-        prepared.register_monomorphic_specialization(
-            symbol.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, symbol);
     }
     for ty_ref in param_types.into_iter().chain(ret_types) {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in exprs {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
@@ -4630,20 +4137,8 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     let u64_b = make_named_type(&mut syntax, "u64");
     let u64_ret = make_named_type(&mut syntax, "u64");
 
-    let param_a = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("a", 1),
-            type_reference: u64_a,
-            ..Default::default()
-        });
-    let param_b = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("b", 10),
-            type_reference: u64_b,
-            ..Default::default()
-        });
+    let param_a = make_param(&mut syntax, "a", 1, u64_a);
+    let param_b = make_param(&mut syntax, "b", 10, u64_b);
     let params = push_params(&mut syntax, &[param_a, param_b]);
 
     // `requires a <= 50 && b <= 50`
@@ -4767,10 +4262,7 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     let sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, sym);
     for ty_ref in [u64_a, u64_b, u64_ret] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [
         req_a, lit_50_a, req_b, lit_50_b, ens_res, lit_100, body_a, body_b, sum_expr,
@@ -4780,23 +4272,10 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     for expr in [cmp_a, cmp_b, req_and, ens_cmp] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
     }
-    prepared.register_monomorphic_specialization(
-        sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("machine with requires/ensures clauses should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("machine with requires/ensures clauses should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let machine = &elaboration.module.machines[0];
@@ -4866,34 +4345,9 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
     let lit_50 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
-    let value_le_50 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::LessOrEqual,
-            left: self_value,
-            right: lit_50,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let ready_and_bound =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                operator: BinaryOperator::And,
-                left: is_ready,
-                right: value_le_50,
-                policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                negation: false,
-            }));
-    let disj = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Or,
-            left: is_empty,
-            right: ready_and_bound,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let value_le_50 = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_value, lit_50);
+    let ready_and_bound = make_binary(&mut syntax, BinaryOperator::And, is_ready, value_le_50);
+    let disj = make_binary(&mut syntax, BinaryOperator::Or, is_empty, ready_and_bound);
     let req_fact = syntax
         .items
         .append_proof_fact(syntax_trees::item::ProofFact::Expression(disj));
@@ -4935,27 +4389,11 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
     let main_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, data_item, data_sym);
     resolved.bind_item_symbol(&dense_index, main_item, main_sym);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_field_ty).unwrap(),
-        TypeId::U64,
-    );
-    prepared.register_monomorphic_specialization(
-        main_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    bind_type(&mut typed, &dense_index, u64_field_ty, TypeId::U64);
+    reg_mono(&mut prepared, &dense_index, main_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("sum data requires with case membership and payload field should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("sum data requires with case membership and payload field should lower cleanly");
 
     assert!(
         elaboration
@@ -5040,31 +4478,15 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
     resolved.bind_local_symbol(&dense_index, decl_stmt, local_sym);
     resolved.bind_expression_symbol(&dense_index, value_ref, local_sym);
     for ty_ref in [u64_local_ty, u64_cast_ty, u64_ret_ty] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [max_lit, entry_cast, value_ref] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
-    prepared.register_monomorphic_specialization(
-        main_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, main_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -5080,15 +4502,7 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
     let lit_5 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
-    let pred = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::LessOrEqual,
-            left: self_ref,
-            right: lit_5,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let pred = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_ref, lit_5);
     let domain_fact = syntax
         .items
         .append_proof_fact(syntax_trees::item::ProofFact::Expression(pred));
@@ -5157,31 +4571,15 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
     resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
     resolved.bind_item_symbol(&dense_index, main_item, main_sym);
     for ty_ref in [u64_carrier, u64_ret] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [lit_4, entry_cast] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
-    prepared.register_monomorphic_specialization(
-        main_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, main_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("as +Small domain entry cast should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("as +Small domain entry cast should lower cleanly");
 
     let main_tables = elaboration
         .tables
@@ -5200,13 +4598,7 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
     let f64_param_ty = make_named_type(&mut syntax, "f64");
     let f64_ret_ty = make_named_type(&mut syntax, "f64");
 
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("reading", 1),
-            type_reference: f64_param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "reading", 1, f64_param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     // requires reading >= 1.5
@@ -5218,15 +4610,12 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
                 "1.5",
                 dummy_span(20, 23),
             )));
-    let cmp_ge = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::GreaterOrEqual,
-            left: reading_req,
-            right: lit_1_5,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let cmp_ge = make_binary(
+        &mut syntax,
+        BinaryOperator::GreaterOrEqual,
+        reading_req,
+        lit_1_5,
+    );
     let req_fact = syntax
         .items
         .append_proof_fact(syntax_trees::item::ProofFact::Expression(cmp_ge));
@@ -5277,32 +4666,16 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
     let sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, sym);
     for ty_ref in [f64_param_ty, f64_ret_ty] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::F64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::F64);
     }
     for expr in [reading_req, lit_1_5, body_reading] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::F64);
     }
     typed.bind_expression_type(dense_index.expression_slot(cmp_ge).unwrap(), TypeId::BOOL);
-    prepared.register_monomorphic_specialization(
-        sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("f64 requires clause should lower to ScalarIeeeFloatComparison");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("f64 requires clause should lower to ScalarIeeeFloatComparison");
 
     assert!(
         elaboration.module.machines[0]
@@ -5323,13 +4696,7 @@ fn flattens_nested_disjunction_contract_clauses() {
     let u64_param_ty = make_named_type(&mut syntax, "u64");
     let u64_ret_ty = make_named_type(&mut syntax, "u64");
 
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 1),
-            type_reference: u64_param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "value", 1, u64_param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     // requires value == 1 || value == 2 || value == 3
@@ -5337,59 +4704,19 @@ fn flattens_nested_disjunction_contract_clauses() {
     let lit1 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let eq1 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Equal,
-            left: v1,
-            right: lit1,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let eq1 = make_binary(&mut syntax, BinaryOperator::Equal, v1, lit1);
     let v2 = make_name_expr(&mut syntax, &["value"]);
     let lit2 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
-    let eq2 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Equal,
-            left: v2,
-            right: lit2,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let eq2 = make_binary(&mut syntax, BinaryOperator::Equal, v2, lit2);
     let v3 = make_name_expr(&mut syntax, &["value"]);
     let lit3 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-    let eq3 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Equal,
-            left: v3,
-            right: lit3,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let or12 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Or,
-            left: eq1,
-            right: eq2,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let or123 = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator: BinaryOperator::Or,
-            left: or12,
-            right: eq3,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let eq3 = make_binary(&mut syntax, BinaryOperator::Equal, v3, lit3);
+    let or12 = make_binary(&mut syntax, BinaryOperator::Or, eq1, eq2);
+    let or123 = make_binary(&mut syntax, BinaryOperator::Or, or12, eq3);
     let req_fact = syntax
         .items
         .append_proof_fact(syntax_trees::item::ProofFact::Expression(or123));
@@ -5440,10 +4767,7 @@ fn flattens_nested_disjunction_contract_clauses() {
     let sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, sym);
     for ty_ref in [u64_param_ty, u64_ret_ty] {
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ty_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [v1, lit1, v2, lit2, v3, lit3, body_value] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
@@ -5451,23 +4775,10 @@ fn flattens_nested_disjunction_contract_clauses() {
     for expr in [eq1, eq2, eq3, or12, or123] {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
     }
-    prepared.register_monomorphic_specialization(
-        sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("3-way disjunction requires clause should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("3-way disjunction requires clause should lower cleanly");
 
     let req = &elaboration.module.machines[0].contract.requires;
     assert_eq!(req.len(), 1);
@@ -5496,13 +4807,7 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         let journal_reach_2 = make_named_type(&mut syntax, "Journal");
 
         // boundary trait Journal { machine note(v: u64) -> u64 reaches Journal; }
-        let note_param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("v", 1),
-                type_reference: u64_ty_1,
-                ..Default::default()
-            });
+        let note_param = make_param(&mut syntax, "v", 1, u64_ty_1);
         let note_params = push_params(&mut syntax, &[note_param]);
         let note_reaches = syntax
             .type_references
@@ -5607,30 +4912,14 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             resolved.bind_type_symbol(&dense_index, journal_reach_2, journal);
         }
         for ty_ref in [u64_ty_1, u64_ty_2, u64_ty_3] {
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(ty_ref).unwrap(),
-                TypeId::U64,
-            );
+            bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
         }
         for expr in [lit_1, call_note] {
             typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
         }
-        prepared.register_monomorphic_specialization(
-            sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, sym);
 
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     }
 
     let with_reach =
@@ -5726,33 +5015,14 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
         let sym = SymbolId::new(2).unwrap();
         resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u64_ret).unwrap(),
-            TypeId::U64,
-        );
-        typed.bind_expression_type(
-            dense_index.expression_slot(block_expr).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
+        bind_expr(&mut typed, &dense_index, block_expr, TypeId::U64);
         if tail.is_valid() {
             typed.bind_expression_type(dense_index.expression_slot(tail).unwrap(), TypeId::U64);
         }
-        prepared.register_monomorphic_specialization(
-            sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, sym);
 
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     }
 
     assert!(
@@ -5802,32 +5072,13 @@ fn lowers_string_literal_into_fixed_byte_array_storage() {
             typed_trees::side_table::FixedArrayExtent::Literal(3),
         )
         .expect("intern [u8; 3]");
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u8_type).unwrap(),
-        TypeId::U8,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(array_type).unwrap(),
-        fixed_u8_3,
-    );
+    bind_type(&mut typed, &dense_index, u8_type, TypeId::U8);
+    bind_type(&mut typed, &dense_index, array_type, fixed_u8_3);
     typed.bind_expression_type(dense_index.expression_slot(str_lit).unwrap(), fixed_u8_3);
-    prepared.register_monomorphic_specialization(
-        sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
     assert_eq!(elaboration.module.machines.len(), 1);
 }
 
@@ -5906,39 +5157,14 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
     resolved.bind_item_symbol(&dense_index, callee_item, callee_sym);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
     resolved.bind_expression_symbol(&dense_index, call_expr, callee_sym);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(bool_ret).unwrap(),
-        TypeId::BOOL,
-    );
+    bind_type(&mut typed, &dense_index, bool_ret, TypeId::BOOL);
     typed.bind_expression_type(dense_index.expression_slot(true_lit).unwrap(), TypeId::BOOL);
-    typed.bind_expression_type(
-        dense_index.expression_slot(call_expr).unwrap(),
-        TypeId::BOOL,
-    );
-    prepared.register_monomorphic_specialization(
-        caller_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
-    prepared.register_monomorphic_specialization(
-        callee_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    bind_expr(&mut typed, &dense_index, call_expr, TypeId::BOOL);
+    reg_mono(&mut prepared, &dense_index, caller_sym);
+    reg_mono(&mut prepared, &dense_index, callee_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("suspending machine with service reach must lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("suspending machine with service reach must lower cleanly");
 
     for (machine, env_slot) in elaboration.module.machines.iter().zip(
         elaboration
@@ -6098,40 +5324,15 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
             typed_trees::side_table::FixedArrayExtent::Literal(3),
         )
         .expect("intern [[i32; 3]; 3]");
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(i32_ref).unwrap(),
-        TypeId::I32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(wrapped_i32_ref).unwrap(),
-        TypeId::I32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(inner_arr_ref).unwrap(),
-        inner_arr_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(outer_arr_ref).unwrap(),
-        outer_arr_ty,
-    );
+    bind_type(&mut typed, &dense_index, i32_ref, TypeId::I32);
+    bind_type(&mut typed, &dense_index, wrapped_i32_ref, TypeId::I32);
+    bind_type(&mut typed, &dense_index, inner_arr_ref, inner_arr_ty);
+    bind_type(&mut typed, &dense_index, outer_arr_ref, outer_arr_ty);
     typed.bind_type_reference_type(dense_index.type_reference_slot(data_ref).unwrap(), data_ty);
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("data record with `[[i32 in Wrapping; 3]; 3]` must lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("data record with `[[i32 in Wrapping; 3]; 3]` must lower cleanly");
     assert!(
         elaboration.module.types.structural_types.len() >= 4,
         "nested fixed array `[[i32 in Wrapping; 3]; 3]` must materialize scalar element, inner array, outer array, and owning record"
@@ -6146,20 +5347,8 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
         let step_param_ref = make_named_type(&mut syntax, "Unary");
         let val_param_ref = make_named_type(&mut syntax, "u32");
 
-        let step_param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("step", 10),
-                type_reference: step_param_ref,
-                ..Default::default()
-            });
-        let val_param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("value", 20),
-                type_reference: val_param_ref,
-                ..Default::default()
-            });
+        let step_param = make_param(&mut syntax, "step", 10, step_param_ref);
+        let val_param = make_param(&mut syntax, "value", 20, val_param_ref);
         let params = push_params(&mut syntax, &[step_param, val_param]);
         let callee_expr = make_name_expr(&mut syntax, &["step"]);
         let arg_expr = make_name_expr(&mut syntax, &["value"]);
@@ -6205,41 +5394,17 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
         let machine_sym = SymbolId::new(2).unwrap();
         resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
         let callable_ty = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(step_param_ref).unwrap(),
-            callable_ty,
-        );
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(val_param_ref).unwrap(),
-            TypeId::U32,
-        );
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u32_ref).unwrap(),
-            TypeId::U32,
-        );
-        typed.bind_expression_type(
-            dense_index.expression_slot(callee_expr).unwrap(),
-            callable_ty,
-        );
+        bind_type(&mut typed, &dense_index, step_param_ref, callable_ty);
+        bind_type(&mut typed, &dense_index, val_param_ref, TypeId::U32);
+        bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
+        bind_expr(&mut typed, &dense_index, callee_expr, callable_ty);
         typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U32);
         typed.bind_expression_type(dense_index.expression_slot(call_expr).unwrap(), TypeId::U32);
-        prepared.register_monomorphic_specialization(
-            machine_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, machine_sym);
 
-        let elaboration = lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
-        .expect("machine invoking callable parameter must lower cleanly");
+        let elaboration =
+            lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+                .expect("machine invoking callable parameter must lower cleanly");
         let envelope = elaboration
             .module
             .execution
@@ -6264,13 +5429,7 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     // trait Other { machine apply(value: u32) -> u32; }
     let inc_param_ty = make_named_type(&mut syntax, "u32");
     let inc_ret_ty = make_named_type(&mut syntax, "u32");
-    let inc_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 1),
-            type_reference: inc_param_ty,
-            ..Default::default()
-        });
+    let inc_param = make_param(&mut syntax, "value", 1, inc_param_ty);
     let inc_params = push_params(&mut syntax, &[inc_param]);
     let inc_sig = syntax
         .items
@@ -6300,13 +5459,7 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
 
     let other_param_ty = make_named_type(&mut syntax, "u32");
     let other_ret_ty = make_named_type(&mut syntax, "u32");
-    let other_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 4),
-            type_reference: other_param_ty,
-            ..Default::default()
-        });
+    let other_param = make_param(&mut syntax, "value", 4, other_param_ty);
     let other_params = push_params(&mut syntax, &[other_param]);
     let other_sig = syntax
         .items
@@ -6338,13 +5491,7 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     // machine rebind(source: Increment) -> Other { Other { apply: source.apply } }
     let src_param_ty = make_named_type(&mut syntax, "Increment");
     let ret_ty = make_named_type(&mut syntax, "Other");
-    let src_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("source", 10),
-            type_reference: src_param_ty,
-            ..Default::default()
-        });
+    let src_param = make_param(&mut syntax, "source", 10, src_param_ty);
     let fn_params = push_params(&mut syntax, &[src_param]);
     let src_expr = make_name_expr(&mut syntax, &["source"]);
     let member_expr = syntax.expressions.insert_member_expression(
@@ -6406,53 +5553,19 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     let inc_ty = typed.type_pool.intern_data(inc_sym.raw());
     let other_ty = typed.type_pool.intern_data(other_sym.raw());
     let callable_ty = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(inc_param_ty).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(inc_ret_ty).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(other_param_ty).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(other_ret_ty).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(src_param_ty).unwrap(),
-        inc_ty,
-    );
+    bind_type(&mut typed, &dense_index, inc_param_ty, TypeId::U32);
+    bind_type(&mut typed, &dense_index, inc_ret_ty, TypeId::U32);
+    bind_type(&mut typed, &dense_index, other_param_ty, TypeId::U32);
+    bind_type(&mut typed, &dense_index, other_ret_ty, TypeId::U32);
+    bind_type(&mut typed, &dense_index, src_param_ty, inc_ty);
     typed.bind_type_reference_type(dense_index.type_reference_slot(ret_ty).unwrap(), other_ty);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(other_type_ref).unwrap(),
-        other_ty,
-    );
+    bind_type(&mut typed, &dense_index, other_type_ref, other_ty);
     typed.bind_expression_type(dense_index.expression_slot(src_expr).unwrap(), inc_ty);
-    typed.bind_expression_type(
-        dense_index.expression_slot(member_expr).unwrap(),
-        callable_ty,
-    );
+    bind_expr(&mut typed, &dense_index, member_expr, callable_ty);
     typed.bind_expression_type(dense_index.expression_slot(struct_lit).unwrap(), other_ty);
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let result = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    });
+    let result = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None);
     assert!(
         result.is_err(),
         "rebinding a nominal trait callable `source.apply` into another trait `Other` must be refused fail-closed"
@@ -6563,40 +5676,17 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         .intern_generic_instance(u_sym.raw(), &[const_13_ty.raw()]);
     let cell_ty = typed.type_pool.intern_data(cell_sym.raw());
 
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u32_ref).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(f64_ref).unwrap(),
-        TypeId::F64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(atomic_u32_ref).unwrap(),
-        atomic_u32_ty,
-    );
+    bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
+    bind_type(&mut typed, &dense_index, f64_ref, TypeId::F64);
+    bind_type(&mut typed, &dense_index, atomic_u32_ref, atomic_u32_ty);
     typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
     typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
     typed.bind_symbol_type(cell_sym.raw(), cell_ty);
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
     use symbol_resolved_trees::side_table::IntrinsicDeclaration;
     assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
-        .is_err(),
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None).is_err(),
         "unregistered names must not acquire builtin representation"
     );
     resolved.intrinsics.extend([
@@ -6604,15 +5694,8 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         (u_sym, IntrinsicDeclaration::Unsigned),
     ]);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("Atomic<u32> and u<13> must lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("Atomic<u32> and u<13> must lower cleanly");
     assert!(
         elaboration
             .module
@@ -6630,15 +5713,8 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         .intern_generic_instance(u_sym.raw(), &[const_0_ty.raw()]);
     typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u0_ty);
     typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u0_ty);
-    let refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect_err("u<0> must fail closed as invalid bit width");
+    let refusal = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect_err("u<0> must fail closed as invalid bit width");
     assert_eq!(
         refusal.reason,
         terminal_check_tables::RefusalReason::Unsupported
@@ -6650,19 +5726,9 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     let atomic_f64_ty = typed
         .type_pool
         .intern_generic_instance(atomic_sym.raw(), &[TypeId::F64.raw()]);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(atomic_u32_ref).unwrap(),
-        atomic_f64_ty,
-    );
-    let atomic_refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect_err("Atomic<f64> must fail closed");
+    bind_type(&mut typed, &dense_index, atomic_u32_ref, atomic_f64_ty);
+    let atomic_refusal = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect_err("Atomic<f64> must fail closed");
     assert_eq!(
         atomic_refusal.reason,
         terminal_check_tables::RefusalReason::Unsupported
@@ -6739,13 +5805,7 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
         .type_references
         .insert_constrained(i64_ref, wrap_constraints);
 
-    let ch_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("ch", 2),
-            type_reference: i32_ref,
-            ..Default::default()
-        });
+    let ch_param = make_param(&mut syntax, "ch", 2, i32_ref);
     let fn_params = push_params(&mut syntax, &[ch_param]);
     let ch_subj = make_name_expr(&mut syntax, &["ch"]);
     let lit_32 = syntax.expressions.insert(ExpressionNode::Integer(
@@ -6849,45 +5909,19 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let f_sym = SymbolId::new(1).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, f_sym);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(i32_ref).unwrap(),
-        TypeId::I32,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(i64_ref).unwrap(),
-        TypeId::I64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(i64_wrapping_ref).unwrap(),
-        TypeId::I64,
-    );
+    bind_type(&mut typed, &dense_index, i32_ref, TypeId::I32);
+    bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
+    bind_type(&mut typed, &dense_index, i64_wrapping_ref, TypeId::I64);
     typed.bind_expression_type(dense_index.expression_slot(ch_subj).unwrap(), TypeId::I32);
-    typed.bind_expression_type(
-        dense_index.expression_slot(ch_for_cast).unwrap(),
-        TypeId::I32,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(cast_widened).unwrap(),
-        TypeId::I64,
-    );
+    bind_expr(&mut typed, &dense_index, ch_for_cast, TypeId::I32);
+    bind_expr(&mut typed, &dense_index, cast_widened, TypeId::I64);
     typed.bind_expression_type(dense_index.expression_slot(cast_zero).unwrap(), TypeId::I64);
-    prepared.register_monomorphic_specialization(
-        f_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, f_sym);
 
-    let lowered = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("combined width+policy cast and integer-literal scalar dispatch must lower cleanly");
+    let lowered = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect(
+            "combined width+policy cast and integer-literal scalar dispatch must lower cleanly",
+        );
     assert_eq!(lowered.module.machines.len(), 1);
 }
 
@@ -6994,31 +6028,12 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
     );
     let stepper_ty = typed.type_pool.intern_data(stepper_sym.raw());
     typed.bind_type_reference_type(dense_index.type_reference_slot(s_ref).unwrap(), s_param_ty);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(mut_s_ref).unwrap(),
-        mut_s_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(stepper_ref).unwrap(),
-        stepper_ty,
-    );
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    bind_type(&mut typed, &dense_index, mut_s_ref, mut_s_ty);
+    bind_type(&mut typed, &dense_index, stepper_ref, stepper_ty);
+    reg_mono(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("existential `data Stepper<some S>` must lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("existential `data Stepper<some S>` must lower cleanly");
     assert!(
         elaboration
             .module
@@ -7099,13 +6114,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
     let box_ty = neg_typed.type_pool.intern_data(box_sym.raw());
     neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(t_ref).unwrap(), t_param_ty);
     neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(box_ref).unwrap(), box_ty);
-    neg_prepared.register_monomorphic_specialization(
-        neg_machine_sym.raw(),
-        0,
-        false,
-        0,
-        neg_dense.expressions.len() as u32,
-    );
+    reg_mono(&mut neg_prepared, &neg_dense, neg_machine_sym);
     let refusal = lower_from_side_tables(SideTableLoweringInput {
         syntax: &neg_syntax,
         dense_index: &neg_dense,
@@ -7355,23 +6364,11 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         .intern_reference(arr4_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
 
     typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(arr_count_ref).unwrap(),
-        arr_count_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ref_arr_count).unwrap(),
-        ref_arr_count_ty,
-    );
+    bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
+    bind_type(&mut typed, &dense_index, arr_count_ref, arr_count_ty);
+    bind_type(&mut typed, &dense_index, ref_arr_count, ref_arr_count_ty);
     typed.bind_type_reference_type(dense_index.type_reference_slot(arr4_ref).unwrap(), arr4_ty);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ref_arr4).unwrap(),
-        ref_arr4_ty,
-    );
+    bind_type(&mut typed, &dense_index, ref_arr4, ref_arr4_ty);
     typed.bind_expression_type(dense_index.expression_slot(arg1).unwrap(), ref_arr4_ty);
     typed.bind_expression_type(dense_index.expression_slot(arg2).unwrap(), ref_arr4_ty);
     typed.bind_expression_type(dense_index.expression_slot(call1).unwrap(), TypeId::U64);
@@ -7397,15 +6394,8 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         ));
     }
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("explicit `CText::length::<4>` and inferred `CText::length` must both lower");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("explicit `CText::length::<4>` and inferred `CText::length` must both lower");
     assert_eq!(
         elaboration.module.interfaces.boundary_machines.len(),
         1,
@@ -7520,13 +6510,7 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
             },
             bounds: DataProperties::default(),
         });
-        let moments_param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("moments", 5),
-                type_reference: ref_arr,
-                ..Default::default()
-            });
+        let moments_param = make_param(&mut syntax, "moments", 5, ref_arr);
         let params = push_params(&mut syntax, &[moments_param]);
         let zero = syntax
             .expressions
@@ -7566,19 +6550,10 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
             )
             .expect("intern const-param array");
         let ref_arr_ty = typed.type_pool.intern_reference(arr_ty, 0);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(i64_ref).unwrap(),
-            TypeId::I64,
-        );
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u64_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
+        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
         typed.bind_type_reference_type(dense_index.type_reference_slot(arr_ref).unwrap(), arr_ty);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(ref_arr).unwrap(),
-            ref_arr_ty,
-        );
+        bind_type(&mut typed, &dense_index, ref_arr, ref_arr_ty);
         typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::I64);
 
         // An unrelated declaration next to Count must never override its argument
@@ -7600,14 +6575,7 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
             0,
             dense_index.expressions.len() as u32,
         );
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let lowered = build_case(Some(PreparedConstValue::Uint(5)))
@@ -7791,25 +6759,13 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         resolved.bind_item_symbol(&dense_index, parent_item, parent_sym);
         resolved.bind_expression_symbol(&dense_index, call_up, up_sym);
         resolved.bind_expression_symbol(&dense_index, call_up_from_parent, up_sym);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u64_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
         typed.bind_expression_type(dense_index.expression_slot(cb_zero).unwrap(), TypeId::U64);
         typed.bind_expression_type(dense_index.expression_slot(call_up).unwrap(), TypeId::U64);
-        typed.bind_expression_type(
-            dense_index.expression_slot(call_up_from_parent).unwrap(),
-            TypeId::U64,
-        );
+        bind_expr(&mut typed, &dense_index, call_up_from_parent, TypeId::U64);
 
         let cb_tag = prepared_source::side_table::encode_spec_symbol(cb_sym.raw()).unwrap();
-        prepared.register_monomorphic_specialization(
-            cb_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, cb_sym);
         let parent_spec = prepared
             .register_specialization(
                 parent_sym.raw(),
@@ -7843,14 +6799,14 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
             prepared_source::side_table::PreparedCallTarget::Machine { spec_id: up_spec },
         );
 
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: Some(parent_spec),
-        })
+        lower_with_spec(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &typed,
+            &prepared,
+            Some(parent_spec),
+        )
     };
 
     // Positive: `terminates?` parent + nested unranked cycle stays Silent and lowers cleanly.
@@ -7930,13 +6886,7 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         access: language_core::ReferenceAccess::Shared,
         lifetime: None,
     });
-    let gate_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("gate", 12),
-            type_reference: ref_gate_sel,
-            ..Default::default()
-        });
+    let gate_param = make_param(&mut syntax, "gate", 12, ref_gate_sel);
     let gate_params = push_params(&mut syntax, &[gate_param]);
     let gate_name = make_name_expr(&mut syntax, &["gate"]);
     let gate_code = syntax.expressions.insert_member_expression(
@@ -8073,39 +7023,15 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
     );
 
     typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(read_ret_u8).unwrap(),
-        TypeId::U8,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(main_ret_u8).unwrap(),
-        TypeId::U8,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(gate_sel_ref).unwrap(),
-        gate_sel_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ref_gate_sel).unwrap(),
-        ref_gate_sel_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(gate_zero_ref).unwrap(),
-        gate_zero_ty,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(gate_name).unwrap(),
-        ref_gate_sel_ty,
-    );
+    bind_type(&mut typed, &dense_index, read_ret_u8, TypeId::U8);
+    bind_type(&mut typed, &dense_index, main_ret_u8, TypeId::U8);
+    bind_type(&mut typed, &dense_index, gate_sel_ref, gate_sel_ty);
+    bind_type(&mut typed, &dense_index, ref_gate_sel, ref_gate_sel_ty);
+    bind_type(&mut typed, &dense_index, gate_zero_ref, gate_zero_ty);
+    bind_expr(&mut typed, &dense_index, gate_name, ref_gate_sel_ty);
     typed.bind_expression_type(dense_index.expression_slot(gate_code).unwrap(), TypeId::U8);
-    typed.bind_expression_type(
-        dense_index.expression_slot(value_expr).unwrap(),
-        gate_zero_ty,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(borrow_value).unwrap(),
-        ref_gate_zero_ty,
-    );
+    bind_expr(&mut typed, &dense_index, value_expr, gate_zero_ty);
+    bind_expr(&mut typed, &dense_index, borrow_value, ref_gate_zero_ty);
     typed.bind_expression_type(dense_index.expression_slot(call_read).unwrap(), TypeId::U8);
 
     let main_spec = prepared
@@ -8134,14 +7060,14 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         PreparedCallTarget::Machine { spec_id: read_spec },
     );
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: Some(main_spec),
-    })
+    let elaboration = lower_with_spec(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &typed,
+        &prepared,
+        Some(main_spec),
+    )
     .expect("read_gate<Selected=0>(@Gate<0>) must share a single StructuralTypeId");
 
     let read_gate_param_ty = elaboration
@@ -8236,26 +7162,10 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
             resolved.bind_type_symbol(&dense_index, invoke_ref, trait_sym);
         }
         resolved.bind_item_symbol(&dense_index, run_item, run_sym);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u64_ref).unwrap(),
-            TypeId::U64,
-        );
+        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
         typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::U64);
-        prepared.register_monomorphic_specialization(
-            run_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
+        reg_mono(&mut prepared, &dense_index, run_sym);
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let lowered = build_case("HostIo")
@@ -8308,13 +7218,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             .type_references
             .append_type_reference_handle(invoke_ref);
         let callback_type = make_named_type(&mut syntax, "Callback");
-        let callback_param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("selected", 5),
-                type_reference: callback_type,
-                ..Default::default()
-            });
+        let callback_param = make_param(&mut syntax, "selected", 5, callback_type);
         let parameters = push_params(&mut syntax, &[callback_param]);
         let callback_ref = make_named_type(&mut syntax, "selected");
         syntax
@@ -8365,10 +7269,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
         let callable = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(callback_type).unwrap(),
-            callable,
-        );
+        bind_type(&mut typed, &dense_index, callback_type, callable);
         let leaf_sym = SymbolId::new(1).unwrap();
         let outer_sym = SymbolId::new(2).unwrap();
         let entry_sym = SymbolId::new(3).unwrap();
@@ -8377,23 +7278,11 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
         resolved.bind_type_symbol(&dense_index, reach_ref, leaf_sym);
         resolved.bind_type_symbol(&dense_index, invoke_ref, leaf_sym);
-        prepared.register_monomorphic_specialization(
-            entry_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, entry_sym);
 
-        let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
-        .expect("boundary trait lowering must succeed");
+        let mut elaboration =
+            lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+                .expect("boundary trait lowering must succeed");
 
         let boundary_id = elaboration
             .module
@@ -8668,26 +7557,11 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
 
         let opaque_ty = typed.type_pool.intern_data(opaque_sym.raw());
         let carrier_ty = typed.type_pool.intern_data(carrier_sym.raw());
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(u32_ref).unwrap(),
-            TypeId::U32,
-        );
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(opaque_ref).unwrap(),
-            opaque_ty,
-        );
-        typed.bind_type_reference_type(
-            dense_index.type_reference_slot(carrier_ref).unwrap(),
-            carrier_ty,
-        );
+        bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
+        bind_type(&mut typed, &dense_index, opaque_ref, opaque_ty);
+        bind_type(&mut typed, &dense_index, carrier_ref, carrier_ty);
         typed.bind_expression_type(dense_index.expression_slot(value_expr).unwrap(), opaque_ty);
-        prepared.register_monomorphic_specialization(
-            machine_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, machine_sym);
 
         let identity_encoding = b"side-table-opaque-test".to_vec();
         let (application_report_fingerprint, conformance_application_commitment) =
@@ -8805,15 +7679,7 @@ fn module_qualified_contract_membership_domain_twins() {
         let lit_5 = syntax
             .expressions
             .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
-        let pred = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                operator: BinaryOperator::LessOrEqual,
-                left: self_ref,
-                right: lit_5,
-                policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                negation: false,
-            }));
+        let pred = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_ref, lit_5);
         let domain_fact = syntax
             .items
             .append_proof_fact(syntax_trees::item::ProofFact::Expression(pred));
@@ -8903,31 +7769,15 @@ fn module_qualified_contract_membership_domain_twins() {
         resolved.bind_item_symbol(&dense_index, data_item, data_sym);
         resolved.bind_item_symbol(&dense_index, main_item, main_sym);
         for ty_ref in [u64_carrier, u64_field_ty] {
-            typed.bind_type_reference_type(
-                dense_index.type_reference_slot(ty_ref).unwrap(),
-                TypeId::U64,
-            );
+            bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
         }
         for expr in [self_ref, lit_5, self_value] {
             typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
         }
         typed.bind_expression_type(dense_index.expression_slot(pred).unwrap(), TypeId::BOOL);
-        prepared.register_monomorphic_specialization(
-            main_sym.raw(),
-            0,
-            false,
-            0,
-            dense_index.expressions.len() as u32,
-        );
+        reg_mono(&mut prepared, &dense_index, main_sym);
 
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        })
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     // Positive twin: module-qualified domain `|mod_alias|::Small` resolves and lowers its fact.
@@ -9011,10 +7861,7 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
     let boxed_ref_t_ty = typed
         .type_pool
         .intern_generic_instance(boxed_sym.raw(), &[ref_t_ty.raw()]);
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(a_field_ty).unwrap(),
-        param_a_ty,
-    );
+    bind_type(&mut typed, &dense_index, a_field_ty, param_a_ty);
 
     let machine = super::MachineId::new(1).unwrap();
 
@@ -9086,22 +7933,10 @@ fn qualify_resolves_module_qualified_domain_constraint_twins() {
     let domain_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
     assert!(resolved.bind_constraint_domain(&dense_index, qualified_ref, 0, domain_sym));
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_carrier).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_base).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(qualified_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(missing_ref).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, u64_carrier, TypeId::U64);
+    bind_type(&mut typed, &dense_index, u64_base, TypeId::U64);
+    bind_type(&mut typed, &dense_index, qualified_ref, TypeId::U64);
+    bind_type(&mut typed, &dense_index, missing_ref, TypeId::U64);
 
     let mut ctx = super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
     ctx.bind_symbol_item(domain_sym.raw(), domain_item);
@@ -9207,13 +8042,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
     // machine entry(storage: LayoutStorage<PortableByte, SignedByte>) -> u64 { 0 }
     let param_ty = make_named_type(&mut syntax, "LayoutStorage");
     let u64_ret = make_named_type(&mut syntax, "u64");
-    let param_storage = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("storage", 45),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param_storage = make_param(&mut syntax, "storage", 45, param_ty);
     let params = push_params(&mut syntax, &[param_storage]);
     let zero_expr = syntax
         .expressions
@@ -9270,18 +8099,9 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         .type_pool
         .intern_generic_instance(layout_storage_sym.raw(), &[value_ty.raw(), policy_ty.raw()]);
 
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(value_field_ty).unwrap(),
-        TypeId::I8,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(param_ty).unwrap(),
-        layout_storage_ty,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ret).unwrap(),
-        TypeId::U64,
-    );
+    bind_type(&mut typed, &dense_index, value_field_ty, TypeId::I8);
+    bind_type(&mut typed, &dense_index, param_ty, layout_storage_ty);
+    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
 
     // Populate realizations in unsorted order with a duplicate target.
@@ -9339,15 +8159,8 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         dense_index.expressions.len() as u32,
     );
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("lowering unsorted target layout realizations should succeed");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("lowering unsorted target layout realizations should succeed");
 
     assert_eq!(
         elaboration.module.layouts.target_layout_applications.len(),
@@ -9754,13 +8567,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
 
     let param_ty = make_named_type(&mut syntax, "Outer");
     let ret_ty = make_named_type(&mut syntax, "u64");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("v", 60),
-            type_reference: param_ty,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "v", 60, param_ty);
     let params = push_params(&mut syntax, &[param]);
 
     // Mirror Stage 01 `rewrite_row_bindings`: arm body reads `SavedSubject.inner.x`.
@@ -9875,53 +8682,19 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
 
     let inner_type = typed.type_pool.intern_data(inner_sym.raw());
     let outer_type = typed.type_pool.intern_data(outer_sym.raw());
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(u64_ty).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(inner_ty_ref).unwrap(),
-        inner_type,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(param_ty).unwrap(),
-        outer_type,
-    );
-    typed.bind_type_reference_type(
-        dense_index.type_reference_slot(ret_ty).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(subject_expr).unwrap(),
-        outer_type,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(saved_subject).unwrap(),
-        outer_type,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(inner_member).unwrap(),
-        inner_type,
-    );
+    bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
+    bind_type(&mut typed, &dense_index, inner_ty_ref, inner_type);
+    bind_type(&mut typed, &dense_index, param_ty, outer_type);
+    bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, subject_expr, outer_type);
+    bind_expr(&mut typed, &dense_index, saved_subject, outer_type);
+    bind_expr(&mut typed, &dense_index, inner_member, inner_type);
     typed.bind_expression_type(dense_index.expression_slot(x_member).unwrap(), TypeId::U64);
-    typed.bind_expression_type(
-        dense_index.expression_slot(fallback_zero).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_expression_type(
-        dense_index.expression_slot(match_expr).unwrap(),
-        TypeId::U64,
-    );
+    bind_expr(&mut typed, &dense_index, fallback_zero, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, match_expr, TypeId::U64);
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("parser-rewritten match destructuring of affine sum should lower cleanly");
+    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        .expect("parser-rewritten match destructuring of affine sum should lower cleanly");
 
     // Ensure no spurious duplicate local slot was allocated to move `inner` out of `v`
     // before `SavedSubject.inner.x` reads it.
@@ -10235,23 +9008,11 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     resolved.bind_type_symbol(&dense_index, reach_alpha, alpha_sym);
     resolved.bind_type_symbol(&dense_index, invoke_zeta, zeta_sym);
     resolved.bind_type_symbol(&dense_index, invoke_alpha, alpha_sym);
-    prepared.register_monomorphic_specialization(
-        entry_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    reg_mono(&mut prepared, &dense_index, entry_sym);
 
-    let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("boundary trait lowering must succeed");
+    let mut elaboration =
+        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+            .expect("boundary trait lowering must succeed");
 
     let boundary_id = elaboration
         .module
