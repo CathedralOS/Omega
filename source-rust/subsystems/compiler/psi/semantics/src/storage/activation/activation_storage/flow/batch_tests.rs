@@ -18,12 +18,12 @@ fn machine(id: u64) -> TerminalMachine {
         id: MachineId::new(id).unwrap(),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block,
         blocks: vec![Block::plain(
             block,
@@ -32,7 +32,8 @@ fn machine(id: u64) -> TerminalMachine {
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: None,
@@ -258,7 +259,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
 
     let block_with_ops = |id: BlockId, operations: Vec<Operation>, terminator: Terminator| {
         let mut block = Block::plain(id, Vec::new(), terminator);
-        block.operations = operations;
+        block.operations = operations.into();
         block
     };
     let jump = |edge: u64, target: BlockId| Terminator::Jump {
@@ -317,7 +318,8 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
                 cleanup_actions: Vec::new(),
             },
         ),
-    ];
+    ]
+    .into();
 
     // Machine 2: claim escapes cycle to exit_block where it is released.
     let mut escaping_machine = machine(2);
@@ -344,7 +346,8 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
                 cleanup_actions: Vec::new(),
             },
         ),
-    ];
+    ]
+    .into();
 
     module.machines = vec![in_cycle_machine, escaping_machine];
     let prepared = ModuleActivationFlow::new(&module).expect("valid activation module");

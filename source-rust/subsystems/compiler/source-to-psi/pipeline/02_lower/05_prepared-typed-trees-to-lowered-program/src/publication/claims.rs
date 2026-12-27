@@ -679,20 +679,20 @@ mod tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        block.operations = ops;
+        block.operations = ops.into();
         TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
             id: id::<MachineId>(machine_id),
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: id::<BlockId>(1),
-            blocks: vec![block],
+            blocks: vec![block].into(),
             contract: MachineContract::empty(id(machine_id)),
         }
     }

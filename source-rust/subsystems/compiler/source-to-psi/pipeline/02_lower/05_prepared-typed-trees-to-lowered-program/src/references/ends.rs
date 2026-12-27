@@ -337,7 +337,7 @@ pub(crate) fn install(
                 before = ProgramPoint::AfterOperation(operation.id);
                 operations.push(operation);
             }
-            block.operations = operations;
+            block.operations = operations.into();
         }
         relocate_machine_points(machine_tables, &mut relocated);
         if ends.next().is_some() {

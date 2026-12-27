@@ -22,6 +22,7 @@ mod calls;
 #[path = "effect-contracts/effect_contracts.rs"]
 pub mod effect_contracts;
 mod machine;
+mod module_slab;
 mod operation;
 mod operations;
 mod primitives;
@@ -30,6 +31,7 @@ mod terminator;
 
 pub(crate) use calls::{call_contexts, invocations};
 pub use calls::{direct_calls, generic_calls};
+pub use module_slab::{ModuleSlab, SlabRange};
 use operations::{operands, operation_result};
 pub(crate) use operations::{record_field, scalar_case_field};
 pub(crate) use primitives::{atomic, float_result_policy, register_access, trapping_integer};

@@ -9,7 +9,7 @@ pub struct AcceptedClosure {
     pub(crate) elaboration: Elaboration, // Lowered module and checking tables after Stage 06 acceptance.
     pub(crate) discharge: Discharge,     // Per-machine verdicts and deferred advisory inputs.
     pub(crate) seals: Vec<ObligationEvidenceSeal>, // Emitted operation seals; empty in check-only mode.
-    pub(crate) optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>, // Present only when Pass 2 re-verified an optimized closure.
+    pub(crate) optimization: Option<terminal_codec::PendingOptimization>, // Present only when Pass 2 re-verified an optimized closure.
     pub(crate) semantic_facts: Option<checked_program::CheckedSemanticFacts>, // Populated only under opt-in fact accounting; `None` on default builds.
 }
 
@@ -24,7 +24,7 @@ impl AcceptedClosure {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
+    pub fn optimization(&self) -> Option<&terminal_codec::PendingOptimization> {
         self.optimization.as_ref()
     }
 

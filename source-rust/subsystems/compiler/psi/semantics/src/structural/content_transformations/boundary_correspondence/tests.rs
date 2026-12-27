@@ -87,7 +87,8 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: MachineContract {
             structural_parameters: vec![
                 formal.clone(),
@@ -100,15 +101,15 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
             content_entry_claims: entries.to_vec(),
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
-        call_formations: Vec::new(),
+        call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
     };
     let matches = |module: &TerminalModule,
                    machine: &TerminalMachine,

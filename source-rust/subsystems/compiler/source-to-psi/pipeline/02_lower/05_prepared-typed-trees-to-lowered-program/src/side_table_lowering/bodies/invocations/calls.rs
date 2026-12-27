@@ -8,7 +8,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn exact_shift_call(
         &mut self,
         handle: ExpressionHandle,
-        call: &syntax_trees::expression::TableCallExpression,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         use prepared_source::side_table::PreparedCallTarget;
@@ -30,6 +29,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(None);
         };
+        let call = self.context.syntax.expressions.call(handle);
         let arguments = self
             .context
             .syntax
@@ -183,7 +183,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn lower_call_expression(
         &mut self,
         handle: ExpressionHandle,
-        call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         expected: Option<ValueType>,
         suspension_position: bool,
@@ -191,7 +190,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         self.lower_call_row(
             handle,
-            (call, None),
+            None,
             result_type,
             expected,
             suspension_position,
@@ -202,15 +201,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn lower_call_row(
         &mut self,
         handle: ExpressionHandle,
-        (call, closed_row): (&syntax_trees::expression::TableCallExpression, Option<u64>),
+        closed_row: Option<u64>,
         result_type: Option<ValueType>,
         expected: Option<ValueType>,
         suspension_position: bool,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if let Some(shift) = self.exact_shift_call(handle, call, source)? {
+        if let Some(shift) = self.exact_shift_call(handle, source)? {
             return Ok(shift);
         }
+        let call = self.context.syntax.expressions.call(handle);
         if let Some(theorem_expr) = self.try_lower_theorem_param_call(call, source)? {
             return Ok(theorem_expr);
         }
@@ -221,23 +221,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .core_observation(self.machine_id, handle, call)?
         {
+            let arguments = self
+                .context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments);
             if let symbol_resolved_trees::side_table::CoreObservation::Collection(primitive) =
                 operation
             {
-                let arguments = self
-                    .context
-                    .syntax
-                    .expressions
-                    .expression_handles(call.arguments);
                 return self.collection_call(handle, primitive, arguments, result_type, source);
             }
-            return self.lower_core_observation(operation, call, source);
+            return self.lower_core_observation(operation, arguments, source);
         }
-        if let Some(layout_expr) = self.try_lower_data_layout_query(handle, call, source)? {
+        if let Some(layout_expr) = self.try_lower_data_layout_query(handle, source)? {
             return Ok(layout_expr);
         }
         if let Some(code_layout_expr) =
-            self.try_lower_native_code_layout_query(handle, call, result_type, expected, source)?
+            self.try_lower_native_code_layout_query(handle, result_type, expected, source)?
         {
             return Ok(code_layout_expr);
         }
@@ -565,7 +565,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         };
                         let row = self.lower_call_row(
                             handle,
-                            (call, Some(value)),
+                            Some(value),
                             result_type,
                             expected,
                             suspension_position,
@@ -576,7 +576,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Membership in the declared disjunction leaves exactly one remaining row.
                     let remaining = self.lower_call_row(
                         handle,
-                        (call, Some(last)),
+                        Some(last),
                         result_type,
                         expected,
                         suspension_position,
@@ -1355,8 +1355,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if member.member.as_str(context.syntax) != "qualified" {
                         return;
                     }
-                    let ExpressionNode::Call(carrier_call) =
-                        context.syntax.expressions.expression(member.receiver)
+                    let Some(carrier_call) =
+                        context.syntax.expressions.call_if_present(member.receiver)
                     else {
                         return;
                     };

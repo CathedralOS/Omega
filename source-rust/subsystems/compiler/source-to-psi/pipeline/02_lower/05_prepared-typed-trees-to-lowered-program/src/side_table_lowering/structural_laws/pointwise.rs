@@ -42,9 +42,7 @@ fn predicate(context: &SideTableContext<'_>, expression: ExpressionHandle) -> Op
         };
         inner = *value;
     }
-    let ExpressionNode::Call(call) = syntax.expressions.expression(inner) else {
-        return None;
-    };
+    let call = syntax.expressions.call_if_present(inner)?;
     let [argument] = syntax.expressions.expression_handles(call.arguments) else {
         return None;
     };
@@ -208,9 +206,7 @@ pub(super) fn append(
             let StatementNode::Call(step) = syntax.statements.statement(*statement) else {
                 return None;
             };
-            let ExpressionNode::Call(call) = syntax.expressions.expression(step.expression) else {
-                return None;
-            };
+            let call = syntax.expressions.call_if_present(step.expression)?;
             let [actual, at] = syntax.expressions.expression_handles(call.arguments) else {
                 return None;
             };

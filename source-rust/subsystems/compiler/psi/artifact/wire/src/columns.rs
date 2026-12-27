@@ -8,6 +8,29 @@ pub(crate) const BLOCKS: usize = 4;
 pub(crate) const OPERATIONS: usize = 5;
 pub(crate) type Tables<T> = [T; 6];
 
+/// Same roster and bounded decode as a wire List, with a borrowed range on write.
+pub(crate) struct RangeField<Element>(std::marker::PhantomData<Element>);
+
+impl<Row, Element: crate::wire_fields::Field<Row>>
+    crate::wire_fields::Field<terminal_psi::SlabRange<Row>> for RangeField<Element>
+{
+    fn write(
+        writer: &mut crate::Writer,
+        rows: &terminal_psi::SlabRange<Row>,
+    ) -> Result<(), CodecError> {
+        writer.len("wire roster", rows.len())?;
+        for row in rows {
+            Element::write(writer, row)?;
+        }
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::SlabRange<Row>, CodecError> {
+        <crate::wire_fields::List<Element> as crate::wire_fields::Field<Vec<Row>>>::read(reader)
+            .map(Into::into)
+    }
+}
+
 // The digest uses the original interleaved record. Publication stores only
 // the child count in the parent and advances the next table in row order.
 macro_rules! split_record {
@@ -41,7 +64,7 @@ macro_rules! split_record {
             $(let $before = <$first as Field<_>>::read(reader)?;)*
             let count = reader.count()? as usize;
             $(let $after = <$last as Field<_>>::read(reader)?;)*
-            let $children = crate::columns::rows(tables, crate::columns::$next, count, $read_child)?;
+            let $children = crate::columns::rows(tables, crate::columns::$next, count, $read_child)?.into();
             Ok($model { $($before,)* $children, $($after,)* })
         }
     };

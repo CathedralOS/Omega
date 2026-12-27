@@ -1459,21 +1459,21 @@ mod tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        block.operations = ops;
+        block.operations = ops.into();
 
         let mut handler = TerminalMachine {
             id: handler_id,
             assembly_target_requirement: RegisterTargetApplicability::Any,
             attachment: None,
             ranked_scc: None,
-            structural_places,
-            call_formations: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: structural_places.into(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block_id,
-            blocks: vec![block],
+            blocks: vec![block].into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         handler.parameter_order = vec![BoundaryParameterKind::Structural];

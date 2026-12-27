@@ -66,7 +66,7 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
         next_operation_id += 3;
         obligations.push((addition_operation_id, obligation_id));
     }
-    body.blocks[0].operations = operations;
+    body.blocks[0].operations = operations.into();
     let goals = MachineEvidenceGoals::new(
         &body,
         &module,
@@ -380,7 +380,8 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
                 obligation,
             },
         ),
-    ];
+    ]
+    .into();
     let mut module = TerminalModule::for_entry(machine_id);
     module.machines.push(machine);
 

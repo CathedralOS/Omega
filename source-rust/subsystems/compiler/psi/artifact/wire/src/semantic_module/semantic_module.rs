@@ -125,6 +125,17 @@ pub(crate) fn encode_execution_module(module: &TerminalModule) -> Result<Vec<u8>
     encode_closed_execution_module(module).map(|(bytes, _)| bytes)
 }
 
+/// Validate publication and collect closed types without packing a wire image.
+pub fn close_execution_module(
+    module: &TerminalModule,
+) -> Result<crate::ClosedTypeCatalog, CodecError> {
+    scalar_qualification_wire::validate(&module.types.scalar_qualifications)?;
+    validate_canonical_order(module)?;
+    let mut types = module_wire::close_types(module)?;
+    types.record_callables(module);
+    Ok(types)
+}
+
 pub fn encode_closed_execution_module(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {

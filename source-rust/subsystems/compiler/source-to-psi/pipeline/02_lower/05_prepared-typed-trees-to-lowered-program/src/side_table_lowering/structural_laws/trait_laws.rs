@@ -408,7 +408,7 @@ pub(super) fn append_abstract_trait_law(
                         supported = false;
                         break;
                     };
-                    let ExpressionNode::Call(call) = syntax.expressions.expression(*expr_h) else {
+                    let Some(call) = syntax.expressions.call_if_present(*expr_h) else {
                         supported = false;
                         break;
                     };
@@ -520,7 +520,7 @@ pub(super) fn append_abstract_trait_law(
     let mut premises = Vec::new();
     let mut conclusions = Vec::new();
     for (kind, expr_h) in info.facts {
-        let ExpressionNode::Call(call) = syntax.expressions.expression(expr_h) else {
+        let Some(call) = syntax.expressions.call_if_present(expr_h) else {
             return Err(invalid());
         };
         if !(super::super::contracts::is_identity(context, expr_h, call)) {
@@ -554,7 +554,7 @@ pub(super) fn append_abstract_trait_law(
             StatementNode::Expression(expr) => *expr,
             _ => return Err(invalid()),
         };
-        let ExpressionNode::Call(call) = syntax.expressions.expression(call_expr) else {
+        let Some(call) = syntax.expressions.call_if_present(call_expr) else {
             return Err(invalid());
         };
         let (qualifier, method_name) =

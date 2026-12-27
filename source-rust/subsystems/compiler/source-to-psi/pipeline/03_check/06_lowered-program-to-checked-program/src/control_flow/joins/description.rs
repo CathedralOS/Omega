@@ -1589,7 +1589,7 @@ mod dominance_row_index_tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        block1.operations = vec![make_const(op1, v1), make_const(op2, v2)];
+        block1.operations = vec![make_const(op1, v1), make_const(op2, v2)].into();
 
         let block2 = Block::plain(
             b2,
@@ -1601,18 +1601,18 @@ mod dominance_row_index_tests {
         );
 
         let machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             id: machine_id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: b1,
-            blocks: vec![block1, block2],
+            blocks: vec![block1, block2].into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
 

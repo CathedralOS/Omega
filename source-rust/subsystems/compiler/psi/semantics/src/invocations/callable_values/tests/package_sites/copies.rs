@@ -295,6 +295,7 @@ fn exclusive_branches_can_observe_an_unchanged_input_and_its_copy() {
     let mut program = original_and_copy();
     let machine = &mut program.machines[0];
     let [copy, first, second, _] = std::mem::take(&mut machine.blocks[0].operations)
+        .into_vec()
         .try_into()
         .expect("copy, two projections, reconstruction");
     // Each branch returns independently. The two projections are never in
@@ -328,7 +329,7 @@ fn exclusive_branches_can_observe_an_unchanged_input_and_its_copy() {
                 cleanup_actions: vec![],
             },
         );
-        block.operations = ops;
+        block.operations = ops.into();
         machine.blocks.push(block);
     }
     check_package_sites(&program)

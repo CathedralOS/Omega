@@ -1260,13 +1260,14 @@ mod tests {
             structural_places: vec![terminal_psi::StructuralPlaceDeclaration {
                 id: place,
                 kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            call_formations: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
-            blocks: Vec::new(),
+            }]
+            .into(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            blocks: Default::default(),
             contract: terminal_psi::MachineContract::empty(ContractId::new(1).unwrap()),
         };
         machine

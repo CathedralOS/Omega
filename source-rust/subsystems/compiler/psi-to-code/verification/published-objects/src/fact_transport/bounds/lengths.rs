@@ -865,10 +865,7 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
         indices: vec![].into(),
         length_byte_offset: 8,
     };
-    let mut operations = Vec::with_capacity(header.operations.len() + 1);
-    operations.push(copy);
-    operations.append(&mut header.operations);
-    header.operations = operations;
+    header.operations.insert(0, copy);
     let mut lowered_instructions = Vec::with_capacity(instructions.len() + 1);
     lowered_instructions.push(lowered_copy);
     lowered_instructions.append(instructions);

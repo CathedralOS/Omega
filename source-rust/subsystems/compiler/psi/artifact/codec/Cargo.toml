@@ -20,6 +20,7 @@ terminal-psi = { path = "../.." }
 terminal-semantics = { path = "../../semantics" }
 terminal-wire = { path = "../wire" }
 
-[dev-dependencies]
 optimization = { path = "../optimization-selections" }
+
+[dev-dependencies]
 terminal-wire = { path = "../wire", features = ["test-support"] }

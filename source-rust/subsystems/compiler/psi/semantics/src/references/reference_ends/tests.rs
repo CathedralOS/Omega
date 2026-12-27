@@ -349,7 +349,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             cleanup_actions: Vec::new(),
         },
     );
-    entry_block.operations = vec![reborrow(op_init, p_in, p_init_sub)];
+    entry_block.operations = vec![reborrow(op_init, p_in, p_init_sub)].into();
 
     let mut loop_block = Block::plain(
         b_loop,
@@ -381,7 +381,8 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
         },
-    ];
+    ]
+    .into();
     let mut back_a_block = Block::plain(
         b_back_a,
         Vec::new(),
@@ -395,7 +396,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             cleanup_actions: Vec::new(),
         },
     );
-    back_a_block.operations = vec![reborrow(op_reborrow_a, p_a, p_sub_a)];
+    back_a_block.operations = vec![reborrow(op_reborrow_a, p_a, p_sub_a)].into();
 
     let check_b_block = Block::plain(
         b_check_b,
@@ -431,7 +432,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             cleanup_actions: Vec::new(),
         },
     );
-    back_b_block.operations = vec![back_b_op];
+    back_b_block.operations = vec![back_b_op].into();
 
     let mut exit_block = Block::plain(
         b_exit,
@@ -450,7 +451,8 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                 qualifications: Default::default(),
             }),
             OperationKind::BooleanConstant { value: true },
-        )];
+        )]
+        .into();
     }
 
     let mut machine = TerminalMachine {
@@ -498,12 +500,13 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                     structural_type: ref_ty,
                 },
             },
-        ],
-        block_entry_claims: Vec::new(),
-        call_formations: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        ]
+        .into(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: b_entry,
         blocks: vec![
             entry_block,
@@ -512,7 +515,8 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             check_b_block,
             back_b_block,
             exit_block,
-        ],
+        ]
+        .into(),
         contract: MachineContract {
             result: TerminalMachineResult::Unit,
             parameters: vec![
@@ -772,7 +776,8 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
             },
             storage: None,
         },
-    )];
+    )]
+    .into();
 
     let machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
@@ -791,14 +796,15 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
                     structural_type: ref_ty,
                 },
             },
-        ],
-        block_entry_claims: Vec::new(),
-        call_formations: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        ]
+        .into(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: b_entry,
-        blocks: vec![entry_block],
+        blocks: vec![entry_block].into(),
         contract: MachineContract {
             result: TerminalMachineResult::Unit,
             parameters: Vec::new(),

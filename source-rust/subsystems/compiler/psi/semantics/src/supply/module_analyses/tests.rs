@@ -43,20 +43,20 @@ pub(crate) fn machine(identity: u64, operations: Vec<Operation>) -> TerminalMach
             cleanup_actions: Vec::new(),
         },
     );
-    block.operations = operations;
+    block.operations = operations.into();
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         id: id(identity),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        call_formations: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry,
-        blocks: vec![block],
+        blocks: vec![block].into(),
         contract: MachineContract {
             result: TerminalMachineResult::Unit,
             ..MachineContract::empty(ContractId::new(1).unwrap())

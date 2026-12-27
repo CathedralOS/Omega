@@ -481,20 +481,23 @@ mod tests {
                 id,
                 entry: block,
                 contract,
-                blocks: vec![body],
+                blocks: vec![body].into(),
                 assembly_target_requirement: RegisterTargetApplicability::Any,
                 attachment: None,
                 ranked_scc: None,
-                structural_places: Vec::new(),
-                call_formations: Vec::new(),
-                block_entry_claims: Vec::new(),
-                loan_completions: Vec::new(),
-                content_identity_reshuffles: Vec::new(),
-                content_partition_compositions: Vec::new(),
+                structural_places: Default::default(),
+                call_formations: Default::default(),
+                block_entry_claims: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
             }
         };
         let mut module = TerminalModule::for_entry(entry);
-        module.machines = vec![machine(entry, Vec::new()), machine(helper, vec![fma])];
+        module.machines = vec![
+            machine(entry, Default::default()),
+            machine(helper, vec![fma].into()),
+        ];
         let reach = |id| ExecutionReach::new(vec![id], Vec::new(), Vec::new());
         let validate = |scope| super::validate_ieee_float_fma_occurrences(&module, scope);
         let entry_scope = reach(entry);

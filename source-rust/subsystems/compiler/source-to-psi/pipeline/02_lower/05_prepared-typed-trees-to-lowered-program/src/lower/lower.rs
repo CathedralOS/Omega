@@ -1781,9 +1781,9 @@ impl<'a> Lowering<'a> {
             };
             let mut block = Block::plain(block, block_parameters, terminator);
             block.erased_scalar_formals = std::mem::take(&mut draft.erased_scalar_formals);
-            block.structural_parameters = std::mem::take(&mut draft.structural_parameters);
+            block.structural_parameters = std::mem::take(&mut draft.structural_parameters).into();
             block.assembly_exit = draft.assembly_exit.take();
-            block.operations = operations;
+            block.operations = operations.into();
             blocks.push(block);
         }
         let ensures = self
@@ -1834,14 +1834,14 @@ impl<'a> Lowering<'a> {
             id: self.id,
             attachment: None,
             ranked_scc: None,
-            structural_places,
-            call_formations: std::mem::take(&mut self.call_formations),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: structural_places.into(),
+            call_formations: std::mem::take(&mut self.call_formations).into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry,
-            blocks,
+            blocks: blocks.into(),
             contract,
         };
         self.publish_rankings(&mut machine)?;

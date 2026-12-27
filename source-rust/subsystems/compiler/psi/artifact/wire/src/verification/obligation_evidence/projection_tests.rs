@@ -65,7 +65,8 @@ fn module_and_seals_for(
                 OperationResult::Scalar(value(3)),
                 kind(value(1).id, value(2).id, ObligationId::new(number).unwrap()),
             ),
-        ];
+        ]
+        .into();
         let goals = MachineEvidenceGoals::new(
             &body,
             &module,
@@ -429,7 +430,8 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 obligation: ObligationId::new(2).unwrap(),
             },
         ),
-    ];
+    ]
+    .into();
     // This API checks goal correspondence. Descriptor formation and
     // backing custody are the independent checker's separate obligations.
     let goals = MachineEvidenceGoals::new(
@@ -1005,7 +1007,8 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
                 range_obligation: Some(obligation),
             },
         ),
-    ];
+    ]
+    .into();
     module.types.structural_types = structural_types;
     let goals = MachineEvidenceGoals::new(
         &body,

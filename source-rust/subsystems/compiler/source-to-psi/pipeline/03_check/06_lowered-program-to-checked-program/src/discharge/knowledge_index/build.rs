@@ -38,6 +38,18 @@ impl SharedKnowledgeIndex {
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut rows = Vec::with_capacity(row_count);
+        let mut trail = previous
+            .as_mut()
+            .map(|prior| std::mem::take(&mut prior.trail))
+            .unwrap_or_default();
+        trail.reset(block_count);
+        let mut expanded = previous
+            .as_mut()
+            .map(|prior| std::mem::take(&mut prior.expanded))
+            .unwrap_or_default();
+        if !reuse_same_machine_propositions {
+            expanded.pages.clear();
+        }
         let mut bad_rows = Vec::new();
         let mut block_row_offsets = vec![0u32; block_count + 1];
         let mut raw_block_rows: Vec<(usize, BlockKnowledgeRow)> = Vec::with_capacity(row_count);
@@ -70,37 +82,23 @@ impl SharedKnowledgeIndex {
             if inputs.is_none() {
                 bad_rows.push((row, knowledge_row.available_from));
             }
-            let reused = if reuse_same_machine_propositions {
-                previous.as_mut().and_then(|prev| {
-                    let prev_row = prev.rows.get_mut(row_pos)?;
-                    if prev_row.fact == knowledge_row.proposition {
-                        let prop = prev_row.proposition.take();
-                        let sym = prev_row.has_symbolic_app();
-                        let hash = prev_row
-                            .prop_hash
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        Some((prop, sym, hash))
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            };
-            let (proposition, has_symbolic_app, cached_hash) = match reused {
-                Some((prop, sym, hash)) => (prop, sym, hash),
-                None => {
-                    let prop = tables.propositions.get(knowledge_row.proposition);
-                    let sym = prop
-                        .as_ref()
-                        .is_some_and(proposition_has_symbolic_application);
-                    (prop, sym, 0u64)
-                }
-            };
+            let fact = knowledge_row.proposition;
+            let features = tables.propositions.features(fact);
+            if features.is_some() {
+                expanded.include(fact);
+            }
+            let has_symbolic_app = features.is_some_and(|summary| summary.symbolic_application);
+            let cached_hash = previous
+                .as_ref()
+                .filter(|_| reuse_same_machine_propositions)
+                .and_then(|prior| prior.rows.get(row_pos))
+                .filter(|row| row.fact == fact)
+                .map_or(0, |row| {
+                    row.prop_hash.load(std::sync::atomic::Ordering::Relaxed)
+                });
             let (is_axiom, defined) = definition(
                 tables,
                 knowledge_row,
-                proposition.as_ref(),
                 inputs.map_or(&[][..], |(values, _)| values),
             );
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
@@ -165,8 +163,8 @@ impl SharedKnowledgeIndex {
                 true
             };
             let mut flags = 0u8;
-            if has_symbolic_app {
-                flags |= ROW_FLAG_HAS_SYMBOLIC_APP;
+            if features.is_some_and(|summary| summary.cpu_supports) {
+                flags |= ROW_FLAG_CPU_SUPPORTS;
             }
             if is_axiom {
                 flags |= ROW_FLAG_IS_AXIOM;
@@ -181,7 +179,6 @@ impl SharedKnowledgeIndex {
                 location,
                 val_range: (0, 0),
                 flags,
-                proposition,
                 prop_hash: std::sync::atomic::AtomicU64::new(cached_hash),
             });
             row_val_slices.push((start, flat_raw_vals.len() as u32));
@@ -248,7 +245,15 @@ impl SharedKnowledgeIndex {
             .collect();
         for slot in by_preorder {
             let block = BlockId::new(slot as u64 + 1).expect("dense block identity");
-            if let Some(parent) = graph.immediate_dominator(block)? {
+            let parent = graph.immediate_dominator(block)?;
+            let info = blocks[slot];
+            trail.record(
+                slot,
+                parent.map(|block| (block.get() - 1) as usize),
+                info.block_rows.0 != info.block_rows.1
+                    || info.edge_target_rows.0 != info.edge_target_rows.1,
+            );
+            if let Some(parent) = parent {
                 let p_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
                 let p_block = blocks[p_slot];
                 let p_blocks = (p_block.block_rows.1 - p_block.block_rows.0) as usize;
@@ -451,6 +456,8 @@ impl SharedKnowledgeIndex {
 
         Ok(Self {
             rows,
+            trail,
+            expanded,
             bad_rows,
             blocks,
             block_rows,
@@ -608,15 +615,12 @@ impl SharedKnowledgeIndex {
             point,
             ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
         ) {
-            let mut cursor = Some(used_block);
-            while let Some(block) = cursor {
-                let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            for slot in self.trail.path(used_slot) {
                 for &row_idx in self.edge_target_rows_of(slot) {
                     if graph.dominates(self.rows[row_idx as usize].available_from, point)? {
                         total += 1;
                     }
                 }
-                cursor = graph.immediate_dominator(block)?;
             }
         } else {
             // The edge's use point is the end of its source block. Count
@@ -655,6 +659,7 @@ impl SharedKnowledgeIndex {
 
     pub(super) fn materialize<'a, Assumption>(
         &'a self,
+        tables: &MachineTables,
         rows: &[u32],
         assumption: impl Fn(&'a Proposition) -> Assumption,
     ) -> Hypotheses<Assumption> {
@@ -671,7 +676,7 @@ impl SharedKnowledgeIndex {
         let mut axioms = Vec::with_capacity(axiom_count);
         for &row_idx in rows {
             let entry = &self.rows[row_idx as usize];
-            let proposition = entry.proposition.as_ref().expect("validated proposition");
+            let proposition = self.expanded.resolve(tables, entry.fact);
             if entry.is_axiom() {
                 axiom_rows.push(entry.id);
                 axioms.push(proposition.clone());
@@ -688,7 +693,11 @@ impl SharedKnowledgeIndex {
         }
     }
 
-    pub(super) fn materialize_borrowed(&self, rows: &[u32]) -> BorrowedHypotheses<'_> {
-        self.materialize(rows, std::convert::identity)
+    pub(super) fn materialize_borrowed(
+        &self,
+        tables: &MachineTables,
+        rows: &[u32],
+    ) -> BorrowedHypotheses<'_> {
+        self.materialize(tables, rows, std::convert::identity)
     }
 }

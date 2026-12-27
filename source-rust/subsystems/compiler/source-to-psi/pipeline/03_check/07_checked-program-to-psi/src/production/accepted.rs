@@ -1087,7 +1087,7 @@ impl PreparedTerminalPublication {
         );
         Ok(crate::ProducedTerminalProgram {
             program,
-            evidence: Some(Arc::new(evidence)),
+            evidence: Some(evidence),
             semantic_facts,
             build_bindings,
             build_requests,

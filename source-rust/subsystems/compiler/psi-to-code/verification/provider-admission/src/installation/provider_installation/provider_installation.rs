@@ -68,7 +68,7 @@ pub struct AdmittedProviderInstallation {
 }
 
 impl AdmittedProviderInstallation {
-    pub const fn psi(&self) -> terminal_psi::TerminalPsiIdentity {
+    pub fn psi(&self) -> terminal_psi::TerminalPsiIdentity {
         self.terminal_selection.terminal_psi()
     }
 

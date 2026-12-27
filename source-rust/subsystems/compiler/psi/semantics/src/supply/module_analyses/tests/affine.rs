@@ -77,7 +77,8 @@ fn affine_module() -> TerminalModule {
     root.structural_places = vec![StructuralPlaceDeclaration {
         id: place,
         kind: StructuralPlaceKind::Parameter { position: 0 },
-    }];
+    }]
+    .into();
     module.machines = vec![
         root,
         machine(SELECTING, Vec::new()),

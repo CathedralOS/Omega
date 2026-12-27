@@ -1015,17 +1015,17 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     let mut module = TerminalModule::for_entry(machine());
     module.machines.push(TerminalMachine {
         id: machine(),
-        call_formations: Vec::new(),
+        call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block_id(1),
-        blocks: vec![block],
+        blocks: vec![block].into(),
         contract,
     });
     let seal = terminal_codec::ObligationEvidenceSeal::seal(

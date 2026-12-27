@@ -281,22 +281,22 @@ mod tests {
 
     fn machine(id: MachineId, blocks: Vec<Block>) -> TerminalMachine {
         let mut contract = MachineContract::empty(ContractId::new(id.get()).unwrap());
-        contract.parameters.clone_from(&blocks[0].parameters);
+        contract.parameters = blocks[0].parameters.to_vec();
         contract.parameter_order =
             vec![terminal_psi::BoundaryParameterKind::Scalar; contract.parameters.len()];
         TerminalMachine {
-            call_formations: vec![],
+            call_formations: vec![].into(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
             id,
             attachment: None,
             ranked_scc: None,
-            structural_places: vec![],
-            block_entry_claims: vec![],
-            loan_completions: vec![],
-            content_identity_reshuffles: vec![],
-            content_partition_compositions: vec![],
+            structural_places: vec![].into(),
+            block_entry_claims: vec![].into(),
+            loan_completions: vec![].into(),
+            content_identity_reshuffles: vec![].into(),
+            content_partition_compositions: vec![].into(),
             entry: blocks[0].id,
-            blocks,
+            blocks: blocks.into(),
             contract,
         }
     }
@@ -465,7 +465,7 @@ mod tests {
         }
         // This call site exists textually, but unbounded recursion never reaches it.
         module.machines[0] = machine(root, vec![returning(1, &[helper])]);
-        module.machines[1].blocks = vec![returning(1, &[helper, required])];
+        module.machines[1].blocks = vec![returning(1, &[helper, required])].into();
         assert_eq!(
             invocation_on_return(&module, root, required),
             Ok(InvocationOnReturn::Unreached)

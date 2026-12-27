@@ -174,9 +174,7 @@ pub(super) fn expand_math_relation_call_operands(
 ) -> Option<(Operand, Operand)> {
     let context = reader.context;
     let syntax = context.syntax;
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
-        return None;
-    };
+    let call = syntax.expressions.call_if_present(expression)?;
     let symbol = call_target_machine_symbol(context, expression, call)?;
     let (_, handle) = context
         .resolved
@@ -230,9 +228,7 @@ pub(super) fn expand_math_relation_call(
     expression: ExpressionHandle,
 ) -> Option<(ExpressionHandle, ExpressionHandle)> {
     let syntax = context.syntax;
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
-        return None;
-    };
+    let call = syntax.expressions.call_if_present(expression)?;
     let symbol = call_target_machine_symbol(context, expression, call)?;
     let (_, handle) = context
         .resolved
@@ -1740,9 +1736,7 @@ impl<'syntax> Reader<'_, '_, 'syntax> {
     ) -> Option<()> {
         let context = self.context;
         let syntax = context.syntax;
-        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
-            return None;
-        };
+        let call = syntax.expressions.call_if_present(expression)?;
         let owner = call_target_machine_symbol(context, expression, call)?;
         let Item::Machine(target) = syntax.items.item(context.item_for_symbol(owner)?) else {
             return None;
@@ -1884,9 +1878,7 @@ impl<'syntax> Reader<'_, '_, 'syntax> {
             if machine.nested_machines.is_empty() {
                 return self.proof_value(expression, &local_bindings, 0).map(Some);
             }
-            let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
-                return None;
-            };
+            let call = syntax.expressions.call_if_present(expression)?;
             let target =
                 context.item_for_symbol(call_target_machine_symbol(context, expression, call)?)?;
             let Item::Machine(step) = syntax.items.item(target) else {

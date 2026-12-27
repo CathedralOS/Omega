@@ -1320,6 +1320,10 @@ pub(crate) fn finish_side_table_storage(
     if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
+    // Install claims, receipts, and frame demands before sharing block
+    // storage. Neither the prelude nor a retained tail should pin unrelated
+    // machines through a module column.
+    program.module.pack_machine_columns();
     Ok(captured_tail)
 }
 

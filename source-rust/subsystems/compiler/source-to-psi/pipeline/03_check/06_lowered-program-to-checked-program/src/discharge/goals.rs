@@ -1428,7 +1428,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                 return Ok(outcome);
             }
         }
-        available = NarrowedKnowledge::Narrowed(knowledge.restore_kept_rows_borrowed(saved_kept));
+        available =
+            NarrowedKnowledge::Narrowed(knowledge.restore_kept_rows_borrowed(tables, saved_kept));
     }
     let hypotheses = match &available {
         NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
@@ -1499,7 +1500,9 @@ pub(crate) fn decide_indexed_with_arrivals(
             // Disjoint premises can prove `goal` only by contradicting each other
             // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
             // the same connected component on weakenable join arrivals.
-            if let Some(disconnected) = knowledge.disconnected_from_last_narrow(graph, point)? {
+            if let Some(disconnected) =
+                knowledge.disconnected_from_last_narrow(tables, graph, point)?
+            {
                 let mut disjoint_activity = activity.continuation();
                 let disjoint_absurd = search_proof_evidence(
                     context,
@@ -1835,8 +1838,9 @@ pub(crate) fn decide_indexed_discharged(
                     return Ok(discharged);
                 }
             }
-            available =
-                NarrowedKnowledge::Narrowed(knowledge.restore_kept_rows_borrowed(saved_kept));
+            available = NarrowedKnowledge::Narrowed(
+                knowledge.restore_kept_rows_borrowed(tables, saved_kept),
+            );
         }
     }
     let capture_sink = match proof_hints {

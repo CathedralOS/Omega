@@ -350,7 +350,8 @@ fn sealed_msr_entry_write_round_trips_and_rejects_unknown_target_machine() {
                 },
             },
         ),
-    ];
+    ]
+    .into();
     module.machines[0].blocks[0].terminator = unit_machine(MachineId::new(1).unwrap()).blocks[0]
         .terminator
         .clone();

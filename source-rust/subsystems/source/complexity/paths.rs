@@ -635,7 +635,7 @@ mod tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        entry.operations = entry_ops;
+        entry.operations = entry_ops.into();
 
         let mut header = Block::plain(
             BlockId::new(2).unwrap(),
@@ -662,7 +662,8 @@ mod tests {
                     right: len_val,
                 },
             ),
-        ];
+        ]
+        .into();
 
         let mut body_ops = Vec::new();
         if let Some(extra) = body_extra_op {
@@ -697,7 +698,7 @@ mod tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        body.operations = body_ops;
+        body.operations = body_ops.into();
 
         let exit = Block::plain(
             BlockId::new(4).unwrap(),
@@ -710,7 +711,7 @@ mod tests {
 
         let seq_type = StructuralTypeId::new(1).unwrap();
         let machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             id: machine_id,
             attachment: None,
@@ -721,13 +722,14 @@ mod tests {
                     producer: OperationId::new(1).unwrap(),
                     structural_type: seq_type,
                 },
-            }],
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: BlockId::new(1).unwrap(),
-            blocks: vec![entry, header, body, exit],
+            blocks: vec![entry, header, body, exit].into(),
             contract: MachineContract {
                 id: ContractId::new(1).unwrap(),
                 declaration: None,

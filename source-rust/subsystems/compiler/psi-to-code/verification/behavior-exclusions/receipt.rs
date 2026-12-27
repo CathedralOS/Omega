@@ -581,18 +581,18 @@ mod tests {
             }
         };
         let machine = |id, traps| TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
             id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block,
-            blocks: vec![Block::plain(block, Vec::new(), terminator(traps))],
+            blocks: vec![Block::plain(block, Vec::new(), terminator(traps))].into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         let mut module = TerminalModule::for_entry(entry);

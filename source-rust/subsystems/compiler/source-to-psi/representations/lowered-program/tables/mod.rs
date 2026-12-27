@@ -33,7 +33,7 @@ pub use knowledge::MachineKnowledge;
 mod machine_values;
 mod propositions;
 pub use machine_values::MachineValues;
-pub use propositions::{FactId, MachinePropositions};
+pub use propositions::{FactId, MachinePropositions, PropId};
 mod shared_rows;
 pub use shared_rows::{CheckingRows, LoopCheckingRows};
 

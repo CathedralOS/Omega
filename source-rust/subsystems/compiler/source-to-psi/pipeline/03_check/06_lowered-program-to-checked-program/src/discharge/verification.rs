@@ -63,7 +63,7 @@ pub(crate) fn hypotheses(
             )
         })?;
         concrete(tables, id, Construct::Obligation(obligation), &proposition)?;
-        if super::knowledge_index::definition(tables, knowledge_row, Some(&proposition), &[]).0 {
+        if super::knowledge_index::definition(tables, knowledge_row, &[]).0 {
             axiom_rows.push(row);
             axioms.push(proposition);
         } else {

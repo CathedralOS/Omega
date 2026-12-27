@@ -73,10 +73,10 @@ fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
     callee.contract.result = TerminalMachineResult::Scalar(sum);
     callee.blocks = vec![Block {
         id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![
             Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -93,14 +93,16 @@ fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
                     right: one.id,
                 },
             ),
-        ],
+        ]
+        .into(),
         terminator: Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: sum.id,
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
     module.machines.push(callee);
 
     let five = val_decl(1);
@@ -144,7 +146,8 @@ fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
                 right: ten.id,
             },
         ),
-    ];
+    ]
+    .into();
     caller.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(2).unwrap(),
         value: total.id,
@@ -169,17 +172,18 @@ fn generic_call_returning_via_fast_return_does_not_skip_following_op() {
     callee.contract.result = TerminalMachineResult::Unit;
     callee.blocks = vec![Block {
         id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
-        operations: Vec::new(),
+        structural_parameters: Default::default(),
+        operations: Default::default(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
     module.machines.push(callee);
 
     let answer = val_decl(1);
@@ -209,7 +213,8 @@ fn generic_call_returning_via_fast_return_does_not_skip_following_op() {
                 value: IntegerValue::Unsigned(42),
             },
         ),
-    ];
+    ]
+    .into();
     caller.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(2).unwrap(),
         value: answer.id,
@@ -345,17 +350,18 @@ fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids()
     second.contract.result = TerminalMachineResult::Unit;
     second.blocks = vec![Block {
         id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
-        operations: Vec::new(),
+        structural_parameters: Default::default(),
+        operations: Default::default(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
     module.machines.push(second);
 
     let compiled = CompiledProgram::compile(&program);
@@ -421,10 +427,10 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
     machine.blocks = vec![
         Block {
             id: entry,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![
                 Operation::unsuspended(
                     OperationId::new(1).unwrap(),
@@ -440,7 +446,8 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                         value: IntegerValue::Unsigned(30),
                     },
                 ),
-            ],
+            ]
+            .into(),
             terminator: Terminator::Jump {
                 edge: EdgeId::new(1).unwrap(),
                 target: swap_block,
@@ -454,10 +461,10 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
         },
         Block {
             id: swap_block,
-            parameters: vec![loop_a, loop_b],
+            parameters: vec![loop_a, loop_b].into(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![
                 Operation::unsuspended(
                     OperationId::new(3).unwrap(),
@@ -478,7 +485,8 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                         right: zero.id,
                     },
                 ),
-            ],
+            ]
+            .into(),
             terminator: Terminator::Conditional {
                 condition: cmp_flag.id,
                 when_true: terminal_psi::SuccessorEdge {
@@ -515,10 +523,11 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                     scalar_type: ScalarType::Integer(u64_ty()),
                     qualifications: Default::default(),
                 },
-            ],
+            ]
+            .into(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(5).unwrap(),
                 OperationResult::Scalar(done_sum),
@@ -526,7 +535,8 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                     left: ValueId::new(8).unwrap(),
                     right: ValueId::new(9).unwrap(),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Return {
                 edge: EdgeId::new(4).unwrap(),
                 value: done_sum.id,
@@ -534,7 +544,8 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
             },
             assembly_exit: None,
         },
-    ];
+    ]
+    .into();
 
     let program = Arc::new(AdmittedTerminalProgram::new(
         terminal_codec::TerminalExecutionIdentity::portable(
@@ -703,32 +714,34 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
     callee.contract.result = TerminalMachineResult::Scalar(val_decl(2));
     callee.blocks = vec![Block {
         id: callee.entry,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![Operation::unsuspended(
             OperationId::new(1).unwrap(),
             OperationResult::Scalar(bad_bool),
             OperationKind::BooleanConstant { value: true },
-        )],
+        )]
+        .into(),
         terminator: Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: bad_bool.id,
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
 
     let caller_result = val_decl(1);
     module.machines[0].contract.parameters = Vec::new();
     module.machines[0].contract.result = TerminalMachineResult::Scalar(caller_result);
     module.machines[0].blocks = vec![Block {
         id: module.machines[0].entry,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![Operation::unsuspended(
             OperationId::new(1).unwrap(),
             OperationResult::Scalar(caller_result),
@@ -740,14 +753,16 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
                 requirement_obligations: Vec::new(),
                 crash_continuations: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         terminator: Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: caller_result.id,
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
     module.machines.push(callee);
 
     let program = Arc::new(AdmittedTerminalProgram::new(
@@ -854,24 +869,26 @@ fn integer_constant_rejects_out_of_range_literal_on_fast_and_slow_paths() {
         module.machines[0].contract.result = TerminalMachineResult::Scalar(result);
         module.machines[0].blocks = vec![Block {
             id: module.machines[0].entry,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(result),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(raw),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
                 cleanup_actions: Vec::new(),
             },
             assembly_exit: None,
-        }];
+        }]
+        .into();
         module
     };
 
@@ -1002,10 +1019,10 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
     module.machines[0].contract.result = TerminalMachineResult::Scalar(read_field);
     module.machines[0].blocks = vec![Block {
         id: module.machines[0].entry,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![
             Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -1045,14 +1062,16 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
                     range_obligation: None,
                 },
             ),
-        ],
+        ]
+        .into(),
         terminator: Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: read_field.id,
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
 
     let program = Arc::new(AdmittedTerminalProgram::new(
         terminal_codec::TerminalExecutionIdentity::portable(
@@ -1224,14 +1243,15 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                 structural_type: record_type_id,
             },
         },
-    ];
+    ]
+    .into();
     helper.entry = helper_entry;
     helper.blocks = vec![Block {
         id: helper_entry,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![
             Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -1279,7 +1299,8 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                     ],
                 },
             ),
-        ],
+        ]
+        .into(),
         terminator: Terminator::ReturnStructural {
             edge: EdgeId::new(1).unwrap(),
             source: helper_out_place,
@@ -1289,7 +1310,8 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             )],
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
     helper.contract.result =
         TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
             place: PlaceId::new(99).unwrap(),
@@ -1347,14 +1369,15 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                 position: 0,
             },
         },
-    ];
+    ]
+    .into();
     main.blocks = vec![
         Block {
             id: main_b0,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![
                 Operation::unsuspended(
                     OperationId::new(1).unwrap(),
@@ -1439,7 +1462,8 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                         selected_evidence: Vec::new(),
                     },
                 ),
-            ],
+            ]
+            .into(),
             terminator: Terminator::Jump {
                 edge: EdgeId::new(1).unwrap(),
                 target: main_b1,
@@ -1457,10 +1481,10 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
         },
         Block {
             id: main_b1,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: vec![make_affine_param(p_block_arg)],
+            structural_parameters: vec![make_affine_param(p_block_arg)].into(),
             operations: vec![
                 Operation::unsuspended(
                     OperationId::new(8).unwrap(),
@@ -1486,7 +1510,8 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
                         right: v_out_r.id,
                     },
                 ),
-            ],
+            ]
+            .into(),
             terminator: Terminator::Return {
                 edge: EdgeId::new(2).unwrap(),
                 value: v_total.id,
@@ -1496,7 +1521,8 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             },
             assembly_exit: None,
         },
-    ];
+    ]
+    .into();
 
     let program = Arc::new(AdmittedTerminalProgram::new(
         terminal_codec::TerminalExecutionIdentity::portable(
@@ -1802,7 +1828,8 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
                 structural_type: sum_ty,
             },
         },
-    ];
+    ]
+    .into();
     main.blocks[0].operations = vec![
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
@@ -1896,7 +1923,8 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
                 ],
             },
         ),
-    ];
+    ]
+    .into();
     main.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(1).unwrap(),
         value: v_out.id,

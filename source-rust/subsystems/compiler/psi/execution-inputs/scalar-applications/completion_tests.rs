@@ -280,12 +280,12 @@ fn target_context_binds_artifact_without_selecting_an_entry_body() {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
-        call_formations: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        call_formations: Default::default(),
         entry: block,
         blocks: vec![terminal_psi::Block::plain(
             block,
@@ -294,7 +294,8 @@ fn target_context_binds_artifact_without_selecting_an_entry_body() {
                 edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: terminal_psi::MachineContract::empty(
             semantic_vocabulary::ContractId::new(1).unwrap(),
         ),
@@ -748,7 +749,8 @@ fn entry_result_conflicting_carriers_are_rejected() {
                 value: result_val,
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: MachineContract {
             result: TerminalMachineResult::Scalar(ValueDeclaration {
                 id: result_val,
@@ -760,12 +762,12 @@ fn entry_result_conflicting_carriers_are_rejected() {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        call_formations: Vec::new(),
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        call_formations: Default::default(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
     });
     module
         .scalars

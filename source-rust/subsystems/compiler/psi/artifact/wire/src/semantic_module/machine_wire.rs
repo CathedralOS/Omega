@@ -365,15 +365,15 @@ crate::columns::split_record! {
         assembly_target_requirement: AssemblyTarget,
         attachment: OptionalId,
         ranked_scc: RankedScc,
-        structural_places: List<Place>,
-        block_entry_claims: List<Claim>,
-        call_formations: List<CallFormationRow>,
-        loan_completions: List<LoanCompletionRow>,
-        content_identity_reshuffles: List<super::content_wire::Reshuffle>,
-        content_partition_compositions: List<super::content_wire::PartitionComposition>,
+        structural_places: crate::columns::RangeField<Place>,
+        block_entry_claims: crate::columns::RangeField<Claim>,
+        call_formations: crate::columns::RangeField<CallFormationRow>,
+        loan_completions: crate::columns::RangeField<LoanCompletionRow>,
+        content_identity_reshuffles: crate::columns::RangeField<super::content_wire::Reshuffle>,
+        content_partition_compositions: crate::columns::RangeField<super::content_wire::PartitionComposition>,
         entry: Id,
     }
-    blocks: List<BlockRow>,
+    blocks: crate::columns::RangeField<BlockRow>,
     {
         contract: super::contract_wire::Contract,
     }

@@ -71,6 +71,10 @@ fn publish_psi(
             build_dir.display()
         )
     })?;
+    artifact
+        .closed_module()
+        .try_semantic_bytes()
+        .map_err(|error| format!("cannot encode Psi for publication: {error}"))?;
     let psi_path = build_dir.join(format!("{stem}.psi"));
     artifact
         .with_encoded_sections(|sections| publish_exact_file_sections(&psi_path, sections, false))

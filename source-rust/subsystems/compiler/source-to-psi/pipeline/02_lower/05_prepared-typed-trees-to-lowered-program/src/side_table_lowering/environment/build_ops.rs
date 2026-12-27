@@ -134,7 +134,7 @@ pub(super) fn try_lower_designated_build_statement(
     out: &mut Vec<Statement>,
 ) -> Checked<bool> {
     let syntax = lowerer.context.syntax;
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
+    let Some(call) = syntax.expressions.call_if_present(expr_handle) else {
         return Ok(false);
     };
     let Some(operation) = designated_call(lowerer.context, expr_handle) else {

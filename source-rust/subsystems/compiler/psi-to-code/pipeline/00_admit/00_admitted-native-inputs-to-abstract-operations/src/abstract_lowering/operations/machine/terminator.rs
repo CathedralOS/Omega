@@ -411,7 +411,7 @@ mod return_structural_tests {
         let place = PlaceId::new(1).unwrap();
         let id = MachineId::new(7246).unwrap();
         let mut machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
             id,
             attachment: None,
@@ -419,19 +419,20 @@ mod return_structural_tests {
             structural_places: vec![StructuralPlaceDeclaration {
                 id: place,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry,
             blocks: vec![Block {
                 id: entry,
-                parameters: Vec::new(),
+                parameters: Default::default(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
-                operations: Vec::new(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
                 assembly_exit: None,
                 terminator: Terminator::ReturnStructural {
                     edge,
@@ -439,7 +440,8 @@ mod return_structural_tests {
                     returned_claims: Vec::new(),
                     cleanup_actions: Vec::new(),
                 },
-            }],
+            }]
+            .into(),
             contract: terminal_psi::MachineContract::empty(
                 semantic_vocabulary::ContractId::new(1).unwrap(),
             ),

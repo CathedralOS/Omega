@@ -28,32 +28,34 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
     TerminalMachine {
         id: machine_id(identity),
         attachment: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
         entry: BlockId::new(1).unwrap(),
         blocks: vec![Block {
             assembly_exit: None,
             id: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(result),
                 kind,
-            )],
+            )]
+            .into(),
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
                 cleanup_actions: Vec::new(),
             },
-        }],
+        }]
+        .into(),
         ranked_scc: None,
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: None,
@@ -425,7 +427,8 @@ fn byte_record(field: terminal_psi::StructuralFieldType) -> TerminalModule {
                 structural_type: record,
             },
         },
-    ];
+    ]
+    .into();
     entry.blocks[0].operations.push(Operation::unsuspended(
         producer,
         OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {

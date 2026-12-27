@@ -25,6 +25,8 @@
 // `dominance` directly.
 
 mod dominance;
+mod trail;
+pub use trail::DominatorTrail;
 mod required_invocation;
 
 pub use dominance::{

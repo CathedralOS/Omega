@@ -126,7 +126,7 @@ pub(in super::super) fn prepare(
             else {
                 return Err(unsupported(id, "induction step target"));
             };
-            let ExpressionNode::Call(call) = syntax.expressions.expression(*target) else {
+            let Some(call) = syntax.expressions.call_if_present(*target) else {
                 return Err(unsupported(id, "induction step call"));
             };
             let step = machine
@@ -199,8 +199,7 @@ pub(in super::super) fn prepare(
                 let StatementNode::Call(call) = syntax.statements.statement(statement) else {
                     return Err(unsupported(id, "indexed citation statement"));
                 };
-                let ExpressionNode::Call(citation) = syntax.expressions.expression(call.expression)
-                else {
+                let Some(citation) = syntax.expressions.call_if_present(call.expression) else {
                     return Err(invalid());
                 };
                 if citation.target.as_str(syntax) != machine.name.as_str(syntax) {

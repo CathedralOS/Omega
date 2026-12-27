@@ -13,7 +13,7 @@ use semantic_vocabulary::{
     IeeeFloatFormat, IntegerSign, IntegerType, ScalarBitOperation, ScalarType,
 };
 use symbol_resolved_trees::side_table::CoreObservation;
-use syntax_trees::expression::{ExpressionHandle, TableCallExpression};
+use syntax_trees::expression::ExpressionHandle;
 use terminal_check_tables::{Checked, Construct, Refusal};
 use terminal_psi::ArrayExtent;
 
@@ -22,7 +22,6 @@ impl BodyLowerer<'_, '_> {
     pub(super) fn try_lower_native_code_layout_query(
         &mut self,
         handle: ExpressionHandle,
-        call: &TableCallExpression,
         result_type: Option<ValueType>,
         expected: Option<ValueType>,
         source: SourceOrigin,
@@ -35,6 +34,7 @@ impl BodyLowerer<'_, '_> {
             .context
             .effective_expression_symbol(self.active_spec, handle)
             .or_else(|| {
+                let call = self.context.syntax.expressions.call(handle);
                 call.callee
                     .is_valid()
                     .then(|| {
@@ -49,6 +49,7 @@ impl BodyLowerer<'_, '_> {
             return Ok(None);
         }
         let syntax = self.context.syntax;
+        let call = syntax.expressions.call(handle);
         if !syntax
             .expressions
             .expression_handles(call.arguments)
@@ -133,7 +134,6 @@ impl BodyLowerer<'_, '_> {
     pub(super) fn try_lower_data_layout_query(
         &mut self,
         handle: ExpressionHandle,
-        call: &TableCallExpression,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         use language_core::data_layout_queries::DataLayoutQueryKind;
@@ -149,6 +149,7 @@ impl BodyLowerer<'_, '_> {
         else {
             return Ok(None);
         };
+        let call = self.context.syntax.expressions.call(handle);
         if !self
             .context
             .syntax
@@ -470,14 +471,9 @@ impl BodyLowerer<'_, '_> {
     pub(super) fn lower_core_observation(
         &mut self,
         operation: CoreObservation,
-        call: &TableCallExpression,
+        arguments: &[ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let arguments = self
-            .context
-            .syntax
-            .expressions
-            .expression_handles(call.arguments);
         let (kind, result) = match (operation, arguments) {
             (CoreObservation::Bytes(predicate), &[view]) => (
                 ExpressionKind::ByteSequencePredicate {

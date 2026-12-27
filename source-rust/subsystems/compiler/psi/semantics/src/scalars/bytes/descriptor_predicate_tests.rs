@@ -188,9 +188,10 @@ fn fixture(second_arrival: u64) -> TerminalModule {
                 obligation: ObligationId::new(1).unwrap(),
             },
         ),
-    ];
+    ]
+    .into();
     module.machines.push(TerminalMachine {
-        call_formations: Vec::new(),
+        call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
         id: MachineId::new(1).unwrap(),
         attachment: None,
@@ -218,13 +219,14 @@ fn fixture(second_arrival: u64) -> TerminalModule {
                     structural_type: byte_type,
                 },
             },
-        ],
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        ]
+        .into(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block(1),
-        blocks: vec![entry, left, right, join],
+        blocks: vec![entry, left, right, join].into(),
         contract,
     });
     module

@@ -1144,12 +1144,12 @@ mod tests {
             id: MachineId::new(1).unwrap(),
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            call_formations: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: BlockId::new(1).unwrap(),
             blocks: vec![Block::plain(
                 BlockId::new(1).unwrap(),
@@ -1158,7 +1158,8 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         machine.contract.parameters.push(param);
@@ -1191,12 +1192,12 @@ mod tests {
                 id: machine_id,
                 attachment: None,
                 ranked_scc: None,
-                structural_places: Vec::new(),
-                block_entry_claims: Vec::new(),
-                call_formations: Vec::new(),
-                loan_completions: Vec::new(),
-                content_identity_reshuffles: Vec::new(),
-                content_partition_compositions: Vec::new(),
+                structural_places: Default::default(),
+                block_entry_claims: Default::default(),
+                call_formations: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
                 entry: BlockId::new(1).unwrap(),
                 blocks: vec![Block::plain(
                     BlockId::new(1).unwrap(),
@@ -1205,7 +1206,8 @@ mod tests {
                         edge: EdgeId::new(1).unwrap(),
                         cleanup_actions: Vec::new(),
                     },
-                )],
+                )]
+                .into(),
                 contract: MachineContract::empty(contract_id),
             });
         }
@@ -1429,12 +1431,13 @@ mod tests {
             structural_places: vec![StructuralPlaceDeclaration {
                 id: place_id,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            block_entry_claims: Vec::new(),
-            call_formations: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block_id,
             blocks: vec![Block::plain(
                 block_id,
@@ -1443,7 +1446,8 @@ mod tests {
                     edge: edge_id,
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract: provider_contract,
         });
 
@@ -1481,14 +1485,15 @@ mod tests {
             structural_places: vec![StructuralPlaceDeclaration {
                 id: place_id,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            block_entry_claims: Vec::new(),
-            call_formations: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block_id,
-            blocks: vec![caller_block],
+            blocks: vec![caller_block].into(),
             contract: caller_contract,
         });
 

@@ -1499,7 +1499,8 @@ fn scalar_lookup_matches_first_declaration_across_sparse_and_duplicate_ids() {
     };
     let mut machine = crate::module_analyses::tests::machine(1, Vec::new());
     machine.contract.parameters = vec![declaration(9), declaration(2)];
-    machine.blocks[0].parameters = vec![declaration(2), declaration(1000000), declaration(5)];
+    machine.blocks[0].parameters =
+        vec![declaration(2), declaration(1000000), declaration(5)].into();
     let lookup = scalar_lookup(&machine);
     for number in [1, 2, 3, 5, 9, 10, 1000000, 1000001] {
         let id = ValueId::new(number).unwrap();

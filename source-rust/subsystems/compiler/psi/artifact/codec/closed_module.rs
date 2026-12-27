@@ -24,42 +24,82 @@ impl BuildTransfer {
     }
 }
 
-#[derive(Debug)]
-pub struct PreEncodedTerminalModule {
-    types: ClosedTypeCatalog,
-    bytes: Vec<u8>,
-    identity: TerminalPsiIdentity,
+/// A module and its wire cells travel together. No caller can pair a
+/// fingerprint computed from one module with another module's storage.
+#[derive(Debug, Clone)]
+pub(crate) struct SemanticImage {
+    module: Arc<TerminalModule>,
+    bytes: Arc<std::sync::OnceLock<Result<Vec<u8>, CodecError>>>,
+    identity: Arc<std::sync::OnceLock<TerminalPsiIdentity>>,
 }
 
-impl PreEncodedTerminalModule {
-    pub const fn identity(&self) -> TerminalPsiIdentity {
-        self.identity
+impl SemanticImage {
+    fn bytes(&self) -> Result<&[u8], CodecError> {
+        self.bytes
+            .get_or_init(|| {
+                terminal_wire::sealing::encode_closed_execution_module(&self.module)
+                    .map(|(bytes, _)| bytes)
+            })
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
+    pub(crate) fn identity(&self) -> TerminalPsiIdentity {
+        *self.identity.get_or_init(|| TerminalPsiIdentity {
+            vocabulary_marker: self.module.vocabulary_marker,
+            program_fingerprint: terminal_wire::sealing::encoded_fingerprint(
+                &self.module,
+                self.bytes().expect("validated module must encode"),
+            ),
+        })
+    }
+
+    pub(crate) fn same_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.module, &other.module)
     }
 }
 
-/// Encodes and fingerprints `module` once so a caller that needs its canonical
-/// [`TerminalPsiIdentity`] before sealing can hand the same canonical bytes and
-/// closed type catalog into [`ClosedTerminalModule::from_pre_encoded`] without
-/// re-encoding when the module is unchanged.
-pub fn pre_encode_module(module: &TerminalModule) -> Result<PreEncodedTerminalModule, CodecError> {
-    let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(module)?;
-    let identity = TerminalPsiIdentity {
-        vocabulary_marker: module.vocabulary_marker,
-        program_fingerprint: terminal_wire::sealing::encoded_fingerprint(module, &bytes),
-    };
-    Ok(PreEncodedTerminalModule {
-        types,
-        bytes,
-        identity,
-    })
+/// A checked issuer binds rows to immutable storage immediately. Only an
+/// external reader needs the fingerprint of that exact storage.
+#[derive(Debug)]
+pub struct DeferredEvidence {
+    origin: SemanticImage,
+    rows: crate::EvidenceSealList,
+    bound: std::sync::OnceLock<Arc<EvidenceSeals>>,
 }
+
+impl DeferredEvidence {
+    pub fn bound(&self) -> &Arc<EvidenceSeals> {
+        self.bound.get_or_init(|| {
+            Arc::new(EvidenceSeals {
+                module: self.origin.identity(),
+                seals: self.rows.clone(),
+            })
+        })
+    }
+}
+
+impl std::ops::Deref for DeferredEvidence {
+    type Target = EvidenceSeals;
+    fn deref(&self) -> &Self::Target {
+        self.bound()
+    }
+}
+
+impl PartialEq for DeferredEvidence {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+            && (self.origin.same_storage(&other.origin)
+                || self.origin.identity() == other.origin.identity())
+    }
+}
+
+impl Eq for DeferredEvidence {}
 
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
-    module: Arc<TerminalModule>,
+    pub(crate) image: SemanticImage,
     types: ClosedTypeCatalog,
-    bytes: Arc<Vec<u8>>,           // Canonical semantic wire bytes for `module`.
-    identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
     synchronization: crate::synchronization::ClosedSynchronization,
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
@@ -78,13 +118,8 @@ pub struct ClosedTerminalModule {
 /// what they mean; it changes only who may execute them.
 impl PartialEq for ClosedTerminalModule {
     fn eq(&self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.module, &other.module) && Arc::ptr_eq(&self.bytes, &other.bytes) {
-            return true;
-        }
-        self.identity == other.identity
-            && self.bytes == other.bytes
-            && self.types == other.types
-            && self.module == other.module
+        self.image.same_storage(&other.image)
+            || (self.module() == other.module() && self.types == other.types)
     }
 }
 
@@ -92,26 +127,8 @@ impl Eq for ClosedTerminalModule {}
 
 impl ClosedTerminalModule {
     pub fn new(module: TerminalModule) -> Result<Self, CodecError> {
-        let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(&module)?;
-        Ok(Self::from_encoding(module, bytes, types, None))
-    }
-
-    /// Seals `module` using canonical wire bytes, closed type catalog, and
-    /// identity already computed from the exact same unmodified `module` via
-    /// [`pre_encode_module`].
-    pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
-        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
-        Self {
-            synchronization,
-            package_policies: None,
-            build_waits: None,
-            module: Arc::new(module),
-            types: pre_encoded.types,
-            bytes: Arc::new(pre_encoded.bytes),
-            identity: pre_encoded.identity,
-            received: None,
-            contained: false,
-        }
+        let types = terminal_wire::sealing::close_execution_module(&module)?;
+        Ok(Self::from_parts(module, None, types, None))
     }
 
     pub fn from_semantic_bytes(bytes: &[u8]) -> Result<Self, CodecError> {
@@ -136,7 +153,7 @@ impl ClosedTerminalModule {
     ) -> Result<Self, CodecError> {
         let (module, bytes, types) =
             terminal_wire::sealing::decode_closed_parts_within(bytes, account, seals)?;
-        Ok(Self::from_encoding(module, bytes, types, Some(*account)))
+        Ok(Self::from_parts(module, Some(bytes), types, Some(*account)))
     }
 
     /// The work this module's load has used so far, for a module decoded from
@@ -145,25 +162,27 @@ impl ClosedTerminalModule {
         self.received
     }
 
-    fn from_encoding(
+    fn from_parts(
         module: TerminalModule,
-        bytes: Vec<u8>,
+        bytes: Option<Vec<u8>>,
         types: ClosedTypeCatalog,
         received: Option<terminal_wire::LoadAccount>,
     ) -> Self {
-        let identity = TerminalPsiIdentity {
-            vocabulary_marker: module.vocabulary_marker,
-            program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, &bytes),
-        };
         let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
+        let wire = std::sync::OnceLock::new();
+        if let Some(bytes) = bytes {
+            wire.set(Ok(bytes)).expect("empty wire cell");
+        }
         Self {
             synchronization,
             package_policies: None,
             build_waits: None,
-            module: Arc::new(module),
+            image: SemanticImage {
+                module: Arc::new(module),
+                bytes: Arc::new(wire),
+                identity: Arc::default(),
+            },
             types,
-            bytes: Arc::new(bytes),
-            identity,
             received,
             contained: false,
         }
@@ -207,7 +226,10 @@ impl ClosedTerminalModule {
     // state so inspection stays cheap while execution never sees unchecked code.
     fn prepared(&self, contained: bool) -> Result<Self, CodecError> {
         if let Some(mut account) = self.received {
-            terminal_wire::sealing::prepare_received_execution_within(&self.module, &mut account)?;
+            terminal_wire::sealing::prepare_received_execution_within(
+                &self.image.module,
+                &mut account,
+            )?;
         }
         Ok(Self {
             received: None,
@@ -238,7 +260,7 @@ impl ClosedTerminalModule {
     /// an ABI plan only with a declared, independently checked policy.
     pub fn admits_published_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
         !self.requires_host_trust()
-            && self.module.entry.is_some()
+            && self.image.module.entry.is_some()
             && self.synchronization.admit_publication().is_ok()
             && crate::synchronization::admits_published_policy_entry(self.module(), entry)
     }
@@ -260,7 +282,7 @@ impl ClosedTerminalModule {
         entry: semantic_vocabulary::MachineId,
         installed: impl Fn(&BuildTransfer) -> bool,
     ) -> bool {
-        self.module.entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
+        self.image.module.entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
             && self
                 .build_waits
                 .as_ref()
@@ -273,11 +295,11 @@ impl ClosedTerminalModule {
     }
 
     pub fn module(&self) -> &TerminalModule {
-        &self.module
+        &self.image.module
     }
 
     pub fn module_arc(&self) -> Arc<TerminalModule> {
-        Arc::clone(&self.module)
+        Arc::clone(&self.image.module)
     }
 
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
@@ -288,37 +310,49 @@ impl ClosedTerminalModule {
         &self,
         root: Option<terminal_psi::TargetMachineCallable>,
     ) -> Option<(u64, u8)> {
-        if root == self.module.entry {
+        if root == self.image.module.entry {
             self.synchronization.native
         } else {
-            crate::synchronization::first_unreviewed_publication_row(&self.module, root)
+            crate::synchronization::first_unreviewed_publication_row(&self.image.module, root)
         }
     }
 
     /// Unwraps the owned `TerminalModule` when this closed handle holds the
     /// final strong reference, enabling callers to drop large IR tables in parallel.
     pub fn into_unique_module(self) -> Option<TerminalModule> {
-        let Self { module, .. } = self;
-        Arc::into_inner(module)
+        Arc::into_inner(self.image.module)
     }
 
     pub const fn closed_types(&self) -> &ClosedTypeCatalog {
         &self.types
     }
 
-    pub fn semantic_bytes(&self) -> &[u8] {
-        &self.bytes
+    pub fn deferred_evidence(&self, rows: crate::EvidenceSealList) -> DeferredEvidence {
+        DeferredEvidence {
+            origin: self.image.clone(),
+            rows,
+            bound: Default::default(),
+        }
     }
 
-    pub const fn identity(&self) -> TerminalPsiIdentity {
-        self.identity
+    pub fn try_semantic_bytes(&self) -> Result<&[u8], CodecError> {
+        self.image.bytes()
+    }
+
+    pub fn semantic_bytes(&self) -> &[u8] {
+        self.try_semantic_bytes()
+            .expect("validated module must encode")
+    }
+
+    pub fn identity(&self) -> TerminalPsiIdentity {
+        self.image.identity()
     }
 
     /// Binds evidence to this exact closed module without encoding or
     /// closing it again. The owner retains the bytes behind this identity.
     pub fn evidence_seals(&self, seals: impl Into<crate::EvidenceSealList>) -> EvidenceSeals {
         EvidenceSeals {
-            module: self.identity,
+            module: self.identity(),
             seals: seals.into(),
         }
     }
@@ -472,13 +506,20 @@ mod tests {
         let storage = module.types.structural_types.as_ptr();
         let closed = ClosedTerminalModule::new(module).unwrap();
         let retained = closed.clone();
+        assert!(closed.image.bytes.get().is_none());
+        assert!(closed.image.identity.get().is_none());
         assert_eq!(closed.module().types.structural_types.as_ptr(), storage);
         assert_eq!(retained.module().types.structural_types.as_ptr(), storage);
         assert!(std::ptr::eq(
             closed.semantic_bytes(),
             retained.semantic_bytes()
         ));
+        assert!(closed.image.identity.get().is_none());
         assert_eq!(closed.identity(), retained.identity());
+        assert_eq!(
+            closed.identity(),
+            crate::terminal_psi_identity(closed.module()).unwrap()
+        );
         assert_eq!(
             closed
                 .closed_types()

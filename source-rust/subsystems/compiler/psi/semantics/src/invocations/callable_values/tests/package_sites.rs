@@ -121,7 +121,7 @@ fn readers() -> TerminalModule {
             ],
         });
     }
-    consumer.blocks[0].operations = vec![project, call];
+    consumer.blocks[0].operations = vec![project, call].into();
     program.machines = vec![consumer];
     program.execution.packages = TerminalPackageCatalog {
         schemas: vec![TerminalPackageSchema {
@@ -827,7 +827,8 @@ fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
                 structural_type: ty(8),
             },
         },
-    ];
+    ]
+    .into();
     let mut descriptor = byte_view_descriptor(8, None);
     descriptor.shape = StructuralTypeShape::Reference {
         referent: ty(7),
@@ -2054,7 +2055,8 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
                 structural_type: ty(9),
             },
         },
-    ];
+    ]
+    .into();
     let borrow = Operation::unsuspended(
         operation_id(1),
         result(2, ty(9)),
@@ -2083,7 +2085,7 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
             ],
         },
     );
-    consumer.blocks[0].operations = vec![borrow, project];
+    consumer.blocks[0].operations = vec![borrow, project].into();
     program.machines = vec![consumer];
     program.execution.packages.openings = vec![TerminalPackageOpening {
         machine: machine_id(1),

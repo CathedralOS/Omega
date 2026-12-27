@@ -58,18 +58,84 @@ impl<'artifact> TerminalArtifactView<'artifact> {
         self.closed
     }
 
-    pub const fn identity(self) -> terminal_psi::TerminalPsiIdentity {
+    pub fn identity(self) -> terminal_psi::TerminalPsiIdentity {
         self.closed.identity()
+    }
+}
+
+/// The original checked input can be released on its first fingerprint request.
+#[derive(Clone, Debug)]
+pub struct PendingOptimization {
+    selections: optimization::PsiOptimizationSelections,
+    input: std::sync::Arc<std::sync::Mutex<OptimizationInput>>,
+}
+
+#[derive(Debug)]
+enum OptimizationInput {
+    Module(Box<ClosedTerminalModule>),
+    Identity(terminal_psi::TerminalPsiIdentity),
+}
+
+impl PendingOptimization {
+    pub fn new(
+        selections: optimization::PsiOptimizationSelections,
+        input: ClosedTerminalModule,
+    ) -> Result<Self, CodecError> {
+        if selections.is_empty() {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "a rewrite requires selected optimizations",
+            ));
+        }
+        Ok(Self {
+            selections,
+            input: std::sync::Arc::new(std::sync::Mutex::new(OptimizationInput::Module(Box::new(
+                input,
+            )))),
+        })
+    }
+
+    fn input_identity(&self) -> terminal_psi::TerminalPsiIdentity {
+        let mut input = self.input.lock().expect("optimization input");
+        match &*input {
+            OptimizationInput::Identity(identity) => *identity,
+            OptimizationInput::Module(module) => {
+                let identity = module.identity();
+                *input = OptimizationInput::Identity(identity);
+                identity
+            }
+        }
+    }
+}
+
+struct ArtifactHeaders {
+    optimization_bytes: Vec<u8>,
+    optimization: PsiOptimizationExecutionRecord,
+    base_manifest: TerminalArtifactManifest,
+}
+
+impl ArtifactHeaders {
+    fn new(
+        semantic: terminal_psi::TerminalPsiIdentity,
+        optimization: PsiOptimizationExecutionRecord,
+        debug: Option<&[u8]>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        let base_manifest =
+            terminal_wire::sealing::manifest_for_semantic(semantic, &optimization, None, debug)
+                .map_err(CanonicalTerminalArtifactError::Manifest)?;
+        Ok(Self {
+            optimization_bytes: encode_psi_optimization_execution_record(&optimization),
+            optimization,
+            base_manifest,
+        })
     }
 }
 
 #[derive(Clone)]
 #[must_use = "a canonical Terminal artifact owns the Psi-to-Omega handoff bytes"]
 pub struct CanonicalTerminalArtifact {
-    optimization_bytes: std::sync::Arc<[u8]>, // Canonical wire bytes matching `optimization`.
-    optimization: PsiOptimizationExecutionRecord,
+    headers: std::sync::Arc<std::sync::OnceLock<ArtifactHeaders>>,
+    pending: Option<PendingOptimization>,
     debug_bytes: Option<std::sync::Arc<[u8]>>, // Validated canonical debug-map bytes, if present.
-    base_manifest: TerminalArtifactManifest, // Eager manifest covering semantic, optimization, and debug.
     published_manifest: std::sync::Arc<std::sync::OnceLock<TerminalArtifactManifest>>, // Lazily populated when `publication.is_some()`.
     publication: Option<PublicationSection>,
     semantic_module: std::sync::Arc<ClosedTerminalModule>, // Always portable (`invocation_scope().is_none()`).
@@ -90,7 +156,7 @@ impl PartialEq for CanonicalTerminalArtifact {
         };
         self.manifest() == other.manifest()
             && slice_eq_fast(self.semantic_bytes(), other.semantic_bytes())
-            && slice_eq_fast(&self.optimization_bytes, &other.optimization_bytes)
+            && slice_eq_fast(self.optimization_bytes(), other.optimization_bytes())
             && debug_eq
     }
 }
@@ -101,10 +167,11 @@ impl std::fmt::Debug for CanonicalTerminalArtifact {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CanonicalTerminalArtifact")
-            .field("manifest", &self.base_manifest)
+            .field(
+                "manifest",
+                &self.headers.get().map(|headers| headers.base_manifest),
+            )
             .field("has_publication", &self.publication.is_some())
-            .field("semantic_byte_count", &self.semantic_bytes().len())
-            .field("optimization", &self.optimization)
             .field(
                 "debug_byte_count",
                 &self.debug_bytes.as_deref().map(<[u8]>::len),
@@ -155,24 +222,48 @@ impl CanonicalTerminalArtifact {
         optimization: PsiOptimizationExecutionRecord,
         debug_bytes: Option<Vec<u8>>,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
-        let optimization_bytes: std::sync::Arc<[u8]> =
-            encode_psi_optimization_execution_record(&optimization).into();
-        let semantic = closed.identity();
-        let manifest = terminal_wire::sealing::manifest_for_semantic(
-            semantic,
-            &optimization,
-            None,
-            debug_bytes.as_deref(),
-        )
-        .map_err(CanonicalTerminalArtifactError::Manifest)?;
+        // Independently supplied sections must agree before admission.
+        let headers =
+            ArtifactHeaders::new(closed.identity(), optimization, debug_bytes.as_deref())?;
         Ok(Self {
-            optimization_bytes,
-            optimization,
-            debug_bytes: debug_bytes.map(std::sync::Arc::<[u8]>::from),
-            base_manifest: manifest,
-            published_manifest: std::sync::Arc::new(std::sync::OnceLock::new()),
+            headers: std::sync::Arc::new(std::sync::OnceLock::from(headers)),
+            pending: None,
+            debug_bytes: debug_bytes.map(std::sync::Arc::from),
+            published_manifest: Default::default(),
             publication: None,
             semantic_module: std::sync::Arc::new(closed),
+        })
+    }
+
+    /// For a local check the execution record names this exact output by construction.
+    pub fn from_checked_output(
+        closed: ClosedTerminalModule,
+        pending: Option<PendingOptimization>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        Self::require_portable_scope(&closed)?;
+        if closed.requires_host_trust() {
+            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+        }
+        Ok(Self {
+            headers: Default::default(),
+            pending,
+            debug_bytes: None,
+            published_manifest: Default::default(),
+            publication: None,
+            semantic_module: std::sync::Arc::new(closed),
+        })
+    }
+
+    fn headers(&self) -> &ArtifactHeaders {
+        self.headers.get_or_init(|| {
+            let output = self.semantic_module.identity();
+            let (selections, input) = match &self.pending {
+                Some(pending) => (pending.selections.clone(), pending.input_identity()),
+                None => (Default::default(), output),
+            };
+            let record = PsiOptimizationExecutionRecord::new(selections, input, output)
+                .expect("unchanged identity or nonempty rewrite");
+            ArtifactHeaders::new(output, record, None).expect("record names this exact output")
         })
     }
 
@@ -324,7 +415,7 @@ impl CanonicalTerminalArtifact {
             .transpose()
             .map_err(CanonicalTerminalArtifactError::Semantic)?;
         let published_manifest = std::sync::OnceLock::new();
-        let _ = published_manifest.set(self.base_manifest.with_publication(&bytes));
+        let _ = published_manifest.set(self.headers().base_manifest.with_publication(&bytes));
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
         self.published_manifest = std::sync::Arc::new(published_manifest);
@@ -378,7 +469,7 @@ impl CanonicalTerminalArtifact {
         consume: impl FnOnce(&[&[u8]]) -> Result,
     ) -> Result {
         let semantic = self.semantic_bytes();
-        let optimization: &[u8] = &self.optimization_bytes;
+        let optimization = self.optimization_bytes();
         let debug = self.debug_bytes.as_deref();
         let publication = self.publication.as_ref().map(Self::publication_bytes);
         // Maximum header size: 8 magic + 2 marker + 8 sem_len + 8 opt_len + 9 debug_hdr + 8 pub_len = 43.
@@ -584,10 +675,9 @@ impl CanonicalTerminalArtifact {
             return Ok(std::sync::Arc::clone(self));
         }
         Ok(std::sync::Arc::new(Self {
-            optimization_bytes: std::sync::Arc::clone(&self.optimization_bytes),
-            optimization: self.optimization.clone(),
+            headers: self.headers.clone(),
+            pending: self.pending.clone(),
             debug_bytes: self.debug_bytes.clone(),
-            base_manifest: self.base_manifest,
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.host_admitted()?),
@@ -616,10 +706,9 @@ impl CanonicalTerminalArtifact {
             return Ok(std::sync::Arc::clone(self));
         }
         Ok(std::sync::Arc::new(Self {
-            optimization_bytes: std::sync::Arc::clone(&self.optimization_bytes),
-            optimization: self.optimization.clone(),
+            headers: self.headers.clone(),
+            pending: self.pending.clone(),
             debug_bytes: self.debug_bytes.clone(),
-            base_manifest: self.base_manifest,
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
             publication: self.publication.clone(),
             semantic_module: std::sync::Arc::new(self.semantic_module.contained_admitted()?),
@@ -668,15 +757,14 @@ impl CanonicalTerminalArtifact {
         Option<Vec<crate::ObligationEvidenceSeal>>,
     ) {
         let Self {
-            optimization_bytes,
-            optimization: _,
+            headers,
+            pending: _,
             debug_bytes,
-            base_manifest: _,
             published_manifest,
             publication,
             semantic_module,
         } = self;
-        drop(optimization_bytes);
+        drop(headers);
         drop(debug_bytes);
         drop(published_manifest);
         let evidence_seals = publication.and_then(|section| {
@@ -707,11 +795,11 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn optimization_bytes(&self) -> &[u8] {
-        &self.optimization_bytes
+        &self.headers().optimization_bytes
     }
 
-    pub const fn optimization(&self) -> &PsiOptimizationExecutionRecord {
-        &self.optimization
+    pub fn optimization(&self) -> &PsiOptimizationExecutionRecord {
+        &self.headers().optimization
     }
 
     pub fn debug_bytes(&self) -> Option<&[u8]> {
@@ -720,9 +808,10 @@ impl CanonicalTerminalArtifact {
 
     pub fn manifest(&self) -> TerminalArtifactManifest {
         match &self.publication {
-            None => self.base_manifest,
+            None => self.headers().base_manifest,
             Some(section) => *self.published_manifest.get_or_init(|| {
-                self.base_manifest
+                self.headers()
+                    .base_manifest
                     .with_publication(Self::publication_bytes(section))
             }),
         }
@@ -844,12 +933,12 @@ pub(crate) mod execution_code {
     impl<'code> TerminalExecutionView<'code> {
         pub fn custody_identity(self) -> TerminalExecutionIdentity {
             TerminalExecutionIdentity {
-                semantic: self.identity(),
+                semantic: SemanticCustody::Local(self.0.image.clone()),
                 invocation: self.module().identities.invocation_scope().cloned(),
             }
         }
         pub fn same_custody(self, other: Self) -> bool {
-            self.identity() == other.identity()
+            (self.0.image.same_storage(&other.0.image) || self.identity() == other.identity())
                 && self.module().identities.invocation_scope()
                     == other.module().identities.invocation_scope()
         }
@@ -862,27 +951,53 @@ pub(crate) mod execution_code {
         pub const fn closed_types(self) -> &'code crate::ClosedTypeCatalog {
             self.0.closed_types()
         }
-        pub const fn identity(self) -> TerminalPsiIdentity {
+        pub fn identity(self) -> TerminalPsiIdentity {
             self.0.identity()
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone)]
+    enum SemanticCustody {
+        Portable(TerminalPsiIdentity),
+        Local(crate::closed_module::SemanticImage),
+    }
+
+    #[derive(Debug, Clone)]
     pub struct TerminalExecutionIdentity {
-        semantic: TerminalPsiIdentity,
+        semantic: SemanticCustody,
         invocation: Option<terminal_psi::InvocationCodeScope>,
     }
+
+    impl PartialEq for TerminalExecutionIdentity {
+        fn eq(&self, other: &Self) -> bool {
+            if self.invocation != other.invocation {
+                return false;
+            }
+            if let (SemanticCustody::Local(left), SemanticCustody::Local(right)) =
+                (&self.semantic, &other.semantic)
+                && left.same_storage(right)
+            {
+                return true;
+            }
+            self.semantic() == other.semantic()
+        }
+    }
+
+    impl Eq for TerminalExecutionIdentity {}
 
     impl TerminalExecutionIdentity {
         pub const fn portable(semantic: TerminalPsiIdentity) -> Self {
             Self {
-                semantic,
+                semantic: SemanticCustody::Portable(semantic),
                 invocation: None,
             }
         }
 
-        pub const fn semantic(&self) -> TerminalPsiIdentity {
-            self.semantic
+        pub fn semantic(&self) -> TerminalPsiIdentity {
+            match &self.semantic {
+                SemanticCustody::Local(image) => image.identity(),
+                SemanticCustody::Portable(identity) => *identity,
+            }
         }
     }
 
@@ -1009,6 +1124,29 @@ mod tests {
             module.identity(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn checked_output_shares_custody_without_building_a_manifest() {
+        let closed = closed_module(false);
+        let artifact =
+            CanonicalTerminalArtifact::from_checked_output(closed.clone(), None).unwrap();
+        let other = artifact.clone();
+        let view = crate::TerminalExecutionView::from(artifact.view());
+        assert_eq!(
+            view.custody_identity(),
+            crate::TerminalExecutionView::from(other.view()).custody_identity()
+        );
+        assert!(artifact.headers.get().is_none());
+        let original = CanonicalTerminalArtifact::from_closed_parts(
+            closed.clone(),
+            optimization_record(&closed),
+            None,
+        )
+        .unwrap();
+        assert_eq!(artifact.to_bytes(), original.to_bytes());
+        assert_eq!(other.manifest(), original.manifest());
+        assert!(std::ptr::eq(artifact.optimization(), other.optimization()));
     }
 
     #[test]

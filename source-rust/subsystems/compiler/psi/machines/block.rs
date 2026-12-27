@@ -25,11 +25,11 @@ pub enum AssemblyExitConstraint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub id: BlockId, // 1-based; checked machines place block `n` at index `n - 1`.
-    pub parameters: Vec<ValueDeclaration>, // Runtime SSA scalar arguments bound on entry.
+    pub parameters: crate::SlabRange<ValueDeclaration>, // Runtime SSA scalar arguments bound on entry.
     pub erased_scalar_formals: Vec<ValueDeclaration>, // Proof-only scalar formals; never materialized at runtime.
     pub erased_proof_formals: Vec<ErasedProofFormal>, // Proof-only witness formals; erased before codegen.
-    pub structural_parameters: Vec<StructuralParameterDeclaration>,
-    pub operations: Vec<Operation>,
+    pub structural_parameters: crate::SlabRange<StructuralParameterDeclaration>,
+    pub operations: crate::SlabRange<Operation>,
     pub terminator: Terminator,
     pub assembly_exit: Option<AssemblyExitConstraint>, // Present only for exact-control `asm` blocks constraining how `terminator` lowers.
 }
@@ -38,11 +38,11 @@ impl Block {
     pub fn plain(id: BlockId, parameters: Vec<ValueDeclaration>, terminator: Terminator) -> Self {
         Self {
             id,
-            parameters,
+            parameters: parameters.into(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
-            operations: Vec::new(),
+            structural_parameters: Default::default(),
+            operations: Default::default(),
             terminator,
             assembly_exit: None,
         }

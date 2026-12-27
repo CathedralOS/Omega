@@ -71,14 +71,15 @@ pub(super) fn machine() -> TerminalMachine {
         structural_places: vec![StructuralPlaceDeclaration {
             id: root,
             kind: StructuralPlaceKind::Parameter { position: 0 },
-        }],
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        }]
+        .into(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: BlockId::new(1).unwrap(),
-        blocks: Vec::new(),
+        blocks: Default::default(),
         contract,
     }
 }
@@ -108,12 +109,12 @@ fn byte_checks_validate_declarations_even_without_matching_changes() {
     machine.contract.structural_parameters.pop();
     machine.blocks.push(terminal_psi::Block {
         id: machine.entry,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         assembly_exit: None,
-        operations: Vec::new(),
+        operations: Default::default(),
         terminator: terminal_psi::Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: BlockId::new(2).unwrap(),
@@ -1015,15 +1016,16 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
             producer: OperationId::new(1).unwrap(),
             structural_type: array_id,
         },
-    }];
+    }]
+    .into();
     machine.blocks.push(Block {
         id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         assembly_exit: None,
-        operations: vec![zero_op.clone()],
+        operations: vec![zero_op.clone()].into(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
             cleanup_actions: Vec::new(),
@@ -1141,7 +1143,8 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
             id: weaker_ref_place,
             kind: StructuralPlaceKind::Parameter { position: 1 },
         },
-    ];
+    ]
+    .into();
 
     let callee_id = MachineId::new(2).unwrap();
     let callee_formal = PlaceId::new(4).unwrap();
@@ -1331,7 +1334,8 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
                 structural_type: ref_id,
             },
         },
-    ];
+    ]
+    .into();
     let scalar_val = ValueId::new(1).unwrap();
     caller.parameters = vec![ValueDeclaration {
         id: scalar_val,
@@ -1340,10 +1344,10 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
     }];
     caller.blocks = vec![Block {
         id: block_id,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: vec![
             Operation::unsuspended(
                 field_store_op,
@@ -1394,13 +1398,15 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
                     crash_continuations: Vec::new(),
                 },
             ),
-        ],
+        ]
+        .into(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
             cleanup_actions: Vec::new(),
         },
         assembly_exit: None,
-    }];
+    }]
+    .into();
 
     let mut callee = machine();
     callee.id = callee_id;

@@ -151,14 +151,13 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let mut reuse = outcome.reuse;
     let mut accepted = accept_compilation_judgment(outcome.judgment, reuse.as_mut())?;
     let mut original_advisories = None;
-    let mut pre_encoded_output = None;
     if let Some(candidate_closure) = candidate_closure {
         // Each examination owns its watcher. Account for the work between
         // them without reporting it as time spent checking either closure.
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&candidate_closure);
         let mut additional = accepted.additional;
         let AcceptedClosure {
-            elaboration: pass1_elaboration,
+            elaboration: mut pass1_elaboration,
             discharge: mut pass1_discharge,
             seals: pass1_seals,
             semantic_facts: pass1_facts,
@@ -171,8 +170,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
             )])
         })?;
         let run_pass1_tail = || {
-            let input_res = accepted_optimization_identity(&pass1_elaboration.module)
-                .map_err(PublicationRejection::non_witness);
             let advisories = crate::verdict::AcceptedProgram::advisories_from_warnings(
                 &pass1_elaboration,
                 &pass1_branch_warnings,
@@ -180,7 +177,14 @@ pub fn judge_publication<Input: CompilationForPublication>(
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("advisories_ready");
             drop(pass1_branch_warnings);
+            let original = std::mem::replace(
+                &mut pass1_elaboration.module,
+                terminal_psi::TerminalModule::declarations(),
+            );
             drop_elaboration_parallel(pass1_elaboration);
+            let input_res = terminal_codec::ClosedTerminalModule::new(original)
+                .map_err(optimization_publication_failure)
+                .map_err(PublicationRejection::non_witness);
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("original_released");
             (input_res, advisories)
@@ -236,9 +240,8 @@ pub fn judge_publication<Input: CompilationForPublication>(
             }
             Ok(rechecked)
         };
-        // Run Pass 1 `input_identity` + `advisories` + `drop_elaboration`
-        // before optimization and Pass 2 rechecking so Pass 1's arenas are
-        // released before Pass 2 clones the closure.
+        // Drop checker tables before rechecking. Only the shared original
+        // semantic module is needed for the eventual optimization record.
         let (input_res, advisories) = run_pass1_tail();
         let rechecked_res = run_optimize_and_recheck();
         let input = input_res?;
@@ -249,8 +252,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             mathematics::publish(&mut closure.elaboration.module, signature)
                 .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
         }
-        // Withhold unpublishable guarantees before `pre_encode_module` so Stage 07
-        // reuses the single canonical encoding instead of re-encoding the module.
+        // Withhold before any consumer observes the semantic identity.
         let (withheld, _) = checked_program::withhold_unpublishable_guarantees(
             &mut closure.elaboration.module,
             closure.semantic_facts.is_some(),
@@ -261,16 +263,10 @@ pub fn judge_publication<Input: CompilationForPublication>(
             existing.withheld_guarantees.extend(withheld);
             existing.sort_by_machine();
         }
-        let encoded_output = terminal_codec::pre_encode_module(&closure.elaboration.module)
-            .map_err(optimization_publication_failure)
-            .map_err(PublicationRejection::non_witness)?;
-        let output = encoded_output.identity();
-        pre_encoded_output = Some(encoded_output);
         closure.optimization = Some(
-            terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|error| {
-                    PublicationRejection::non_witness(optimization_publication_failure(error))
-                })?,
+            terminal_codec::PendingOptimization::new(selections, input)
+                .map_err(optimization_publication_failure)
+                .map_err(PublicationRejection::non_witness)?,
         );
         accepted = AcceptedCompilation {
             closure,
@@ -301,7 +297,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
             seals: terminal_codec::EvidenceSealList::new(seals),
             optimization: executed,
             semantic_facts: semantic_facts.map(Arc::new),
-            pre_encoded: pre_encoded_output,
         },
     ));
     let additional: Vec<_> = additional
@@ -592,12 +587,6 @@ fn drop_elaboration_parallel(elaboration: terminal_check_tables::program::Elabor
 
 fn drop_discharge_parallel(discharge: crate::Discharge) {
     drop(discharge);
-}
-
-fn accepted_optimization_identity(
-    module: &terminal_psi::TerminalModule,
-) -> Result<terminal_codec::TerminalPsiIdentity, Vec<Diagnostic>> {
-    terminal_codec::terminal_psi_identity(module).map_err(optimization_publication_failure)
 }
 
 fn optimization_publication_failure(error: impl std::fmt::Display) -> Vec<Diagnostic> {
@@ -907,9 +896,13 @@ mod tests {
     fn duplicate_machine_in_accepted_psi_is_an_optimization_publication_defect() {
         let mut accepted = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
         let module = &mut accepted.elaboration.module;
-        accepted_optimization_identity(module).unwrap();
+        terminal_codec::ClosedTerminalModule::new(module.clone())
+            .map_err(optimization_publication_failure)
+            .unwrap();
         module.machines.push(module.machines[0].clone());
-        let findings = accepted_optimization_identity(module).unwrap_err();
+        let findings = terminal_codec::ClosedTerminalModule::new(module.clone())
+            .map_err(optimization_publication_failure)
+            .unwrap_err();
         assert_eq!(findings.len(), 1);
         assert_eq!(
             findings[0].refusal_kind,

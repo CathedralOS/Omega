@@ -302,7 +302,7 @@ fn resolve_inline_struct_field_chain<'a>(
     let mut current_scope = scope.clone();
     let mut current_expr = receiver_expr;
     for &field_name in member_names {
-        let ExpressionNode::Call(call) = context.syntax.expressions.expression(current_expr) else {
+        let Some(call) = context.syntax.expressions.call_if_present(current_expr) else {
             return Ok(None);
         };
         let Some(InlineBody {
@@ -1589,7 +1589,7 @@ pub(super) fn float_projection(
     scope: &ClauseScope<'_>,
     expression: ExpressionHandle,
 ) -> Checked<Option<(ScalarTerm, IeeeFloatFormat)>> {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+    let Some(call) = context.syntax.expressions.call_if_present(expression) else {
         return Ok(None);
     };
     let [argument] = context
@@ -1677,7 +1677,7 @@ pub(super) fn float_meaning_row(
             contract: operation.contract_identity(),
         }
     } else {
-        let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+        let Some(call) = context.syntax.expressions.call_if_present(expression) else {
             return Ok(None);
         };
         if !matches!(

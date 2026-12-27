@@ -259,14 +259,14 @@ fn verify_module_mathematical_actuals_rejects_unproved_call_structural_case_and_
     case_dispatch.machines[1].blocks.push(Block {
         assembly_exit: None,
         id: target_block_id,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: vec![ErasedProofFormal {
             type_identity: carrier_id,
             source: ProofFormalSource::GenericParameter(0),
         }],
-        structural_parameters: Vec::new(),
-        operations: Vec::new(),
+        structural_parameters: Default::default(),
+        operations: Default::default(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(3).unwrap(),
             cleanup_actions: Vec::new(),

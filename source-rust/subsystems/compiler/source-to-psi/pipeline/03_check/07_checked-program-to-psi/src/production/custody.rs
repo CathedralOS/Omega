@@ -9,7 +9,7 @@ use terminal_codec::{CanonicalTerminalArtifact, CanonicalTerminalArtifactError};
 #[must_use = "Terminal production retains the published code and its Build companions"]
 pub struct ProducedTerminalProgram {
     pub(crate) program: terminal_codec::TerminalProgramProduct,
-    pub(crate) evidence: Option<Arc<terminal_codec::EvidenceSeals>>, // Present for checked publications; sealed into `PSIOEVD\0`.
+    pub(crate) evidence: Option<terminal_codec::DeferredEvidence>,
     pub(crate) semantic_facts: Option<Arc<checked_program::CheckedSemanticFacts>>, // Populated only when opt-in Stage 06->07 accounting is enabled.
     pub(crate) build_bindings: TerminalBuildBindings,
     pub(crate) build_requests: TerminalBuildRequests,
@@ -25,8 +25,10 @@ pub struct ProducedTerminalProgram {
 }
 
 impl ProducedTerminalProgram {
-    pub const fn evidence(&self) -> Option<&Arc<terminal_codec::EvidenceSeals>> {
-        self.evidence.as_ref()
+    pub fn evidence(&self) -> Option<&Arc<terminal_codec::EvidenceSeals>> {
+        self.evidence
+            .as_ref()
+            .map(terminal_codec::DeferredEvidence::bound)
     }
     pub const fn semantic_facts(&self) -> Option<&Arc<checked_program::CheckedSemanticFacts>> {
         self.semantic_facts.as_ref()
@@ -60,6 +62,7 @@ impl ProducedTerminalProgram {
         self,
     ) -> Result<CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
         let artifact = self.program.into_portable()?;
+        let evidence = self.evidence.as_ref().map(|rows| Arc::clone(rows.bound()));
         let view = artifact.view().into();
         let owners = self.source_selections.as_deref().map(|selections| {
             selections
@@ -77,7 +80,7 @@ impl ProducedTerminalProgram {
         )
         .with_exported_data(self.exported_data)
         .with_exported_machines(self.exported_machines);
-        artifact.with_publication(Arc::new(entry_metadata), self.evidence)
+        artifact.with_publication(Arc::new(entry_metadata), evidence)
     }
 
     /// Opt-in Stage 06 -> Stage 07 boundary accounting against an actually
