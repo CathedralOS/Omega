@@ -64,9 +64,9 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
         projected.result.as_ref().unwrap().definition_site,
         node.definitions[0].site
     );
-    assert_eq!(projected.work, node.work);
+    assert_eq!(projected.work.as_ref(), node.work.as_slice());
     assert_eq!(projected.effect, node.effect);
-    assert_eq!(projected.ownership, node.ownership);
+    assert_eq!(projected.ownership.as_ref(), node.ownership.as_slice());
     // Exercise nonempty records independently of this constant's empty custody.
     // Projection transports annotations; it does not issue the claims they name.
     let mut carrying = source.clone();
@@ -94,9 +94,12 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
             fixture_types(),
         )
         .unwrap();
-    assert_eq!(carried.work, carrying.metadata.work);
+    assert_eq!(carried.work.as_ref(), carrying.metadata.work.as_slice());
     assert_eq!(carried.effect, carrying.metadata.effect);
-    assert_eq!(carried.ownership, carrying.metadata.ownership);
+    assert_eq!(
+        carried.ownership.as_ref(),
+        carrying.metadata.ownership.as_slice()
+    );
     let audit = |instruction: &target_operations::TargetInstruction| {
         let mut candidate = target.clone();
         candidate.functions[0].graph.blocks[0].operations[0] = instruction.clone();
@@ -389,7 +392,10 @@ fn retained_terminator_projects_without_a_body_and_audit_refuses_changed_evidenc
         panic!("ordinary Unit return");
     };
     assert_eq!(returned.edge, edge(1));
-    assert_eq!(returned.work, unit.functions[0].blocks[0].nodes[0].work);
+    assert_eq!(
+        returned.work.as_ref(),
+        unit.functions[0].blocks[0].nodes[0].work.as_slice()
+    );
     crate::preparation::legalization::audit_target_operation_plan(
         &target,
         &plan,

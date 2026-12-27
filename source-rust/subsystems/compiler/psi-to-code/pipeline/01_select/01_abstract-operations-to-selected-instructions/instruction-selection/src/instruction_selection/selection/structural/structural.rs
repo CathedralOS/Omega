@@ -824,8 +824,8 @@ pub(crate) fn operation(
             if row.result.is_some()
                 || row.operation != settlement.operation
                 || row.effect != settlement.effect
-                || row.ownership != settlement.ownership
-                || row.work != settlement.work
+                || row.ownership.as_ref() != settlement.ownership.as_slice()
+                || row.work.as_ref() != settlement.work.as_slice()
             {
                 return Err(invalid());
             }
@@ -875,7 +875,7 @@ pub(crate) fn operation_provenance(
         selected_instructions::SelectedInstructionProvenanceData {
             operations: vec![row.operation],
             values,
-            work: row.work.clone(),
+            work: row.work.to_vec(),
             ..Default::default()
         },
     )

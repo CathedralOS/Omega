@@ -506,8 +506,8 @@ mod tests {
                 output: operation + 1,
             },
             result,
-            ownership: Vec::new(),
-            work: Vec::new(),
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
             kind,
         };
         let call_plan = evaluate_call_plan(
@@ -573,8 +573,8 @@ mod tests {
                         value: v_returned,
                         scalar_type: ClosedScalarType::Integer(u64_ty),
                     },
-                    ownership: Vec::new(),
-                    work: Vec::new(),
+                    ownership: Vec::new().into(),
+                    work: Vec::new().into(),
                 }),
             }],
         };
@@ -647,9 +647,9 @@ mod tests {
                             indices: Vec::new().into(),
                             length_byte_offset: 8,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect,
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(2).unwrap(),
@@ -673,17 +673,17 @@ mod tests {
                                     [1; 32],
                                 ),
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect,
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 ],
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
                     effect,
                     value: LegalizedScalarReturnValue::Unit,
-                    ownership: Vec::new(),
-                    work: Vec::new(),
+                    ownership: Vec::new().into(),
+                    work: Vec::new().into(),
                 }),
             }],
         };
@@ -719,8 +719,8 @@ mod tests {
             operation: OperationId::new(operation).unwrap(),
             effect,
             result,
-            ownership: Vec::new(),
-            work: Vec::new(),
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
             kind,
         };
         let arg = |place| StructuralArgument {
@@ -818,8 +818,8 @@ mod tests {
                         value: v_returned,
                         scalar_type: ClosedScalarType::Integer(u64_ty),
                     },
-                    ownership: Vec::new(),
-                    work: Vec::new(),
+                    ownership: Vec::new().into(),
+                    work: Vec::new().into(),
                 }),
             }],
         };
@@ -875,8 +875,8 @@ mod tests {
             result,
             kind,
             effect,
-            ownership: Vec::new(),
-            work: Vec::new(),
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
         };
         let arg = |place| StructuralArgument {
             place,
@@ -1000,8 +1000,8 @@ mod tests {
                         value: v_final,
                         scalar_type: ClosedScalarType::Integer(u64_ty),
                     },
-                    ownership: Vec::new(),
-                    work: Vec::new(),
+                    ownership: Vec::new().into(),
+                    work: Vec::new().into(),
                 }),
             }],
         };

@@ -149,7 +149,7 @@ pub(super) fn collect_single_edge_inputs<'body>(
                 visit(when_false.target, Some(when_false));
             }
             Terminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in cases.iter() {
                     visit(case.target, None);
                 }
             }

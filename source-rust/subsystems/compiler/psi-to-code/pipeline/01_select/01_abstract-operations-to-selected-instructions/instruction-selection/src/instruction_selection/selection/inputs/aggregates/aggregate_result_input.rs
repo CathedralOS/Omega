@@ -1689,22 +1689,22 @@ fn structural_producer_lookup_preserves_duplicates_across_blocks() {
                 result: structural_result(place(place_id), ty(1)),
                 shape: ValueShape::integer(1, 1),
             },
-            work: vec![],
+            work: vec![].into(),
             effect: EffectLink {
                 input: 0,
                 output: 1,
             },
-            ownership: vec![],
+            ownership: vec![].into(),
         }],
         terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge: edge(id),
             value: LegalizedScalarReturnValue::Unit,
-            work: vec![],
+            work: vec![].into(),
             effect: EffectLink {
                 input: 1,
                 output: 2,
             },
-            ownership: vec![],
+            ownership: vec![].into(),
         }),
     };
     let function = LegalizedScalarFunction {

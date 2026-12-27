@@ -55,9 +55,9 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                 left: v_lhs,
                 right: v_rhs,
             },
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }],
         terminator: LegalizedScalarTerminator::Conditional {
             condition: v_cond,
@@ -70,8 +70,8 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                     scalar_type: ScalarType::Boolean,
                 }],
                 structural_bindings: vec![],
-                work: vec![],
-                cleanup_calls: vec![],
+                work: vec![].into(),
+                cleanup_calls: vec![].into(),
             },
             when_false: LegalizedScalarSuccessor {
                 edge: EdgeId::new(2).unwrap(),
@@ -88,11 +88,11 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                     vec![]
                 },
                 structural_bindings: vec![],
-                work: vec![],
-                cleanup_calls: vec![],
+                work: vec![].into(),
+                cleanup_calls: vec![].into(),
             },
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         },
     };
     let block = make_block(false);
@@ -137,9 +137,9 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                 },
             }),
             kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }],
         terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge: EdgeId::new(3).unwrap(),
@@ -147,9 +147,9 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                 value: ValueId::new(5).unwrap(),
                 scalar_type: bool_ty,
             },
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }),
     });
     let external_source = NativeFunction::new(&with_external_use, &geometry);
@@ -205,9 +205,9 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                     left: v_lhs,
                     right: v_rhs,
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }],
             terminator: LegalizedScalarTerminator::Conditional {
                 condition: v_cond,
@@ -216,19 +216,19 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                     edge: EdgeId::new(1).unwrap(),
                     bindings: vec![],
                     structural_bindings: vec![],
-                    work: vec![],
-                    cleanup_calls: vec![],
+                    work: vec![].into(),
+                    cleanup_calls: vec![].into(),
                 },
                 when_false: LegalizedScalarSuccessor {
                     target: BlockId::new(3).unwrap(),
                     edge: EdgeId::new(2).unwrap(),
                     bindings: vec![],
                     structural_bindings: vec![],
-                    work: vec![],
-                    cleanup_calls: vec![],
+                    work: vec![].into(),
+                    cleanup_calls: vec![].into(),
                 },
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             },
         };
         let true_block = LegalizedScalarBlock {
@@ -242,9 +242,9 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                     value: v_lhs,
                     scalar_type: i64_ty,
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         };
         let false_block = LegalizedScalarBlock {
@@ -262,9 +262,9 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                     },
                 }),
                 kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }],
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(4).unwrap(),
@@ -279,9 +279,9 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
                         scalar_type: i64_ty,
                     }
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         };
         LegalizedScalarFunction {
@@ -394,19 +394,19 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 machine_control: ServiceId::new(1).unwrap(),
                 interrupt_control: ServiceId::new(2).unwrap(),
                 kind,
-                operands,
+                operands: operands.into(),
                 restored_registers: with_regs.then(|| LegalizedPrivilegeExitRegisters {
                     source: regs_place,
                     access: StructuralAccess::SharedBorrow,
-                    path: vec![],
-                    indices: vec![],
+                    path: vec![].into(),
+                    indices: vec![].into(),
                 }),
-                work: vec![],
+                work: vec![].into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: vec![],
+                ownership: vec![].into(),
             },
         };
         let call_plan = evaluate_call_plan(
@@ -732,15 +732,15 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                 restored_registers: Some(legalized_operations::LegalizedPrivilegeExitRegisters {
                     source: frame_place,
                     access: StructuralAccess::SharedBorrow,
-                    path: vec![],
-                    indices: vec![],
+                    path: vec![].into(),
+                    indices: vec![].into(),
                 }),
-                work: vec![],
+                work: vec![].into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: vec![],
+                ownership: vec![].into(),
             },
         };
         let call_plan = evaluate_call_plan(
@@ -949,9 +949,9 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
                 },
                 arguments: vec![v_lhs, v_rhs].into(),
             },
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }],
         terminator: LegalizedScalarTerminator::Conditional {
             condition: v_cond,
@@ -959,20 +959,20 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
                 edge: EdgeId::new(1).unwrap(),
                 target: b2,
                 bindings: vec![],
-                work: vec![],
+                work: vec![].into(),
                 structural_bindings: vec![],
-                cleanup_calls: vec![],
+                cleanup_calls: vec![].into(),
             },
             when_false: LegalizedScalarSuccessor {
                 edge: EdgeId::new(2).unwrap(),
                 target: b3,
                 bindings: vec![],
-                work: vec![],
+                work: vec![].into(),
                 structural_bindings: vec![],
-                cleanup_calls: vec![],
+                cleanup_calls: vec![].into(),
             },
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         },
     };
     let call_plan = evaluate_call_plan(
@@ -1062,9 +1062,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                     definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
                     scalar_type: u64_ty,
                 }),
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             },
             LegalizedScalarInstruction {
                 operation: OperationId::new(2).unwrap(),
@@ -1080,9 +1080,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                     definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
                     scalar_type: ClosedScalarType::Boolean,
                 }),
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             },
         ],
         terminator: LegalizedScalarTerminator::Conditional {
@@ -1091,20 +1091,20 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 edge: EdgeId::new(1).unwrap(),
                 target: b2,
                 bindings: vec![],
-                work: vec![],
+                work: vec![].into(),
                 structural_bindings: vec![],
-                cleanup_calls: vec![],
+                cleanup_calls: vec![].into(),
             },
             when_false: LegalizedScalarSuccessor {
                 edge: EdgeId::new(2).unwrap(),
                 target: b3,
                 bindings: vec![],
-                work: vec![],
+                work: vec![].into(),
                 structural_bindings: vec![],
-                cleanup_calls: vec![],
+                cleanup_calls: vec![].into(),
             },
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         },
     };
     let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
@@ -1115,9 +1115,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge: EdgeId::new(edge).unwrap(),
             value: LegalizedScalarReturnValue::Unit,
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }),
     };
 
@@ -1312,9 +1312,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
         terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge: EdgeId::new(edge).unwrap(),
             value: LegalizedScalarReturnValue::Unit,
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }),
     };
 
@@ -1336,9 +1336,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                             definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
                             scalar_type: bool_ty,
                         }),
-                        work: vec![],
+                        work: vec![].into(),
                         effect,
-                        ownership: vec![],
+                        ownership: vec![].into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(2).unwrap(),
@@ -1354,9 +1354,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                             definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
                             scalar_type: bool_ty,
                         }),
-                        work: vec![],
+                        work: vec![].into(),
                         effect,
-                        ownership: vec![],
+                        ownership: vec![].into(),
                     },
                 ],
                 terminator: LegalizedScalarTerminator::Conditional {
@@ -1365,20 +1365,20 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                         edge: EdgeId::new(1).unwrap(),
                         target: b2,
                         bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         structural_bindings: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     when_false: LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
                         target: b3,
                         bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         structural_bindings: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect,
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             };
             if negate {
@@ -1391,9 +1391,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                         definition_site: ValueDefinitionSite::Node { block: b1, node: 2 },
                         scalar_type: bool_ty,
                     }),
-                    work: vec![],
+                    work: vec![].into(),
                     effect,
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 });
                 let LegalizedScalarTerminator::Conditional { condition, .. } =
                     &mut block.terminator
@@ -1458,9 +1458,9 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                         value: v_const,
                         scalar_type: bool_ty,
                     },
-                    work: vec![],
+                    work: vec![].into(),
                     effect,
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 });
             let mut shared_literals = Vec::new();
             super::plan_branch(
@@ -1623,12 +1623,12 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                         left: v_lhs,
                         right: v_rhs,
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: operation_evidence::provenance::EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }],
                 terminator: LegalizedScalarTerminator::Conditional {
                     condition: v_cond,
@@ -1637,7 +1637,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         cleanup_calls,
                     },
                     when_false: LegalizedScalarSuccessor {
@@ -1645,14 +1645,14 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: operation_evidence::provenance::EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -1663,18 +1663,18 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: EdgeId::new(3).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: operation_evidence::provenance::EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
         ],
     };
 
-    let with_cleanup = make_func(vec![cleanup_call]);
+    let with_cleanup = make_func(vec![cleanup_call].into());
     let guards = BooleanGuards::analyze(&with_cleanup);
     let plan_with_cleanup = super::plan_branch(
         &guards,
@@ -1689,7 +1689,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
         "condition consumed by edge cleanup call must remain materialized"
     );
 
-    let without_cleanup = make_func(Vec::new());
+    let without_cleanup = make_func(Vec::new().into());
     let plan_without_cleanup = super::plan_branch(
         &guards,
         &without_cleanup,

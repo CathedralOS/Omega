@@ -811,12 +811,12 @@ mod coordinate_bucket_tests {
                 crash_continuations: Vec::new(),
             }),
             result: None,
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: operation_evidence::provenance::EffectLink {
                 input: 1,
                 output: 2,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }
     }
 
@@ -908,12 +908,12 @@ mod coordinate_bucket_tests {
                     shape: ValueShape::integer(8, 8),
                 },
                 result: None,
-                work: Vec::new(),
+work: Vec::new().into(),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+ownership: Vec::new().into(),
             });
         }
         block_instructions.extend(instructions);
@@ -941,12 +941,12 @@ mod coordinate_bucket_tests {
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: operation_evidence::provenance::EffectLink {
                         input: 2,
                         output: 3,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         }

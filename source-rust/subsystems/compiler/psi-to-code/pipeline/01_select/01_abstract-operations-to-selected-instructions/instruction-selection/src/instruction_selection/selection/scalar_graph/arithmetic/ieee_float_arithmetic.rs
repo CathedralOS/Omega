@@ -719,7 +719,7 @@ impl ScalarFloatPlan {
                         mark_target(when_false.target);
                     }
                     LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                        for case in cases {
+                        for case in cases.iter() {
                             mark_target(case.target);
                         }
                     }

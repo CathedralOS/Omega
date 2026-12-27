@@ -245,7 +245,7 @@ pub(crate) fn create(
                 operations: vec![row.operation],
                 values: vec![*start, *end, *length],
                 obligations: vec![*obligation],
-                work: row.work.clone(),
+                work: row.work.to_vec(),
                 ..Default::default()
             },
         ),

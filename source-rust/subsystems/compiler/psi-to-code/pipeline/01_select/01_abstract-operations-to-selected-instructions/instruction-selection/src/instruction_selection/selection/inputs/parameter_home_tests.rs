@@ -145,9 +145,9 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         operation: op(id),
         result: None,
         kind,
-        work: vec![],
+        work: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let membership = |id, path| {
         instruction(
@@ -190,29 +190,29 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         source: LegalizedStructuralCaseSource::Parameter {
             declaration: parameters[8].semantic.clone(),
         },
-        path: vec![],
-        indices: vec![],
+        path: vec![].into(),
+        indices: vec![].into(),
         root_shape: shape,
         byte_offset: 0,
         layout: geometry.sum_layout(ty(1)).unwrap(),
-        pointer_slots: vec![],
+        pointer_slots: vec![].into(),
         region_byte_size: 8,
-        cases: vec![],
+        cases: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let jump = LegalizedScalarTerminator::Jump {
         successor: LegalizedScalarSuccessor {
             edge: edge(1),
             target: block_id(2),
             bindings: vec![],
-            work: vec![],
+            work: vec![].into(),
             structural_bindings: vec![LegalizedStructuralBinding {
                 semantic: operation_operands::values::AbstractStructuralBinding {
                     parameter: place(211),
                     argument: argument(23, Owned),
                 },
-                indices: vec![],
+                indices: vec![].into(),
             }],
             cleanup_calls: vec![(
                 CallSiteOwner::CleanupAction {
@@ -227,18 +227,19 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
                     transport(75, Owned, 1, placement.clone(), indirect),
                     call_argument(77, SharedBorrow, 0),
                 ]),
-            )],
+            )]
+            .into(),
         },
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let terminal_call = LegalizedScalarTerminator::InvokeNoNormal {
         psi_edge: edge(3),
         call: call(vec![call_argument(88, SharedBorrow, 0)]),
         declared_result: operation_operands::values::AbstractFunctionResult::Unit,
-        work: vec![],
+        work: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let function = LegalizedScalarFunction {
         machine: machine(),
@@ -402,9 +403,9 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
             indices: vec![].into(),
             storage_scalar: u64_scalar,
         },
-        work: vec![],
+        work: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let observe = LegalizedScalarInstruction {
         operation: op(4),
@@ -415,9 +416,9 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
             path: vec![].into(),
             indices: vec![].into(),
         },
-        work: vec![],
+        work: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let function = LegalizedScalarFunction {
         machine: machine(),
@@ -448,9 +449,9 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: edge(1),
                 value: LegalizedScalarReturnValue::Unit,
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         }],
     };

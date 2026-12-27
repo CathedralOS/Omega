@@ -20,8 +20,8 @@ fn structural_edge_liveness_retains_selector_evidence() {
             edge: id(502),
             target: id(503),
             bindings: Vec::new(),
-            work: Vec::new(),
-            cleanup_calls: Vec::new(),
+            work: Vec::new().into(),
+            cleanup_calls: Vec::new().into(),
             structural_bindings: vec![crate::LegalizedStructuralBinding {
                 semantic: operation_operands::values::AbstractStructuralBinding {
                     parameter: id(500),
@@ -42,14 +42,15 @@ fn structural_edge_liveness_retains_selector_evidence() {
                     accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                         [3; 32],
                     ),
-                }],
+                }]
+                .into(),
             }],
         },
         effect: EffectLink {
             input: 0,
             output: 1,
         },
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     assert!(plan.scalar_functions[0].references_value(id(510)));
     assert!(!plan.scalar_functions[0].references_value(id(512)));
@@ -101,12 +102,12 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
                 claims: vec![],
             },
         },
-        work: vec![],
+        work: vec![].into(),
         effect: EffectLink {
             input: 0,
             output: 1,
         },
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     assert!(instruction.references_value(id(403)));
     assert!(!instruction.references_value(id(402)));

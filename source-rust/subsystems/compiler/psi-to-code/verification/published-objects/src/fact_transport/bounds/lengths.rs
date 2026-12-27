@@ -624,9 +624,9 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
                     indices: vec![].into(),
                     length_byte_offset: 8,
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect: effect(),
-                ownership: vec![],
+                ownership: vec![].into(),
             }],
             terminator: Exit::Jump {
                 successor: LegalizedScalarSuccessor {
@@ -634,11 +634,11 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
                     target: header,
                     bindings: vec![],
                     structural_bindings: vec![],
-                    work: vec![],
-                    cleanup_calls: vec![],
+                    work: vec![].into(),
+                    cleanup_calls: vec![].into(),
                 },
                 effect: effect(),
-                ownership: vec![],
+                ownership: vec![].into(),
             },
         });
     }

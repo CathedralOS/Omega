@@ -920,12 +920,12 @@ mod tests {
                         obligation,
                         accepted_fact: accepted_fact.identity,
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 0,
                         output: 1,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 };
 
                 with_builder(target, |builder, _| {

@@ -371,7 +371,7 @@ pub(crate) fn merge_static_branch_provenance(
         {
             compare_provenance.values.push(result_info.value);
         }
-        for &settlement in &not_row.work {
+        for &settlement in not_row.work.iter() {
             if let Some(existing) = compare_provenance
                 .work
                 .iter_mut()

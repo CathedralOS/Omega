@@ -433,12 +433,12 @@ mod tests {
                 },
             }),
             kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(imm)),
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: operation_id,
                 output: operation_id + 1,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }
     }
 
@@ -528,12 +528,12 @@ mod tests {
                     None,
                 ),
                 declared_result: operation_operands::values::AbstractFunctionResult::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 3,
                     output: 4,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         );
         let invoke_req = required_values(&invoke_fn, &[], Default::default());
@@ -558,12 +558,12 @@ mod tests {
                 returned: LegalizedScalarReturn {
                     edge: EdgeId::new(2).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 4,
                         output: 5,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
                 calls: vec![(
                     CallSiteOwner::CleanupAction {
@@ -577,7 +577,8 @@ mod tests {
                         },
                         Some(cleanup_arg),
                     ),
-                )],
+                )]
+                .into(),
             },
         );
         let cleanup_req = required_values(&cleanup_fn, &[], Default::default());

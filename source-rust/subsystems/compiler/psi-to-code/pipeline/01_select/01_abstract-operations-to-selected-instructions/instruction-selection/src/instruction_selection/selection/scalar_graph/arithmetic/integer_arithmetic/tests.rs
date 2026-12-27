@@ -52,9 +52,9 @@ fn inst(
         operation: OperationId::new(op).unwrap(),
         result,
         kind,
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -90,9 +90,9 @@ fn function_with_instructions(
                     value: returned,
                     scalar_type: u64_type(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         }],
     }
@@ -945,9 +945,9 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             definition_site: ValueDefinitionSite::Node { block: b1, node },
             scalar_type: u64_ty,
         }),
-        work: vec![],
+        work: vec![].into(),
         effect,
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let mk_read = |op: u64, node: u32, place: PlaceId, index: ValueId, out: ValueId| {
         LegalizedScalarInstruction {
@@ -969,9 +969,9 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
                 definition_site: ValueDefinitionSite::Node { block: b1, node },
                 scalar_type: u8_ty,
             }),
-            work: vec![],
+            work: vec![].into(),
             effect,
-            ownership: vec![],
+            ownership: vec![].into(),
         }
     };
 
@@ -1023,9 +1023,9 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
                         accepted_fact: fact,
                     },
                     result: None,
-                    work: vec![],
+                    work: vec![].into(),
                     effect,
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
                 mk_const(2, 1, v_zero, 0),
                 mk_read(3, 2, sub_place, v_zero, v_b0),
@@ -1039,9 +1039,9 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(1).unwrap(),
                 value: LegalizedScalarReturnValue::Unit,
-                work: vec![],
+                work: vec![].into(),
                 effect,
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         }],
     };
@@ -1760,8 +1760,8 @@ fn succ(
             )
             .collect(),
         structural_bindings: Vec::new(),
-        work: Vec::new(),
-        cleanup_calls: Vec::new(),
+        work: Vec::new().into(),
+        cleanup_calls: Vec::new().into(),
     }
 }
 
@@ -1923,9 +1923,9 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                     value: comparison,
                     scalar_type: ClosedScalarType::Boolean,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         };
         let function = function_with_blocks(vec![(input, i64_type())], vec![block]);
@@ -2088,9 +2088,9 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
                 value: v_div_pos,
                 scalar_type: i64_type(),
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: effect(),
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }),
     }];
     let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
@@ -2202,10 +2202,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
             input: number - 3,
             output: number - 2,
         };
-        instruction.work.push(WorkSettlement {
+        instruction.work = std::sync::Arc::from([WorkSettlement {
             site: PsiProvenance::Operation(instruction.operation),
             units: 1,
-        });
+        }]);
         instruction
     };
     let mut barrier = inst(
@@ -2249,7 +2249,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
                 LegalizedScalarTerminator::Jump {
                     successor: succ(1, 2, Vec::new()),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             ),
             block(
@@ -2261,9 +2261,9 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
                         value: index,
                         scalar_type: u64_type(),
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             ),
         ],
@@ -2350,10 +2350,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         input: 6,
         output: 7,
     };
-    maximum.work.push(WorkSettlement {
+    maximum.work = std::sync::Arc::from([WorkSettlement {
         site: PsiProvenance::Operation(maximum.operation),
         units: 1,
-    });
+    }]);
     let mut with_literal = function.clone();
     with_literal.blocks[0]
         .instructions
@@ -2730,7 +2730,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
             vec![(value(11), value(lower)), (value(12), value(upper))],
         ),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     // Neither input has an interval restriction. Sort the pair on the two
     // edges to the join, keeping the original IDs available there too.
@@ -2750,7 +2750,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
                     when_true: succ(1, 2, vec![]),
                     when_false: succ(2, 3, vec![]),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             ),
             block(
@@ -2783,9 +2783,9 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
                         value: value(11),
                         scalar_type: i64_type(),
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             ),
         ],
@@ -2923,7 +2923,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
                         when_true: successor(1, when_true),
                         when_false: successor(2, when_false),
                         effect: effect(),
-                        ownership: vec![],
+                        ownership: vec![].into(),
                     },
                 },
                 LegalizedScalarBlock {
@@ -2947,9 +2947,9 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
                             value: value(6),
                             scalar_type: boolean,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: effect(),
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 },
             ],
@@ -3003,7 +3003,7 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
     let jump = |successor| LegalizedScalarTerminator::Jump {
         successor,
         effect: effect(),
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     // All flags start true. A false flag advances one position per iteration.
     // The first flag changes only after the regular widening budget expires.
@@ -3053,7 +3053,7 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
                     when_true: edge(3, 2, shifted),
                     when_false: edge(4, 4, vec![]),
                     effect: effect(),
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
             ),
             block(
@@ -3066,9 +3066,9 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
                         value: value(36),
                         scalar_type: boolean,
                     },
-                    work: vec![],
+                    work: vec![].into(),
                     effect: effect(),
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 }),
             ),
         ],
@@ -3131,7 +3131,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 when_true: succ(1, 2, Vec::new()),
                 when_false: succ(2, 4, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3161,7 +3161,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 when_true: succ(3, 3, Vec::new()),
                 when_false: succ(4, 4, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3205,7 +3205,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(5, 5, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3233,7 +3233,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(6, 5, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3264,9 +3264,9 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                     value: v_x,
                     scalar_type: i64_type(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         },
     ];
@@ -3471,7 +3471,7 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(1, 2, vec![(v_i_phi, v_zero)]),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3501,7 +3501,7 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 when_true: succ(2, 3, Vec::new()),
                 when_false: succ(3, 4, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3561,7 +3561,7 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(4, 2, vec![(v_i_phi, v_i_next)]),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3575,9 +3575,9 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                     value: v_i_phi,
                     scalar_type: i64_type(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         },
     ];
@@ -3659,7 +3659,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
                 when_true: succ(1, 2, Vec::new()),
                 when_false: succ(2, 3, Vec::new()),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3670,7 +3670,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(3, 4, vec![(v_joined, v_x)]),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3681,7 +3681,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
             terminator: LegalizedScalarTerminator::Jump {
                 successor: succ(4, 4, vec![(v_joined, v_y)]),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         },
         LegalizedScalarBlock {
@@ -3728,9 +3728,9 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
                     value: v_div,
                     scalar_type: i64_type(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         },
     ];
@@ -3892,9 +3892,9 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
                 value: v_sum,
                 scalar_type: i64_type(),
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: effect(),
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }),
     }];
     let func = function_with_blocks(vec![(v_param, i64_type())], blocks);
@@ -4133,9 +4133,9 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     crash_continuations: Vec::new(),
                 },
                 declared_result: operation_operands::values::AbstractFunctionResult::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: effect(),
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
         }],
     };
@@ -4224,19 +4224,19 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     when_false: legalized_operations::LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -4250,9 +4250,9 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                         value: v_cmp_other,
                         scalar_type: bool_ty,
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
         ],
@@ -4329,9 +4329,9 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
                         value: v_res,
                         scalar_type: u32_ty,
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         };

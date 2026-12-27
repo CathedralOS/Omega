@@ -761,8 +761,8 @@ mod tests {
                     field: StructuralFieldId::new(1).unwrap(),
                 },
                 effect,
-                ownership: Vec::new(),
-                work: Vec::new(),
+                ownership: Vec::new().into(),
+                work: Vec::new().into(),
             },
             LegalizedScalarInstruction {
                 operation: OperationId::new(2).unwrap(),
@@ -773,8 +773,8 @@ mod tests {
                     field: StructuralFieldId::new(2).unwrap(),
                 },
                 effect,
-                ownership: Vec::new(),
-                work: Vec::new(),
+                ownership: Vec::new().into(),
+                work: Vec::new().into(),
             },
         ];
         if mutate_place {
@@ -789,8 +789,8 @@ mod tests {
                     },
                 },
                 effect,
-                ownership: Vec::new(),
-                work: Vec::new(),
+                ownership: Vec::new().into(),
+                work: Vec::new().into(),
             });
         }
         legalized_instructions.push(LegalizedScalarInstruction {
@@ -804,8 +804,8 @@ mod tests {
                 accepted_fact,
             },
             effect,
-            ownership: Vec::new(),
-            work: Vec::new(),
+            ownership: Vec::new().into(),
+            work: Vec::new().into(),
         });
 
         let locations = if is_u64_pair {
@@ -889,8 +889,8 @@ mod tests {
                         value: v_sum,
                         scalar_type: ClosedScalarType::Integer(field_int),
                     },
-                    ownership: Vec::new(),
-                    work: Vec::new(),
+                    ownership: Vec::new().into(),
+                    work: Vec::new().into(),
                 }),
             }],
         };
@@ -1308,17 +1308,18 @@ mod tests {
                 target: BlockId::new(1).unwrap(),
                 bindings: Vec::new(),
                 structural_bindings: Vec::new(),
-                work: Vec::new(),
+                work: Vec::new().into(),
                 cleanup_calls: vec![(
                     cleanup_owner,
                     make_cleanup_call(other_place, StructuralAccess::Owned),
-                )],
+                )]
+                .into(),
             },
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         assert!(place_is_immutable(&legalized.scalar_functions[0], place));
 
@@ -1329,17 +1330,18 @@ mod tests {
                 target: BlockId::new(1).unwrap(),
                 bindings: Vec::new(),
                 structural_bindings: Vec::new(),
-                work: Vec::new(),
+                work: Vec::new().into(),
                 cleanup_calls: vec![(
                     cleanup_owner,
                     make_cleanup_call(place, StructuralAccess::Owned),
-                )],
+                )]
+                .into(),
             },
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
 
@@ -1349,17 +1351,18 @@ mod tests {
                 returned: LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
                 calls: vec![(
                     cleanup_owner,
                     make_cleanup_call(place, StructuralAccess::MutableBorrow),
-                )],
+                )]
+                .into(),
             };
         assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
     }

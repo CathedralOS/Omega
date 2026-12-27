@@ -1360,12 +1360,12 @@ mod tests {
                     elements: vec![v0, v1].into(),
                     storage,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             };
             let publication = NativeFunctionPublication {
                 machine: MachineId::new(1).unwrap(),
@@ -1415,12 +1415,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 1,
                             output: 2,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 }],
             };
@@ -1583,12 +1583,12 @@ mod tests {
                     indices: Vec::new().into(),
                     length_byte_offset: 8,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }];
             let mut elem_vals = Vec::new();
             let mut const_vals = Vec::new();
@@ -1611,12 +1611,12 @@ mod tests {
                     kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
                         u128::from(offset),
                     )),
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: c_id,
                         output: c_id + 1,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 });
                 instructions.push(LegalizedScalarInstruction {
                     operation: r_op,
@@ -1638,12 +1638,12 @@ mod tests {
                         accepted_fact:
                             optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: r_id,
                         output: r_id + 1,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 });
             }
             let arr_op = OperationId::new(30).unwrap();
@@ -1664,12 +1664,12 @@ mod tests {
                     elements: elem_vals.clone().into(),
                     storage,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 30,
                     output: 31,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             });
             let slice_shape = calling_conventions::ValueShape::integer(16, 8);
             let call_plan = evaluate_call_plan(
@@ -1724,12 +1724,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 31,
                             output: 32,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 }],
             };
@@ -1921,12 +1921,12 @@ mod tests {
                     elements: elements.into(),
                     storage,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             };
             let call_plan = evaluate_call_plan(
                 CallingPolicy::native_for_target(target),
@@ -1960,12 +1960,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 1,
                             output: 2,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 }],
             };

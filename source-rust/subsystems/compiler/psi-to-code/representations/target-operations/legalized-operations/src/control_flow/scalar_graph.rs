@@ -343,9 +343,9 @@ pub struct LegalizedScalarInstruction {
     pub operation: OperationId,
     pub result: Option<LegalizedValueDefinition>,
     pub kind: LegalizedScalarInstructionKind,
-    pub work: Vec<WorkSettlement>,
+    pub work: std::sync::Arc<[WorkSettlement]>,
     pub effect: EffectLink,
-    pub ownership: Vec<OwnershipEvent>,
+    pub ownership: std::sync::Arc<[OwnershipEvent]>,
 }
 
 impl LegalizedScalarInstruction {
@@ -1674,7 +1674,7 @@ pub enum LegalizedScalarComparison {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalizedStructuralBinding {
     pub semantic: operation_operands::values::AbstractStructuralBinding, // Source custody and destination identity.
-    pub indices: Vec<LegalizedRuntimeIndexOperand>, // Address selectors with accepted facts owned by this exact edge.
+    pub indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>, // Address selectors with accepted facts owned by this exact edge.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1683,8 +1683,8 @@ pub struct LegalizedScalarSuccessor {
     pub target: BlockId,
     pub bindings: Vec<ValueBinding>,
     pub structural_bindings: Vec<LegalizedStructuralBinding>,
-    pub work: Vec<WorkSettlement>,
-    pub cleanup_calls: Vec<(target_vocabulary::CallSiteOwner, LegalizedScalarCall)>, // Ordinary calls owned by this edge, executed before successor binding.
+    pub work: std::sync::Arc<[WorkSettlement]>,
+    pub cleanup_calls: std::sync::Arc<[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)]>, // Ordinary calls owned by this edge, executed before successor binding.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1731,8 +1731,8 @@ pub type LegalizedCasePointerSlot = target_vocabulary::TargetCasePointerSlot;
 pub struct LegalizedPrivilegeExitRegisters {
     pub source: PlaceId,
     pub access: terminal_psi::StructuralAccess,
-    pub path: Vec<terminal_psi::StructuralPathSegment>,
-    pub indices: Vec<crate::LegalizedRuntimeIndexOperand>,
+    pub path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+    pub indices: std::sync::Arc<[crate::LegalizedRuntimeIndexOperand]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1740,57 +1740,57 @@ pub enum LegalizedScalarTerminator {
     EliminateEmpty {
         psi_edge: EdgeId,
         source: PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        work: Vec<WorkSettlement>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        work: std::sync::Arc<[WorkSettlement]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     InvokeNoNormal {
         psi_edge: EdgeId,
         call: LegalizedScalarCall,
         declared_result: operation_operands::values::AbstractFunctionResult, // Declared ABI result mechanics without a semantic receiving value.
-        work: Vec<WorkSettlement>,
+        work: std::sync::Arc<[WorkSettlement]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     ExternalCompletion {
         psi_edge: EdgeId,
         boundary: BoundaryMachineId,
         kind: semantic_vocabulary::ExternalCompletionKind,
-        arguments: Vec<target_vocabulary::TargetUnitScalarCallArgument>,
+        arguments: std::sync::Arc<[target_vocabulary::TargetUnitScalarCallArgument]>,
         binding: target_vocabulary::ExternalCompletionBinding,
-        structural_arguments: Vec<terminal_psi::StructuralArgument>,
-        requirement_obligations: Vec<ObligationId>,
-        frontier_lower_bound: Vec<semantic_vocabulary::ClaimId>,
-        work: Vec<WorkSettlement>,
+        structural_arguments: std::sync::Arc<[terminal_psi::StructuralArgument]>,
+        requirement_obligations: std::sync::Arc<[ObligationId]>,
+        frontier_lower_bound: std::sync::Arc<[semantic_vocabulary::ClaimId]>,
+        work: std::sync::Arc<[WorkSettlement]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     Crash {
         psi_edge: semantic_vocabulary::EdgeId,
         cause: terminal_psi::CrashCause,
-        site_guard: Vec<terminal_psi::CrashPredicateTerm>,
-        frontier_lower_bound: Vec<semantic_vocabulary::ClaimId>,
-        work: Vec<operation_evidence::provenance::WorkSettlement>,
+        site_guard: std::sync::Arc<[terminal_psi::CrashPredicateTerm]>,
+        frontier_lower_bound: std::sync::Arc<[semantic_vocabulary::ClaimId]>,
+        work: std::sync::Arc<[operation_evidence::provenance::WorkSettlement]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     PrivilegeExit {
         psi_edge: semantic_vocabulary::EdgeId,
         machine_control: semantic_vocabulary::ServiceId,
         interrupt_control: semantic_vocabulary::ServiceId,
         kind: terminal_psi::PrivilegeExitKind,
-        operands: Vec<ValueId>,
+        operands: std::sync::Arc<[ValueId]>,
         restored_registers: Option<LegalizedPrivilegeExitRegisters>,
-        work: Vec<operation_evidence::provenance::WorkSettlement>,
+        work: std::sync::Arc<[operation_evidence::provenance::WorkSettlement]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     StructuralCase {
         psi_block: BlockId,
         source: LegalizedStructuralCaseSource,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<crate::LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[crate::LegalizedRuntimeIndexOperand]>,
         root_shape: calling_conventions::ValueShape,
         byte_offset: u32,
         layout: calling_conventions::ConventionalSumLayout,
@@ -1799,28 +1799,28 @@ pub enum LegalizedScalarTerminator {
         /// After dereferencing a pointer, `region_byte_size` is the pointed-to
         /// record's size, which may exceed `layout.shape.byte_size` when the
         /// sum is a nested field.
-        pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,
+        pointer_slots: std::sync::Arc<[target_vocabulary::TargetCasePointerSlot]>,
         region_byte_size: u32,
-        cases: Vec<super::LegalizedStructuralCaseSuccessor>,
+        cases: std::sync::Arc<[super::LegalizedStructuralCaseSuccessor]>,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     Return(LegalizedScalarReturn),
     ReturnCleanup {
         returned: LegalizedScalarReturn,
-        calls: Vec<(target_vocabulary::CallSiteOwner, LegalizedScalarCall)>,
+        calls: std::sync::Arc<[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)]>,
     },
     Jump {
         successor: LegalizedScalarSuccessor,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
     Conditional {
         condition: ValueId,
         when_true: LegalizedScalarSuccessor,
         when_false: LegalizedScalarSuccessor,
         effect: EffectLink,
-        ownership: Vec<OwnershipEvent>,
+        ownership: std::sync::Arc<[OwnershipEvent]>,
     },
 }
 
@@ -1854,7 +1854,7 @@ impl LegalizedScalarTerminator {
             result_placement: None,
             structural_result: None,
             claim_transfers: Vec::new(),
-            requirement_obligations: requirement_obligations.clone(),
+            requirement_obligations: requirement_obligations.to_vec(),
             crash_continuations: Vec::new(),
         })
     }
@@ -1863,18 +1863,18 @@ impl LegalizedScalarTerminator {
         &self,
     ) -> impl Iterator<Item = &(target_vocabulary::CallSiteOwner, LegalizedScalarCall)> {
         let (direct, alternative, cases) = match self {
-            Self::ReturnCleanup { calls, .. } => (calls.as_slice(), &[][..], &[][..]),
-            Self::Jump { successor, .. } => (successor.cleanup_calls.as_slice(), &[][..], &[][..]),
+            Self::ReturnCleanup { calls, .. } => (calls.as_ref(), &[][..], &[][..]),
+            Self::Jump { successor, .. } => (successor.cleanup_calls.as_ref(), &[][..], &[][..]),
             Self::Conditional {
                 when_true,
                 when_false,
                 ..
             } => (
-                when_true.cleanup_calls.as_slice(),
-                when_false.cleanup_calls.as_slice(),
+                when_true.cleanup_calls.as_ref(),
+                when_false.cleanup_calls.as_ref(),
                 &[][..],
             ),
-            Self::StructuralCase { cases, .. } => (&[][..], &[][..], cases.as_slice()),
+            Self::StructuralCase { cases, .. } => (&[][..], &[][..], cases.as_ref()),
             Self::EliminateEmpty { .. }
             | Self::InvokeNoNormal { .. }
             | Self::ExternalCompletion { .. }
@@ -2004,9 +2004,9 @@ pub enum LegalizedScalarReturnValue {
 pub struct LegalizedScalarReturn {
     pub edge: EdgeId,
     pub value: LegalizedScalarReturnValue,
-    pub work: Vec<WorkSettlement>,
+    pub work: std::sync::Arc<[WorkSettlement]>,
     pub effect: EffectLink,
-    pub ownership: Vec<OwnershipEvent>,
+    pub ownership: std::sync::Arc<[OwnershipEvent]>,
 }
 
 impl LegalizedScalarSuccessor {
@@ -2095,12 +2095,12 @@ mod operand_visitor_tests {
                 None,
             ),
             declared_result: operation_operands::values::AbstractFunctionResult::Unit,
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 0,
                 output: 1,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         assert!(invoke_term.references_value(callee_val));
         assert!(!invoke_term.references_value(unused_val));
@@ -2109,12 +2109,12 @@ mod operand_visitor_tests {
             returned: LegalizedScalarReturn {
                 edge: EdgeId::new(2).unwrap(),
                 value: LegalizedScalarReturnValue::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             },
             calls: vec![(
                 target_vocabulary::CallSiteOwner::CleanupAction {
@@ -2125,7 +2125,8 @@ mod operand_visitor_tests {
                     target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
                     Some(cleanup_arg),
                 ),
-            )],
+            )]
+            .into(),
         };
         assert!(cleanup_term.references_value(cleanup_arg));
         assert!(!cleanup_term.references_value(unused_val));
@@ -2148,12 +2149,12 @@ mod operand_visitor_tests {
                     ),
                 ]),
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 2,
                 output: 3,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         assert!(install_inst.references_value(install_arg));
         assert!(install_inst.references_value(work_arg));
@@ -2174,12 +2175,12 @@ mod operand_visitor_tests {
                 case: None,
                 field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 3,
                 output: 4,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         assert!(read_inst.references_value(cleanup_arg));
         assert!(!read_inst.references_value(unused_val));

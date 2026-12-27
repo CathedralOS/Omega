@@ -161,7 +161,7 @@ pub(crate) fn build(
         owner,
         call,
         *effect,
-        ownership.clone(),
+        ownership.to_vec(),
         SelectedInstructionKind::InvokeNoNormal {
             target: selected_instructions::SelectedCallTarget::from_native(call.target),
         },
@@ -176,7 +176,7 @@ pub(crate) fn build(
                     .filter_map(|argument| argument.scalar_source())
                     .collect(),
                 obligations: call.requirement_obligations.clone(),
-                work: work.clone(),
+                work: work.to_vec(),
                 ..Default::default()
             },
         ),

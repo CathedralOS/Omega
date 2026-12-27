@@ -840,7 +840,7 @@ fn collect_sorted_source_edges(
                 edges.push((block.id, when_false.edge, when_false.target));
             }
             LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in cases.iter() {
                     edges.push((block.id, case.edge, case.target));
                 }
             }
@@ -1251,12 +1251,12 @@ mod tests {
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         }
@@ -1517,14 +1517,14 @@ mod tests {
                                 scalar_type: narrow_u8_type(),
                             }],
                             structural_bindings: Vec::new(),
-                            cleanup_calls: Vec::new(),
-                            work: Vec::new(),
+                            cleanup_calls: Vec::new().into(),
+                            work: Vec::new().into(),
                         },
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 },
                 LegalizedScalarBlock {
@@ -1542,12 +1542,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: edge_two,
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 },
             ],
@@ -1796,12 +1796,12 @@ mod tests {
                             },
                         }),
                         kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(100)),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(2).unwrap(),
@@ -1817,12 +1817,12 @@ mod tests {
                             left: param_u8,
                             right: const_value,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(3).unwrap(),
@@ -1835,12 +1835,12 @@ mod tests {
                             },
                         }),
                         kind: LegalizedScalarInstructionKind::BitwiseNot { operand: param_u8 },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(4).unwrap(),
@@ -1853,12 +1853,12 @@ mod tests {
                             },
                         }),
                         kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-1)),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(5).unwrap(),
@@ -1878,23 +1878,23 @@ mod tests {
                             left: param_u8,
                             right: const_value,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 ],
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: edge_one,
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         };
@@ -2295,12 +2295,12 @@ mod tests {
                             kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
                                 10,
                             )),
-                            work: Vec::new(),
+                            work: Vec::new().into(),
                             effect: EffectLink {
                                 input: 0,
                                 output: 0,
                             },
-                            ownership: Vec::new(),
+                            ownership: Vec::new().into(),
                         },
                         LegalizedScalarInstruction {
                             operation: OperationId::new(2).unwrap(),
@@ -2319,12 +2319,12 @@ mod tests {
                                 left: param_value,
                                 right: limit_value,
                             },
-                            work: Vec::new(),
+                            work: Vec::new().into(),
                             effect: EffectLink {
                                 input: 0,
                                 output: 0,
                             },
-                            ownership: Vec::new(),
+                            ownership: Vec::new().into(),
                         },
                     ],
                     terminator: LegalizedScalarTerminator::Conditional {
@@ -2334,22 +2334,22 @@ mod tests {
                             target: then_block,
                             bindings: Vec::new(),
                             structural_bindings: Vec::new(),
-                            cleanup_calls: Vec::new(),
-                            work: Vec::new(),
+                            cleanup_calls: Vec::new().into(),
+                            work: Vec::new().into(),
                         },
                         when_false: LegalizedScalarSuccessor {
                             edge: false_edge,
                             target: else_block,
                             bindings: Vec::new(),
                             structural_bindings: Vec::new(),
-                            cleanup_calls: Vec::new(),
-                            work: Vec::new(),
+                            cleanup_calls: Vec::new().into(),
+                            work: Vec::new().into(),
                         },
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 },
                 LegalizedScalarBlock {
@@ -2360,12 +2360,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: return_true_edge,
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 },
                 LegalizedScalarBlock {
@@ -2376,12 +2376,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: return_false_edge,
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 },
             ],
@@ -2669,12 +2669,12 @@ mod tests {
                             },
                         }),
                         kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(200)),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: saturating_operation,
@@ -2690,12 +2690,12 @@ mod tests {
                             left: parameter_value,
                             right: constant_value,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     LegalizedScalarInstruction {
                         operation: OperationId::new(21).unwrap(),
@@ -2714,23 +2714,23 @@ mod tests {
                             left: parameter_value,
                             right: constant_value,
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 ],
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: edge_one,
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         };

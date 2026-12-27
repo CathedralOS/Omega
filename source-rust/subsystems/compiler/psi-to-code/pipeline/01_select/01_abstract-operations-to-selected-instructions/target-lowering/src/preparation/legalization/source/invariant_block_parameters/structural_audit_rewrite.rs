@@ -451,7 +451,7 @@ pub(super) fn audit_terminator_places(
     rejected: &mut DenseIdSet<PlaceId>,
 ) {
     let audit_successor = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<PlaceId>| {
-        for (_, call) in &succ.cleanup_calls {
+        for (_, call) in succ.cleanup_calls.iter() {
             audit_call_places(
                 call,
                 use_block_idx,
@@ -492,7 +492,7 @@ pub(super) fn audit_terminator_places(
                     rejected.insert(place);
                 }
             }
-            for case in cases {
+            for case in cases.iter() {
                 for action in &case.cleanup_actions {
                     if resolved.contains_key(&action.place()) {
                         rejected.insert(action.place());
@@ -538,7 +538,7 @@ pub(super) fn audit_terminator_places(
             structural_arguments,
             ..
         } => {
-            for arg in structural_arguments {
+            for arg in structural_arguments.iter() {
                 if resolved.contains_key(&arg.place) {
                     rejected.insert(arg.place);
                 }
@@ -549,7 +549,7 @@ pub(super) fn audit_terminator_places(
         }
         Terminator::ReturnCleanup { returned, calls } => {
             audit_return_places(&returned.value, resolved, rejected);
-            for (_, call) in calls {
+            for (_, call) in calls.iter() {
                 audit_call_places(
                     call,
                     use_block_idx,
@@ -871,8 +871,12 @@ pub(super) fn rewrite_terminator_places(
     renumbered_positions: &DenseIdMap<PlaceId, u32>,
 ) {
     let rewrite_successor = |succ: &mut LegalizedScalarSuccessor| {
-        for (_, call) in &mut succ.cleanup_calls {
-            rewrite_call_places(call, resolved);
+        if !succ.cleanup_calls.is_empty() {
+            mutate_arc_slice(&mut succ.cleanup_calls, |calls| {
+                for (_, call) in calls {
+                    rewrite_call_places(call, resolved);
+                }
+            });
         }
         rewrite_structural_bindings(&mut succ.structural_bindings, resolved);
     };
@@ -888,11 +892,15 @@ pub(super) fn rewrite_terminator_places(
         }
         Terminator::StructuralCase { source, cases, .. } => {
             rewrite_case_source(source, resolved, renumbered_positions);
-            for case in cases {
-                for (_, call) in &mut case.cleanup_calls {
-                    rewrite_call_places(call, resolved);
-                }
-                rewrite_structural_bindings(&mut case.structural_bindings, resolved);
+            if !cases.is_empty() {
+                mutate_arc_slice(cases, |cases| {
+                    for case in cases {
+                        for (_, call) in &mut case.cleanup_calls {
+                            rewrite_call_places(call, resolved);
+                        }
+                        rewrite_structural_bindings(&mut case.structural_bindings, resolved);
+                    }
+                });
             }
         }
         Terminator::InvokeNoNormal { call, .. } => rewrite_call_places(call, resolved),
@@ -900,8 +908,12 @@ pub(super) fn rewrite_terminator_places(
             if let LegalizedScalarReturnValue::Structural { source } = &mut returned.value {
                 rewrite_case_source(source, resolved, renumbered_positions);
             }
-            for (_, call) in calls {
-                rewrite_call_places(call, resolved);
+            if !calls.is_empty() {
+                mutate_arc_slice(calls, |calls| {
+                    for (_, call) in calls {
+                        rewrite_call_places(call, resolved);
+                    }
+                });
             }
         }
         Terminator::Return(returned) => {

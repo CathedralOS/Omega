@@ -199,7 +199,7 @@ impl<'a> Selector<'a> {
                 }
             }
             if let Terminator::StructuralCase { cases, .. } = &block.terminator {
-                for case in cases {
+                for case in cases.iter() {
                     for payload in &case.payloads {
                         value_types.push((payload.parameter.value, payload.parameter.scalar_type));
                     }
@@ -1003,7 +1003,7 @@ impl<'a> Selector<'a> {
     }
 
     pub(super) fn successor(&mut self, edge: &LegalizedScalarSuccessor) -> Result<(), String> {
-        for (_, call) in &edge.cleanup_calls {
+        for (_, call) in edge.cleanup_calls.iter() {
             self.call(call, None)?;
         }
         // Stage structural block bindings before overwriting any successor place.
@@ -1146,7 +1146,7 @@ impl<'a> Selector<'a> {
             }
             Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
                 if let Terminator::ReturnCleanup { calls, .. } = terminator {
-                    for (_, call) in calls {
+                    for (_, call) in calls.iter() {
                         self.call(call, None)?;
                     }
                 }
@@ -1251,8 +1251,8 @@ mod tests {
                 scalar_type: ClosedScalarType::Boolean.into(),
             }],
             structural_bindings: Vec::new(),
-            work: Vec::new(),
-            cleanup_calls: Vec::new(),
+            work: Vec::new().into(),
+            cleanup_calls: Vec::new().into(),
         };
         selector.successor(&edge).unwrap();
         assert!(selector.parallel_scalar_slots.is_empty());

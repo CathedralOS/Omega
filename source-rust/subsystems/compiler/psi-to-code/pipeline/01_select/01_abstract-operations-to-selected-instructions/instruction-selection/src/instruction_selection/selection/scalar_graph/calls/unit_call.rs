@@ -159,7 +159,7 @@ pub(crate) fn emit(
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
         call,
         operation.effect,
-        operation.ownership.clone(),
+        operation.ownership.to_vec(),
         kind,
         key,
         &operands,
@@ -190,7 +190,7 @@ pub(crate) fn emit(
                     }
                 },
                 obligations: call.requirement_obligations.clone(),
-                work: operation.work.clone(),
+                work: operation.work.to_vec(),
                 ..Default::default()
             },
         ),

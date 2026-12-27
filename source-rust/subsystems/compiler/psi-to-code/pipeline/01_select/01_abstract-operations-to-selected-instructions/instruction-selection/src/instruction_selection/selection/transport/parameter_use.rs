@@ -361,8 +361,8 @@ mod tests {
                     additional_input_qualifications: Vec::new(),
                 },
             },
-            path: Vec::new(),
-            indices: Vec::new(),
+            path: Vec::new().into(),
+            indices: Vec::new().into(),
             root_shape: ValueShape::integer(8, 8),
             byte_offset: 0,
             layout: calling_conventions::ConventionalSumLayout {
@@ -375,7 +375,7 @@ mod tests {
                 cases: Vec::new(),
                 discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
             },
-            pointer_slots: Vec::new(),
+            pointer_slots: Vec::new().into(),
             region_byte_size: 8,
             cases: vec![LegalizedStructuralCaseSuccessor {
                 edge: EdgeId::new(1).unwrap(),
@@ -392,14 +392,15 @@ mod tests {
                             access: StructuralAccess::SharedBorrow,
                         },
                     },
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 }],
                 cleanup_actions: Vec::new(),
                 cleanup_calls: Vec::new(),
                 work: Vec::new(),
-            }],
+            }]
+            .into(),
             effect,
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         });
         let case_native = NativeFunction::new(&case_func, &geometry);
         assert!(referent_used(&case_native, p_used));
@@ -422,9 +423,9 @@ mod tests {
                     },
                 },
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect,
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }));
         let ret_native = NativeFunction::new(&ret_func, &geometry);
         assert!(referent_used(&ret_native, p_used));
@@ -443,7 +444,7 @@ mod tests {
             psi_edge: EdgeId::new(1).unwrap(),
             boundary: BoundaryMachineId::new(1).unwrap(),
             kind: ExternalCompletionKind::ProcessExit,
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
             binding: target_vocabulary::ExternalCompletionBinding::Checked {
                 callee: MachineId::new(2).unwrap(),
                 origin: target_vocabulary::NativeCallOrigin::Authored,
@@ -453,12 +454,13 @@ mod tests {
                 place: p_used,
                 path: Vec::new(),
                 access: StructuralAccess::SharedBorrow,
-            }],
-            requirement_obligations: Vec::new(),
-            frontier_lower_bound: Vec::new(),
-            work: Vec::new(),
+            }]
+            .into(),
+            requirement_obligations: Vec::new().into(),
+            frontier_lower_bound: Vec::new().into(),
+            work: Vec::new().into(),
             effect,
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         });
         let ext_native = NativeFunction::new(&ext_func, &geometry);
         assert!(referent_used(&ext_native, p_used));
@@ -468,10 +470,10 @@ mod tests {
         let empty_func = base_function(LegalizedScalarTerminator::EliminateEmpty {
             psi_edge: EdgeId::new(1).unwrap(),
             source: p_used,
-            path: Vec::new(),
-            work: Vec::new(),
+            path: Vec::new().into(),
+            work: Vec::new().into(),
             effect,
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         });
         let empty_native = NativeFunction::new(&empty_func, &geometry);
         assert!(referent_used(&empty_native, p_used));

@@ -26,7 +26,7 @@ pub(super) fn eliminate_scalar(
             continue;
         }
         if let Terminator::StructuralCase { cases, .. } = &block.terminator {
-            for case in cases {
+            for case in cases.iter() {
                 if let Some(target_idx) = function.block_index(case.target) {
                     has_case_predecessor[target_idx] = true;
                 }
@@ -728,7 +728,7 @@ pub(super) fn audit_terminator_scalar_uses(
         }
     };
     let audit_succ = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<ValueId>| {
-        for (_, call) in &succ.cleanup_calls {
+        for (_, call) in succ.cleanup_calls.iter() {
             audit_call_unsupported_scalars(call, resolved, rejected);
             if let Some(sel) = call.target.selector() {
                 check_dom(sel, rejected);
@@ -750,7 +750,7 @@ pub(super) fn audit_terminator_scalar_uses(
                     reject(*index, rejected);
                 }
             }
-            for runtime_index in &sb.indices {
+            for runtime_index in sb.indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
         }
@@ -776,7 +776,7 @@ pub(super) fn audit_terminator_scalar_uses(
             if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
                 check_dom(value, rejected);
             }
-            for (_, call) in calls {
+            for (_, call) in calls.iter() {
                 audit_call_unsupported_scalars(call, resolved, rejected);
                 if let Some(sel) = call.target.selector() {
                     check_dom(sel, rejected);
@@ -807,7 +807,7 @@ pub(super) fn audit_terminator_scalar_uses(
             for arg in arguments.iter() {
                 reject(arg.source.source_value(), rejected);
             }
-            for arg in structural_arguments {
+            for arg in structural_arguments.iter() {
                 for seg in &arg.path {
                     if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                         reject(*index, rejected);
@@ -816,7 +816,7 @@ pub(super) fn audit_terminator_scalar_uses(
             }
         }
         Terminator::EliminateEmpty { path, .. } => {
-            for seg in path {
+            for seg in path.iter() {
                 if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                     reject(*index, rejected);
                 }
@@ -828,7 +828,7 @@ pub(super) fn audit_terminator_scalar_uses(
             cases,
             ..
         } => {
-            for seg in path {
+            for seg in path.iter() {
                 if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                     reject(*index, rejected);
                 }
@@ -836,7 +836,7 @@ pub(super) fn audit_terminator_scalar_uses(
             for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
-            for case in cases {
+            for case in cases.iter() {
                 for (_, call) in &case.cleanup_calls {
                     audit_call_unsupported_scalars(call, resolved, rejected);
                     if let Some(sel) = call.target.selector() {
@@ -854,7 +854,7 @@ pub(super) fn audit_terminator_scalar_uses(
                             reject(*index, rejected);
                         }
                     }
-                    for runtime_index in &sb.indices {
+                    for runtime_index in sb.indices.iter() {
                         reject(runtime_index.operand.value, rejected);
                     }
                 }
@@ -866,16 +866,16 @@ pub(super) fn audit_terminator_scalar_uses(
             restored_registers,
             ..
         } => {
-            for operand in operands {
+            for operand in operands.iter() {
                 reject(*operand, rejected);
             }
             if let Some(regs) = restored_registers {
-                for seg in &regs.path {
+                for seg in regs.path.iter() {
                     if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                         reject(*index, rejected);
                     }
                 }
-                for runtime_index in &regs.indices {
+                for runtime_index in regs.indices.iter() {
                     reject(runtime_index.operand.value, rejected);
                 }
             }
@@ -1321,9 +1321,11 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
     }
 
     let rewrite_succ = |succ: &mut LegalizedScalarSuccessor| {
-        for (_, call) in &mut succ.cleanup_calls {
-            remap_call_scalars(call, map);
-        }
+        mutate_arc_slice(&mut succ.cleanup_calls, |calls| {
+            for (_, call) in calls {
+                remap_call_scalars(call, map);
+            }
+        });
         succ.bindings
             .retain(|binding| !map.contains_key(&binding.parameter));
         for binding in &mut succ.bindings {
@@ -1351,29 +1353,35 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             if let LegalizedScalarReturnValue::Value { value, .. } = &mut returned.value {
                 remap_val(value, map);
             }
-            for (_, call) in calls {
-                remap_call_scalars(call, map);
-            }
+            mutate_arc_slice(calls, |calls| {
+                for (_, call) in calls {
+                    remap_call_scalars(call, map);
+                }
+            });
         }
         Terminator::InvokeNoNormal { call, .. } => remap_call_scalars(call, map),
         Terminator::StructuralCase { cases, .. } => {
-            for case in cases {
-                for (_, call) in &mut case.cleanup_calls {
-                    remap_call_scalars(call, map);
+            mutate_arc_slice(cases, |cases| {
+                for case in cases {
+                    for (_, call) in &mut case.cleanup_calls {
+                        remap_call_scalars(call, map);
+                    }
                 }
-            }
+            });
         }
         Terminator::PrivilegeExit {
             operands,
             restored_registers,
             ..
         } => {
-            for operand in operands {
-                remap_val(operand, map);
-            }
+            mutate_arc_slice(operands, |operands| {
+                for operand in operands {
+                    remap_val(operand, map);
+                }
+            });
             if let Some(regs) = restored_registers {
-                remap_path_indices(&mut regs.path, map);
-                remap_runtime_indices(&mut regs.indices, map);
+                remap_arc_path_indices(&mut regs.path, map);
+                remap_arc_runtime_indices(&mut regs.indices, map);
             }
         }
         Terminator::EliminateEmpty { .. }

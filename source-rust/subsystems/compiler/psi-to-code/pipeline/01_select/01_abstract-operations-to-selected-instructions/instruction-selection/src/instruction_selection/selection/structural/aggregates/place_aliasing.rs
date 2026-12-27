@@ -837,7 +837,7 @@ impl PlaceAliasingFacts {
                     returned, calls, ..
                 } => {
                     mark_return(returned, &mut needs_memory_home);
-                    for (_, call) in calls {
+                    for (_, call) in calls.iter() {
                         mark_call(
                             call,
                             false,
@@ -851,7 +851,7 @@ impl PlaceAliasingFacts {
                     structural_arguments,
                     ..
                 } => {
-                    for arg in structural_arguments {
+                    for arg in structural_arguments.iter() {
                         needs_memory_home.push(arg.place);
                         if arg.access != StructuralAccess::SharedBorrow {
                             mutated.push(arg.place);
@@ -865,7 +865,7 @@ impl PlaceAliasingFacts {
                         &mut mutated,
                         &mut other_mutated,
                     );
-                    for (_, call) in &successor.cleanup_calls {
+                    for (_, call) in successor.cleanup_calls.iter() {
                         mark_call(
                             call,
                             false,
@@ -893,7 +893,7 @@ impl PlaceAliasingFacts {
                     for (_, call) in when_true
                         .cleanup_calls
                         .iter()
-                        .chain(&when_false.cleanup_calls)
+                        .chain(when_false.cleanup_calls.iter())
                     {
                         mark_call(
                             call,
@@ -925,7 +925,7 @@ impl PlaceAliasingFacts {
                             declaration,
                         } => needs_memory_home.push(declaration.place),
                     }
-                    for case in cases {
+                    for case in cases.iter() {
                         mark_bindings(&case.structural_bindings, &mut mutated, &mut other_mutated);
                         for (_, call) in &case.cleanup_calls {
                             mark_call(
@@ -997,7 +997,7 @@ impl PlaceAliasingFacts {
                         bump(when_false.target);
                     }
                     LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                        for case in cases {
+                        for case in cases.iter() {
                             bump(case.target);
                         }
                     }

@@ -84,8 +84,8 @@ pub(crate) fn emit_invocation(
             operation.operation.into(),
             Some(operation),
             operation.effect,
-            operation.ownership.as_slice(),
-            operation.work.as_slice(),
+            operation.ownership.as_ref(),
+            operation.work.as_ref(),
         ),
         Invocation::ExternalCompletion {
             edge,

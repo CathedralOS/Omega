@@ -141,7 +141,7 @@ pub(crate) fn replace(
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![row.operation],
-                work: row.work.clone(),
+                work: row.work.to_vec(),
                 ..Default::default()
             },
         ),

@@ -29,7 +29,7 @@ pub(crate) fn emit(
         .resolve(source)
         .ok_or_else(|| SelectedInstructionError::custody())?;
     if row.result.is_some()
-        || !matches!(row.ownership.as_slice(), [operation_evidence::provenance::OwnershipEvent::ClaimCompletion(claims)] if claims.is_empty())
+        || !matches!(row.ownership.as_ref(), [operation_evidence::provenance::OwnershipEvent::ClaimCompletion(claims)] if claims.is_empty())
         || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
             if integer.bits() == 32 && integer.sign() == IntegerSign::Signed)
     {

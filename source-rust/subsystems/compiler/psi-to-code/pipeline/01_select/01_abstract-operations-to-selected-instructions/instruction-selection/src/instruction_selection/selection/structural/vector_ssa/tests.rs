@@ -274,12 +274,12 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             operation: OperationId::new(operation_raw).unwrap(),
             result: None,
             kind,
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: operation_raw,
                 output: operation_raw + 1,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
     let literal_decl = StructuralPlaceDeclaration {
         id: literal_place,
@@ -350,12 +350,12 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(1).unwrap(),
                 value: LegalizedScalarReturnValue::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         }],
     };
@@ -524,12 +524,12 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                 left: input_arg.clone(),
                 right: input_arg,
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 1,
                 output: 2,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         }];
         for lane in 0..read_count {
             let op_raw = (lane + 2) as u64;
@@ -549,12 +549,12 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                     path: vec![StructuralPathSegment::FixedIndex(lane as u64)].into(),
                     indices: Vec::new().into(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: op_raw,
                     output: op_raw + 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             });
         }
         let call_plan = evaluate_call_plan(
@@ -595,12 +595,12 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 100,
                         output: 101,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         };

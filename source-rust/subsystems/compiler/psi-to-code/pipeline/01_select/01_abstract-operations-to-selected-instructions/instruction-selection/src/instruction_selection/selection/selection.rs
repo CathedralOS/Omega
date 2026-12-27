@@ -61,7 +61,7 @@ pub(in crate::instruction_selection::selection) fn structural_successors(
             when_false,
             ..
         } => ([Some(when_true), Some(when_false)], &[][..]),
-        Terminator::StructuralCase { cases, .. } => ([None, None], cases.as_slice()),
+        Terminator::StructuralCase { cases, .. } => ([None, None], cases.as_ref()),
         Terminator::EliminateEmpty { .. }
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. }

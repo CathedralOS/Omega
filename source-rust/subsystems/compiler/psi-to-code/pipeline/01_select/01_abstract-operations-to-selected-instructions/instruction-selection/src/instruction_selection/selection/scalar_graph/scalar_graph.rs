@@ -949,7 +949,7 @@ pub(crate) fn select_function(
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             operations: vec![operation.operation],
-                            work: operation.work.clone(),
+                            work: operation.work.to_vec(),
                             ..Default::default()
                         },
                     ),
@@ -968,7 +968,7 @@ pub(crate) fn select_function(
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             operations: vec![operation.operation],
-                            work: operation.work.clone(),
+                            work: operation.work.to_vec(),
                             ..Default::default()
                         },
                     ),
