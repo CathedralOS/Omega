@@ -45,19 +45,11 @@ fn function(
     source: &abstract_operations::AbstractFunction,
     unit: &optimization_unit::PsiOptimizationFunction,
 ) -> EmissionFunctionFacts {
-    let mut facts = EmissionFunctionFacts {
-        machine: source.machine,
-        attachment: source.attachment,
-        parameters: source.parameters.clone(),
-        structural_parameters: source.structural_parameters.clone(),
-        result: source.result.clone(),
-        entry_claims: source.entry_claims.clone(),
-        source_occurrences: Vec::new(),
-        descriptors: Vec::new(),
-        primitive_locals: Vec::new(),
-        scalar_call_results: Vec::new(),
-        ram_obligations: Vec::new(),
-    };
+    let mut source_occurrences = Vec::new();
+    let mut descriptors = Vec::new();
+    let mut primitive_locals = Vec::new();
+    let mut scalar_call_results = Vec::new();
+    let mut ram_obligations = Vec::new();
     for operation in unit.operations() {
         let identity = operation.psi_operation();
         #[allow(
@@ -88,7 +80,7 @@ fn function(
             )),
             _ => None,
         };
-        facts.source_occurrences.push(
+        source_occurrences.push(
             verified_optimization_input::publication::EmissionOperationProvenance {
                 operation: identity,
                 admitted_boundary: boundary,
@@ -135,7 +127,7 @@ fn function(
             _ => None,
         };
         if let Some((operation, descriptor)) = descriptor {
-            facts.descriptors.push(DescriptorProducerFact {
+            descriptors.push(DescriptorProducerFact {
                 operation,
                 descriptor,
             });
@@ -147,7 +139,7 @@ fn function(
             ..
         } = operation
         {
-            facts.primitive_locals.push(PrimitiveLocalFact {
+            primitive_locals.push(PrimitiveLocalFact {
                 operation: *psi_operation,
                 result: result.clone(),
                 initializer: *value,
@@ -177,7 +169,7 @@ fn function(
             _ => None,
         };
         if let Some((operation, target, result)) = scalar {
-            facts.scalar_call_results.push(ScalarCallResultFact {
+            scalar_call_results.push(ScalarCallResultFact {
                 operation,
                 target,
                 result,
@@ -198,11 +190,23 @@ fn function(
             _ => None,
         };
         if let Some(source) = source {
-            facts.ram_obligations.push(RamObligation {
+            ram_obligations.push(RamObligation {
                 operation: identity,
                 source,
             });
         }
     }
-    facts
+    EmissionFunctionFacts {
+        machine: source.machine,
+        attachment: source.attachment,
+        parameters: std::sync::Arc::from(source.parameters.as_slice()),
+        structural_parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
+        result: source.result.clone(),
+        entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
+        source_occurrences: source_occurrences.into(),
+        descriptors: descriptors.into(),
+        primitive_locals: primitive_locals.into(),
+        scalar_call_results: scalar_call_results.into(),
+        ram_obligations: ram_obligations.into(),
+    }
 }

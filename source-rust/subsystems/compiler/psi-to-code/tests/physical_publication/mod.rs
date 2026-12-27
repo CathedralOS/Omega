@@ -1042,7 +1042,7 @@ fn physical_publication_rejoins_emitted_object_and_receiver() {
             assert!(original.belongs_to(&first.fragment_source().emission_facts().semantic));
             assert!(!original.belongs_to(&second.fragment_source().emission_facts().semantic));
             let mut changed = first.fragment_source().emission_facts().semantic.clone();
-            changed.program.functions.clear();
+            changed.program.functions = Arc::from([]);
             assert!(!original.belongs_to(&changed));
         }
     }

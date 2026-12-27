@@ -32,23 +32,23 @@ fn fixture() -> (
     let machine = super::EmissionFunctionFacts {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
-        source_occurrences: Vec::new(),
-        descriptors: Vec::new(),
-        primitive_locals: Vec::new(),
-        scalar_call_results: Vec::new(),
-        ram_obligations: Vec::new(),
-        entry_claims: Vec::new(),
-        parameters: vec![operation_operands::values::AbstractParameter {
+        source_occurrences: std::sync::Arc::from([]),
+        descriptors: std::sync::Arc::from([]),
+        primitive_locals: std::sync::Arc::from([]),
+        scalar_call_results: std::sync::Arc::from([]),
+        ram_obligations: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        parameters: std::sync::Arc::from([operation_operands::values::AbstractParameter {
             value: scalar_parameter,
             scalar_type: ScalarType::Integer(integer),
-        }],
+        }]),
         result: operation_operands::values::AbstractFunctionResult::Scalar(
             operation_operands::values::AbstractResult {
                 value: result,
                 scalar_type: ScalarType::Integer(integer),
             },
         ),
-        structural_parameters: vec![StructuralParameterDeclaration {
+        structural_parameters: std::sync::Arc::from([StructuralParameterDeclaration {
             place: structural_parameter,
             position: 0,
             structural_type,
@@ -57,7 +57,7 @@ fn fixture() -> (
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
-        }],
+        }]),
     };
     let abi = MixedStructuralScalarFunctionAbi {
         scalar_parameters: vec![ScalarAbiValue {
@@ -99,7 +99,9 @@ fn every_access_profile_rejoins_terminal() {
         StructuralAccess::WriteOnlyBorrow,
     ] {
         let (mut machine, mut abi) = fixture();
-        machine.structural_parameters[0].access = access;
+        let mut structural_parameters = machine.structural_parameters.to_vec();
+        structural_parameters[0].access = access;
+        machine.structural_parameters = structural_parameters.into();
         abi.structural_parameters[0].access = access;
         assert!(matches_function(&machine, &abi), "{access:?}");
     }

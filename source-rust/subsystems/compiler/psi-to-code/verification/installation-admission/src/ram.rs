@@ -88,7 +88,7 @@ pub fn validate(
             sorted_calls.extend(function.calls.iter());
             sorted_calls.sort_unstable_by_key(|call| call.owner);
         }
-        for obligation in &body.ram_obligations {
+        for obligation in body.ram_obligations.iter() {
             let fail = |reason| Error::InstalledMemorySource {
                 machine: body.machine,
                 operation: obligation.operation,

@@ -55,9 +55,9 @@ impl super::AdmittedLoweringFacts {
                     .filter_map(|machine| {
                         Some((machine.id, machine.declaration.as_ref()?.crypto_round?))
                     })
-                    .collect()
+                    .collect::<std::sync::Arc<[_]>>()
             } else {
-                Vec::new()
+                std::sync::Arc::from([])
             },
         )
     }
