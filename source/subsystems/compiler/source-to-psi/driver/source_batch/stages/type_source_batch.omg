@@ -2306,6 +2306,7 @@ public data ActiveBinding [linear] {
     module_scope: u32;
     static_syms: |dyn|::DynamicBuffer<u32>;
     type_syms: |dyn|::DynamicBuffer<u32>;
+    constraint_syms: |rside|::SymbolSpan;
     local_syms: |dyn|::DynamicBuffer<u32>;
     result_owner: |dyn|::DynamicBuffer<u32>;
     expr_syms: |dyn|::DynamicBuffer<u32>;
@@ -2326,6 +2327,7 @@ public machine active_binding_release(
 {
     let {
         module_scope as _,
+        constraint_syms as _,
         static_syms,
         type_syms,
         local_syms,
@@ -2447,6 +2449,7 @@ machine capture_binding_tail(
                                     ActiveBindingCreateOutcome::Ok {
                                         binding: ActiveBinding {
                                             module_scope: resolved.active_module,
+                                            constraint_syms: resolved.constraint_syms,
                                             static_syms: move static_syms,
                                             type_syms: move type_syms,
                                             local_syms: move local_syms,
@@ -2524,6 +2527,7 @@ public machine restore_binding(
     |rside|::clear_syntax(resolved);
     |rside|::clear_expressions(resolved);
     resolved.active_module = saved.module_scope;
+    resolved.constraint_syms = saved.constraint_syms;
     let s_static: @[u32] = |dyn|::as_slice::<u32>(@saved.static_syms);
     let s_type: @[u32] = |dyn|::as_slice::<u32>(@saved.type_syms);
     let s_local: @[u32] = |dyn|::as_slice::<u32>(@saved.local_syms);
@@ -2559,6 +2563,7 @@ public machine restore_binding_prefix(
     |rside|::clear_syntax(resolved);
     |rside|::clear_expressions(resolved);
     resolved.active_module = saved.module_scope;
+    resolved.constraint_syms = saved.constraint_syms;
     let s_static: @[u32] = |dyn|::as_slice::<u32>(@saved.static_syms);
     let s_type: @[u32] = |dyn|::as_slice::<u32>(@saved.type_syms);
     let s_local: @[u32] = |dyn|::as_slice::<u32>(@saved.local_syms);

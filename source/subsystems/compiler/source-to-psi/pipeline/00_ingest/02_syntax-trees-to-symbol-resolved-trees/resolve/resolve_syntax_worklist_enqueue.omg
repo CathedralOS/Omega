@@ -790,6 +790,7 @@ public machine enqueue_domain_constraints(
                     true -> attached,
                     false -> |declarations|::domain_constraint(source, tables, constraint.name, owner, scope_symbol, resolved)
                 };
+                |rside|::bind_constraint(resolved, tables.type_references.constraint_count, start_slot + offset, selected);
                 // A single closed qualification has one declaration identity.
                 // Never represent a conjunction or an indexed family by its head.
                 match count == 1 && constraint.arguments.count == 0 && type_slot < resolved.type_syms.length {

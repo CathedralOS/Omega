@@ -818,6 +818,7 @@ public data ResolvedPage [copy] {
     root_syms: |rside|::SymbolSpan;
     static_syms: |rside|::SymbolSpan;
     type_syms: |rside|::SymbolSpan;
+    constraint_syms: |rside|::SymbolSpan;
     local_syms: |rside|::SymbolSpan;
     expression_symbols: |rside|::SymbolSpan;
     occurrence_start: u64;
@@ -1477,6 +1478,7 @@ machine load_syntax_rows(
     );
     match loaded {
         true -> {
+            resolved.constraint_syms = binding.constraint_syms;
             resolved.syntax_extent = binding.syntax_extent;
             // The bulk copy above bypasses the individual column setters.
             resolved.dirty_syntax = match binding.syntax_extent {
@@ -1553,6 +1555,7 @@ machine save_syntax_rows(
     );
     let outcome: bool8 = match saved {
         true -> {
+            binding.constraint_syms = resolved.constraint_syms;
             binding.syntax_extent = resolved.syntax_extent;
             true
         },
