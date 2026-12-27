@@ -1,0 +1,324 @@
+use {psi_packed_tables}/packed.omg;
+use {psi_packed_tables}/operations.omg;
+use {psi_packed_tables}/columns.omg;
+use codec_test.omg as fixture;
+
+public trait PackedTests {
+    machine run(
+        buffers: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill(
+    bytes: @mutable [u8],
+    period: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining == 0 || remaining > bytes.length {
+        true -> {},
+        false -> {
+            let index: u64 = remaining - 1;
+            bytes[index] = match period == 0 {
+                true -> 42u8,
+                false -> ((index % period) & 255u64) as u8
+            };
+            fill(bytes, period, index)
+        }
+    }
+}
+
+machine same(
+    left: @[u8],
+    right: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count > left.length || count > right.length -> false,
+        count == 0 -> true,
+        left[count - 1] != right[count - 1] -> false,
+        _ -> same(left, right, count - 1)
+    }
+}
+
+machine vector(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    count: u64,
+    period: u64,
+    expected: @[u8]
+) -> bool8 {
+    transition count > buffers.artifact.length {
+        true -> false,
+        false -> {
+            let raw: @mutable [u8] = @mutable buffers.artifact[..count];
+            let wire: @mutable [u8] = @mutable buffers.scratch.meta_bytes[..];
+            fill(raw, period, count);
+            let length: u64 = |packed|::write(
+                raw,
+                wire,
+                @mutable buffers.scratch.machine_id_idx[..],
+                @mutable buffers.scratch.identity_heads[..],
+                @mutable buffers.scratch.identity_text[..]
+            );
+            let matches: bool8 = length == expected.length && same(expected, wire, length);
+            fill(raw, 1, count);
+            let decoded: |packed|::Read = |packed|::read(
+                expected,
+                raw,
+                @mutable buffers.scratch.machine_id_idx[..],
+                @mutable buffers.scratch.identity_heads[..],
+                @mutable buffers.scratch.identity_text[..]
+            );
+            matches && decoded.ok && decoded.next == length && decoded.length == count && pattern(raw, period, count)
+        }
+    }
+}
+
+machine pattern(
+    bytes: @[u8],
+    period: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining > bytes.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let index: u64 = remaining - 1;
+            let expected: u8 = match period == 0 {
+                true -> 42u8,
+                false -> ((index % period) & 255u64) as u8
+            };
+            transition bytes[index] == expected {
+                true -> pattern(bytes, period, index),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_canonical_runs(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    check(vector(buffers, 129, 0, "\x81\x01\x08\x1f\x2a\x6d\0\0\0\0\0"));
+    check(vector(buffers, 257, 0, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\0"));
+}
+
+public machine test_dictionary_and_context(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    check(vector(
+        buffers,
+        517,
+        19,
+        "\x85\x04\x1f\xff\x04\x00\x01\x49\xdf\x53\x9c\x79\x4a\x1a\xeb\xbc\x8d\x5e\x2e\xff\xd0\xa1\xae\x84\x5e\x0c\x6e\x22\xce\x98\x8b\x3a\x24\x00"
+    ));
+}
+
+public machine test_uniform_tokens(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    check(vector(
+        buffers,
+        4096,
+        0,
+        "\x80\x20\x34\x1f\x2a\xed\x01\x00\x0f\xeb\x65\xc2\xca\xd4\x81\x28\xd6\x81\x45\xa9\xf9\x58\x1e\xd8\x3b\x1f\xf2\x76\x8a\x7d\x48\x10\x94\xd2\xbc\xcf\x05\x52\x81\xfd\x15\x9f\xe1\x20\x6f\x66\x57\xa7\x98\x0a\xba\x29\x68\xed\x9e"
+    ));
+}
+
+machine rejects(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    input: @[u8]
+) -> bool8 {
+    let decoded: |packed|::Read = |packed|::read(
+        input,
+        @mutable buffers.artifact[..],
+        @mutable buffers.scratch.machine_id_idx[..],
+        @mutable buffers.scratch.identity_heads[..],
+        @mutable buffers.scratch.identity_text[..]
+    );
+    !decoded.ok
+}
+
+machine truncations(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    bytes: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > bytes.length || !rejects(buffers, @bytes[..count - 1]) -> false,
+        _ -> truncations(buffers, bytes, count - 1)
+    }
+}
+
+public machine test_malformed(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    check(truncations(buffers, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\0", 12) && rejects(buffers, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\x01") && rejects(
+        buffers,
+        "\x81\x01\x01\0"
+    ) && rejects(buffers, "\x81\x01\x04\0\0\0\0") && rejects(buffers, "\x80\0") && rejects(buffers, "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x02"));
+}
+
+machine invalid_header(
+    input: @[u8]
+) -> bool8 {
+    let decoded: |operations|::Decoded = |operations|::read(input);
+    !decoded.ok
+}
+
+public machine test_operation_flags(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    let input: @[u8] = "\xac\x02\x1e\0\x01\x7f";
+    let decoded: |operations|::Decoded = |operations|::read(input);
+    check(decoded.ok && decoded.next == input.length && decoded.row.identity == 300 && decoded.row.has_binding && decoded.row.binding == 0 && decoded.row.result_tag == 2
+        && decoded.row.contract == 1 && decoded.row.crossing == 127);
+    let written: u64 = |operations|::write(decoded.row, @mutable buffers.artifact[..]);
+    let ok: bool8 = written == input.length && same(input, @buffers.artifact[..], written);
+    check(ok && invalid_header("\0\0") && invalid_header("\x01\x03") && invalid_header("\x01\x20") && invalid_header("\x01\x08\0") && invalid_header("\x01\x10\0")
+        && invalid_header("\x01\x04\x80\x80\x80\x80\x10") && invalid_header("\x80\x00\x00"));
+}
+
+machine check_columns(
+    input: @[u8],
+    arena: @mutable [u8],
+    out: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> bool8 {
+    let spans: |columns|::Columns = |columns|::read(input, arena, dictionary, model, stream);
+    transition {
+        input.length == 0 || !spans.ok || spans.declarations != 8 || spans.proofs != 9 || spans.machines != 13 || spans.blocks != 17 || spans.operations != 17 || spans.end != 17 || arena.length < 17 ->
+            false,
+        _ -> {
+            let length: u64 = |columns|::write(
+                @arena[..8],
+                @arena[8..9],
+                @arena[9..13],
+                @arena[13..17],
+                @arena[17..17],
+                @arena[17..17],
+                out,
+                dictionary,
+                model,
+                stream
+            );
+            let truncated: |columns|::Columns = |columns|::read(@input[..input.length - 1], arena, dictionary, model, stream);
+            transition length == input.length && same(input, out, length) && !truncated.ok && length < out.length {
+                false -> false,
+                true -> {
+                    let trailing: |columns|::Columns = |columns|::read(@out[..length + 1], arena, dictionary, model, stream);
+                    transition length > 8 {
+                        false -> false,
+                        true -> {
+                            out[8] = 73u8;
+                            let obsolete: |columns|::Columns = |columns|::read(@out[..length], arena, dictionary, model, stream);
+                            !trailing.ok && !obsolete.ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_table_order_and_exact_end(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    let input: @[u8] = "PSITERM\0\x4a\x01\x8f\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
+    check(check_columns(
+        input,
+        @mutable buffers.artifact[..],
+        @mutable buffers.scratch.meta_bytes[..],
+        @mutable buffers.scratch.machine_id_idx[..],
+        @mutable buffers.scratch.identity_heads[..],
+        @mutable buffers.scratch.identity_text[..]
+    ))
+}
+
+// The proof column from an empty main compiled by the Rust compiler for
+// windows_x86_64. Check both original and encoded bytes independently.
+public machine test_rust_proof_column(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    let raw: @[u8] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0f\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x27\x01\x03\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let wire: @[u8] = "\x85\x01\x25\x1f\0\x24\0\x53\x01\x47\x74\x7c\x53\x0b\xf9\x73\x51\x28\xd2\x71\x9f\x81\x9b\x70\x5a\xc2\xdd\x7e\xe0\x6e\x75\xfe\x7b\x74\x62\x60\x41\x73\xc8\x9c";
+    let scratch: @mutable [u8] = @mutable buffers.artifact[..];
+    let length: u64 = |packed|::write(
+        raw,
+        scratch,
+        @mutable buffers.scratch.machine_id_idx[..],
+        @mutable buffers.scratch.identity_heads[..],
+        @mutable buffers.scratch.identity_text[..]
+    );
+    check(length == wire.length && same(scratch, wire, length));
+    let decoded: |packed|::Read = |packed|::read(
+        wire,
+        scratch,
+        @mutable buffers.scratch.machine_id_idx[..],
+        @mutable buffers.scratch.identity_heads[..],
+        @mutable buffers.scratch.identity_text[..]
+    );
+    check(decoded.ok && decoded.next == wire.length && decoded.length == raw.length && same(scratch, raw, raw.length))
+}
+
+public machine test_inline_boundary(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    check(vector(buffers, 0, 0, "\0"));
+    check(vector(buffers, 1, 0, "\x01*"));
+    check(vector(
+        buffers,
+        128,
+        0,
+        "\x80\x01********************************************************************************************************************************"
+    ))
+}

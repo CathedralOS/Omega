@@ -1,0 +1,107 @@
+// Only the operation prefix changes between the digest record and the
+// operations column. The result and kind payloads use their field codecs.
+use varint.omg;
+
+public data OperationHeader [copy] {
+    identity: u64;
+    result_tag: u8;
+    has_binding: bool8;
+    binding: u32;
+    contract: u64;
+    crossing: u64;
+}
+
+public data Decoded [copy] {
+    ok: bool8;
+    row: OperationHeader;
+    next: u64;
+}
+
+machine optional(
+    output: @mutable [u8],
+    position: u64,
+    present: bool8,
+    value: u64
+) -> u64 {
+    transition position == 0 || !present {
+        true -> position,
+        false -> |varint|::put(output, position, value)
+    }
+}
+
+public machine write(
+    row: OperationHeader,
+    output: @mutable [u8]
+) -> u64 {
+    let after_id: u64 = |varint|::put(output, 0, row.identity);
+    transition row.identity == 0 || row.result_tag >= 3u8 || after_id == 0 || after_id >= output.length {
+        true -> 0u64,
+        false -> {
+            let binding: u8 = match row.has_binding {
+                true -> 4u8,
+                false -> 0u8
+            };
+            let contract: u8 = match row.contract != 0 {
+                true -> 8u8,
+                false -> 0u8
+            };
+            let crossing: u8 = match row.crossing != 0 {
+                true -> 16u8,
+                false -> 0u8
+            };
+            output[after_id] = row.result_tag | binding | contract | crossing;
+            let bound: u64 = optional(output, after_id + 1, row.has_binding, row.binding as u64);
+            let required: u64 = optional(output, bound, row.contract != 0, row.contract);
+            optional(output, required, row.crossing != 0, row.crossing)
+        }
+    }
+}
+
+machine field(
+    input: @[u8],
+    start: u64,
+    present: bool8
+) -> |varint|::Number {
+    transition present {
+        true -> |varint|::get(input, start),
+        false -> |varint|::Number { ok: true, value: 0, next: start }
+    }
+}
+
+public machine read(
+    input: @[u8]
+) -> Decoded {
+    let identity: |varint|::Number = |varint|::get(input, 0);
+    let index: u64 = identity.next;
+    transition !identity.ok || identity.value == 0 || index >= input.length {
+        true -> Decoded { .. },
+        false -> {
+            let flags: u8 = input[index];
+            let tag: u8 = flags & 3u8;
+            let bound: bool8 = (flags & 4u8) != 0u8;
+            let required: bool8 = (flags & 8u8) != 0u8;
+            let suspended: bool8 = (flags & 16u8) != 0u8;
+            let binding: |varint|::Number = field(input, index + 1, bound);
+            let contract: |varint|::Number = field(input, binding.next, required);
+            let crossing: |varint|::Number = field(input, contract.next, suspended);
+            transition {
+                flags >= 32u8 || tag == 3u8 || !binding.ok || binding.value > 4294967295u64 -> Decoded { .. },
+                !contract.ok || (required && contract.value == 0) -> Decoded { .. },
+                !crossing.ok || (suspended && crossing.value == 0) -> Decoded { .. },
+                _ ->
+                    Decoded {
+                        ok: true,
+                        next: crossing.next,
+                        row: OperationHeader {
+                            identity: identity.value,
+                            result_tag: tag,
+                            has_binding: bound,
+                            binding: binding.value as u32,
+                            contract: contract.value,
+                            crossing: crossing.value
+                        }
+                    }
+            }
+        }
+    }
+}

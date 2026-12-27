@@ -1,0 +1,218 @@
+// Format 330 uses one inclusive interval and a fresh binary model per page.
+// A zero arena cell denotes the initial probability. Adaptation never reaches zero.
+public const MODEL_CELLS: u64 = 303u64 * 256u64;
+public const UNIFORM: u64 = 302u64;
+public const LITERALS: u64 = 272u64;
+public const COPIES: u64 = 275u64;
+public const DISTANCE: u64 = 278u64;
+
+public data Interval [copy] {
+    low: u32;
+    high: u32;
+    code: u32;
+    decoding: bool8;
+    cursor: u64;
+    failed: bool8;
+}
+
+public machine encoder(
+) -> Interval {
+    Interval { high: 4294967295u32, .. }
+}
+
+public machine decoder(
+    bytes: @[u8]
+) -> Interval {
+    transition bytes.length < 4 {
+        true -> Interval { failed: true, .. },
+        false ->
+            Interval {
+                decoding: true,
+                cursor: 4,
+                high: 4294967295u32,
+                code: ((bytes[0] as u32) <<% 24u32) | ((bytes[1] as u32) <<% 16u32) | ((bytes[2] as u32) <<% 8u32) | (bytes[3] as u32),
+                ..
+            }
+    }
+}
+
+public machine token_context(
+    state: Interval,
+    last: u64,
+    position: u64
+) -> u64 {
+    let emitted: u64 = match
+    state.decoding && state.cursor >= 4 {
+        true -> state.cursor - 4, false -> state.cursor
+    }
+    ;
+    transition position / 128 > emitted {
+        true -> UNIFORM,
+        false -> 256u64 +% last
+    }
+}
+
+machine transfer(
+    state: @mutable Interval,
+    bytes: @mutable [u8]
+) {
+    let index: u64 = state.cursor;
+    transition index >= bytes.length {
+        true -> {
+            state.failed = true;
+        },
+        false -> {
+            match state.decoding {
+                true -> {
+                    state.code = (state.code <<% 8u32) | (bytes[index] as u32);
+                },
+                false -> {
+                    bytes[index] = (state.low >> 24u32) as u8;
+                }
+            };
+            state.cursor = index + 1;
+            state.low = state.low <<% 8u32;
+            state.high = (state.high <<% 8u32) | 255u32;
+        }
+    }
+}
+
+machine normalize(
+    state: @mutable Interval,
+    bytes: @mutable [u8],
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition {
+        state.failed || (state.low ^ state.high) >= 16777216u32 -> {},
+        remaining == 0 -> {
+            state.failed = true;
+        },
+        _ -> {
+            transfer(state, bytes);
+            normalize(state, bytes, remaining - 1)
+        }
+    }
+}
+
+public machine finish(
+    state: @mutable Interval,
+    bytes: @mutable [u8]
+) {
+    transfer(state, bytes);
+    transfer(state, bytes);
+    transfer(state, bytes);
+    transfer(state, bytes)
+}
+
+public machine symbol(
+    state: @mutable Interval,
+    model: @mutable [u32],
+    bytes: @mutable [u8],
+    context: u64,
+    value: u8
+) -> u8 {
+    bits(state, model, bytes, context, value, 1, 8)
+}
+
+machine bits(
+    state: @mutable Interval,
+    model: @mutable [u32],
+    bytes: @mutable [u8],
+    context: u64,
+    value: u8,
+    node: u64,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let index: u64 = context *% 256u64 +% node;
+    transition {
+        remaining == 0 -> (node & 255u64) as u8,
+        state.failed || context > UNIFORM || index >= model.length || state.low > state.high -> {
+            state.failed = true;
+            0u8
+        },
+        _ -> {
+            let previous: u32 = match model[index] == 0u32 {
+                true -> 2048u32,
+                false -> model[index]
+            };
+            let width: u32 = state.high -% state.low;
+            let part: u32 = match context == UNIFORM {
+                true -> width >> 1u32,
+                false -> ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32
+            };
+            let middle: u32 = state.low +% part;
+            let one: bool8 = match
+            state.decoding {
+                true -> state.code > middle, false -> (value & 128u8) != 0u8
+            }
+            ;
+            let child: u64 = match one {
+                true -> {
+                    state.low = middle +% 1u32;
+                    model[index] = previous -% (previous >> 5u32);
+                    node *% 2u64 +% 1u64
+                },
+                false -> {
+                    state.high = middle;
+                    model[index] = previous +% ((4096u32 -% previous) >> 5u32);
+                    node *% 2u64
+                }
+            };
+            normalize(state, bytes, 4);
+            bits(state, model, bytes, context, value <<% 1u8, child, remaining - 1)
+        }
+    }
+}
+
+// A page contains at most 2^20 bytes. Each number has at most three groups.
+public machine number(
+    state: @mutable Interval,
+    model: @mutable [u32],
+    bytes: @mutable [u8],
+    context: u64,
+    value: u64
+) -> u64 {
+    let first: u8 = group(state, model, bytes, context, value);
+    transition first < 128u8 {
+        true -> first as u64,
+        false -> {
+            let second: u8 = group(state, model, bytes, context +% 1u64, value >> 7u64);
+            let prefix: u64 = ((first & 127u8) as u64) | (((second & 127u8) as u64) <<% 7u64);
+            transition {
+                second == 0u8 -> {
+                    state.failed = true;
+                    0u64
+                },
+                second < 128u8 -> prefix,
+                _ -> {
+                    let third: u8 = group(state, model, bytes, context +% 2u64, value >> 14u64);
+                    transition third == 0u8 || third >= 128u8 {
+                        true -> {
+                            state.failed = true;
+                            0u64
+                        },
+                        false -> prefix | ((third as u64) <<% 14u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine group(
+    state: @mutable Interval,
+    model: @mutable [u32],
+    bytes: @mutable [u8],
+    context: u64,
+    value: u64
+) -> u8 {
+    let digit: u8 = match value >= 128 {
+        true -> ((value & 255u64) as u8) | 128u8,
+        false -> (value & 255u64) as u8
+    };
+    symbol(state, model, bytes, context, digit)
+}

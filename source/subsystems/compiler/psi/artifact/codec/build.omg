@@ -1,4 +1,6 @@
 use {omega}/build/dependency.omg;
+use machine_columns_test.omg as columns_tests;
+use packed_test.omg as packed_tests;
 use codec_test.omg as ctest;
 use integer_evidence_test.omg as itest;
 use measured_index_evidence_test.omg as measured;
@@ -29,6 +31,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_artifact_codec" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire/codecs/packed" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/invocations/calls/callable-reachable" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../types/portable-propositions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/scalars/proof-bearing-scalar" }));
@@ -89,5 +92,7 @@ machine build(
     _ = builder.tests.group::<|ext_enc_tests|::ExtendedOperationEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|packed_desc_tests|::PackedAndDescriptorEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|full_psiterm_tests|::FullPsitermRoundtripTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|columns_tests|::MachineColumnsTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|packed_tests|::PackedTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|slab_stream_tests|::SlabStreamTests::run>();
 }
