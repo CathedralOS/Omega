@@ -1063,6 +1063,32 @@ machine emit_equation(
     poly: ParsedPoly,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
+    emit_equation_guarded(
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        relation,
+        guard_kind,
+        guard_field,
+        |ir|::EmbedAtom { .. },
+        poly,
+        program
+    )
+}
+
+machine emit_equation_guarded(
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    relation: u8,
+    guard_kind: u8,
+    guard_field: u32,
+    guard_atom: |ir|::EmbedAtom,
+    poly: ParsedPoly,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
     let machine_id: u32 = match owner_is_machine && machine_index < |ir|::MAX_ROW_COUNT {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
@@ -1087,6 +1113,7 @@ machine emit_equation(
                     relation: relation,
                     guard_kind: guard_kind,
                     guard_field: guard_field,
+                    guard_atom: guard_atom,
                     term_count: poly.term_count,
                     terms: poly.terms
                 },
@@ -1180,6 +1207,245 @@ machine try_mod_zero(
     }
 }
 
+machine parse_plain_unsigned_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    carrier_type: u32,
+    allow_unsigned_sub: bool8,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> ParsedPoly {
+    let direct_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        record_subject,
+        generation,
+        slot,
+        program
+    );
+    transition direct_atom.kind != |ir|::EMBED_ATOM_NONE {
+        true -> poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, direct_atom, |ir|::EmbedAtom { .. })),
+        false -> {
+            let is_unsigned_int: bool8 = |tside|::type_kind(@typed.pool, carrier_type) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                @typed.pool,
+                carrier_type
+            ) == 0u32;
+            transition !allow_unsigned_sub || !is_unsigned_int || slot >= tables.expressions.nodes.length || slot >= typed.call_targets.length
+                    || |tside|::call_targets_get(typed, slot) != 0u32 {
+                true -> ParsedPoly { valid: false, .. },
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                        |exprs|::ExpressionNode::Binary { expression } -> {
+                            let left_idx: u64 = expression.left.arena_index as u64;
+                            let right_idx: u64 = expression.right.arena_index as u64;
+                            transition expression.negation || !(expression.operator in |exprs|::BinaryOperator::Subtract) || expression.left.generation != generation
+                                    || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot
+                                    || left_idx > typed.expr_types.length || right_idx > typed.expr_types.length || |tside|::expr_types_get(
+                                    typed,
+                                    left_idx - 1u64
+                                ) != carrier_type || |tside|::expr_types_get(typed, right_idx - 1u64) != carrier_type {
+                                true -> ParsedPoly { valid: false, .. },
+                                false -> {
+                                    let minuend: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        owner_is_machine,
+                                        machine_index,
+                                        is_postcondition,
+                                        record_sym,
+                                        record_subject,
+                                        generation,
+                                        left_idx - 1u64,
+                                        program
+                                    );
+                                    let subtrahend: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        owner_is_machine,
+                                        machine_index,
+                                        is_postcondition,
+                                        record_sym,
+                                        record_subject,
+                                        generation,
+                                        right_idx - 1u64,
+                                        program
+                                    );
+                                    transition minuend.kind == |ir|::EMBED_ATOM_NONE || subtrahend.kind == |ir|::EMBED_ATOM_NONE {
+                                        true -> ParsedPoly { valid: false, .. },
+                                        false -> {
+                                            let minuend_poly: ParsedPoly = poly_add_term(
+                                                ParsedPoly { valid: true, .. },
+                                                canonical_monomial(1i64, minuend, |ir|::EmbedAtom { .. })
+                                            );
+                                            let subtrahend_poly: ParsedPoly = poly_add_term(
+                                                ParsedPoly { valid: true, .. },
+                                                canonical_monomial(1i64, subtrahend, |ir|::EmbedAtom { .. })
+                                            );
+                                            poly_combine(minuend_poly, subtrahend_poly, -1i64)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ParsedPoly { valid: false, .. }
+                    }
+            }
+        }
+    }
+}
+
+machine retain_plain_field_comparison_guarded(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    guard_kind: u8,
+    guard_field: u32,
+    guard_atom: |ir|::EmbedAtom,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
+    transition (!is_eq && !is_le && !is_ge && !is_lt && !is_gt) || left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length
+            || |tside|::expr_types_get(typed, left_slot) != |tside|::expr_types_get(typed, right_slot) || !is_unsigned_or_address(
+            @typed.pool,
+            |tside|::expr_types_get(typed, left_slot)
+        ) {
+        true -> false,
+        false -> {
+            let carrier_type: u32 = |tside|::expr_types_get(typed, left_slot);
+            let left_poly: ParsedPoly = parse_plain_unsigned_term(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                carrier_type,
+                is_eq,
+                left_slot,
+                program
+            );
+            let right_poly: ParsedPoly = parse_plain_unsigned_term(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                carrier_type,
+                is_eq,
+                right_slot,
+                program
+            );
+            transition !left_poly.valid || !right_poly.valid {
+                true -> false,
+                false -> {
+                    let base_diff: ParsedPoly = match is_ge || is_gt {
+                        true -> poly_combine(right_poly, left_poly, -1i64),
+                        false -> poly_combine(left_poly, right_poly, -1i64)
+                    };
+                    let diff: ParsedPoly = match is_lt || is_gt {
+                        true -> poly_add_term(base_diff, canonical_monomial(1i64, |ir|::EmbedAtom { .. }, |ir|::EmbedAtom { .. })),
+                        false -> base_diff
+                    };
+                    let relation: u8 = match is_eq {
+                        true -> |ir|::EMBED_REL_EQ,
+                        false -> |ir|::EMBED_REL_LE
+                    };
+                    emit_equation_guarded(
+                        owner_is_machine,
+                        machine_index,
+                        is_postcondition,
+                        record_sym,
+                        relation,
+                        guard_kind,
+                        guard_field,
+                        guard_atom,
+                        diff,
+                        program
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine retain_plain_field_comparison(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    retain_plain_field_comparison_guarded(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        record_subject,
+        generation,
+        operator,
+        left_slot,
+        right_slot,
+        |ir|::EMBED_GUARD_NONE,
+        0u32,
+        |ir|::EmbedAtom { .. },
+        program
+    )
+}
+
 public machine retain_plain_field_equality(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1195,61 +1461,22 @@ public machine retain_plain_field_equality(
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    transition left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length || |tside|::expr_types_get(typed, left_slot) != |tside|::expr_types_get(
-            typed,
-            right_slot
-        ) || !is_unsigned_or_address(@typed.pool, |tside|::expr_types_get(typed, left_slot)) {
-        true -> false,
-        false -> {
-            let left_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
-                left_slot,
-                program
-            );
-            let right_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
-                right_slot,
-                program
-            );
-            transition left_atom.kind == |ir|::EMBED_ATOM_NONE || right_atom.kind == |ir|::EMBED_ATOM_NONE {
-                true -> false,
-                false -> {
-                    let left_poly: ParsedPoly = poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, left_atom, |ir|::EmbedAtom { .. }));
-                    let right_poly: ParsedPoly = poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, right_atom, |ir|::EmbedAtom { .. }));
-                    let diff: ParsedPoly = poly_combine(left_poly, right_poly, -1i64);
-                    emit_equation(
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        |ir|::EMBED_REL_EQ,
-                        |ir|::EMBED_GUARD_NONE,
-                        0u32,
-                        diff,
-                        program
-                    )
-                }
-            }
-        }
-    }
+    retain_plain_field_comparison(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        record_subject,
+        generation,
+        |exprs|::BinaryOperator::Equal,
+        left_slot,
+        right_slot,
+        program
+    )
 }
 
 public machine retain_embed_comparison(
@@ -1268,6 +1495,46 @@ public machine retain_embed_comparison(
     right_slot: u64,
     guard_kind: u8,
     guard_field: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    retain_embed_comparison_guarded(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner_is_machine,
+        machine_index,
+        is_postcondition,
+        record_sym,
+        record_subject,
+        generation,
+        operator,
+        left_slot,
+        right_slot,
+        guard_kind,
+        guard_field,
+        |ir|::EmbedAtom { .. },
+        program
+    )
+}
+
+machine retain_embed_comparison_guarded(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    guard_kind: u8,
+    guard_field: u32,
+    guard_atom: |ir|::EmbedAtom,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
@@ -1361,7 +1628,18 @@ public machine retain_embed_comparison(
                         true -> |ir|::EMBED_REL_EQ,
                         false -> |ir|::EMBED_REL_LE
                     };
-                    emit_equation(owner_is_machine, machine_index, is_postcondition, record_sym, relation, guard_kind, guard_field, diff, program)
+                    emit_equation_guarded(
+                        owner_is_machine,
+                        machine_index,
+                        is_postcondition,
+                        record_sym,
+                        relation,
+                        guard_kind,
+                        guard_field,
+                        guard_atom,
+                        diff,
+                        program
+                    )
                 }
             }
     }
@@ -1441,6 +1719,85 @@ machine self_field_eq_zero(
     }
 }
 
+data AtomZeroGuard [copy] {
+    valid: bool8;
+    guard_kind: u8;
+    atom: |ir|::EmbedAtom;
+}
+
+machine parse_atom_zero_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> AtomZeroGuard {
+    let absent: AtomZeroGuard = AtomZeroGuard { .. };
+    transition slot >= tables.expressions.nodes.length || slot >= typed.call_targets.length || |tside|::call_targets_get(typed, slot) != 0u32 {
+        true -> absent,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let is_eq: bool8 = expression.operator in |exprs|::BinaryOperator::Equal;
+                    let is_ne: bool8 = expression.operator in |exprs|::BinaryOperator::NotEqual;
+                    let is_cmp: bool8 = is_eq || is_ne;
+                    let left_idx: u64 = expression.left.arena_index as u64;
+                    let right_idx: u64 = expression.right.arena_index as u64;
+                    transition expression.negation || !is_cmp || expression.left.generation != generation || expression.right.generation != generation
+                            || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot {
+                        true -> absent,
+                        false -> {
+                            let target_slot_one: u64 = match {
+                                natural_const(prepared, right_idx - 1u64) == 0i128 -> left_idx,
+                                natural_const(prepared, left_idx - 1u64) == 0i128 -> right_idx,
+                                _ -> 0u64
+                            };
+                            transition target_slot_one == 0u64 {
+                                true -> absent,
+                                false -> {
+                                    let guard_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        owner_is_machine,
+                                        machine_index,
+                                        is_postcondition,
+                                        record_sym,
+                                        record_subject,
+                                        generation,
+                                        target_slot_one - 1u64,
+                                        program
+                                    );
+                                    match guard_atom.kind != |ir|::EMBED_ATOM_NONE {
+                                        true ->
+                                            AtomZeroGuard {
+                                                valid: true,
+                                                guard_kind: match is_eq {
+                                                    true -> |ir|::EMBED_GUARD_ATOM_ZERO,
+                                                    false -> |ir|::EMBED_GUARD_ATOM_NONZERO
+                                                },
+                                                atom: guard_atom
+                                            },
+                                        false -> absent
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> absent
+            }
+    }
+}
+
 machine try_guarded_disjunction(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1456,18 +1813,50 @@ machine try_guarded_disjunction(
     eq_slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    let guard_kind: u8 = match {
+    let legacy_guard_kind: u8 = match {
         owner_is_machine && is_postcondition -> |ir|::EMBED_GUARD_RESULT_BOOL_TRUE,
         !owner_is_machine && record_sym != 0u32 -> |ir|::EMBED_GUARD_SELF_ZERO,
         _ -> |ir|::EMBED_GUARD_NONE
     };
-    let guard_field: u32 = match {
-        guard_kind == |ir|::EMBED_GUARD_RESULT_BOOL_TRUE && machine_index < program.machines.length && machine_index < (program.machine_count as u64) ->
+    let legacy_guard_field: u32 = match {
+        legacy_guard_kind == |ir|::EMBED_GUARD_RESULT_BOOL_TRUE && machine_index < program.machines.length && machine_index < (program.machine_count as u64) ->
             negated_result_bool_field(tables, resolved, typed, prepared, |ir|::machines_at(program, machine_index).sym_id, generation, guard_slot),
-        guard_kind == |ir|::EMBED_GUARD_SELF_ZERO -> self_field_eq_zero(tables, resolved, typed, prepared, record_sym, record_subject, generation, guard_slot),
+        legacy_guard_kind == |ir|::EMBED_GUARD_SELF_ZERO ->
+            self_field_eq_zero(tables, resolved, typed, prepared, record_sym, record_subject, generation, guard_slot),
         _ -> 0u32
     };
-    transition guard_field == 0u32 || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length || |tside|::call_targets_get(
+    let atom_guard: AtomZeroGuard = match legacy_guard_field == 0u32 && ((owner_is_machine && is_postcondition) || (!owner_is_machine && record_sym != 0u32)) {
+        true ->
+            parse_atom_zero_guard(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                guard_slot,
+                program
+            ),
+        false -> AtomZeroGuard { .. }
+    };
+    let use_legacy: bool8 = legacy_guard_field != 0u32;
+    let effective_guard_kind: u8 = match use_legacy {
+        true -> legacy_guard_kind,
+        false -> atom_guard.guard_kind
+    };
+    let effective_guard_field: u32 = match use_legacy {
+        true -> legacy_guard_field,
+        false -> 0u32
+    };
+    let effective_guard_atom: |ir|::EmbedAtom = match use_legacy {
+        true -> |ir|::EmbedAtom { .. },
+        false -> atom_guard.atom
+    };
+    transition (!use_legacy && !atom_guard.valid) || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length || |tside|::call_targets_get(
             typed,
             eq_slot
         ) != 0u32 {
@@ -1479,27 +1868,51 @@ machine try_guarded_disjunction(
                     let right_idx: u64 = expression.right.arena_index as u64;
                     transition expression.negation || !(expression.operator in |exprs|::BinaryOperator::Equal) || expression.left.generation != generation
                             || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > eq_slot || right_idx > eq_slot
-                            || left_idx > typed.expr_types.length || |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, left_idx - 1u64)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER {
+                            || left_idx > typed.expr_types.length {
                         true -> false,
                         false ->
-                            retain_embed_comparison(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                owner_is_machine,
-                                machine_index,
-                                is_postcondition,
-                                record_sym,
-                                record_subject,
-                                generation,
-                                expression.operator,
-                                left_idx - 1u64,
-                                right_idx - 1u64,
-                                guard_kind,
-                                guard_field,
-                                program
-                            )
+                            match |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, left_idx - 1u64)) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
+                                true ->
+                                    retain_embed_comparison_guarded(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        owner_is_machine,
+                                        machine_index,
+                                        is_postcondition,
+                                        record_sym,
+                                        record_subject,
+                                        generation,
+                                        expression.operator,
+                                        left_idx - 1u64,
+                                        right_idx - 1u64,
+                                        effective_guard_kind,
+                                        effective_guard_field,
+                                        effective_guard_atom,
+                                        program
+                                    ),
+                                false ->
+                                    !use_legacy && retain_plain_field_comparison_guarded(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        owner_is_machine,
+                                        machine_index,
+                                        is_postcondition,
+                                        record_sym,
+                                        record_subject,
+                                        generation,
+                                        expression.operator,
+                                        left_idx - 1u64,
+                                        right_idx - 1u64,
+                                        effective_guard_kind,
+                                        effective_guard_field,
+                                        effective_guard_atom,
+                                        program
+                                    )
+                            }
                     }
                 },
                 _ -> false

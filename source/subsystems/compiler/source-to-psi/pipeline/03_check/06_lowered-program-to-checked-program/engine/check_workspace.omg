@@ -47,6 +47,7 @@ public data EstablishedEmbed [copy] {
     guard_kind: u8;
     guard_value: u32;
     guard_field: u32;
+    guard_term: ValMonomial;
     term_count: u8;
     terms: [ValMonomial; 6];
 }
@@ -209,6 +210,7 @@ public data PartialFieldMove [copy] {
     variant: u64;
     field_offset: u64;
     is_param: bool8;
+    all_affine_moved: bool8;
     machine_idx: u32;
     inst_id: u32;
     related_id: u32;
@@ -3762,6 +3764,78 @@ public machine partial_field_is_moved(
             index == rows.length -> false,
             rows[index].root_local == root_local && rows[index].field_offset == field_offset -> true,
             _ -> scan_field(rows, root_local, field_offset, index + 1u64)
+        }
+    }
+}
+
+public machine mark_partial_moves_all_affine_moved(
+    workspace: @mutable MachineCheckWorkspace,
+    root_local: u32
+)
+    reaches none
+{
+    mark_entries(|dyn|::as_mut_slice::<PartialFieldMove>(@mutable workspace.partial_moves), root_local, 0u64);
+
+    machine mark_entries(
+        rows: @mutable [PartialFieldMove],
+        root_local: u32,
+        entry_index: u64
+    )
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index
+    {
+        transition entry_index == rows.length {
+            true -> {},
+            false -> {
+                match rows[entry_index].root_local == root_local {
+                    true -> {
+                        let existing: PartialFieldMove = rows[entry_index];
+                        rows[entry_index] = PartialFieldMove {
+                            root_local: existing.root_local,
+                            variant: existing.variant,
+                            field_offset: existing.field_offset,
+                            is_param: existing.is_param,
+                            all_affine_moved: true,
+                            machine_idx: existing.machine_idx,
+                            inst_id: existing.inst_id,
+                            related_id: existing.related_id
+                        };
+                    },
+                    false -> {}
+                };
+                mark_entries(rows, root_local, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine partial_moves_all_affine_moved(
+    workspace: @MachineCheckWorkspace,
+    root_local: u32
+) -> bool8 {
+    let rows: @[PartialFieldMove] = |dyn|::as_slice::<PartialFieldMove>(@workspace.partial_moves);
+    scan_entries(rows, root_local, 0u64, false)
+
+    machine scan_entries(
+        rows: @[PartialFieldMove],
+        root_local: u32,
+        entry_index: u64,
+        found_matching: bool8
+    ) -> bool8
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index
+    {
+        transition entry_index == rows.length {
+            true -> found_matching,
+            false ->
+                match rows[entry_index].root_local == root_local {
+                    false -> scan_entries(rows, root_local, entry_index + 1u64, found_matching),
+                    true ->
+                        match rows[entry_index].all_affine_moved {
+                            false -> false,
+                            true -> scan_entries(rows, root_local, entry_index + 1u64, true)
+                        }
+                }
         }
     }
 }

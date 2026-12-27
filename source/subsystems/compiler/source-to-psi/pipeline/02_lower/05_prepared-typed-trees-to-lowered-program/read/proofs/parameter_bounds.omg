@@ -862,7 +862,10 @@ public machine collect(
                                         lhs,
                                         rhs,
                                         program
-                                    ) || (postcondition && expression.operator in |exprs|::BinaryOperator::Equal && |embed_equations|::retain_plain_field_equality(
+                                    ) || (postcondition && !expression.negation && id > 0u64 && id <= typed.call_targets.length && |tside|::call_targets_get(
+                                        typed,
+                                        id - 1u64
+                                    ) == 0u32 && |embed_equations|::retain_plain_field_comparison(
                                         tables,
                                         resolved,
                                         typed,
@@ -873,6 +876,7 @@ public machine collect(
                                         0u32,
                                         0u32,
                                         generation,
+                                        expression.operator,
                                         lhs,
                                         rhs,
                                         program

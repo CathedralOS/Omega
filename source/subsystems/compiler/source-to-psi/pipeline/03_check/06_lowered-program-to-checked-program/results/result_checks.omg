@@ -14,6 +14,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/check_workspace.omg;
 use bounds/scalar_facts.omg;
 use bounds/element_bounds.omg;
+use bounds/embed_equations.omg;
 use engine/instruction_shapes.omg;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp;
 
@@ -7578,9 +7579,36 @@ machine proves_ensures_field_bounds(
                         proves_bool_guarded_param_bound(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.guard_field != 0u32 -> proves_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.result_peer != 0 || (bound.value_param != 0 && bound.upper) ->
-                        |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a),
+                        |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a) || (owner < |lpir|::MAX_ROW_COUNT
+                            && |embed_equations|::proves_ensures_field_bound(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            (owner + 1u64) as u32,
+                            block_local_slot,
+                            blk.term_val_a,
+                            bound
+                        )),
                     bound.value_param != 0 && bound.lower && !bound.upper ->
-                        !bound.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, bound, block_idx, blk.term_val_a),
+                        !bound.value_param_is_length && (|result_field_limit|::proves_lower(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            bound,
+                            block_idx,
+                            blk.term_val_a
+                        ) || (owner < |lpir|::MAX_ROW_COUNT && |embed_equations|::proves_ensures_field_bound(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            (owner + 1u64) as u32,
+                            block_local_slot,
+                            blk.term_val_a,
+                            bound
+                        ))),
                     _ ->
                         !bound.is_length && !bound.value_param_is_length && !bound.value_param_same_path && (proves_one(
                             program,
@@ -7592,7 +7620,17 @@ machine proves_ensures_field_bounds(
                             bound,
                             workspace,
                             verdict
-                        ) || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a))
+                        ) || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a)
+                            || (owner < |lpir|::MAX_ROW_COUNT && |embed_equations|::proves_ensures_field_bound(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            (owner + 1u64) as u32,
+                            block_local_slot,
+                            blk.term_val_a,
+                            bound
+                        )))
                 };
                 transition proved {
                     false -> false,

@@ -1,3 +1,4 @@
+use bounds/embed_equations.omg;
 use engine/layout_queries.omg;
 use engine/check_workspace.omg as flow;
 use dataflow/fact_dag.omg;
@@ -1377,6 +1378,19 @@ public machine admits(
                     branches,
                     positive,
                     negative
+                )) || (upper_prefix == 0u32 && guard.carrier == |types|::TYPE_U64 && |embed_equations|::proves_subject_le(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    block_local,
+                    actual(program, call, lower),
+                    lower.field,
+                    lower.is_length,
+                    actual(program, call, upper),
+                    upper.field,
+                    upper.is_length
                 )),
             |ir|::ScalarGuard::LengthBound { value, collection, strict } ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && ((collection.field == 0 && ((!strict && |result_field_limit|::argument_bound(
@@ -9003,6 +9017,22 @@ machine field_no_wrap_call_holds(
     };
     let base_rec_local: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, base_arg));
     let len_rec_local: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, len_arg));
+    let base_direct_local: u32 = match base_field == 0u32 {
+        true -> |bounds|::stable_local(program, base_val),
+        false -> base_rec_local
+    };
+    let base_local_eff: u32 = match base_direct_local != 0u32 {
+        true -> base_direct_local,
+        false -> base_rec_local
+    };
+    let len_direct_local: u32 = match len_field == 0u32 {
+        true -> |bounds|::stable_local(program, len_val),
+        false -> len_rec_local
+    };
+    let len_local_eff: u32 = match len_direct_local != 0u32 {
+        true -> len_direct_local,
+        false -> len_rec_local
+    };
     let by_init: bool8 = base_val != 0u32 && len_val != 0u32 && (no_wrap_by_entry_or_range(program, verdict, caller_machine_idx, base_val, len_val, strict_u64)
         || established_no_wrap_fits_sum(program, workspace, block_local_slot, base_val, len_val, strict_u64) || no_wrap_by_record_field(
         program,
@@ -9052,19 +9082,190 @@ machine field_no_wrap_call_holds(
         len_arg,
         4u64
     ) && record_type_has_no_wrap(program, @facts.pool, instruction(program, base_arg).type_id as u32, base_field, len_field, strict_u64);
-    let by_branch: bool8 = !by_init && !by_caller_guard && !by_record_inv && base_rec_local != 0u32 && len_rec_local != 0u32 && (field_no_wrap_by_branch(
+    let base_ready_established: bool8 = (base_field == 0u32 && base_arg != 0u32) || base_local_eff != 0u32;
+    let len_ready_established: bool8 = (len_field == 0u32 && len_arg != 0u32) || len_local_eff != 0u32;
+    let by_established: bool8 = !by_init && !by_caller_guard && !by_record_inv && base_ready_established && len_ready_established && field_no_wrap_by_established(
         program,
-        verdict,
-        base_rec_local,
+        workspace,
+        block_local_slot,
+        base_arg,
+        base_local_eff,
         base_field,
-        len_rec_local,
+        len_arg,
+        len_local_eff,
         len_field,
-        branches,
-        positive,
-        positive.limit,
-        true
-    ) || field_no_wrap_by_branch(program, verdict, base_rec_local, base_field, len_rec_local, len_field, branches, negative, negative.limit, false));
-    by_init || by_caller_guard || by_record_inv || by_branch
+        strict_u64
+    );
+    let by_branch: bool8 = !by_init && !by_caller_guard && !by_record_inv && !by_established && base_local_eff != 0u32 && len_local_eff != 0u32
+        && (field_no_wrap_by_branch(program, verdict, base_local_eff, base_field, len_local_eff, len_field, branches, positive, positive.limit, true)
+        || field_no_wrap_by_branch(program, verdict, base_local_eff, base_field, len_local_eff, len_field, branches, negative, negative.limit, false));
+    by_init || by_caller_guard || by_record_inv || by_established || by_branch
+
+    machine field_no_wrap_by_established(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        first_arg: u32,
+        first_record_local: u32,
+        first_field: u32,
+        second_arg: u32,
+        second_record_local: u32,
+        second_field: u32,
+        need_strict: bool8
+    ) -> bool8 {
+        let trail_len: u64 = workspace.fact_dag_state.trail_len as u64;
+        transition workspace.proof_storage_failed || trail_len > workspace.fact_dag_trail.length || block_local_slot >= workspace.dominators.length {
+            true -> false,
+            false ->
+                scan_established_facts(
+                    program,
+                    workspace,
+                    block_local_slot,
+                    unwrap_u64_address_cast(program, first_arg),
+                    first_record_local,
+                    first_field,
+                    unwrap_u64_address_cast(program, second_arg),
+                    second_record_local,
+                    second_field,
+                    need_strict,
+                    trail_len
+                )
+        }
+
+        machine same_immutable_field_operand(
+            program: @|ir|::LoweredProgram,
+            first_value: u32,
+            second_value: u32
+        ) -> bool8 {
+            let first_init: u32 = |bounds|::unique_immutable_init(program, unwrap_u64_address_cast(program, first_value));
+            let second_init: u32 = |bounds|::unique_immutable_init(program, unwrap_u64_address_cast(program, second_value));
+            let first_inst: |ir|::LoweredInst = instruction(program, first_init);
+            let second_inst: |ir|::LoweredInst = instruction(program, second_init);
+            let first_recv: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, first_inst.arg_a));
+            let second_recv: u32 = |bounds|::stable_local(program, eg_peel_borrow_or_load(program, second_inst.arg_a));
+            (first_init != 0u32 && first_init == second_init) || (first_inst.op == |ir|::OP_FIELD_READ && first_inst.imm_u64 == 0u64 && second_inst.op == |ir|::OP_FIELD_READ
+                && second_inst.imm_u64 == 0u64 && first_inst.arg_b == second_inst.arg_b && first_recv != 0u32 && first_recv == second_recv)
+        }
+
+        machine matches_established_operand(
+            program: @|ir|::LoweredProgram,
+            fact_value: u32,
+            fact_local: u32,
+            arg_raw: u32,
+            record_local: u32,
+            field_one_based: u32
+        ) -> bool8 {
+            match field_one_based == 0u32 {
+                true ->
+                    fact_value == arg_raw || (record_local != 0u32 && (fact_local == record_local || matches_field_read(program, fact_value, record_local, 0u32)))
+                        || same_immutable_field_operand(program, fact_value, arg_raw),
+                false -> record_local != 0u32 && matches_field_read(program, fact_value, record_local, field_one_based)
+            }
+        }
+
+        machine scan_established_facts(
+            program: @|ir|::LoweredProgram,
+            workspace: @|flow|::MachineCheckWorkspace,
+            block_local_slot: u64,
+            first_raw: u32,
+            first_record_local: u32,
+            first_field: u32,
+            second_raw: u32,
+            second_record_local: u32,
+            second_field: u32,
+            need_strict: bool8,
+            remaining: u64
+        ) -> bool8
+            requires block_local_slot < workspace.dominators.length && remaining <= workspace.fact_dag_trail.length
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let prop_id: u32 = |flow|::fact_dag_trail_at(workspace, remaining - 1u64);
+                    let active: bool8 = |fact_dag|::fact_dag_is_active(@workspace.fact_dag_state, |flow|::fact_dag_active_slice(workspace), prop_id);
+                    let fact_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(
+                        @workspace.fact_dag_state,
+                        |flow|::fact_dag_nodes_slice(workspace),
+                        prop_id
+                    );
+                    let is_no_wrap: bool8 = active && fact_read.found && (fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LE || fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LT);
+                    let matched: bool8 = match is_no_wrap {
+                        false -> false,
+                        true -> {
+                            let fact_strict: bool8 = fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LT;
+                            let left_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(
+                                @workspace.fact_dag_state,
+                                |flow|::fact_dag_nodes_slice(workspace),
+                                fact_read.node.parent_a
+                            );
+                            let right_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(
+                                @workspace.fact_dag_state,
+                                |flow|::fact_dag_nodes_slice(workspace),
+                                fact_read.node.parent_b
+                            );
+                            let fact_block: u64 = fact_read.node.lhs as u64;
+                            let dominates: bool8 = |flow|::dominator_blocks_has(workspace, block_local_slot, fact_block);
+                            match left_read.found && right_read.found && left_read.node.kind == |fact_dag|::FACT_KIND_TERM && right_read.node.kind == |fact_dag|::FACT_KIND_TERM
+                                    && (!need_strict || fact_strict) && dominates {
+                                false -> false,
+                                true -> {
+                                    let pair_direct: bool8 = matches_established_operand(
+                                        program,
+                                        left_read.node.lhs,
+                                        left_read.node.rhs,
+                                        first_raw,
+                                        first_record_local,
+                                        first_field
+                                    ) && matches_established_operand(
+                                        program,
+                                        right_read.node.lhs,
+                                        right_read.node.rhs,
+                                        second_raw,
+                                        second_record_local,
+                                        second_field
+                                    );
+                                    let pair_swapped: bool8 = matches_established_operand(
+                                        program,
+                                        left_read.node.lhs,
+                                        left_read.node.rhs,
+                                        second_raw,
+                                        second_record_local,
+                                        second_field
+                                    ) && matches_established_operand(
+                                        program,
+                                        right_read.node.lhs,
+                                        right_read.node.rhs,
+                                        first_raw,
+                                        first_record_local,
+                                        first_field
+                                    );
+                                    pair_direct || pair_swapped
+                                }
+                            }
+                        }
+                    };
+                    transition matched {
+                        true -> true,
+                        false ->
+                            scan_established_facts(
+                                program,
+                                workspace,
+                                block_local_slot,
+                                first_raw,
+                                first_record_local,
+                                first_field,
+                                second_raw,
+                                second_record_local,
+                                second_field,
+                                need_strict,
+                                remaining - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
 
     machine caller_has_field_no_wrap(
         program: @|ir|::LoweredProgram,
